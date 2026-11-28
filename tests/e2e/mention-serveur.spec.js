@@ -105,7 +105,9 @@ test.describe("ASTRA-24 — les mentions partent au serveur, par identifiants, a
       _outboxRemove("m1");
       _sendTextToSupa("grp_1", "m1", "salut @Léa");
       await new Promise((res) => setTimeout(res, 80));
-      return { avantEnvoi, apresEchec, rpc: window.__rpc, inserts: window.__inserts.filter((i) => i.table === "notifications" && i.row.kind === "mention") };
+      // Seule la RPC des MENTIONS compte ici : depuis le 2026-11-28, le message de groupe
+      // appelle aussi `notifier_message_conversation` (diffusion par la base).
+      return { avantEnvoi, apresEchec, rpc: window.__rpc.filter((x) => x.nom === "notifier_mentions"), inserts: window.__inserts.filter((i) => i.table === "notifications" && i.row.kind === "mention") };
     }, [UID_LEA, UID_LEA2]);
     expect(r.avantEnvoi.rpc, "rien ne part au serveur à la composition").toBe(0);
     expect(r.avantEnvoi.attente.m1.ids.sort()).toEqual([UID_LEA, UID_LEA2].sort());
