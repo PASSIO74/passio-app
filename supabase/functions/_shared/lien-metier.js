@@ -430,3 +430,92 @@ export async function lienEvenement(admin, kind, fromUid, toUserId, refId, maint
     return { ok: false, raison: "genre de notification inconnu : " + k };
   } catch (_e) { return { ok: false, raison: "exception" }; }
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ⚠️ UNE DIFFUSION SE POUSSE EN UNE INVOCATION (2026-11-28, sujets 140 et 154).
+// La base écrit désormais elle-même les lignes d'une diffusion — tous les membres
+// d'une conversation (`notifier_message_conversation`), tous les inscrits d'une
+// activité (`prevenir_inscrits_activite`) —, mais la push partait du navigateur de
+// l'émetteur, UNE invocation de `notify-call` par destinataire : 20 par minute au
+// plus (plafond par appelant), donc 20 téléphones réveillés sur 99, aucun depuis un
+// appareil qui ne connaissait pas la liste, et les autres pushes de l'émetteur
+// refusées pendant la minute. `{ type: "diffusion", genre, refId, msgId? }` compte
+// pour UNE unité de plafond : la fonction relit ELLE-MÊME les lignes que la base
+// vient d'écrire, et rien d'autre :
+//   · d'origine SERVEUR (un client ne les forge pas : `trg_notifications_origine`),
+//     de l'appelant, de CE genre, pour CETTE référence, récentes (2 min), sans
+//     push encore (`push_le` nul — `reserverPush` la réserve ensuite, une à une) ;
+//   · un message : l'appelant est MEMBRE et AUTEUR d'un message récent de la
+//     conversation, et la ligne porte l'identifiant de CE message (`n_<msgId>_…`) ;
+//   · une activité : l'appelant l'ORGANISE ; « annulée » exige l'annulation EN BASE ;
+//     la ligne est une diffusion (`n_pi_` + 20 hexadécimaux : ni un retrait, ni un refus).
+// Blocages relus (dans les deux sens) et sourdine (message) : une ligne écrite avant
+// un blocage ne pousse pas. Lecture en erreur = refus (fail-closed), comme le reste.
+// Rend `{ ok, raison, lignes: [{ id, user_id }], reste, texte, kind }` ; `reste` :
+// d'autres lignes attendent au-delà de MAX_LIGNES_DIFFUSION (le client rappelle).
+export const MAX_LIGNES_DIFFUSION = 200;
+const GENRES_DIFFUSION = Object.freeze(["message", "event_update", "event_cancelled"]);
+const ID_DIFFUSION_ACTIVITE = /^n_pi_[0-9a-f]{20}$/;
+
+export async function lignesDiffusion(admin, fromUid, demande, maintenantMs) {
+  const maintenant = typeof maintenantMs === "number" ? maintenantMs : Date.now();
+  const refus = (raison) => ({ ok: false, raison, lignes: [], reste: false });
+  const d = demande && typeof demande === "object" ? demande : {};
+  const genre = typeof d.genre === "string" ? d.genre : "";
+  const ref = typeof d.refId === "string" ? d.refId : "";
+  const msgId = typeof d.msgId === "string" ? d.msgId : "";
+  if (!GENRES_DIFFUSION.includes(genre)) return refus("genre de diffusion inconnu");
+  // Les caractères d'un identifiant, rien d'autre : la valeur entre dans des filtres.
+  if (!/^[A-Za-z0-9_.:-]{1,200}$/.test(ref)) return refus("référence invalide");
+  try {
+    let garderId;
+    let groupe = false;
+    if (genre === "message") {
+      if (!/^[A-Za-z0-9_-]{1,100}$/.test(msgId)) return refus("message invalide");
+      const msg = await unSeul(admin, "conv_messages", [["id", msgId], ["conv_id", ref], ["from_id", fromUid]]);
+      if (msg.erreur) return refus("lecture conv_messages");
+      if (!msg.ligne || !recent(msg.ligne, "created_at", maintenant, FENETRE_EVENEMENT_MS)) return refus("aucun message récent de l'appelant");
+      const moi = await unSeul(admin, "conv_members", [["conv_id", ref], ["user_id", fromUid]]);
+      if (moi.erreur) return refus("lecture conv_members");
+      if (!moi.ligne) return refus("l'appelant n'est pas membre");
+      const conv = await unSeul(admin, "conversations", [["id", ref]]);
+      groupe = !conv.erreur && !!conv.ligne && conv.ligne.is_group === true;
+      const prefixe = "n_" + msgId + "_";
+      garderId = (id) => id.startsWith(prefixe);
+    } else {
+      const org = await organisateurDe(admin, ref);
+      if (!estOrganisateur(org, fromUid)) return refus("l'appelant n'organise pas cette activité");
+      if (genre === "event_cancelled" && org.status !== "cancelled") return refus("l'activité n'est pas annulée");
+      garderId = (id) => ID_DIFFUSION_ACTIVITE.test(id);
+    }
+    const depuis = new Date(maintenant - FENETRE_NOTIF_MS).toISOString();
+    const r = await admin.from("notifications").select("id, user_id, created_at")
+      .eq("from_id", fromUid).eq("kind", genre).eq("ref_id", ref).eq("origine", "serveur").is("push_le", null)
+      .gte("created_at", depuis).order("created_at", { ascending: true }).limit(MAX_LIGNES_DIFFUSION * 2);
+    if (!r || r.error) return refus("lecture notifications");
+    const vues = new Set();
+    let lignes = (r.data || []).filter((l) => l && typeof l.id === "string" && garderId(l.id)
+      && typeof l.user_id === "string" && l.user_id && l.user_id !== fromUid && !vues.has(l.id) && vues.add(l.id));
+    const reste = lignes.length > MAX_LIGNES_DIFFUSION;
+    lignes = lignes.slice(0, MAX_LIGNES_DIFFUSION);
+    if (lignes.length) {
+      const ids = lignes.map((l) => l.user_id);
+      const [b1, b2] = await Promise.all([
+        admin.from("blocks").select("blocker_id, blocked_id").eq("blocker_id", fromUid).in("blocked_id", ids),
+        admin.from("blocks").select("blocker_id, blocked_id").eq("blocked_id", fromUid).in("blocker_id", ids),
+      ]);
+      if (!b1 || b1.error || !b2 || b2.error) return refus("lecture blocks");
+      const bloques = new Set([...(b1.data || []).map((x) => x.blocked_id), ...(b2.data || []).map((x) => x.blocker_id)]);
+      let sourdine = new Set();
+      if (genre === "message") {
+        // Une PRÉFÉRENCE, comme `membreEnSourdine` : lecture en erreur → la push part.
+        const s = await admin.from("conv_members").select("user_id, muted").eq("conv_id", ref).in("user_id", ids).eq("muted", true);
+        if (s && !s.error) sourdine = new Set((s.data || []).map((x) => x.user_id));
+      }
+      lignes = lignes.filter((l) => !bloques.has(l.user_id) && !sourdine.has(l.user_id));
+    }
+    const idn = await identiteAppelant(admin, fromUid);
+    const texte = textePush(genre === "message" && groupe ? "message_groupe" : genre, idn.name);
+    return { ok: true, raison: "", lignes: lignes.map((l) => ({ id: l.id, user_id: l.user_id })), reste, texte, kind: genre };
+  } catch (_e) { return refus("exception"); }
+}

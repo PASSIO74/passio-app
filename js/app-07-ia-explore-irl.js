@@ -10969,9 +10969,16 @@ async function _prevenirInscrits(ev, genre, message, cle) {
       // qui ne les connaît pas encore, et les dates suivantes d'une série tombaient
       // en 429. Liste locale vide → on relit les inscrits ; au-delà du plafond, la
       // file reprend à la minute suivante (`_pousserPushInscrits`).
-      let aPousser = cibles;
-      if (!aPousser.length && v.destinataires > 0) aPousser = await _lireInscritsAPrevenir(ev.id);
-      _pousserPushInscrits(aPousser, genre);
+      // 2026-11-28 : `notify-call` sert d'abord la DIFFUSION (une invocation, une unité
+      // de plafond, destinataires relus par le serveur). La file client ne reste que
+      // pour une fonction pas encore redéployée (« ancienne ») ou un plafond atteint.
+      const servie = typeof supaPousserDiffusion === "function"
+        ? await supaPousserDiffusion(genre, ev.id).catch(function () { return "ancienne"; }) : "ancienne";
+      if (servie !== "servie") {
+        let aPousser = cibles;
+        if (!aPousser.length && v.destinataires > 0) aPousser = await _lireInscritsAPrevenir(ev.id);
+        _pousserPushInscrits(aPousser, genre);
+      }
       return { total: v.destinataires, prevenues: v.prevenues };
     }
     if (!v || !v.absente) {

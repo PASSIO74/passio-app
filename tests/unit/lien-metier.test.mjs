@@ -13,7 +13,7 @@
 //   ⑦ decoderEntites : les cinq entités d'escapeHtml, et rien d'autre
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { decoderEntites, identiteAppelant, lienAppel, lienNotification, lienEvenement } from "../../supabase/functions/_shared/lien-metier.js";
+import { decoderEntites, identiteAppelant, lienAppel, lienNotification, lienEvenement, lignesDiffusion, MAX_LIGNES_DIFFUSION } from "../../supabase/functions/_shared/lien-metier.js";
 
 const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -38,6 +38,7 @@ function fauxAdmin(tables, pannes = []) {
         eq(col, v) { filtres.push((r) => r[col] === v); return b; },
         in(col, vals) { filtres.push((r) => vals.includes(r[col])); return b; },
         gte(col, v) { filtres.push((r) => String(r[col]) >= String(v)); return b; },
+        is(col, v) { filtres.push((r) => (r[col] == null ? null : r[col]) === v); return b; },
         order(col, o) { ordre = { col, asc: !!(o && o.ascending) }; return b; },
         limit(n) { limite = n; return b; },
         maybeSingle() { const r = exec(); return Promise.resolve({ data: r.error ? null : (r.data[0] || null), error: r.error }); },
@@ -528,4 +529,80 @@ test("155 ② deux commentaires anciens seulement : toujours un refus", async ()
     { id: "ec_v2", event_id: "ev1", author_id: A, created_at: t(3 * 3600) },
   ] };
   assert.equal((await lienEvenement(fauxAdmin(vieux), "event_comment", A, B, "ev1", T0)).ok, false);
+});
+
+// ── DIFFUSION (2026-11-28, sujets 140 et 154) ───────────────────────────────
+// `lignesDiffusion` : les lignes qu'UNE invocation de `notify-call` pousse. Seulement
+// celles que la base vient d'écrire pour CETTE diffusion — origine serveur, de
+// l'appelant, de ce genre, pour cette référence, récentes, sans push — et jamais
+// celles d'un blocage ou d'une sourdine.
+const D2 = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+const E2 = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+const F2 = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+const ligneDiff = (id, user_id, extra = {}) => ({ id, user_id, from_id: A, kind: "message", ref_id: "grp_abc", origine: "serveur", push_le: null, created_at: t(20), ...extra });
+const DIFF = {
+  ...EVT,
+  conv_members: [...BASE.conv_members, { conv_id: "grp_abc", user_id: D2 }, { conv_id: "grp_abc", user_id: E2, muted: true }, { conv_id: "grp_abc", user_id: F2 }],
+  conv_messages: [...EVT.conv_messages, { id: "msg_g1", conv_id: "grp_abc", from_id: A, created_at: t(15) }, { id: "msg_vieux", conv_id: "grp_abc", from_id: A, created_at: t(3600) }],
+  blocks: [{ blocker_id: F2, blocked_id: A }],
+  events: [...EVT.events, { id: "ev_ann", author_id: A, organizer_id: A, co_organizers: [], status: "cancelled" }, { id: "ev_vive", author_id: A, organizer_id: A, co_organizers: [], status: "active" }],
+  notifications: [
+    ligneDiff("n_msg_g1_bbbbbbbb", B), ligneDiff("n_msg_g1_cccccccc", C), ligneDiff("n_msg_g1_dddddddd", D2),
+    ligneDiff("n_msg_g1_eeeeeeee", E2), ligneDiff("n_msg_g1_ffffffff", F2),
+    ligneDiff("n_msg_g1_client", C, { origine: "client" }),            // un client ne l'ouvre pas
+    ligneDiff("n_msg_autre_bbbbbbbb", B),                                // un AUTRE message
+    ligneDiff("n_msg_g1_deja", D2, { push_le: t(5) }),                    // déjà poussée
+    ligneDiff("n_msg_g1_vieille", C, { created_at: t(600) }),            // hors fenêtre
+    ligneDiff("n_msg_g1_tiers", C, { from_id: B }),                      // d'un autre émetteur
+    ligneDiff("n_pi_0123456789abcdef0123", B, { kind: "event_cancelled", ref_id: "ev_ann" }),
+    ligneDiff("n_pi_retrait_0b7c6a1e", C, { kind: "event_cancelled", ref_id: "ev_ann" }),
+    ligneDiff("n_pi_fedcba9876543210fedc", C, { kind: "event_update", ref_id: "ev_vive" }),
+  ],
+};
+
+test("D1 message de groupe : les lignes serveur de CE message, sans blocage ni sourdine, au gabarit « groupe »", async () => {
+  const r = await lignesDiffusion(fauxAdmin(DIFF), A, { genre: "message", refId: "grp_abc", msgId: "msg_g1" }, T0);
+  assert.equal(r.ok, true, r.raison);
+  assert.deepEqual(r.lignes.map((l) => l.id).sort(), ["n_msg_g1_bbbbbbbb", "n_msg_g1_cccccccc", "n_msg_g1_dddddddd"]);
+  assert.equal(r.reste, false);
+  assert.equal(r.kind, "message");
+  assert.equal(r.texte, "Ben'j <b>x</b> a écrit dans un groupe", "le nom vient de profiles, jamais du corps ; le groupe se dit par le gabarit");
+});
+
+test("D2 message : ni auteur d'un message récent, ni membre, ni identifiant valide → refus", async () => {
+  const ko = async (demande, from = A, base = DIFF) => (await lignesDiffusion(fauxAdmin(base), from, demande, T0)).ok;
+  assert.equal(await ko({ genre: "message", refId: "grp_abc", msgId: "msg_vieux" }), false, "message trop ancien");
+  assert.equal(await ko({ genre: "message", refId: "grp_abc", msgId: "msg_g1" }, B), false, "B n'est pas l'auteur");
+  assert.equal(await ko({ genre: "message", refId: "dm_ab", msgId: "msg_g1" }), false, "le message n'est pas de cette conversation");
+  const sansA = { ...DIFF, conv_members: DIFF.conv_members.filter((m) => m.user_id !== A) };
+  assert.equal(await ko({ genre: "message", refId: "grp_abc", msgId: "msg_g1" }, A, sansA), false, "A n'est plus membre");
+  assert.equal(await ko({ genre: "message", refId: "grp_abc", msgId: "msg g1,or(" }), false, "identifiant hors forme");
+  assert.equal(await ko({ genre: "message", refId: "grp,abc", msgId: "msg_g1" }), false, "référence hors forme");
+  assert.equal(await ko({ genre: "like", refId: "grp_abc", msgId: "msg_g1" }), false, "genre hors liste");
+});
+
+test("D3 activité annulée : l'organisation, l'annulation EN BASE, et les seules lignes de diffusion `n_pi_`", async () => {
+  const r = await lignesDiffusion(fauxAdmin(DIFF), A, { genre: "event_cancelled", refId: "ev_ann" }, T0);
+  assert.equal(r.ok, true, r.raison);
+  assert.deepEqual(r.lignes.map((l) => l.id), ["n_pi_0123456789abcdef0123"], "un avis de retrait ne part pas comme une annulation");
+  assert.equal(r.texte, "Ben'j <b>x</b> a annulé une activité où tu es inscrit·e");
+  assert.equal((await lignesDiffusion(fauxAdmin(DIFF), A, { genre: "event_cancelled", refId: "ev_vive" }, T0)).ok, false, "pas annulée en base");
+  assert.equal((await lignesDiffusion(fauxAdmin(DIFF), B, { genre: "event_cancelled", refId: "ev_ann" }, T0)).ok, false, "B n'organise pas");
+  const maj = await lignesDiffusion(fauxAdmin(DIFF), A, { genre: "event_update", refId: "ev_vive" }, T0);
+  assert.deepEqual(maj.lignes.map((l) => l.id), ["n_pi_fedcba9876543210fedc"]);
+});
+
+test("D4 une lecture en panne (notifications, blocks, activité, message) est un REFUS", async () => {
+  for (const table of ["notifications", "blocks", "conv_messages", "conv_members"]) {
+    assert.equal((await lignesDiffusion(fauxAdmin(DIFF, [table]), A, { genre: "message", refId: "grp_abc", msgId: "msg_g1" }, T0)).ok, false, table);
+  }
+  assert.equal((await lignesDiffusion(fauxAdmin(DIFF, ["events"]), A, { genre: "event_cancelled", refId: "ev_ann" }, T0)).ok, false, "events");
+});
+
+test("D5 au-delà de MAX_LIGNES_DIFFUSION : une page, et `reste` dit qu'il en attend d'autres", async () => {
+  const beaucoup = { ...DIFF, notifications: Array.from({ length: MAX_LIGNES_DIFFUSION + 7 }, (_, i) =>
+    ligneDiff("n_msg_g1_" + String(i).padStart(8, "0"), "cccccccc-0000-4000-8000-" + String(i).padStart(12, "0"))) };
+  const r = await lignesDiffusion(fauxAdmin(beaucoup), A, { genre: "message", refId: "grp_abc", msgId: "msg_g1" }, T0);
+  assert.equal(r.lignes.length, MAX_LIGNES_DIFFUSION);
+  assert.equal(r.reste, true);
 });

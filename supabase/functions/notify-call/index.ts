@@ -49,7 +49,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.118.0";
 import webpush from "npm:web-push@3.6.7";
 import { endpointPushSur, envoyerPushBorne, MAX_ABONNEMENTS_LUS } from "../_shared/push-sur.js";
 import { verifierPlafondEnBase, reponsePlafond } from "../_shared/plafond.js";
-import { identiteAppelant, lienAppel, autoriserPushNotif, reserverPush } from "../_shared/lien-metier.js";
+import { identiteAppelant, lienAppel, autoriserPushNotif, reserverPush, lignesDiffusion } from "../_shared/lien-metier.js";
 import { adresseAccuse, TTL_NOTIFS_MS } from "../_shared/reception.js";
 import { APPELS_ACTIFS, pousserAppareils, serveursIceDepuisCloudflare, TTL_ICE_S, contexteIce, iceAutorise, PLAFOND_ICE } from "../_shared/appels.js";
 import { REVISION } from "../_shared/revision.js";
@@ -108,7 +108,7 @@ Deno.serve(async (req) => {
   const verdict = await verifierPlafondEnBase(admin, fromUid, "notify-call", PLAFOND);
   if (!verdict.ok) return reponsePlafond(verdict, corsHeaders);
 
-  let body: { toUserId?: string; eventId?: string; callId?: string; liveId?: string; kind?: string; fromName?: string; fromEmoji?: string; type?: string; text?: string; emoji?: string };
+  let body: { toUserId?: string; eventId?: string; callId?: string; liveId?: string; kind?: string; fromName?: string; fromEmoji?: string; type?: string; text?: string; emoji?: string; genre?: string; refId?: string; msgId?: string };
   try { body = await req.json(); } catch { return json({ error: "Body invalide" }, 400); }
   if (body?.type === "cle_web_push") return json({ publicKey: Deno.env.get("VAPID_PUBLIC_KEY") || null });
   // 1 ter. IDENTIFIANTS TURN (2026-11-09, `_shared/appels.js`) — `{ type: "ice" }`.
@@ -124,6 +124,49 @@ Deno.serve(async (req) => {
     return await identifiantsIce(userData.user);
   }
   if (!body || typeof body !== "object") return json({ error: "Body invalide" }, 400);
+  // 1 quater. DIFFUSION (2026-11-28, sujets 140 et 154) — `{ type: "diffusion", genre,
+  // refId, msgId? }`. UNE invocation, donc UNE unité du plafond ci-dessus, pour tous les
+  // destinataires d'une diffusion que la BASE vient d'écrire (membres d'une conversation,
+  // inscrits d'une activité) : la fonction relit elle-même ces lignes (`lignesDiffusion`,
+  // _shared/lien-metier.js) et réserve chaque push (`reserverPush`, une par ligne et
+  // 30 par heure et par personne). Un refus rend la réponse d'un envoi vide : rien à
+  // apprendre. Un ANCIEN déploiement lisait ce corps comme un appel sans destinataire
+  // (400 « toUserId requis ») : le client retombe alors sur une push par membre, bornée.
+  if (body?.type === "diffusion") {
+    const pubD = Deno.env.get("VAPID_PUBLIC_KEY");
+    const privD = Deno.env.get("VAPID_PRIVATE_KEY");
+    if (!pubD || !privD) return json({ error: "VAPID non configuré" }, 500);
+    webpush.setVapidDetails(Deno.env.get("VAPID_SUBJECT") || "mailto:passioadmin@gmail.com", pubD, privD);
+    const d = await lignesDiffusion(admin, fromUid, body, Date.now());
+    if (!d.ok) return json({ ok: true, diffusion: true, sent: 0 });
+    const emojiD = borne(body.emoji, 8);
+    const envoyerWebPush = webpush.sendNotification.bind(webpush);
+    const chargeD = { type: "notif", text: d.texte || "Nouvelle notification", emoji: emojiD || "🔔", kind: d.kind };
+    let sentD = 0;
+    const mortsD: string[] = [];
+    // Par lots de 8 : une diffusion de 200 lignes ne fige pas la fonction sur un appareil lent.
+    const file = d.lignes.slice();
+    const ouvrier = async () => {
+      for (let l = file.shift(); l; l = file.shift()) {
+        if (!(await reserverPush(admin, l.id, l.user_id, 30, Date.now(), fromUid))) continue;
+        const { data: lesSiens } = await admin.from("push_subscriptions").select("endpoint, subscription").eq("user_id", l.user_id).limit(MAX_ABONNEMENTS_LUS);
+        const abonnements = (lesSiens || []).filter((x) => endpointPushSur(x.subscription));
+        if (!abonnements.length) continue;
+        // Le même envoi borné que plus bas (un seul site d'appel direct de web-push : appels.test.mjs ⑦).
+        const parametresD = {
+          admin, abonnements, charge: chargeD, options: { TTL: TTL_NOTIFS_MS / 1000, urgency: "normal" }, accuse: ACCUSE,
+          // deno-lint-ignore no-explicit-any
+          envoyer: (s: any, c: string, o: any) => envoyerPushBorne(envoyerWebPush, s, c, o),
+        };
+        const r = await pousserAppareils(parametresD);
+        sentD += r.sent;
+        mortsD.push(...r.morts);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(8, file.length) }, ouvrier));
+    if (mortsD.length) { try { await admin.from("push_subscriptions").delete().in("endpoint", mortsD); } catch (_e) { /* */ } }
+    return json({ ok: true, diffusion: true, sent: sentD, reste: d.reste === true });
+  }
   const toUserId = borne(body.toUserId, 64);
   const callId = borne(body.callId, 80);
   const kind = borne(body.kind, 32);

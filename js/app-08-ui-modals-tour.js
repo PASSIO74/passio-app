@@ -12001,6 +12001,20 @@ async function _notifierMessage(convId, msgId) {
     if (maintenant - derniere < MSG_NOTIF_FENETRE_MS) return;
     window._msgNotifDerniere[convId] = maintenant;
 
+    // ⚠️ LA BASE DIFFUSE (2026-11-28, sujet 154) : `notifier_message_conversation`
+    // écrit TOUTES les lignes (membre et auteur vérifiés, hors sourdine, blocage et
+    // compte en suppression, origine serveur hors du plafond par ligne), puis UNE
+    // invocation de `notify-call` pousse tous les destinataires. La boucle
+    // ci-dessous n'est plus que le REPLI d'une base pas encore migrée (fonction
+    // ABSENTE). Un refus, une fenêtre de 5 min encore ouverte côté serveur ou une
+    // panne n'y retombe PAS : elle tronquerait à 50 en se croyant utile.
+    var diffusion = await supaNotifierMessageConversation(convId, msgId);
+    if (diffusion.ok) {
+      if (diffusion.prevenus > 0) _pousserDiffusionMessage(convId, msgId);
+      return;
+    }
+    if (!diffusion.absente) return;
+
     // Destinataires = les AUTRES membres. On les demande à la base plutôt qu'à
     // l'état local : une conversation reçue à l'instant peut n'avoir aucun
     // `userIds` en mémoire, et on notifierait alors personne.
@@ -12022,10 +12036,16 @@ async function _notifierMessage(convId, msgId) {
       : safeNom + " t'a envoyé un message";
 
     var pushes = 0;
+    // Deux membres dont l'identifiant partage ses 8 premiers caractères avaient le
+    // MÊME identifiant de notification : le second tombait en 23505, jamais prévenu.
+    // Comme la base : le deuxième prend `_2`, le troisième `_3` (2026-11-28).
+    var vusPrefixe = {};
     for (var i = 0; i < cibles.length && i < MSG_NOTIF_LIGNES_MAX; i++) {
       var cible = cibles[i];
+      var prefixe = String(cible).slice(0, 8);
+      vusPrefixe[prefixe] = (vusPrefixe[prefixe] || 0) + 1;
       var res = await supa.from("notifications").insert({
-        id: _idNotifMessage(msgId, cible), user_id: cible,
+        id: _idNotifMessage(msgId, cible) + (vusPrefixe[prefixe] > 1 ? "_" + vusPrefixe[prefixe] : ""), user_id: cible,
         kind: "message", from_id: MY_UID, ref_id: convId,
         content: texte, seen: false, created_at: new Date().toISOString(),
       });
@@ -12056,6 +12076,87 @@ function _idNotifMessage(msgId, destinataireId) {
   return "n_" + String(msgId) + "_" + String(destinataireId || "").slice(0, 8);
 }
 window._idNotifMessage = _idNotifMessage;
+
+// ── LA BASE DIFFUSE LA NOTIFICATION D'UN MESSAGE (2026-11-28, sujet 154) ──────
+// `notifier_message_conversation` (migration_rencontrer_diffusion_2026-11-28.sql).
+// Rend `{ ok: true, prevenus }`, `{ ok: false, absente: true }` — fonction pas encore
+// en base : PGRST202, ou 42883 qui la NOMME (un 42883 venu de l'intérieur du corps
+// serait un refus) — ou `{ ok: false, motif }`. Un seul réessai, sur une panne de
+// RÉSEAU prouvée (`estEchecReseau`) : la base dérive les identifiants du message, un
+// rejeu ne double rien.
+async function supaNotifierMessageConversation(convId, msgId) {
+  if (typeof supa === "undefined" || !supa || typeof supa.rpc !== "function") return { ok: false, motif: "sans_backend" };
+  var reseau = function (e) { return typeof estEchecReseau === "function" && estEchecReseau(e); };
+  for (var essai = 0; essai < 2; essai++) {
+    try {
+      var res = await supa.rpc("notifier_message_conversation", { p_conv_id: convId, p_msg_id: msgId });
+      if (res && res.error) {
+        var code = String(res.error.code || "");
+        if (code === "PGRST202" || (code === "42883" && /notifier_message_conversation/.test(String(res.error.message || "")))) {
+          return { ok: false, absente: true };
+        }
+        if (essai === 0 && reseau(res.error)) continue;
+        try { if (typeof diagLog === "function") diagLog("notifier_message refus " + code + " " + String(res.error.message || "").slice(0, 80)); } catch (e) {}
+        return { ok: false, motif: "refus_" + code };
+      }
+      var d = res && res.data;
+      if (d && d.ok === true) return { ok: true, prevenus: Number(d.prevenus) || 0 };
+      return { ok: false, motif: String((d && d.motif) || "reponse_vide") };
+    } catch (e) {
+      if (essai === 0 && reseau(e)) continue;
+      return { ok: false, motif: "exception" };
+    }
+  }
+  return { ok: false, motif: "reseau" };
+}
+
+// UNE invocation de `notify-call` pour TOUTE une diffusion écrite par la base
+// (sujets 140 et 154) : la fonction relit elle-même les lignes d'origine serveur de
+// l'appelant pour cette référence, et une invocation ne compte qu'UNE fois dans son
+// plafond (20 par minute) — la salve d'une push par destinataire le vidait, et les
+// pushes suivantes de l'appelant (j'aime, commentaire) tombaient en 429. Rend
+// « servie », « plafond » (429 : rien de plus ne passerait cette minute) ou
+// « ancienne » : un déploiement d'AVANT lit ce corps comme un appel sans destinataire
+// (400 « toUserId requis ») — l'appelant retombe alors sur une push par personne.
+// `reste` : plus d'une page de lignes, la fonction est rappelée (5 pages au plus).
+// `genre` : "message" (avec `msgId`), "event_update" ou "event_cancelled" (activité).
+async function supaPousserDiffusion(genre, refId, msgId) {
+  if (typeof supa === "undefined" || !supa || !supa.functions || typeof supa.functions.invoke !== "function") return "ancienne";
+  for (var page = 0; page < 5; page++) {
+    var r = null;
+    try {
+      r = await supa.functions.invoke("notify-call", {
+        body: { type: "diffusion", genre: genre, refId: refId, msgId: msgId || undefined, emoji: (typeof _notifEmoji === "function") ? _notifEmoji(genre) : undefined },
+      });
+    } catch (e) { return page === 0 ? "ancienne" : "servie"; }
+    var statut = r && r.error && r.error.context && r.error.context.status;
+    if (statut === 429) return "plafond";
+    var d = r && r.data;
+    if (!d || d.diffusion !== true) return page === 0 ? "ancienne" : "servie";
+    if (d.reste !== true) return "servie";
+  }
+  return "servie";
+}
+
+// La push d'un message diffusé par la base. Fonction d'avant (déploiement en retard) :
+// une push par membre, bornée comme la boucle (MSG_NOTIF_PUSH_MAX) — chacune relit
+// SA ligne en base (`autoriserPushNotif`), la sourdine et le blocage y sont tranchés.
+async function _pousserDiffusionMessage(convId, msgId) {
+  try {
+    var v = await supaPousserDiffusion("message", convId, msgId);
+    if (v !== "ancienne") return;
+    var { data: membres } = await supa.from("conv_members").select("user_id").eq("conv_id", convId)
+      .order("user_id", { ascending: true }).limit(MSG_NOTIF_PUSH_MAX + 1);
+    (membres || []).map(function (m) { return m && m.user_id; })
+      .filter(function (u) { return u && u !== MY_UID; })
+      .slice(0, MSG_NOTIF_PUSH_MAX)
+      .forEach(function (u) {
+        try {
+          supa.functions.invoke("notify-call", { body: { toUserId: u, type: "notif", kind: "message", text: "", emoji: "✉️" } }).catch(function () {});
+        } catch (e) {}
+      });
+  } catch (e) { try { if (typeof diagLog === "function") diagLog("diffusion message : " + (e && e.message)); } catch (_) {} }
+}
 
 // Lecture d'une conversation : par pages de `MSG_PAGE_LECTURE` lignes, du plus
 // récent au plus ancien, jusqu'à `MSG_LECTURE_MAX` lignes.
