@@ -69,6 +69,8 @@ const MODULES_DE = (appelsActifs) => ({
     reserverPush: async (...args) => { banc.appels.push({ table: "reserverPush", args }); return typeof banc.reserve === "function" ? banc.reserve(...args) : banc.reserve; },
     // 2026-11-28 (sujets 140, 154) : la sélection des lignes d'une diffusion a sa suite (lien-metier.test.mjs, D1 à D7).
     lignesDiffusion: async (...args) => { banc.appels.push({ table: "lignesDiffusion", args }); return banc.diffusion; },
+    // 2026-11-28 : même règle que la vraie (éprouvée dans lien-metier.test.mjs).
+    activiteDePush: (k, r) => (/^event_/.test(String(k || "")) && /^[\w-]{1,100}$/.test(String(r == null ? "" : r)) ? String(r) : null),
   },
   "../_shared/reception.js": { adresseAccuse: () => ({ accuse: null }), TTL_NOTIFS_MS: 3600 * 1000 },
   "../_shared/appels.js": {

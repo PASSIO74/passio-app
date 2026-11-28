@@ -9976,6 +9976,7 @@ async function deleteEventConfirm(id) {
       return;
     }
     _prevenirSuppressionActivite(ev);
+    _retirerCouvertureActiviteSupprimee(ev);
   }
   state.userEvents = (state.userEvents || []).filter(e => e.id !== id);
   state.seed.events = (state.seed.events || []).filter(e => e.id !== id);
@@ -10010,6 +10011,26 @@ async function deleteEventConfirm(id) {
 function _prevenirSuppressionActivite(ev) {
   if (!ev) return 0;
   return _destinatairesActivite(ev).length;
+}
+
+// La couverture d'une activité SUPPRIMÉE quitte le stockage (2026-11-28) — APRÈS la
+// suppression confirmée par la base, jamais avant (une activité encore en base
+// garderait une image morte). Seulement mes propres fichiers (`passio_media_delete` :
+// owner = moi) et seulement si aucune AUTRE activité connue ne porte la même image :
+// les dates d'une série partagent leur couverture. Au pire, un fichier orphelin.
+function _retirerCouvertureActiviteSupprimee(ev) {
+  try {
+    const url = ev && typeof ev.coverUrl === "string" ? ev.coverUrl : "";
+    if (!url || typeof _cheminsMediaPost !== "function" || typeof supa === "undefined" || !supa || !supa.storage) return;
+    const partagee = (typeof allEvents === "function" ? allEvents() : [])
+      .some(function (x) { return x && x.id !== ev.id && x.coverUrl === url; });
+    if (partagee) return;
+    const chemins = _cheminsMediaPost({ cover: url });
+    if (!chemins.length) return;
+    Promise.resolve(supa.storage.from("content").remove(chemins)).catch(function (e) {
+      try { if (typeof diagLog === "function") diagLog("suppression activité : couverture " + (e && e.message)); } catch (_) {}
+    });
+  } catch (e) { try { if (typeof diagLog === "function") diagLog("suppression activité : couverture " + (e && e.message)); } catch (_) {} }
 }
 
 // Le miroir local de la discussion d'une activité SUPPRIMÉE (voir `deleteEventConfirm`).

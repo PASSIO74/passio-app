@@ -724,3 +724,17 @@ test("audit 2026-11-06 : le préfixe des marques est le même des deux côtés, 
   const { MARQUE_RAPPELS } = await import("../../supabase/functions/_shared/purge-compte.js");
   assert.equal(marqueUid("abc"), MARQUE_RAPPELS + "abc");
 });
+
+test("⑭ service worker : une push d'ACTIVITÉ (type notif) ouvre l'activité ; sans identifiant valide, ou hors activité, l'accueil (2026-11-28)", async () => {
+  const sw = chargerSw();
+  await sw.push({ type: "notif", kind: "event_cancelled", eventId: "ev_9", text: "Annulée" });
+  assert.equal(sw.notifs[0].opts.data.url, "./#irl-event-ev_9");
+  await sw.push({ type: "notif", kind: "event_update", eventId: "x\"><i", text: "Modifiée" });
+  assert.equal(sw.notifs[1].opts.data.url, "./", "un identifiant hors forme n'entre jamais dans l'URL");
+  await sw.push({ type: "notif", kind: "message", eventId: "ev_9", text: "Message" });
+  assert.equal(sw.notifs[2].opts.data.url, "./", "un message n'ouvre pas une activité");
+  await sw.push({ type: "notif", kind: "event_update", text: "Modifiée" });
+  assert.equal(sw.notifs[3].opts.data.url, "./");
+  await sw.clic(sw.notifs[0].opts);
+  assert.deepEqual(sw.ouverts, ["./#irl-event-ev_9"]);
+});

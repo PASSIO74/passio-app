@@ -3106,5 +3106,26 @@
       "fournisseur": "github",
       "auto_revue_mainteneur_unique": true
     }
+  },
+  {
+    "fichier": "migrations/purge_discussion_activite_orpheline_2026-11-28.sql",
+    "empreinte": "750389e04ea552ae4e5295b4e859c40e6264057bd815d6e43b591056973d702b",
+    "cibles": [
+      "njkiyoklssvefstljemx"
+    ],
+    "pr": "#1140",
+    "commit": "18e1ad8666c41247ffe17e98a04087b92c51df30",
+    "revue_id": 6098527863,
+    "relecteur": "PASSIO74",
+    "revue_le": "2026-11-28",
+    "consigne_le": "2026-11-28",
+    "source": "https://github.com/PASSIO74/passio-app/pull/1140#pullrequestreview-6098527863",
+    "revue": {
+      "etat": "COMMENTED",
+      "soumise_le": "2026-11-28T14:58:08Z",
+      "auteur_pr": "PASSIO74",
+      "fournisseur": "github",
+      "auto_revue_mainteneur_unique": true
+    }
   }
 ]
