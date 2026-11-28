@@ -172,7 +172,17 @@ export async function autoriserPushNotif(admin, fromUid, toUserId, maintenantMs)
   }
   const texte = textePush(genre, idn.name);
   if (!texte) return { ok: false, raison: "genre sans gabarit : " + lien.kind };
-  return { ok: true, raison: "", id: lien.id, texte, kind: lien.kind };
+  return { ok: true, raison: "", id: lien.id, texte, kind: lien.kind, refId: lien.refId || null };
+}
+
+// L'activité qu'une push ouvre au toucher (2026-11-28) : seulement pour un genre
+// d'ACTIVITÉ et un identifiant de la forme des liens. Le service worker n'ouvre que
+// `./#irl-event-<id>` ; tout le reste ouvre l'accueil, comme avant.
+const GENRES_ACTIVITE = new Set(["event_update", "event_cancelled", "event_comment", "event_join",
+  "event_invite", "event_accepted", "event_feedback", "event_reminder", "event_like", "event_reaction"]);
+export function activiteDePush(kind, refId) {
+  const r = String(refId == null ? "" : refId);
+  return GENRES_ACTIVITE.has(String(kind || "")) && /^[\w-]{1,100}$/.test(r) ? r : null;
 }
 
 /**

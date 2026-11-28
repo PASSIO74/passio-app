@@ -321,12 +321,15 @@ test("⑩ câblage : le genre de la note est celui que le SERVEUR a relu (autori
   const src = fs.readFileSync("supabase/functions/notify-call/index.ts", "utf8");
   // La décision du serveur fixe le genre et le texte ; la charge les reprend.
   assert.match(src, /texteServeur = decision\.texte;\s*kindServeur = decision\.kind \|\| "";/);
-  assert.match(src, /\? \{ type: "notif", text: texteServeur \|\| "Nouvelle notification", emoji: emoji \|\| "🔔", kind: kindServeur \|\| kind \}/);
+  // 2026-11-28 : la charge porte aussi l'activité RELUE par le serveur (`refServeur`),
+  // filtrée par `activiteDePush` — jamais un champ du corps de la requête.
+  assert.match(src, /\? \{ type: "notif", text: texteServeur \|\| "Nouvelle notification", emoji: emoji \|\| "🔔", kind: kindServeur \|\| kind, \.\.\.\(activiteDePush\(kindServeur, refServeur\) \? \{ eventId: activiteDePush\(kindServeur, refServeur\) \} : \{\}\) \}/);
+  assert.match(src, /refServeur = decision\.refId \|\| null;/);
   // Sur le chemin qui envoie, `kindServeur` est TOUJOURS posé : la décision refuse un genre sans gabarit,
   // et la liste fermée de la note EST la liste des gabarits.
   const lm = fs.readFileSync("supabase/functions/_shared/lien-metier.js", "utf8");
   // `id: lien.id` (audit de sécurité du 06/11, #753) : la ligne que `reserverPush` réserve ; il ne change ni le texte ni le genre.
-  assert.match(lm, /const texte = textePush\(genre, idn\.name\);\s*if \(!texte\) return \{ ok: false, raison: "genre sans gabarit : " \+ lien\.kind \};\s*return \{ ok: true, raison: "", (?:id: lien\.id, )?texte, kind: lien\.kind \};/);
+  assert.match(lm, /const texte = textePush\(genre, idn\.name\);\s*if \(!texte\) return \{ ok: false, raison: "genre sans gabarit : " \+ lien\.kind \};\s*return \{ ok: true, raison: "", (?:id: lien\.id, )?texte, kind: lien\.kind(?:, refId: lien\.refId \|\| null)? \};/);
   assert.match(lm, /export const GENRES_PUSH = Object\.freeze\(Object\.keys\(GABARITS_PUSH\)\);/);
   // Une table, deux mesures, deux auteurs : aucun nom en double.
   const ap = fs.readFileSync("supabase/functions/_shared/appels.js", "utf8");

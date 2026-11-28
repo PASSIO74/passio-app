@@ -204,7 +204,10 @@ self.addEventListener("push", e => {
       renotify: !confirmation,
       icon: "./icon-192.png",
       badge: "./icon-192.png",
-      data: { url: confirmation ? "./#irl-event-" + data.eventId : "./" },
+      // 2026-11-28 : toute push d'ACTIVITÉ porte son identifiant (`notify-call`,
+      // `activiteDePush`) et ouvre l'activité ; sans identifiant valide, l'accueil.
+      data: { url: (confirmation || (/^event_/.test(data.kind || "") && /^[\w-]{1,100}$/.test(data.eventId || "")))
+        ? "./#irl-event-" + data.eventId : "./" },
     };
     e.waitUntil(self.registration.showNotification((data.emoji || "🔔") + " PASSIO", opts).then(() => accuser(data, "notif")));
     return;
@@ -250,8 +253,10 @@ self.addEventListener("notificationclick", e => {
     return;
   }
 
-  // Notif sociale → ouvrir/focuser l'app (pas de paramètres d'appel).
-  if (e.notification.tag && e.notification.tag.startsWith("passio-notif-")) {
+  // Notif sociale → ouvrir/focuser l'app (pas de paramètres d'appel). Une notif
+  // d'ACTIVITÉ porte sa destination (2026-11-28) : elle passe à la branche `data.url`.
+  const versActivite = /^\.\/#irl-event-[\w-]{1,100}$/.test(String((e.notification.data || {}).url || ""));
+  if (e.notification.tag && e.notification.tag.startsWith("passio-notif-") && !versActivite) {
     e.waitUntil(
       self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(clients => {
         for (const c of clients) { if ("focus" in c) return c.focus(); }

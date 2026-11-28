@@ -606,3 +606,13 @@ test("D5 au-delà de MAX_LIGNES_DIFFUSION : une page, et `reste` dit qu'il en at
   assert.equal(r.lignes.length, MAX_LIGNES_DIFFUSION);
   assert.equal(r.reste, true);
 });
+
+test("activiteDePush : seulement un genre d'activité et un identifiant de la forme des liens (2026-11-28)", async () => {
+  const { activiteDePush } = await import("../../supabase/functions/_shared/lien-metier.js");
+  assert.equal(activiteDePush("event_cancelled", "ev_1"), "ev_1");
+  assert.equal(activiteDePush("event_update", "a1b2-c3"), "a1b2-c3");
+  assert.equal(activiteDePush("message", "ev_1"), null);
+  assert.equal(activiteDePush("event_update", "x/../y"), null);
+  assert.equal(activiteDePush("event_update", null), null);
+  assert.equal(activiteDePush("event_update", "a".repeat(101)), null);
+});

@@ -49,7 +49,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.118.0";
 import webpush from "npm:web-push@3.6.7";
 import { endpointPushSur, envoyerPushBorne, MAX_ABONNEMENTS_LUS } from "../_shared/push-sur.js";
 import { verifierPlafondEnBase, reponsePlafond } from "../_shared/plafond.js";
-import { identiteAppelant, lienAppel, autoriserPushNotif, reserverPush, lignesDiffusion } from "../_shared/lien-metier.js";
+import { identiteAppelant, lienAppel, autoriserPushNotif, reserverPush, lignesDiffusion, activiteDePush } from "../_shared/lien-metier.js";
 import { adresseAccuse, TTL_NOTIFS_MS } from "../_shared/reception.js";
 import { APPELS_ACTIFS, pousserAppareils, serveursIceDepuisCloudflare, TTL_ICE_S, contexteIce, iceAutorise, PLAFOND_ICE } from "../_shared/appels.js";
 import { REVISION } from "../_shared/revision.js";
@@ -141,7 +141,8 @@ Deno.serve(async (req) => {
     if (!d.ok) return json({ ok: true, diffusion: true, sent: 0 });
     const emojiD = borne(body.emoji, 8);
     const envoyerWebPush = webpush.sendNotification.bind(webpush);
-    const chargeD = { type: "notif", text: d.texte || "Nouvelle notification", emoji: emojiD || "🔔", kind: d.kind };
+    const evD = activiteDePush(d.kind, body.refId);
+    const chargeD = { type: "notif", text: d.texte || "Nouvelle notification", emoji: emojiD || "🔔", kind: d.kind, ...(evD ? { eventId: evD } : {}) };
     let sentD = 0;
     const mortsD: string[] = [];
     // Par lots de 8 : une diffusion de 200 lignes ne fige pas la fonction sur un appareil lent.
@@ -214,6 +215,7 @@ Deno.serve(async (req) => {
   // 3 bis. LIEN MÉTIER (garde ④). Même réponse qu'un blocage : rien à apprendre.
   let texteServeur = "";
   let kindServeur = "";
+  let refServeur: string | null = null;
   if (type === "call") {
     const lien = await lienAppel(admin, fromUid, toUserId);
     if (!lien.ok) return json({ ok: true, sent: 0, note: "aucun appareil abonné" });
@@ -233,6 +235,7 @@ Deno.serve(async (req) => {
     if (!(await reserverPush(admin, decision.id, toUserId, 30, Date.now(), fromUid))) return json({ ok: true, sent: 0, note: "aucun appareil abonné" });
     texteServeur = decision.texte;
     kindServeur = decision.kind || "";
+    refServeur = decision.refId || null;
   }
   const idn = await identiteAppelant(admin, fromUid);
 
@@ -243,7 +246,7 @@ Deno.serve(async (req) => {
   if (!subs.length) return json({ ok: true, sent: 0, note: "aucun appareil abonné" });
 
   const charge = type === "notif"
-    ? { type: "notif", text: texteServeur || "Nouvelle notification", emoji: emoji || "🔔", kind: kindServeur || kind }
+    ? { type: "notif", text: texteServeur || "Nouvelle notification", emoji: emoji || "🔔", kind: kindServeur || kind, ...(activiteDePush(kindServeur, refServeur) ? { eventId: activiteDePush(kindServeur, refServeur) } : {}) }
     : { type: "call", callId, kind: kind || "voice", from: fromUid, name: idn.name, emoji: idn.emoji };
 
   // Le TTL d'une notification sociale vient de _shared/reception.js : sa réception
