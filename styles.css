@@ -15018,3 +15018,8 @@ label.field > span.ev-champ-erreur {
    pas le remplissage du bouton principal. */
 .rsvp-option-actuelle { border: 2px solid var(--accent, #6d32f4) !important; color: var(--text) !important; }
 .rsvp-option .rsvp-actuelle { display: block; margin-top: 4px; font-size: 12px; font-weight: 800; color: var(--accent, #6d32f4); }
+
+/* Appui long sur une bulle (Fil, profils) = seulement cette passion (2026-11-29) : pas de
+   menu de l'image iOS ni de sélection de texte pendant l'appui. */
+#profileStrip .profile-tile, #v9ProfilePassions .profile-tile, #visitedPassions .profile-tile { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+#profileStrip .profile-tile img, #v9ProfilePassions .profile-tile img, #visitedPassions .profile-tile img { -webkit-user-drag: none; }

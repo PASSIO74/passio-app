@@ -1,0 +1,183 @@
+// APPUI LONG SUR UNE BULLE DE PASSION = « SEULEMENT CELLE-CI » (2026-11-29)
+//
+// Demande de Benjamin : avec 25 passions, décocher toutes les autres pour n'en
+// garder qu'une est trop long. Un appui long (≥ 500 ms) sur une bulle la
+// sélectionne SEULE ; un tap reste une bascule. Trois rails : Fil, mon profil,
+// profil visité. Le Fil éteint aussi « Suivis », sinon le geste mentirait.
+const { test, expect } = require("@playwright/test");
+const { bootOnboarded } = require("./app-helper");
+
+async function poser(page) {
+  await bootOnboarded(page, null, 1, {});
+  await page.evaluate(() => {
+    window.supaLoadPosts = async () => [];
+    window.supaSaveUserState = async () => {};
+    window.supaSavePassionState = async () => {};
+    state.supabasePosts = [];
+    window._feedExtraPosts = [];
+    state.user.profiles = [
+      { id: "pp_moto", name: "Benjamin", passion: "moto", emoji: "🏍", color: "#7c3aed", createdAt: 1 },
+      { id: "pp_pod", name: "Benjamin", passion: "podcast", emoji: "🎙", color: "#7c3aed", createdAt: 2 },
+      { id: "pp_voy", name: "Benjamin", passion: "voyage", emoji: "✈️", color: "#7c3aed", createdAt: 3 },
+    ];
+    state.user.currentProfileId = "pp_moto";
+    state.seed.users = (state.seed.users || []).filter((u) => u.id !== "u_alice");
+    state.seed.users.push({
+      id: "u_alice", name: "Alice", profileEmoji: "🍳", avatar: "#8b5cf6", passion: "cuisine",
+      passions: [{ id: "cuisine", emoji: "🍳" }, { id: "jardinage", emoji: "🌱" }, { id: "moto", emoji: "🏍" }],
+    });
+    setFeedPassions(["moto", "podcast", "voyage"]);
+    state.feedFollowingOn = true;
+    saveState();
+    window._feedDomSig = null;
+    goTo("feed");
+    renderFeed();
+  });
+  await page.waitForTimeout(400);
+}
+
+async function appuiLong(page, selecteur, ms = 700) {
+  const b = await page.locator(selecteur).boundingBox();
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(ms);
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+}
+
+test("Fil : appui long = cette passion seule, « Suivis » éteint ; le relâchement ne rebascule pas", async ({ page }) => {
+  await poser(page);
+  await appuiLong(page, '#profileStrip [data-passion-tile="podcast"]');
+  const vu = await page.evaluate(() => ({
+    sel: Array.from(_activeFeedPassions),
+    persiste: state.selectedFeedPassions,
+    suivis: feedFollowingSelected(),
+    actives: Array.from(document.querySelectorAll('#profileStrip .profile-tile[aria-pressed="true"]')).map((t) => t.getAttribute("data-passion-tile")),
+  }));
+  expect(vu.sel).toEqual(["podcast"]);
+  expect(vu.persiste).toEqual(["podcast"]);
+  expect(vu.suivis, "« Suivis » ne doit plus nourrir le fil").toBe(false);
+  expect(vu.actives).toEqual(["podcast"]);
+});
+
+test("Fil : un tap reste une bascule (aucun solo)", async ({ page }) => {
+  await poser(page);
+  await page.locator('#profileStrip [data-passion-tile="podcast"]').click();
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => Array.from(_activeFeedPassions).sort())).toEqual(["moto", "voyage"]);
+  expect(await page.evaluate(() => feedFollowingSelected())).toBe(true);
+});
+
+test("Fil : appui long sur « Suivis » = Suivis seul", async ({ page }) => {
+  await poser(page);
+  await appuiLong(page, '#profileStrip [data-passion-tile="__suivis__"]');
+  expect(await page.evaluate(() => Array.from(_activeFeedPassions))).toEqual([]);
+  expect(await page.evaluate(() => feedFollowingSelected())).toBe(true);
+});
+
+test("Fil : un glissé (défilement du rail) n'est pas un appui long", async ({ page }) => {
+  await poser(page);
+  const b = await page.locator('#profileStrip [data-passion-tile="podcast"]').boundingBox();
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2 + 40, b.y + b.height / 2, { steps: 4 });
+  await page.waitForTimeout(700);
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => Array.from(_activeFeedPassions).length)).toBeGreaterThan(1);
+});
+
+test("Mon profil : appui long = cette passion seule", async ({ page }) => {
+  await poser(page);
+  await page.evaluate(() => { state.user.profilePassionIds = ["pp_moto", "pp_pod", "pp_voy"]; saveState(); goTo("profiles"); });
+  await page.waitForTimeout(700);
+  await appuiLong(page, '#v9ProfilePassions [data-passion-tile="pp_voy"]');
+  expect(await page.evaluate(() => state.user.profilePassionIds)).toEqual(["pp_voy"]);
+  expect(await page.evaluate(() => state.user.profilePostFilterId)).toBe("pp_voy");
+});
+
+test("Profil visité : appui long = cette passion seule", async ({ page }) => {
+  await poser(page);
+  await page.evaluate(async () => { await openUserProfile("u_alice", "seed"); });
+  await page.waitForTimeout(800);
+  await page.evaluate(() => { setVisitedPassion("cuisine"); setVisitedPassion("moto"); });
+  await page.waitForTimeout(200);
+  await appuiLong(page, '#visitedPassions [data-passion-tile="jardinage"]');
+  expect(await page.evaluate(() => Array.from(window._visited.passionSel))).toEqual(["jardinage"]);
+});
+
+// ── L'aide qui l'annonce (2026-11-29, « une bulle explicative au démarrage
+// des nouveaux membres ») : après `feed_auteur`, jamais avec elle, une fois.
+test("Aide : après « Compris » sur l'aide du Fil, l'aide de l'appui long prend la suite, une seule fois", async ({ page }) => {
+  await poser(page);
+  // Laisser partir ce que les rendus du démarrage ont déjà programmé, puis repartir de zéro.
+  await page.waitForTimeout(1000);
+  await page.evaluate(() => {
+    document.querySelectorAll(".passio-hint").forEach((x) => x.remove());
+    state.hintsVus = {}; saveState();
+    window._feedDomSig = null; renderFeed();
+  });
+  const aide = page.locator(".passio-hint");
+  await expect(aide).toHaveCount(1);
+  await expect(aide).toHaveAttribute("data-hint", "feed_auteur");
+  await page.click(".passio-hint .passio-hint-ok");
+  await expect(aide).toHaveAttribute("data-hint", "bulles_appui_long");
+  await expect(aide).toContainText("Reste appuyé sur une bulle");
+  await expect(aide).toHaveCount(1);
+  await page.click(".passio-hint .passio-hint-ok");
+  await expect(aide).toHaveCount(0);
+  await page.evaluate(() => { window._feedDomSig = null; renderFeed(); });
+  await page.waitForTimeout(900);
+  await expect(aide, "vue une fois, elle ne revient pas").toHaveCount(0);
+});
+
+test("Aide : pas d'aide de l'appui long avec une seule passion", async ({ page }) => {
+  await poser(page);
+  await page.waitForTimeout(1000);
+  await page.evaluate(() => {
+    document.querySelectorAll(".passio-hint").forEach((x) => x.remove());
+    state.user.profiles = state.user.profiles.slice(0, 1);
+    setFeedPassions(["moto"]);
+    state.hintsVus = { feed_auteur: true }; saveState();
+    window._feedDomSig = null; renderFeed();
+  });
+  await page.waitForTimeout(900);
+  await expect(page.locator(".passio-hint")).toHaveCount(0);
+  expect(await page.evaluate(() => !!(state.hintsVus || {}).bulles_appui_long)).toBe(false);
+});
+
+// Contre-revue (P1) : un appui tenu longtemps (1,6 s) ne doit pas laisser passer
+// le clic de relâchement — la fenêtre qui l'avale part du RELÂCHEMENT.
+test("Appui tenu 1,6 s : le relâchement ne rebascule pas la bulle (Fil et profil)", async ({ page }) => {
+  await poser(page);
+  await appuiLong(page, '#profileStrip [data-passion-tile="voyage"]', 1600);
+  expect(await page.evaluate(() => Array.from(_activeFeedPassions))).toEqual(["voyage"]);
+  // Et le tap SUIVANT reste un vrai tap (rien d'avalé en trop).
+  await page.locator('#profileStrip [data-passion-tile="moto"]').click();
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => Array.from(_activeFeedPassions).sort())).toEqual(["moto", "voyage"]);
+
+  await page.evaluate(() => { state.user.profilePassionIds = ["pp_moto", "pp_pod"]; saveState(); goTo("profiles"); });
+  await page.waitForTimeout(700);
+  await appuiLong(page, '#v9ProfilePassions [data-passion-tile="pp_pod"]', 1600);
+  expect(await page.evaluate(() => state.user.profilePassionIds)).toEqual(["pp_pod"]);
+});
+
+// Contre-revue (P2) : une fermeture qui DÉGAGE l'écran (feuille, navigation)
+// n'enchaîne pas l'aide suivante — seul « Compris » le fait.
+test("Aide : fermer l'aide du Fil sans « Compris » n'enchaîne rien", async ({ page }) => {
+  await poser(page);
+  await page.waitForTimeout(1000);
+  await page.evaluate(() => {
+    document.querySelectorAll(".passio-hint").forEach((x) => x.remove());
+    state.hintsVus = {}; saveState();
+    window._feedDomSig = null; renderFeed();
+  });
+  await expect(page.locator(".passio-hint")).toHaveAttribute("data-hint", "feed_auteur");
+  await page.evaluate(() => fermerHint());
+  await page.waitForTimeout(1000);
+  await expect(page.locator(".passio-hint")).toHaveCount(0);
+  // Ni par-dessus une modale ouverte.
+  await page.evaluate(() => { openModal("<p>modale</p>"); });
+  expect(await page.evaluate(() => montrerAideBullesAppuiLong())).toBe(false);
+});
