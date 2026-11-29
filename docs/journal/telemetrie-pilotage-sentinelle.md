@@ -65,6 +65,7 @@
 - ⏰ LA SENTINELLE PASSE CHAQUE HEURE — SON CRON N'ÉTAIT SERVI QUE 3,7 FOIS PAR JOUR (2026-11-21)
 - 📥 « INGESTION : LECTURES EN ÉCHEC » PARLAIT D'AUTRE CHOSE — UN `catch` QUI COUVRAIT AUSSI L'INGESTION (2026-11-23)
 - 🎬 UNE BOBINE SE COMPTAIT « PUBLICATION » — LE LIBELLÉ LISAIT LE NOM DE LA COLONNE (2026-11-27)
+- 🕰️ L'ALERTE « deploiement » DIT L'ÉTAT DE SON PASSAGE — LA CAUSE ÉTAIT DÉJÀ CORRIGÉE SUR `main` (2026-11-29)
 
 ## 🤖 SENTINELLE AUTONOME — la chaîne tourne dans GitHub, et voici COMMENT ELLE MEURT (2026-09-09)
 
@@ -3160,3 +3161,40 @@ sous un processeur ralenti ×10, et à coup sûr quand la lecture a lieu après 
 **Règle : un objet local ne porte pas le nom d'une colonne (`isReel` ≠ `is_reel`) — un libellé de
 télémétrie se déduit du MÊME booléen que la ligne écrite, et un émetteur déclaré n'est prouvé que
 par un banc qui lit ce que son producteur réel fait partir.**
+
+## 🕰️ L'ALERTE « deploiement » DIT L'ÉTAT DE SON PASSAGE — LA CAUSE ÉTAIT DÉJÀ CORRIGÉE SUR `main` (2026-11-29)
+
+**Ce que la veille a vu** (#1146, passage de 09:15:06Z) : « servi 333e32dd, main 6ec2a000 ; dernier
+run main en ÉCHEC ». `signalDeploiement` lève l'alerte dès que le dernier run `deploy.yml` TERMINÉ
+sur `main` conclut `failure` : la production reste sur l'ancien commit tant que `main` n'est pas vert.
+
+**Cause du run rouge, établie dans le code** : l'assertion ③ de `tests/e2e/rencontrer-fiche.spec.js`
+excluait « sois le premier » de tout `#eventDetailContent`. L'album VIDE, peint APRÈS une lecture
+réseau (`_loadEventAlbum`, app-07), y écrit légitimement « Aucune photo pour l'instant — sois le
+premier à partager ton expérience. » : l'assertion large échouait selon que l'album arrivait avant
+ou après elle (2/10 sur 333e32d, et le déploiement de 6ec2a00 sauté). Ce n'était pas un défaut du
+produit : la phrase visée par le test ③ est celle des PARTICIPANTS (« Aucun inscrit pour l'instant —
+sois le premier ! », app-07).
+
+**Déjà corrigé quand l'ordre de réparation est arrivé** : `main` portait `b58de46` (« test(rencontrer) :
+③ vise la phrase des participants, pas l'album vide », #1143), qui resserre l'exclusion sur
+« sois le premier ! » — le verrou mord toujours sur le défaut d'origine, et ne court plus contre
+l'album. Rien d'autre à corriger : aucune autre assertion du fichier ne vise une phrase qu'un bloc
+asynchrone peut écrire. Le reste est opérationnel — la production rattrape au premier run
+`deploy.yml` vert d'un commit ≥ `b58de46` ; s'il n'en existe aucun, le geste est celui de
+`signalDeploiement` (« Re-run all jobs », ou un commit vide sur `main`).
+
+⚠️ **Ce que cette enquête NE prouve PAS** : le journal du run 46243279680 n'a pas été lu — l'agent de
+réparation n'a pas le droit d'appeler `gh` sur le runner. L'attribution tient à la rencontre de deux
+sources indépendantes : les deux SHA cités par la veille (`333e32dd`, `6ec2a000`) sont ceux-là mêmes
+qu'écrit le commentaire du test corrigé.
+
+**Règle : avant d'enquêter sur une alerte « deploiement », comparer le `main <sha>` qu'elle PORTE à
+la tête courante — une alerte dit l'état de son passage, pas celui de maintenant, et la veille se
+referme d'elle-même. Et une assertion d'EXCLUSION (`not.toContainText`) posée sur un conteneur qui
+abrite un bloc rendu plus tard court contre ce bloc : viser le nœud et la phrase exacte, jamais la
+page.**
+
+Mesuré au passage, hors champ : `CLAUDE.md` fait 39 989 caractères (mesure JavaScript, plafond
+40 000 de `scripts/audit-claude-md.js`) — **11 caractères de marge**. Une ligne de plus rend
+`npm run verif` rouge, donc saute le déploiement : la même famille de panne que celle d'ici.
