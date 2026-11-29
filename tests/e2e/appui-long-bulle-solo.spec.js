@@ -181,3 +181,95 @@ test("Aide : fermer l'aide du Fil sans « Compris » n'enchaîne rien", async ({
   await page.evaluate(() => { openModal("<p>modale</p>"); });
   expect(await page.evaluate(() => montrerAideBullesAppuiLong())).toBe(false);
 });
+
+// ── LE FOCUS SE DÉFAIT (2026-11-29, retour de Benjamin : « il faut tout recocher
+// après ; on pourrait pas juste désélectionner la passion focus et revenir à la
+// normale ? »). Toucher la bulle focus — ou y rester appuyé — rétablit la
+// sélection d'avant ; un appui long sur une autre bulle déplace le focus et
+// garde la même mémoire ; un tap ailleurs fait sortir du focus.
+const selFil = (page) => page.evaluate(() => ({ p: Array.from(_activeFeedPassions).sort(), s: feedFollowingSelected() }));
+
+test("Focus Fil : toucher la bulle focus rétablit toutes les passions ET « Suivis »", async ({ page }) => {
+  await poser(page);
+  await appuiLong(page, '#profileStrip [data-passion-tile="podcast"]');
+  expect(await selFil(page)).toEqual({ p: ["podcast"], s: false });
+  await page.locator('#profileStrip [data-passion-tile="podcast"]').click();
+  await page.waitForTimeout(300);
+  expect(await selFil(page)).toEqual({ p: ["moto", "podcast", "voyage"], s: true });
+});
+
+test("Focus Fil : un second appui long sur la bulle focus rétablit aussi", async ({ page }) => {
+  await poser(page);
+  await appuiLong(page, '#profileStrip [data-passion-tile="moto"]');
+  await appuiLong(page, '#profileStrip [data-passion-tile="moto"]');
+  expect(await selFil(page)).toEqual({ p: ["moto", "podcast", "voyage"], s: true });
+});
+
+test("Focus Fil : déplacer le focus garde la mémoire d'origine ; survit au rechargement", async ({ page }) => {
+  await poser(page);
+  await appuiLong(page, '#profileStrip [data-passion-tile="moto"]');
+  await appuiLong(page, '#profileStrip [data-passion-tile="voyage"]');
+  expect(await selFil(page)).toEqual({ p: ["voyage"], s: false });
+  await page.reload();
+  await page.waitForFunction(() => typeof toggleProfileFilter === "function" && typeof _activeFeedPassions !== "undefined", null, { timeout: 20000 });
+  await page.waitForTimeout(1500);
+  // La mémoire vient du stockage : même geste que le tap (le gestionnaire de la bulle).
+  await page.evaluate(() => toggleProfileFilter("voyage"));
+  await page.waitForTimeout(300);
+  expect(await selFil(page)).toEqual({ p: ["moto", "podcast", "voyage"], s: true });
+});
+
+test("Focus Fil : un tap sur une AUTRE bulle sort du focus (bascule ordinaire, pas de retour)", async ({ page }) => {
+  await poser(page);
+  await appuiLong(page, '#profileStrip [data-passion-tile="moto"]');
+  await page.locator('#profileStrip [data-passion-tile="podcast"]').click();
+  await page.waitForTimeout(300);
+  expect(await selFil(page)).toEqual({ p: ["moto", "podcast"], s: false });
+  // Plus de focus : toucher Moto la décoche, simplement.
+  await page.locator('#profileStrip [data-passion-tile="moto"]').click();
+  await page.waitForTimeout(300);
+  expect(await selFil(page)).toEqual({ p: ["podcast"], s: false });
+});
+
+test("Focus Fil : « Suivis » en focus, le toucher rétablit", async ({ page }) => {
+  await poser(page);
+  await appuiLong(page, '#profileStrip [data-passion-tile="__suivis__"]');
+  expect(await selFil(page)).toEqual({ p: [], s: true });
+  await page.locator('#profileStrip [data-passion-tile="__suivis__"]').click();
+  await page.waitForTimeout(300);
+  expect(await selFil(page)).toEqual({ p: ["moto", "podcast", "voyage"], s: true });
+});
+
+test("Focus mon profil : toucher la bulle focus rétablit la sélection d'avant", async ({ page }) => {
+  await poser(page);
+  await page.evaluate(() => { state.user.profilePassionIds = ["pp_moto", "pp_pod", "pp_voy"]; saveState(); goTo("profiles"); });
+  await page.waitForTimeout(700);
+  await appuiLong(page, '#v9ProfilePassions [data-passion-tile="pp_pod"]');
+  expect(await page.evaluate(() => state.user.profilePassionIds)).toEqual(["pp_pod"]);
+  await page.locator('#v9ProfilePassions [data-passion-tile="pp_pod"]').click();
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => state.user.profilePassionIds.slice().sort())).toEqual(["pp_moto", "pp_pod", "pp_voy"]);
+});
+
+test("Focus profil visité : toucher la bulle focus rétablit la sélection d'avant", async ({ page }) => {
+  await poser(page);
+  await page.evaluate(async () => { await openUserProfile("u_alice", "seed"); });
+  await page.waitForTimeout(800);
+  await page.evaluate(() => { setVisitedPassion("cuisine"); setVisitedPassion("moto"); });
+  await appuiLong(page, '#visitedPassions [data-passion-tile="jardinage"]');
+  expect(await page.evaluate(() => Array.from(window._visited.passionSel))).toEqual(["jardinage"]);
+  await page.locator('#visitedPassions [data-passion-tile="jardinage"]').click();
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => Array.from(window._visited.passionSel).sort())).toEqual(["cuisine", "moto"]);
+});
+
+test("Focus : la mémoire reste sur l'appareil — jamais envoyée au serveur", async ({ page }) => {
+  await poser(page);
+  await appuiLong(page, '#profileStrip [data-passion-tile="moto"]');
+  await page.evaluate(() => { state.user.profilePassionFocus = { id: "pp_moto", avant: ["pp_moto", "pp_pod"] }; });
+  const r = await page.evaluate(() => {
+    const s = _syncableState();
+    return { local: !!state.feedFocus, envoyeFil: "feedFocus" in s, envoyeProfil: !!(s.user && "profilePassionFocus" in s.user), vivant: !!state.user.profilePassionFocus };
+  });
+  expect(r).toEqual({ local: true, envoyeFil: false, envoyeProfil: false, vivant: true });
+});
