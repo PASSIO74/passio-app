@@ -180,7 +180,13 @@ test.describe("Rencontrer — carte et fiche d'activité", () => {
       await v.page.evaluate(() => openEventDetails("evt_fic_3"));
       const contenu = v.page.locator("#eventDetailContent");
       await expect(contenu.locator(".v4b-rdv-places")).not.toContainText("0 participant");
-      await expect(contenu).not.toContainText("sois le premier");
+      // ⚠️ La phrase des PARTICIPANTS (défaut ③), pas « sois le premier » seul :
+      // l'album vide, peint APRÈS une lecture réseau (`_loadEventAlbum`), dit
+      // légitimement « sois le premier à partager ton expérience » — l'assertion
+      // large échouait selon que l'album arrivait avant ou après elle (2/10 sur
+      // 333e32d, et le déploiement de 6ec2a00 sauté).
+      await expect(contenu).not.toContainText("Aucun inscrit pour l'instant");
+      await expect(contenu).not.toContainText("sois le premier !");
       await expect(contenu).not.toContainText("places disponibles");
       // Témoin : un compte connecté sans lien lit le nombre public.
       await charger(t.page);
