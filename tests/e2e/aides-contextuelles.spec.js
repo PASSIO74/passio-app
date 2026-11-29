@@ -258,5 +258,6 @@ test("§8 — le texte affiché est celui de HINTS, sans contenu utilisateur", a
   expect(r.affiche).toBe(r.attendu);
   // #136 ayant rendu T&S serveur autoritaire, la quatrième aide est maintenant
   // disponible — mais son affichage reste conditionné au verdict RPC strict.
-  expect(r.clefs.sort()).toEqual(["conversation_irl", "feed_auteur", "profil_visite", "second_profil"]);
+  // `bulles_appui_long` (2026-11-29) annonce l'appui long sur les bulles du Fil.
+  expect(r.clefs.sort()).toEqual(["bulles_appui_long", "conversation_irl", "feed_auteur", "profil_visite", "second_profil"]);
 });

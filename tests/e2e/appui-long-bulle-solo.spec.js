@@ -105,3 +105,43 @@ test("Profil visité : appui long = cette passion seule", async ({ page }) => {
   await appuiLong(page, '#visitedPassions [data-passion-tile="jardinage"]');
   expect(await page.evaluate(() => Array.from(window._visited.passionSel))).toEqual(["jardinage"]);
 });
+
+// ── L'aide qui l'annonce (2026-11-29, « une bulle explicative au démarrage
+// des nouveaux membres ») : après `feed_auteur`, jamais avec elle, une fois.
+test("Aide : après « Compris » sur l'aide du Fil, l'aide de l'appui long prend la suite, une seule fois", async ({ page }) => {
+  await poser(page);
+  // Laisser partir ce que les rendus du démarrage ont déjà programmé, puis repartir de zéro.
+  await page.waitForTimeout(1000);
+  await page.evaluate(() => {
+    document.querySelectorAll(".passio-hint").forEach((x) => x.remove());
+    state.hintsVus = {}; saveState();
+    window._feedDomSig = null; renderFeed();
+  });
+  const aide = page.locator(".passio-hint");
+  await expect(aide).toHaveCount(1);
+  await expect(aide).toHaveAttribute("data-hint", "feed_auteur");
+  await page.click(".passio-hint .passio-hint-ok");
+  await expect(aide).toHaveAttribute("data-hint", "bulles_appui_long");
+  await expect(aide).toContainText("Reste appuyé sur une bulle");
+  await expect(aide).toHaveCount(1);
+  await page.click(".passio-hint .passio-hint-ok");
+  await expect(aide).toHaveCount(0);
+  await page.evaluate(() => { window._feedDomSig = null; renderFeed(); });
+  await page.waitForTimeout(900);
+  await expect(aide, "vue une fois, elle ne revient pas").toHaveCount(0);
+});
+
+test("Aide : pas d'aide de l'appui long avec une seule passion", async ({ page }) => {
+  await poser(page);
+  await page.waitForTimeout(1000);
+  await page.evaluate(() => {
+    document.querySelectorAll(".passio-hint").forEach((x) => x.remove());
+    state.user.profiles = state.user.profiles.slice(0, 1);
+    setFeedPassions(["moto"]);
+    state.hintsVus = { feed_auteur: true }; saveState();
+    window._feedDomSig = null; renderFeed();
+  });
+  await page.waitForTimeout(900);
+  await expect(page.locator(".passio-hint")).toHaveCount(0);
+  expect(await page.evaluate(() => !!(state.hintsVus || {}).bulles_appui_long)).toBe(false);
+});

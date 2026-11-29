@@ -10644,7 +10644,27 @@ var HINTS = {
   // pas de second essai pour se faire comprendre.
   second_profil: "Ajoute une autre passion depuis « Gérer mes passions »",
   conversation_irl: "Quand vous êtes prêts, propose un moment IRL autour de votre passion",
+  // Appui long sur une bulle = seulement cette passion (2026-11-29). Montrée
+  // APRÈS `feed_auteur` (jamais deux à la fois), et seulement quand le rail
+  // porte au moins DEUX passions : avec une seule, « ne garder que celle-ci »
+  // ne veut rien dire. Voir `montrerAideBullesAppuiLong`.
+  bulles_appui_long: "Reste appuyé sur une bulle pour ne garder que cette passion",
 };
+
+// L'aide de l'appui long, ancrée sur la première bulle de passion du Fil.
+// Refuse en silence (comme `montrerHint`) si le Fil n'est pas à l'écran ou si
+// le rail compte moins de deux passions.
+var _SEL_BULLES_PASSION_FIL = '#profileStrip .profile-tile[data-passion-tile]:not([data-passion-tile="__suivis__"])';
+function montrerAideBullesAppuiLong() {
+  try {
+    if (hintDejaVu("bulles_appui_long")) return false;
+    var ecran = document.getElementById("screen-feed");
+    if (!ecran || !ecran.classList.contains("active")) return false;
+    var bulles = document.querySelectorAll(_SEL_BULLES_PASSION_FIL);
+    if (bulles.length < 2) return false;
+    return montrerHint("bulles_appui_long", bulles[0]);
+  } catch (e) { return false; }
+}
 
 function hintDejaVu(id) {
   try { return !!(state.hintsVus && state.hintsVus[id]); } catch (e) { return true; }
@@ -10658,7 +10678,11 @@ function hintVisible() {
 // une bulle ancrée sur un élément d'un autre écran n'a plus de sens.
 function fermerHint() {
   var el = document.querySelector(".passio-hint");
+  var id = el ? el.getAttribute("data-hint") : null;
   if (el && el.parentNode) el.parentNode.removeChild(el);
+  // L'aide du Fil vient d'être comprise : celle de l'appui long prend la suite
+  // (une seule à l'écran, l'une après l'autre — jamais ensemble).
+  if (id === "feed_auteur") setTimeout(montrerAideBullesAppuiLong, 600);
 }
 
 // Affiche l'aide `id` ancrée sous `cible`. Ne fait rien si l'aide a déjà été
@@ -11719,6 +11743,8 @@ function renderFeed() {
         if (!ecran || !ecran.classList.contains("active")) return;
         montrerHint("feed_auteur", "#feedList .post .post-author");
       }, 400);
+    } else if (!hintDejaVu("bulles_appui_long")) {
+      setTimeout(montrerAideBullesAppuiLong, 400);
     }
   } catch (e) {}
 
