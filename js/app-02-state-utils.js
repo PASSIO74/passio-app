@@ -494,6 +494,11 @@ function _syncableState() {
     return (p && typeof p === "object") ? Object.assign({}, p) : p;
   });
   stripLegacyEconomy(s);
+  // Le « focus » d'un rail de passions (appui long, app-06) est une mémoire de
+  // CET appareil : synchronisée, elle survivrait sur un autre appareil à une
+  // sélection qu'il n'a jamais vue (l'hydratation n'efface pas une clé absente).
+  delete s.feedFocus;
+  if (s.user && typeof s.user === "object") delete s.user.profilePassionFocus;
   // Strip base64 photos from passion profiles : les images base64 peuvent dépasser
   // la limite de payload Supabase (~1 Mo) et bloquer TOUS les appels supaSaveUserState.
   // La photo reste dans localStorage (s.user n'est pas modifié en mémoire) ; seule
@@ -10650,7 +10655,7 @@ var HINTS = {
   // APRÈS `feed_auteur` (jamais deux à la fois), et seulement quand le rail
   // porte au moins DEUX passions : avec une seule, « ne garder que celle-ci »
   // ne veut rien dire. Voir `montrerAideBullesAppuiLong`.
-  bulles_appui_long: "Reste appuyé sur une bulle pour ne garder que cette passion — touche-la de nouveau pour tout retrouver",
+  bulles_appui_long: "Reste appuyé sur une bulle pour ne garder que cette passion — touche-la de nouveau pour revenir à ta sélection",
 };
 
 // L'aide de l'appui long, ancrée sur la première bulle de passion du Fil.

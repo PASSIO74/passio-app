@@ -262,3 +262,14 @@ test("Focus profil visité : toucher la bulle focus rétablit la sélection d'av
   await page.waitForTimeout(300);
   expect(await page.evaluate(() => Array.from(window._visited.passionSel).sort())).toEqual(["cuisine", "moto"]);
 });
+
+test("Focus : la mémoire reste sur l'appareil — jamais envoyée au serveur", async ({ page }) => {
+  await poser(page);
+  await appuiLong(page, '#profileStrip [data-passion-tile="moto"]');
+  await page.evaluate(() => { state.user.profilePassionFocus = { id: "pp_moto", avant: ["pp_moto", "pp_pod"] }; });
+  const r = await page.evaluate(() => {
+    const s = _syncableState();
+    return { local: !!state.feedFocus, envoyeFil: "feedFocus" in s, envoyeProfil: !!(s.user && "profilePassionFocus" in s.user), vivant: !!state.user.profilePassionFocus };
+  });
+  expect(r).toEqual({ local: true, envoyeFil: false, envoyeProfil: false, vivant: true });
+});

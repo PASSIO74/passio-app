@@ -2648,6 +2648,13 @@ function setProfilePassion(profileId) {
     var i = ids.indexOf(profileId);
     if (i > -1) ids.splice(i, 1); else ids.push(profileId);
   }
+  _appliquerPassionsProfil(ids);
+}
+
+// Pose une sélection ENTIÈRE et repeint UNE fois — partagé par la bascule et
+// par le retour d'un focus (qui, par bascules successives, aurait repeint le
+// profil une fois par passion).
+function _appliquerPassionsProfil(ids) {
   state.user.profilePassionIds = ids;
   // Miroir de compatibilité : une seule cochée se relit par un ancien client,
   // plusieurs ou aucune valent « toutes » pour lui.
@@ -4852,7 +4859,15 @@ function _focusFilValide() {
 function _restaurerFocusFil() {
   var f = _focusFilValide(); if (!f) return false;
   state.feedFocus = null;
-  try { setFeedPassions(f.avant.passions || [], { save: false }); } catch (e) {}
+  // Une passion retirée depuis le focus (du compte ou du référentiel) ne revient
+  // pas : `setFeedPassions` ne borne qu'un COMPTE, d'où ce filtre en plus.
+  var possedees = [];
+  try { possedees = passionsPossedeesIds(); } catch (e) {}
+  var avant = (f.avant.passions || []).filter(function (id) {
+    if (possedees.indexOf(id) >= 0) return true;
+    try { return typeof estPassionCanonique !== "function" || estPassionCanonique(id); } catch (e) { return false; }
+  });
+  try { setFeedPassions(avant, { save: false }); } catch (e) {}
   try { state.feedFollowingOn = f.avant.suivis !== false; state.feedView = "accueil"; } catch (e) {}
   saveState();
   _feedSelectionChanged();
@@ -4914,11 +4929,8 @@ function _restaurerFocusProfil() {
   state.user.profilePassionFocus = null;
   var existants = {};
   (state.user.profiles || []).forEach(function (p) { if (p && p.id) existants[p.id] = 1; });
-  _focusProfilEnCours = true;
-  try {
-    setProfilePassion(null);
-    f.avant.filter(function (id) { return existants[id]; }).forEach(function (id) { setProfilePassion(id); });
-  } finally { _focusProfilEnCours = false; }
+  _migrerFiltresPassion();
+  _appliquerPassionsProfil(f.avant.filter(function (id) { return existants[id]; }));
   return true;
 }
 // Appelée en tête de `setProfilePassion` (le TAP) ; jamais pendant un solo ou
@@ -4953,11 +4965,12 @@ var _focusVisiteEnCours = false;
 function _restaurerFocusVisite() {
   var f = _focusVisiteValide(); if (!f) return false;
   window._visited.focus = null;
-  _focusVisiteEnCours = true;
-  try {
-    setVisitedPassion(null);
-    f.avant.forEach(function (id) { setVisitedPassion(id); });
-  } finally { _focusVisiteEnCours = false; }
+  // Une seule passe de rendu, comme `setVisitedPassion` (app-04) : interface
+  // puis les DEUX sections.
+  window._visited.passionSel = new Set(f.avant);
+  try { _syncVisitedUI(); } catch (e) {}
+  try { _renderVisitedContent(); } catch (e) {}
+  try { _renderVisitedEvents(); } catch (e) {}
   return true;
 }
 function _tapFocusVisite(pid) {
@@ -5013,7 +5026,7 @@ var APPUI_LONG_BULLE_MS = 500;
       try { issue = solo(rail, cle); } catch (x) { if (typeof diagLog === "function") diagLog("appui_long_bulle " + (x && x.message)); return; }
       try {
         toast(issue === "retour" ? "Sélection rétablie"
-          : (cle === "__suivis__" ? "Seulement les comptes suivis" : ("Seulement " + (nom || "cette passion")) + " · touche-la pour revenir"));
+          : (cle === "__suivis__" ? "Seulement les comptes suivis" : ("Seulement " + (nom || "cette passion"))) + " · touche-la pour revenir");
       } catch (x) {}
     }, APPUI_LONG_BULLE_MS);
   }, { passive: true });
