@@ -145,3 +145,39 @@ test("Aide : pas d'aide de l'appui long avec une seule passion", async ({ page }
   await expect(page.locator(".passio-hint")).toHaveCount(0);
   expect(await page.evaluate(() => !!(state.hintsVus || {}).bulles_appui_long)).toBe(false);
 });
+
+// Contre-revue (P1) : un appui tenu longtemps (1,6 s) ne doit pas laisser passer
+// le clic de relâchement — la fenêtre qui l'avale part du RELÂCHEMENT.
+test("Appui tenu 1,6 s : le relâchement ne rebascule pas la bulle (Fil et profil)", async ({ page }) => {
+  await poser(page);
+  await appuiLong(page, '#profileStrip [data-passion-tile="voyage"]', 1600);
+  expect(await page.evaluate(() => Array.from(_activeFeedPassions))).toEqual(["voyage"]);
+  // Et le tap SUIVANT reste un vrai tap (rien d'avalé en trop).
+  await page.locator('#profileStrip [data-passion-tile="moto"]').click();
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => Array.from(_activeFeedPassions).sort())).toEqual(["moto", "voyage"]);
+
+  await page.evaluate(() => { state.user.profilePassionIds = ["pp_moto", "pp_pod"]; saveState(); goTo("profiles"); });
+  await page.waitForTimeout(700);
+  await appuiLong(page, '#v9ProfilePassions [data-passion-tile="pp_pod"]', 1600);
+  expect(await page.evaluate(() => state.user.profilePassionIds)).toEqual(["pp_pod"]);
+});
+
+// Contre-revue (P2) : une fermeture qui DÉGAGE l'écran (feuille, navigation)
+// n'enchaîne pas l'aide suivante — seul « Compris » le fait.
+test("Aide : fermer l'aide du Fil sans « Compris » n'enchaîne rien", async ({ page }) => {
+  await poser(page);
+  await page.waitForTimeout(1000);
+  await page.evaluate(() => {
+    document.querySelectorAll(".passio-hint").forEach((x) => x.remove());
+    state.hintsVus = {}; saveState();
+    window._feedDomSig = null; renderFeed();
+  });
+  await expect(page.locator(".passio-hint")).toHaveAttribute("data-hint", "feed_auteur");
+  await page.evaluate(() => fermerHint());
+  await page.waitForTimeout(1000);
+  await expect(page.locator(".passio-hint")).toHaveCount(0);
+  // Ni par-dessus une modale ouverte.
+  await page.evaluate(() => { openModal("<p>modale</p>"); });
+  expect(await page.evaluate(() => montrerAideBullesAppuiLong())).toBe(false);
+});

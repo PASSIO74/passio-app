@@ -4848,7 +4848,11 @@ var APPUI_LONG_BULLE_MS = 500;
 (function () {
   if (typeof document === "undefined") return;
   var RAILS = "#profileStrip, #v9ProfilePassions, #visitedPassions";
-  var minuteur = null, depart = null, faitA = 0;
+  // `arme` : l'appui long s'est déclenché, le doigt est encore posé.
+  // `faitA` : instant du RELÂCHEMENT qui a suivi — la fenêtre qui avale le clic
+  // de synthèse part de là, jamais du déclenchement (sinon un appui tenu plus
+  // de 1,3 s laissait passer le clic, qui rebasculait la bulle aussitôt posée).
+  var minuteur = null, depart = null, arme = false, faitA = 0;
   function bulle(t) {
     var b = t && t.closest ? t.closest(".profile-tile[data-passion-tile]") : null;
     return (b && b.parentElement && b.parentElement.matches(RAILS)) ? b : null;
@@ -4860,6 +4864,8 @@ var APPUI_LONG_BULLE_MS = 500;
     else if (rail === "visitedPassions") soloVisitedPassion(cle);
   }
   document.addEventListener("pointerdown", function (e) {
+    // Un nouveau geste commence : ce qui restait du précédent ne vaut plus.
+    arme = false; faitA = 0;
     var b = bulle(e.target); if (!b) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
     annuler();
@@ -4867,7 +4873,7 @@ var APPUI_LONG_BULLE_MS = 500;
     var rail = b.parentElement.id, cle = b.getAttribute("data-passion-tile");
     var nom = b.getAttribute("title") || "";
     minuteur = setTimeout(function () {
-      minuteur = null; depart = null; faitA = Date.now();
+      minuteur = null; depart = null; arme = true;
       try { if (navigator.vibrate) navigator.vibrate(15); } catch (x) {}
       try { solo(rail, cle); } catch (x) { if (typeof diagLog === "function") diagLog("appui_long_bulle " + (x && x.message)); return; }
       try { toast(cle === "__suivis__" ? "Seulement les comptes suivis" : ("Seulement " + (nom || "cette passion"))); } catch (x) {}
@@ -4877,10 +4883,14 @@ var APPUI_LONG_BULLE_MS = 500;
     if (!depart) return;
     if (Math.abs(e.clientX - depart.x) > 10 || Math.abs(e.clientY - depart.y) > 10) annuler();
   }, { passive: true });
-  document.addEventListener("pointerup", annuler, { passive: true });
-  document.addEventListener("pointercancel", annuler, { passive: true });
+  document.addEventListener("pointerup", function () {
+    annuler();
+    if (arme) { arme = false; faitA = Date.now(); }
+  }, { passive: true });
+  document.addEventListener("pointercancel", function () { annuler(); arme = false; }, { passive: true });
   document.addEventListener("click", function (e) {
-    if (faitA && Date.now() - faitA < 800 && bulle(e.target)) { e.preventDefault(); e.stopPropagation(); faitA = 0; }
+    if (faitA && Date.now() - faitA < 600 && bulle(e.target)) { e.preventDefault(); e.stopPropagation(); }
+    faitA = 0;
   }, true);
   // Le menu contextuel (appui long Android, clic droit) ne s'ouvre pas sur une bulle.
   document.addEventListener("contextmenu", function (e) { if (bulle(e.target)) e.preventDefault(); });
