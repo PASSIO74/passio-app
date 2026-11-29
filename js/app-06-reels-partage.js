@@ -4795,6 +4795,97 @@ function toggleProfileFilter(passionId) {
   if (appMain) setTimeout(function() { appMain.scrollTop = 0; }, 60);
 }
 
+// ══════════════════════════════════════════════════════════════════════════
+// APPUI LONG SUR UNE BULLE DE PASSION = « SEULEMENT CELLE-CI » (2026-11-29)
+// ──────────────────────────────────────────────────────────────────────────
+// Demande de Benjamin : « si j'ai 25 passions c'est trop long pour décocher
+// toutes les autres et en garder une seule ; si je reste appuyé longtemps sur
+// une bulle, ça désélectionne toutes les autres » — puis « pareil sur les
+// profils ». Le tap reste une BASCULE ; l'appui long pose une sélection SOLO,
+// sur les TROIS rails multi-sélection qui partagent `passionTileHTML` :
+//   · Fil (`#profileStrip`) : cette passion seule, « Suivis » ÉTEINT — sinon le
+//     fil resterait nourri par les comptes suivis et le geste mentirait.
+//     Appui long sur « Suivis » = Suivis seul, aucune passion.
+//   · Mon profil (`#v9ProfilePassions`) : `profilePassionIds = [id]`.
+//   · Profil visité (`#visitedPassions`) : `_visited.passionSel = {id}`.
+// Les deux profils passent par leurs propres fonctions (remise à zéro puis
+// bascule) : leur miroir de compatibilité et leurs repeints restent les leurs.
+//
+// ⚠️ Écouteurs DÉLÉGUÉS sur `document` : les rails sont réécrits à chaque
+// rendu, un écouteur posé sur une bulle mourrait avec elle.
+// ⚠️ Le clic de synthèse qui suit le relâchement est AVALÉ (phase de capture) :
+// sans cela il rebasculerait aussitôt la bulle qu'on vient de poser en solo.
+// ⚠️ Un glissé annule : les rails défilent au doigt, un défilement n'est pas un appui.
+function soloFeedPassion(passionId) {
+  if (!passionId) return;
+  try { setFeedPassions([passionId], { save: false }); } catch (e) { _activeFeedPassions = new Set([passionId]); }
+  try { state.feedFollowingOn = false; state.feedView = "accueil"; } catch (e) {}
+  try { state.currentMood = "all"; } catch (e) {}
+  saveState();
+  _feedSelectionChanged();
+}
+
+function soloFeedFollowing() {
+  try { setFeedPassions([], { save: false }); } catch (e) { _activeFeedPassions = new Set(); }
+  try { state.feedFollowingOn = true; state.feedView = "accueil"; } catch (e) {}
+  saveState();
+  _feedSelectionChanged();
+}
+
+function soloProfilePassion(profileId) {
+  if (!profileId) return;
+  setProfilePassion(null);
+  setProfilePassion(profileId);
+}
+
+function soloVisitedPassion(pid) {
+  if (!pid || !window._visited) return;
+  setVisitedPassion(null);
+  setVisitedPassion(pid);
+}
+
+var APPUI_LONG_BULLE_MS = 500;
+(function () {
+  if (typeof document === "undefined") return;
+  var RAILS = "#profileStrip, #v9ProfilePassions, #visitedPassions";
+  var minuteur = null, depart = null, faitA = 0;
+  function bulle(t) {
+    var b = t && t.closest ? t.closest(".profile-tile[data-passion-tile]") : null;
+    return (b && b.parentElement && b.parentElement.matches(RAILS)) ? b : null;
+  }
+  function annuler() { clearTimeout(minuteur); minuteur = null; depart = null; }
+  function solo(rail, cle) {
+    if (rail === "profileStrip") { if (cle === "__suivis__") soloFeedFollowing(); else soloFeedPassion(cle); }
+    else if (rail === "v9ProfilePassions") soloProfilePassion(cle);
+    else if (rail === "visitedPassions") soloVisitedPassion(cle);
+  }
+  document.addEventListener("pointerdown", function (e) {
+    var b = bulle(e.target); if (!b) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    annuler();
+    depart = { x: e.clientX, y: e.clientY };
+    var rail = b.parentElement.id, cle = b.getAttribute("data-passion-tile");
+    var nom = b.getAttribute("title") || "";
+    minuteur = setTimeout(function () {
+      minuteur = null; depart = null; faitA = Date.now();
+      try { if (navigator.vibrate) navigator.vibrate(15); } catch (x) {}
+      try { solo(rail, cle); } catch (x) { if (typeof diagLog === "function") diagLog("appui_long_bulle " + (x && x.message)); return; }
+      try { toast(cle === "__suivis__" ? "Seulement les comptes suivis" : ("Seulement " + (nom || "cette passion"))); } catch (x) {}
+    }, APPUI_LONG_BULLE_MS);
+  }, { passive: true });
+  document.addEventListener("pointermove", function (e) {
+    if (!depart) return;
+    if (Math.abs(e.clientX - depart.x) > 10 || Math.abs(e.clientY - depart.y) > 10) annuler();
+  }, { passive: true });
+  document.addEventListener("pointerup", annuler, { passive: true });
+  document.addEventListener("pointercancel", annuler, { passive: true });
+  document.addEventListener("click", function (e) {
+    if (faitA && Date.now() - faitA < 800 && bulle(e.target)) { e.preventDefault(); e.stopPropagation(); faitA = 0; }
+  }, true);
+  // Le menu contextuel (appui long Android, clic droit) ne s'ouvre pas sur une bulle.
+  document.addEventListener("contextmenu", function (e) { if (bulle(e.target)) e.preventDefault(); });
+})();
+
 function selectAllProfiles() {
   // ⚠️ Le nom trompe : aucune passion active ne veut PAS dire « tout le fil ».
   // renderFeed calcule `nothingSelected` et affiche « Choisis une passion » —
