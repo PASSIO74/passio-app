@@ -179,9 +179,25 @@ test.describe("Rencontrer — carte et fiche d'activité", () => {
       await expect(monde).toContainText("3 places au total");
       await v.page.evaluate(() => openEventDetails("evt_fic_3"));
       const contenu = v.page.locator("#eventDetailContent");
+      // ⚠️ LE SUJET 197 PORTE SUR LES PARTICIPANTS : il se mesure sur le bloc
+      // « Le rendez-vous » et sur la section des participants, JAMAIS sur la
+      // fiche entière. « Album de l'activité » porte sa PROPRE invitation
+      // (« Aucune photo pour l'instant — sois le premier à partager ton
+      // expérience », `_loadEventAlbum`), écrite par une lecture ASYNCHRONE :
+      // cherchée dans tout `#eventDetailContent`, l'absence de « sois le
+      // premier » ne mesurait plus le défaut mais la vitesse de la machine —
+      // verte quand l'assertion passait avant l'album, rouge sinon
+      // (déploiement du 2026-11-29, shard 5/6, rouge aux trois tentatives).
+      const inscrits = contenu.locator('[data-v4b-sec="participants"]');
       await expect(contenu.locator(".v4b-rdv-places")).not.toContainText("0 participant");
-      await expect(contenu).not.toContainText("sois le premier");
-      await expect(contenu).not.toContainText("places disponibles");
+      await expect(contenu.locator(".v4b-rdv-places")).toContainText("3 places au total");
+      // Ce que la fiche dit À LA PLACE du nombre : c'est lui, le verrou du sujet
+      // 197. Une régression y ramènerait « Aucun inscrit pour l'instant — sois
+      // le premier ! », et celle-là ne dépend d'aucune lecture asynchrone.
+      await expect(inscrits).toContainText("Crée un compte pour voir qui vient");
+      await expect(inscrits).not.toContainText("0 participant");
+      await expect(inscrits).not.toContainText("sois le premier");
+      await expect(inscrits).not.toContainText("places disponibles");
       // Témoin : un compte connecté sans lien lit le nombre public.
       await charger(t.page);
       await expect(carte(t.page, "evt_fic_3").locator(".v4a2-monde")).toHaveText("3 participants · complet · 1 en attente");
