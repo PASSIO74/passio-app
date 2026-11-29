@@ -2639,6 +2639,7 @@ function _profilePassionSelected() {
 // `null` remet le neutre (rien de coché = tout), ce qui garde un chemin
 // programmatique vers l'état « toutes » maintenant que la bulle a disparu.
 function setProfilePassion(profileId) {
+  if (_tapFocusProfil(profileId)) { try { toast("Sélection rétablie"); } catch (e) {} return; }
   _migrerFiltresPassion();
   var ids = (state.user.profilePassionIds || []).slice();
   if (!profileId) {
@@ -4767,6 +4768,8 @@ function ouvrirRecherchePassionStudio() {
 // passe désormais par `setFeedView("suivis")`, qui persiste.
 
 function toggleProfileFilter(passionId) {
+  // Toucher la passion « focus » défait le focus (sélection d'avant rétablie).
+  if (_tapFocusFil(passionId)) { try { toast("Sélection rétablie"); } catch (e) {} return; }
   // ⚠️ NE TOUCHE PLUS À « SUIVIS ». La version d'ADR-010 forçait le retour en
   // vue « accueil » ici, parce que le moteur ignorait les passions tant que
   // « Suivis » était allumé — un tap sur une passion n'aurait rien fait sinon.
@@ -4816,32 +4819,163 @@ function toggleProfileFilter(passionId) {
 // ⚠️ Le clic de synthèse qui suit le relâchement est AVALÉ (phase de capture) :
 // sans cela il rebasculerait aussitôt la bulle qu'on vient de poser en solo.
 // ⚠️ Un glissé annule : les rails défilent au doigt, un défilement n'est pas un appui.
+// ── LE FOCUS SE DÉFAIT (2026-11-29, retour de Benjamin après essai : « il faut
+// tout recocher après pour remettre toutes les passions ; on pourrait pas juste
+// désélectionner la passion focus et revenir à la normale ? »).
+// L'appui long MÉMORISE la sélection d'avant (`avant`). Tant que la sélection
+// est exactement le focus, toucher la bulle focus — ou y rester appuyé de
+// nouveau — RÉTABLIT cette sélection. Un appui long sur une AUTRE bulle déplace
+// le focus et garde la même mémoire. Tout autre changement (tap sur une autre
+// bulle, passion retirée…) fait sortir du focus : la mémoire n'est valable que
+// si la sélection courante est encore celle que le focus a posée (`_focus*Valide`),
+// jamais sur sa seule présence — une mémoire périmée rétablirait autre chose.
+// Fil et mon profil : persistée (le focus survit au rechargement) ; profil
+// visité : le temps de la visite (`_visited`).
+function _memesIds(a, b) {
+  if (!a || !b || a.length !== b.length) return false;
+  var x = a.slice().sort(), y = b.slice().sort();
+  for (var i = 0; i < x.length; i++) if (x[i] !== y[i]) return false;
+  return true;
+}
+
+function _focusFilValide() {
+  try {
+    var f = state.feedFocus;
+    if (!f || !f.id || !f.avant) return null;
+    var sel = Array.from(_activeFeedPassions), suivis = feedFollowingSelected();
+    var ok = (f.id === "__suivis__") ? (sel.length === 0 && suivis) : (!suivis && _memesIds(sel, [f.id]));
+    if (!ok) { state.feedFocus = null; return null; }
+    return f;
+  } catch (e) { return null; }
+}
+
+function _restaurerFocusFil() {
+  var f = _focusFilValide(); if (!f) return false;
+  state.feedFocus = null;
+  try { setFeedPassions(f.avant.passions || [], { save: false }); } catch (e) {}
+  try { state.feedFollowingOn = f.avant.suivis !== false; state.feedView = "accueil"; } catch (e) {}
+  saveState();
+  _feedSelectionChanged();
+  return true;
+}
+
+// Appelée par le TAP (`toggleProfileFilter`, `toggleFeedFollowing`) : rend vrai
+// si le tap a défait le focus — le geste est alors consommé.
+function _tapFocusFil(cle) {
+  var f = _focusFilValide();
+  if (!f) return false;
+  if (f.id !== cle) { state.feedFocus = null; return false; }
+  return _restaurerFocusFil();
+}
+
+function _poserFocusFil(cle) {
+  var f = _focusFilValide();
+  var avant = f ? f.avant : { passions: Array.from(_activeFeedPassions), suivis: feedFollowingSelected() };
+  state.feedFocus = { id: cle, avant: avant };
+}
+
+// Rend "retour" quand l'appui long a défait le focus, "solo" sinon.
 function soloFeedPassion(passionId) {
   if (!passionId) return;
+  var f = _focusFilValide();
+  if (f && f.id === passionId) { _restaurerFocusFil(); return "retour"; }
+  _poserFocusFil(passionId);
   try { setFeedPassions([passionId], { save: false }); } catch (e) { _activeFeedPassions = new Set([passionId]); }
   try { state.feedFollowingOn = false; state.feedView = "accueil"; } catch (e) {}
   try { state.currentMood = "all"; } catch (e) {}
   saveState();
   _feedSelectionChanged();
+  return "solo";
 }
 
 function soloFeedFollowing() {
+  var f = _focusFilValide();
+  if (f && f.id === "__suivis__") { _restaurerFocusFil(); return "retour"; }
+  _poserFocusFil("__suivis__");
   try { setFeedPassions([], { save: false }); } catch (e) { _activeFeedPassions = new Set(); }
   try { state.feedFollowingOn = true; state.feedView = "accueil"; } catch (e) {}
   saveState();
   _feedSelectionChanged();
+  return "solo";
 }
 
+// ── Mon profil ──
+function _focusProfilValide() {
+  try {
+    var f = state.user.profilePassionFocus;
+    if (!f || !f.id || !Array.isArray(f.avant)) return null;
+    if (!_memesIds(state.user.profilePassionIds || [], [f.id])) { state.user.profilePassionFocus = null; return null; }
+    return f;
+  } catch (e) { return null; }
+}
+var _focusProfilEnCours = false;
+function _restaurerFocusProfil() {
+  var f = _focusProfilValide(); if (!f) return false;
+  state.user.profilePassionFocus = null;
+  var existants = {};
+  (state.user.profiles || []).forEach(function (p) { if (p && p.id) existants[p.id] = 1; });
+  _focusProfilEnCours = true;
+  try {
+    setProfilePassion(null);
+    f.avant.filter(function (id) { return existants[id]; }).forEach(function (id) { setProfilePassion(id); });
+  } finally { _focusProfilEnCours = false; }
+  return true;
+}
+// Appelée en tête de `setProfilePassion` (le TAP) ; jamais pendant un solo ou
+// une restauration, qui passent eux-mêmes par `setProfilePassion`.
+function _tapFocusProfil(profileId) {
+  if (_focusProfilEnCours || !profileId) return false;
+  var f = _focusProfilValide();
+  if (!f) return false;
+  if (f.id !== profileId) { state.user.profilePassionFocus = null; return false; }
+  return _restaurerFocusProfil();
+}
 function soloProfilePassion(profileId) {
   if (!profileId) return;
-  setProfilePassion(null);
-  setProfilePassion(profileId);
+  var f = _focusProfilValide();
+  if (f && f.id === profileId) { _restaurerFocusProfil(); return "retour"; }
+  var avant = f ? f.avant : (state.user.profilePassionIds || []).slice();
+  _focusProfilEnCours = true;
+  try { setProfilePassion(null); setProfilePassion(profileId); } finally { _focusProfilEnCours = false; }
+  state.user.profilePassionFocus = { id: profileId, avant: avant };
+  saveState();
+  return "solo";
 }
 
+// ── Profil visité ──
+function _focusVisiteValide() {
+  var v = window._visited;
+  if (!v || !v.focus) return null;
+  if (!_memesIds(Array.from(v.passionSel || []), [v.focus.id])) { v.focus = null; return null; }
+  return v.focus;
+}
+var _focusVisiteEnCours = false;
+function _restaurerFocusVisite() {
+  var f = _focusVisiteValide(); if (!f) return false;
+  window._visited.focus = null;
+  _focusVisiteEnCours = true;
+  try {
+    setVisitedPassion(null);
+    f.avant.forEach(function (id) { setVisitedPassion(id); });
+  } finally { _focusVisiteEnCours = false; }
+  return true;
+}
+function _tapFocusVisite(pid) {
+  if (_focusVisiteEnCours || !pid) return false;
+  var f = _focusVisiteValide();
+  if (!f) return false;
+  if (f.id !== pid) { window._visited.focus = null; return false; }
+  return _restaurerFocusVisite();
+}
 function soloVisitedPassion(pid) {
   if (!pid || !window._visited) return;
-  setVisitedPassion(null);
-  setVisitedPassion(pid);
+  var f = _focusVisiteValide();
+  if (f && f.id === pid) { _restaurerFocusVisite(); return "retour"; }
+  var avant = f ? f.avant : Array.from(window._visited.passionSel || []);
+  _focusVisiteEnCours = true;
+  try { setVisitedPassion(null); setVisitedPassion(pid); } finally { _focusVisiteEnCours = false; }
+  window._visited.focus = { id: pid, avant: avant };
+  return "solo";
 }
 
 var APPUI_LONG_BULLE_MS = 500;
@@ -4859,9 +4993,9 @@ var APPUI_LONG_BULLE_MS = 500;
   }
   function annuler() { clearTimeout(minuteur); minuteur = null; depart = null; }
   function solo(rail, cle) {
-    if (rail === "profileStrip") { if (cle === "__suivis__") soloFeedFollowing(); else soloFeedPassion(cle); }
-    else if (rail === "v9ProfilePassions") soloProfilePassion(cle);
-    else if (rail === "visitedPassions") soloVisitedPassion(cle);
+    if (rail === "profileStrip") return (cle === "__suivis__") ? soloFeedFollowing() : soloFeedPassion(cle);
+    if (rail === "v9ProfilePassions") return soloProfilePassion(cle);
+    if (rail === "visitedPassions") return soloVisitedPassion(cle);
   }
   document.addEventListener("pointerdown", function (e) {
     // Un nouveau geste commence : ce qui restait du précédent ne vaut plus.
@@ -4875,8 +5009,12 @@ var APPUI_LONG_BULLE_MS = 500;
     minuteur = setTimeout(function () {
       minuteur = null; depart = null; arme = true;
       try { if (navigator.vibrate) navigator.vibrate(15); } catch (x) {}
-      try { solo(rail, cle); } catch (x) { if (typeof diagLog === "function") diagLog("appui_long_bulle " + (x && x.message)); return; }
-      try { toast(cle === "__suivis__" ? "Seulement les comptes suivis" : ("Seulement " + (nom || "cette passion"))); } catch (x) {}
+      var issue;
+      try { issue = solo(rail, cle); } catch (x) { if (typeof diagLog === "function") diagLog("appui_long_bulle " + (x && x.message)); return; }
+      try {
+        toast(issue === "retour" ? "Sélection rétablie"
+          : (cle === "__suivis__" ? "Seulement les comptes suivis" : ("Seulement " + (nom || "cette passion")) + " · touche-la pour revenir"));
+      } catch (x) {}
     }, APPUI_LONG_BULLE_MS);
   }, { passive: true });
   document.addEventListener("pointermove", function (e) {

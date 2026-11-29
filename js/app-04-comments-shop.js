@@ -5341,6 +5341,8 @@ function openVisitedProfileMenu(ev, authorId, name) {
 // « Toutes », qui faisait double emploi avec l'état vide.
 function setVisitedPassion(pid) {
   var v = window._visited; if (!v) return;
+  // Toucher la passion « focus » (appui long, app-06) rétablit la sélection d'avant.
+  if (typeof _tapFocusVisite === "function" && _tapFocusVisite(pid)) { try { toast("Sélection rétablie"); } catch (e) {} return; }
   if (!pid) { v.passionSel = new Set(); }
   else if (v.passionSel.has(pid)) { v.passionSel.delete(pid); }
   else { v.passionSel.add(pid); }

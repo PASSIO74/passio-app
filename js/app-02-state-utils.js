@@ -8855,6 +8855,8 @@ function setFeedFollowing(on) {
 }
 
 function toggleFeedFollowing() {
+  // Toucher « Suivis » quand il est le focus (appui long, app-06) rétablit la sélection d'avant.
+  if (typeof _tapFocusFil === "function" && _tapFocusFil("__suivis__")) { try { toast("Sélection rétablie"); } catch (e) {} return feedFollowingSelected(); }
   return setFeedFollowing(!feedFollowingSelected());
 }
 
@@ -10648,7 +10650,7 @@ var HINTS = {
   // APRÈS `feed_auteur` (jamais deux à la fois), et seulement quand le rail
   // porte au moins DEUX passions : avec une seule, « ne garder que celle-ci »
   // ne veut rien dire. Voir `montrerAideBullesAppuiLong`.
-  bulles_appui_long: "Reste appuyé sur une bulle pour ne garder que cette passion",
+  bulles_appui_long: "Reste appuyé sur une bulle pour ne garder que cette passion — touche-la de nouveau pour tout retrouver",
 };
 
 // L'aide de l'appui long, ancrée sur la première bulle de passion du Fil.
