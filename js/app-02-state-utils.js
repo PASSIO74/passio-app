@@ -12149,6 +12149,25 @@ function texteActivitePartagee(p) {
   return t;
 }
 
+// La passion d'une publication, CLIQUABLE (2026-11-30, demande de Benjamin :
+// « pouvoir cliquer et ouvrir la page de la passion sur un post »). Un seul
+// émetteur pour les deux en-têtes (carte du fil et `openPost`).
+// ⚠️ `event.stopPropagation()` : la mention vit DANS `.post-author`, dont le clic
+// ouvre le profil de l'auteur — sans lui, les deux s'ouvraient l'un sur l'autre.
+// ⚠️ Le `textContent` reste celui d'avant à l'octet près (deux suites l'assertent).
+// Sans identifiant de passion, la mention reste un simple texte : il n'y a pas de
+// page à ouvrir. Idem pour un identifiant INCONNU (passion perso d'un autre
+// compte, référentiel pas encore chargé) : `passionById` rend alors son
+// générique « ✨ Passion », le seul retour SANS `id` — rien de vrai à ouvrir.
+// Activation clavier : le gestionnaire générique des `[role="button"]` (app-08).
+function _passionTagPostHTML(pid, passion) {
+  const txt = escapeHtml(passion.emoji) + " " + escapeHtml(passion.label);
+  if (!pid || !passion.id) return '<span class="post-passion-tag">' + txt + '</span>';
+  return '<span class="post-passion-tag" role="button" tabindex="0" data-passion-id="' + escapeHtml(pid) + '"'
+    + ' aria-label="Voir la passion ' + escapeHtml(passion.label) + '"'
+    + ' onclick="event.stopPropagation();openPassionExplorer(\'' + escapeJsArg(pid) + '\',\'\',\'' + escapeJsArg(passion.label) + '\')">' + txt + '</span>';
+}
+
 function renderPostHTML(p) {
   p = passioMediaProteges.contextualiser(p,{type:"posts",id:p.id});
   // ✅ AFFICHER TOUJOURS LE VRAI NOM DU PROFIL!
@@ -12346,7 +12365,7 @@ function renderPostHTML(p) {
       <div class="post-author" role="button" tabindex="0" style="cursor:pointer;" onclick="_contexteDepuisPublication('${escapeJsArg(p.id)}');openUserProfile('${escapeJsArg(p.authorId)}','${escapeJsArg(p._source)}')">
         <div class="post-author-name">${escapeHtml(author.name || "Moi")}</div>
         <div class="post-author-meta">
-          <span class="post-passion-tag">${escapeHtml(passion.emoji)} ${escapeHtml(passion.label)}</span> · ${fmtTime(p.createdAt)}${p.editedAt ? ' · <span class="post-modifie">modifié</span>' : ""}
+          ${_passionTagPostHTML(p.passion, passion)} · ${fmtTime(p.createdAt)}${p.editedAt ? ' · <span class="post-modifie">modifié</span>' : ""}
           ${p._source === "me" && p.syncStatus ? `
             ${/* LOT-1 (CRE-C04) : 12 px et couleurs AA sur blanc (#0f5c3d 7,8:1, #7a4c05 7,3:1, #8f1d18 8,9:1) — l'ancien vert #22c55e en 10 px tombait à 2,3:1. */ ""}
             ${p.syncStatus === "syncing" ? '<span class="post-sync" style="margin-left:8px;font-size:12px;color:var(--muted);">Envoi…</span>' : ""}
@@ -12445,7 +12464,7 @@ async function openPost(id) {
         <div class="avatar" role="button" tabindex="0" aria-label="Profil de ${escapeHtml(author.name || "Utilisateur")}" style="background:${avatarBg(author)};cursor:pointer;" onclick="openUserProfile('${escapeJsArg(post.authorId)}','${escapeJsArg(post._source || "seed")}')">${avatarInner(author)}</div>
         <div class="post-author" role="button" tabindex="0" style="cursor:pointer;" onclick="openUserProfile('${escapeJsArg(post.authorId)}','${escapeJsArg(post._source || "seed")}')">
           <div class="post-author-name">${escapeHtml(author.name || "Utilisateur")}</div>
-          <div class="post-author-meta"><span class="post-passion-tag">${escapeHtml(passion.emoji)} ${escapeHtml(passion.label)}</span> · ${fmtTime(post.createdAt)}${post.editedAt ? ' · <span class="post-modifie">modifié</span>' : ""}</div>
+          <div class="post-author-meta">${_passionTagPostHTML(post.passion, passion)} · ${fmtTime(post.createdAt)}${post.editedAt ? ' · <span class="post-modifie">modifié</span>' : ""}</div>
         </div>
         ${_boutonOptionsPost(post)}
         ${_moodTagHTML(post.mood)}

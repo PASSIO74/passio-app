@@ -15023,3 +15023,23 @@ label.field > span.ev-champ-erreur {
    menu de l'image iOS ni de sélection de texte pendant l'appui. */
 #profileStrip .profile-tile, #v9ProfilePassions .profile-tile, #visitedPassions .profile-tile { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 #profileStrip .profile-tile img, #v9ProfilePassions .profile-tile img, #visitedPassions .profile-tile img { -webkit-user-drag: none; }
+
+/* La passion d'une publication est CLIQUABLE (2026-11-30) : elle ouvre la page
+   de la passion (`_passionTagPostHTML`, app-02). Zone de toucher agrandie par un
+   PSEUDO-ÉLÉMENT, jamais par padding : un padding vertical sur ce span
+   inline ajoutait un rectangle à la plage de la ligne, que
+   `controle-general-2026-11-10` ⑧ compte alors comme une seconde ligne. */
+.post-author-meta .post-passion-tag[role="button"] {
+  cursor: pointer;
+  position: relative;
+  -webkit-tap-highlight-color: transparent;
+}
+.post-author-meta .post-passion-tag[role="button"]::after {
+  content: "";
+  position: absolute;
+  inset: 0 -4px -8px; /* pas vers le HAUT : le pseudo est à 2 px, son bas ouvrirait la passion */
+}
+.post-author-meta .post-passion-tag[role="button"]:hover,
+.post-author-meta .post-passion-tag[role="button"]:focus-visible {
+  text-decoration: underline;
+}
