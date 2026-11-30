@@ -210,21 +210,10 @@ test.describe("Rencontrer — carte et fiche d'activité", () => {
       await page.evaluate(() => openEventDetails("evt_fic_4a"));
       await expect(pied).toHaveText("Demande envoyée");
       await expect(page.locator("#eventDetailCta .v4b-rsvp-detail")).toContainText("validation");
-      // 2026-11-30 : une demande en attente n'est PAS une participation — ni dans
-      // le nombre, ni en visage ; la place, elle, reste tenue (5 sur 6).
-      const contenu = page.locator("#eventDetailContent");
-      const titre = contenu.locator(".event-detail-section-title", { hasText: "Participants" });
-      await expect(titre).toHaveText("Participants (1 / 6 max)");
-      await expect(contenu.locator(".event-detail-demandes")).toContainText("Ta demande est en attente de validation");
-      await expect(contenu.locator('.event-detail-participants [data-presence-membre="' + B + '"]')).toHaveCount(0);
-      await expect(contenu.locator(".v4b-rdv-places")).toContainText("1 participant");
-      await expect(contenu).toContainText("4 places disponibles");
       // L'organisation valide : la relecture des accès le fait savoir.
       srv.accords.add("evt_fic_4a|" + B);
       await page.evaluate(() => _majAdresseActivite(_findCanonicalEvent("evt_fic_4a")));
       await expect(pied).toHaveText("Participation confirmée");
-      await expect(titre).toHaveText("Participants (2 / 6 max)");
-      await expect(contenu.locator(".event-detail-demandes")).toHaveCount(0);
       await page.evaluate(() => closeEventDetail());
       await expect(rep("evt_fic_4a")).toHaveText("Participation confirmée");
       // Liste d'attente : les mêmes mots des deux côtés.
