@@ -460,6 +460,8 @@ test.describe("R37 — un retrait d'interaction se voit en direct", () => {
     });
     expect(r, "le like d'Alice n'est ni compté ni indexé").toEqual({ likes: 1, likedBy: [ZOE], indexee: false });
     await expect(page.locator('#commentsBox [data-cmtlike="c_r37"]')).toHaveText("❤️ 1");
+    // Aimé par Zoé seule : cœur rouge, mais pas « aimé par moi ».
+    await expect(page.locator('#commentsBox [data-cmtlike="c_r37"]')).not.toHaveClass(/\bliked\b/);
   });
 
   test("⑩ bornes : une publication trop réagie n'est jamais demandée, une réponse tronquée recule au lieu de relire à chaque DELETE", async ({ page }) => {
