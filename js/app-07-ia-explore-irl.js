@@ -4712,7 +4712,12 @@ async function _setEventRsvpUn(id, rsvp) {
   // appareil y soit abonné. On le propose ICI — inscription CONFIRMÉE — et
   // nulle part avant (rappels.js côté serveur, `proposerRappelsActivite` ci-dessous).
   if (rsvpOk === true && (rsvp === "going" || rsvp === "maybe")) {
-    try { proposerRappelsActivite(ev); } catch (e) { try { diagLog("rappels : proposition — " + (e && e.message)); } catch (_) {} }
+    let _verdictRappels = null;
+    try { _verdictRappels = proposerRappelsActivite(ev); } catch (e) { try { diagLog("rappels : proposition — " + (e && e.message)); } catch (_) {} }
+    // Un seul bandeau à la fois : les rappels d'abord, l'invitation sinon.
+    if (rsvp === "going" && prev !== "going" && _verdictRappels !== "proposer") {
+      try { proposerInviterAmi(sortie || ev); } catch (e) { try { diagLog("inviter un ami : proposition — " + (e && e.message)); } catch (_) {} }
+    }
   }
 
   if (rsvp === "going" && prev !== "going") {
@@ -6805,6 +6810,82 @@ function _rappelsVerdict(ev, maintenant) {
 
 var RAPPELS_BANDEAU_MS = 30000;
 var _bandeauRappelsMinuteur = null;
+// ═══════════════════════════════════════════════════════════════════════════
+// « VIENS AVEC UN AMI » APRÈS S'ÊTRE INSCRIT (2026-11-30)
+//
+// Mesuré en production le jour même : 4 comptes actifs sur 7 jours, 3 activités
+// créées en 30. L'organisateur se voit proposer d'inviter (`proposerInvitation-
+// Activite`), le PARTICIPANT jamais — or c'est lui, à l'instant où il vient de
+// dire « je viens », qui a le plus envie de ne pas y aller seul. Même bandeau
+// non bloquant que les rappels (on ne recouvre pas la fiche), le même lien
+// (`inviterActivite` → `lienPartageDe`, SEULE source), parti du CLIC.
+// ⚠️ UN SEUL BANDEAU À LA FOIS : si les rappels sont proposés, on se tait.
+// ⚠️ SEULEMENT une activité PUBLIQUE, connue du serveur, dont je ne suis pas
+// l'organisateur : une activité privée ou locale mènerait l'ami à une porte
+// fermée. Une DEMANDE en attente de validation, elle, compte : l'activité reste
+// publique, l'ami pourra demander à son tour.
+// ⚠️ UNE FOIS PAR ACTIVITÉ (mémoire bornée) : jamais une relance.
+// Coupures : `localStorage.passio_invite_apres_inscription_v1 = "0"` ou
+// `window.PASSIO_INVITE_APRES_INSCRIPTION = false`.
+// ═══════════════════════════════════════════════════════════════════════════
+var INVITER_AMI_KEY = "passio_inviter_ami_vus_v1";
+function _inviterAmiActif() {
+  try {
+    if (window.PASSIO_INVITE_APRES_INSCRIPTION === false) return false;
+    if (localStorage.getItem("passio_invite_apres_inscription_v1") === "0") return false;
+  } catch (e) {}
+  return true;
+}
+function _inviterAmiDejaVus() {
+  try { var l = JSON.parse(localStorage.getItem(INVITER_AMI_KEY) || "[]"); return Array.isArray(l) ? l : []; }
+  catch (e) { return []; }
+}
+function _fermerBandeauInviterAmi() {
+  var b = document.getElementById("bandeauInviterAmi");
+  if (b) { if (b._minuteur) clearTimeout(b._minuteur); b.remove(); }
+}
+function proposerInviterAmi(ev) {
+  if (!ev || !ev.id || !_inviterAmiActif()) return false;
+  if (!ev.fromSupabase || activiteEstPrivee(ev) || _eventIsCancelled(ev)) return false;
+  var meId = (typeof MY_UID !== "undefined" && MY_UID) ? MY_UID : "me";
+  if (ev.organizerId && ev.organizerId === meId) return false;
+  if (document.getElementById("bandeauRappels")) return false;
+  var vus = _inviterAmiDejaVus();
+  if (vus.indexOf(String(ev.id)) >= 0) return false;
+  vus.push(String(ev.id));
+  try { localStorage.setItem(INVITER_AMI_KEY, JSON.stringify(vus.slice(-50))); } catch (e) {}
+
+  _fermerBandeauInviterAmi();
+  var d = fmtEventDate(ev.date);
+  var quand = [d.day, d.month].filter(Boolean).join(" ") + (d.time ? ", " + d.time : "");
+  var b = document.createElement("div");
+  b.id = "bandeauInviterAmi";
+  b.className = "bandeau-rappels";
+  b.setAttribute("role", "region");
+  b.setAttribute("aria-label", "Inviter un ami");
+  b.innerHTML = '<div class="bandeau-rappels-texte"><div class="bandeau-rappels-titre">Tu y vas avec quelqu\'un ?</div>'
+    + '<div class="bandeau-rappels-sous">Envoie <b>' + escapeHtml(ev.title || "l'activité")
+    + '</b> à un ami : le lien l\'amène directement dessus.</div></div>'
+    + '<div class="bandeau-rappels-actions"><button type="button" class="btn primary" id="_inviterAmiBtn">' + shareIconSvg(16) + ' Inviter un ami</button>'
+    + '<button type="button" class="btn ghost" id="_inviterAmiTard">Plus tard</button></div>';
+  var page = document.getElementById("eventDetailPage");
+  var ficheOuverte = !!(page && page.style.display && page.style.display !== "none");
+  if (ficheOuverte) { b.classList.add("bandeau-rappels-fiche"); page.appendChild(b); }
+  else document.body.appendChild(b);
+  // Écouteurs posés en code : le titre vient d'un tiers, jamais dans un onclick.
+  b.querySelector("#_inviterAmiBtn").addEventListener("click", function () {
+    _fermerBandeauInviterAmi();
+    inviterActivite(ev, quand);
+  });
+  b.querySelector("#_inviterAmiTard").addEventListener("click", function () {
+    _fermerBandeauInviterAmi();
+    try { if (window.tel && tel.action) tel.action("inviter_ami_plus_tard", { v: 1 }); } catch (e) {}
+  });
+  b._minuteur = setTimeout(_fermerBandeauInviterAmi, RAPPELS_BANDEAU_MS);
+  try { if (window.tel && tel.action) tel.action("inviter_ami_propose", { v: 1 }); } catch (e) {}
+  return true;
+}
+
 function _fermerBandeauRappels() {
   if (_bandeauRappelsMinuteur) { clearTimeout(_bandeauRappelsMinuteur); _bandeauRappelsMinuteur = null; }
   var b = document.getElementById("bandeauRappels");

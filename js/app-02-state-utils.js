@@ -4838,6 +4838,12 @@ function goTo(screen) {
   // couper ce lot l'aurait rouvert, sans le moindre symptôme visible.
   try { if (window.PassioFirstRun) PassioFirstRun.surNavigation(screen); } catch(_) {}
 
+  // Un toucher de navigation peut précéder la fin de `boot()` : `state` vaut
+  // encore `null` (app-01) et tout rendu levait — « reading 'currentMood' »,
+  // Android, production 2026-11-30. L'écran est déjà affiché ; `boot()` le
+  // peindra à son tour une fois l'état chargé.
+  if (!state) return;
+
   // Re-render dynamic screens on navigate
   if (screen === "feed") {
     renderFeed();
