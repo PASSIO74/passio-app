@@ -37,6 +37,14 @@ function contenuLikePost(liked, n) {
   if (rouge) ico = ico.replace('class="pa-ico"', 'class="pa-ico pa-coeur-rouge"');
   return ico + '<span class="pa-n">' + escapeHtml(String(Number(n) || 0)) + '</span>';
 }
+// 2026-11-30 (retour de Benjamin, capture d'une activité IRL : « 🤍 1 » sous un
+// commentaire aimé par un AUTRE compte) : même règle que `contenuLikePost` pour
+// les commentaires, réponses et commentaires de bobine — dès qu'il y a au moins
+// un j'aime, le cœur est ROUGE. « Aimé par moi » garde la classe `liked`.
+// SEULE source de l'emoji du cœur d'un commentaire.
+function coeurCommentaire(liked, n) {
+  return (!!liked || (Number(n) || 0) > 0) ? "❤️" : "🤍";
+}
 function attrsLikePost(liked, n) {
   return ' role="button" tabindex="0" aria-pressed="' + (liked ? "true" : "false") + '" aria-label="' + escapeHtml(libelleLikePost(liked, n)) + '" data-n="' + escapeHtml(String(Number(n) || 0)) + '"';
 }
@@ -12268,7 +12276,7 @@ function renderPostHTML(p) {
         <div class="comment-meta">${fmtTime(c.createdAt)}</div>
         <div class="comment-actions">
           <span class="comment-action ${cLiked ? "liked" : ""}" role="button" aria-label="J'aime ce commentaire${cLikes > 0 ? " — " + cLikes : ""}" data-cmtlike="${escapeHtml(c.id)}" onclick="return likeComment('${escapeJsArg(p.id)}','${escapeJsArg(c.id)}', event);">
-            ${cLiked ? "❤️" : "🤍"}${cLikes > 0 ? " " + cLikes : ""}
+            ${coeurCommentaire(cLiked, cLikes)}${cLikes > 0 ? " " + cLikes : ""}
           </span>${/* LOT-30 (audit UX/UI du 2026-11-10, FIL-C26) : l'aperçu est servi
             SANS interactions (`fil_compteurs`) — un commentaire aimé y lisait
             « 🤍 0 ». Zéro ne s'écrit plus : un nombre n'apparaît que s'il vient
