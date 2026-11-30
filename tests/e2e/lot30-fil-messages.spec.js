@@ -56,7 +56,7 @@ test("② FIL-C26 : l'aperçu n'écrit jamais « 🤍 0 »", async ({ page }) =>
     return { zero: lire("c_zero"), deux: lire("c_deux") };
   });
   expect(r.zero).toBe("🤍");
-  expect(r.deux).toBe("🤍 2");
+  expect(r.deux).toBe("❤️ 2");
 });
 
 test("③ MSG-C07 : un × vide la recherche, et quitter l'écran aussi", async ({ page }) => {

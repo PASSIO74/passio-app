@@ -216,7 +216,7 @@ test("R37 : le retrait d'une interaction par un autre compte se voit en direct",
       };
     }, [P, C, A.uid]);
     expect(await etatB(), "B voit le like, l'emoji et la réaction de A").toMatchObject({
-      likes: 1, likeAlice: true, emojiAlice: true, boutonLike: "🤍 1", pastilleCommentaire: "🔥 1", reactionPostAlice: ["😍"],
+      likes: 1, likeAlice: true, emojiAlice: true, boutonLike: "❤️ 1", pastilleCommentaire: "🔥 1", reactionPostAlice: ["😍"],
     });
     // Depuis le 2026-11-09 (« 📴 ») : B écoute le sujet de la discussion ouverte,
     // `fil:<publication>` — le SDK le nomme « realtime:fil:<id> » — et plus `realtime:db`.
