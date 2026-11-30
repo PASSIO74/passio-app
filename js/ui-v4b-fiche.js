@@ -288,6 +288,15 @@
     return (liste || []).length;
   }
 
+  // Le nombre ÉCRIT « participants » : sans les demandes en attente qu'on
+  // connaît (app-07, `_nbParticipantsConfirmes`, 2026-11-30). Les places, elles,
+  // restent comptées sur tous les « going » (une demande tient sa place).
+  function nbParticipants(ev) {
+    try { if (typeof _nbParticipantsConfirmes === "function") return _nbParticipantsConfirmes(ev); }
+    catch (e) { fail("nb_participants", e); }
+    return nbInscrits(ev, "going");
+  }
+
   // Places restantes : `null` = illimité. Même calcul que le moteur historique,
   // délégué quand il est chargé.
   function placesRestantes(ev) {
@@ -339,7 +348,7 @@
     try {
       if (typeof _inscritsInconnus === "function" && _inscritsInconnus(ev)) return _texteInscritsInconnus(ev);
     } catch (e) { fail("inscrits_inconnus", e); }
-    var n = nbInscrits(ev, "going");
+    var n = nbParticipants(ev);
     var bouts = [n + " participant" + (n > 1 ? "s" : "")];
     var fini = estAnnule(ev) || estTermine(ev);
     var reste = fini ? null : placesRestantes(ev);
@@ -733,7 +742,7 @@
     var st = document.createElement("div");
     st.className = "v4b-rsvp-etat";
     st.setAttribute("role", "status");
-    var n = nbInscrits(ev, "going");
+    var n = nbParticipants(ev);
     st.textContent = "Tu organises · " + n + " participant" + (n > 1 ? "s" : "");
     box.appendChild(st);
     var suite = document.createElement("div");

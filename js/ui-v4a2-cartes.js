@@ -276,6 +276,15 @@
     return (liste || []).length;
   }
 
+  // Le nombre ÉCRIT « participants » : sans les demandes en attente qu'on
+  // connaît (app-07, `_nbParticipantsConfirmes`, 2026-11-30). Les places, elles,
+  // restent comptées sur tous les « going » (une demande tient sa place).
+  function nbParticipants(ev) {
+    try { if (typeof _nbParticipantsConfirmes === "function") return _nbParticipantsConfirmes(ev); }
+    catch (e) { fail("nb_participants", e); }
+    return nbInscrits(ev, "going");
+  }
+
   // Places restantes : `null` = illimité. Même calcul que le moteur, délégué
   // quand il est chargé.
   function placesRestantes(ev) {
@@ -412,7 +421,7 @@
     if (inscritsInconnus(ev)) {
       try { return _texteInscritsInconnus(ev); } catch (e) { fail("inscrits_inconnus_texte", e); return ""; }
     }
-    var n = nbInscrits(ev, "going");
+    var n = nbParticipants(ev);
     var bouts = [n + " participant" + (n > 1 ? "s" : "")];
     // LOT-19 (IRL-C56) : pas de « places restantes » sur une activité finie —
     // ni, depuis le 2026-11-27 (sujet 204), sur une activité ANNULÉE.
