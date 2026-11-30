@@ -15037,7 +15037,7 @@ label.field > span.ev-champ-erreur {
 .post-author-meta .post-passion-tag[role="button"]::after {
   content: "";
   position: absolute;
-  inset: -8px -4px;
+  inset: 0 -4px -8px; /* pas vers le HAUT : le pseudo est à 2 px, son bas ouvrirait la passion */
 }
 .post-author-meta .post-passion-tag[role="button"]:hover,
 .post-author-meta .post-passion-tag[role="button"]:focus-visible {
