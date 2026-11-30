@@ -6850,10 +6850,12 @@ function proposerInviterAmi(ev) {
   var meId = (typeof MY_UID !== "undefined" && MY_UID) ? MY_UID : "me";
   if (ev.organizerId && ev.organizerId === meId) return false;
   if (document.getElementById("bandeauRappels")) return false;
+  // Une fenêtre ouverte : on ne pose rien (même règle que `_rappelsVerdict`) —
+  // et `inviterActivite` finit par `closeModal()`, qui la fermerait.
+  var fond = document.getElementById("modalBackdrop");
+  if (fond && fond.classList.contains("active")) return false;
   var vus = _inviterAmiDejaVus();
   if (vus.indexOf(String(ev.id)) >= 0) return false;
-  vus.push(String(ev.id));
-  try { localStorage.setItem(INVITER_AMI_KEY, JSON.stringify(vus.slice(-50))); } catch (e) {}
 
   _fermerBandeauInviterAmi();
   var d = fmtEventDate(ev.date);
@@ -6882,6 +6884,10 @@ function proposerInviterAmi(ev) {
     try { if (window.tel && tel.action) tel.action("inviter_ami_plus_tard", { v: 1 }); } catch (e) {}
   });
   b._minuteur = setTimeout(_fermerBandeauInviterAmi, RAPPELS_BANDEAU_MS);
+  // Marqué « vu » une fois le bandeau RÉELLEMENT posé : une exception plus haut
+  // ne doit pas l'éteindre pour toujours sur cette activité.
+  vus.push(String(ev.id));
+  try { localStorage.setItem(INVITER_AMI_KEY, JSON.stringify(vus.slice(-50))); } catch (e) {}
   try { if (window.tel && tel.action) tel.action("inviter_ami_propose", { v: 1 }); } catch (e) {}
   return true;
 }
