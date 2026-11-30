@@ -4161,6 +4161,34 @@ function _convNonLus() {
   return n;
 }
 
+// Une conversation NOUVELLE — quelqu'un m'y ajoute, ou une activité accepte ma
+// participation et sa discussion s'ouvre — n'a souvent encore AUCUN message :
+// `unread` restait à 0 et l'onglet Messages ne disait rien (demande du
+// 2026-11-30 : « une notification sur l'onglet messagerie à chaque message reçu,
+// nouvelle discussion, après acceptation d'activité quand une conversation
+// s'ouvre »). La marque `_nouvelle` la compte pour 1 non-lu tant qu'elle n'a pas
+// été ouverte ; elle survit au rechargement serveur (`_rafraichirConversationsServeur`)
+// et tombe à l'ouverture (`openConversation`). Jamais pour la conversation
+// affichée, jamais pour la démonstration.
+function signalerNouvelleConversation(c) {
+  if (!c || !c.id || window._openedConvId === c.id) return false;
+  try { if (typeof _estConvDemo === "function" && _estConvDemo(c)) return false; } catch (e) {}
+  c._nouvelle = true;
+  c._nouvelleAt = Date.now();
+  c.unread = Math.max(1, c.unread || 0);
+  try { if (typeof renderMsgBadge === "function") renderMsgBadge(); } catch (e) {}
+  return true;
+}
+// Un message reçu dans une conversation encore « nouvelle » PREND la place de la
+// marque au lieu de s'y ajouter (contre-revue du 2026-11-30 : un DM créé puis
+// écrit aussitôt affichait « 2 » pour un seul message). Le serveur compte
+// désormais ce message : la marque n'a plus de raison d'être.
+function compterMessageNonLu(c) {
+  if (!c) return;
+  if (c._nouvelle) { delete c._nouvelle; delete c._nouvelleAt; c.unread = Math.max(1, c.unread || 0); }
+  else c.unread = (c.unread || 0) + 1;
+}
+
 function getConversations() {
   if (conversationsState) return conversationsState;
   try {
@@ -6615,6 +6643,7 @@ async function openConversation(convId) {
   }
 
   c.unread = 0;
+  delete c._nouvelle; delete c._nouvelleAt; // vue : elle n'est plus « nouvelle » (signalerNouvelleConversation)
   saveConversations();
   try { if (typeof renderMsgBadge === "function") renderMsgBadge(); } catch(e) {}
 
@@ -6879,6 +6908,7 @@ async function _rattraperConversationOuverte() {
   // accusé côté serveur), et les lectures de l'AUTRE pendant le repos sont
   // relues (✓✓) — sinon la liste recomptait ces messages « non lus ».
   c.unread = 0;
+  delete c._nouvelle; delete c._nouvelleAt;
   if ((c.messages || []).length > avant) { try { if (typeof supaMarkRead === "function") supaMarkRead(convId); } catch (e) {} }
   try { if (typeof supaLoadOtherRead === "function") await supaLoadOtherRead(convId); } catch (e) {}
   try { if (typeof renderMsgBadge === "function") renderMsgBadge(); } catch (e) {}
