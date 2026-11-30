@@ -12611,6 +12611,9 @@ async function _rafraichirConversationsServeur(opts) {
     // MES bulles de pièce jointe pas encore envoyées (même objet, rien n'est copié).
     supaConvs.forEach(function (sc) {
       const lc = localConvs.find(function (x) { return x && x.id === sc.id; });
+      // Une conversation NOUVELLE pas encore ouverte garde sa pastille : le
+      // serveur la compte 0 tant qu'elle n'a aucun message (signalerNouvelleConversation).
+      if (lc && lc._nouvelle && window._openedConvId !== sc.id) { sc._nouvelle = true; sc.unread = Math.max(1, sc.unread || 0); }
       if (!lc || !Array.isArray(lc.messages)) return;
       // ⚠️ ET MES BULLES TEXTE AUSSI, ET LE BROUILLON (ETAT-07, 2026-11-10). Le filtre
       // portait `m.pj` : une bulle texte « envoi… » ou « réessayer » (refus, session
@@ -12665,7 +12668,7 @@ function _fusionnerConvsServeurDansLocal(supaConvs) {
     (sc.messages || []).forEach(function (m) { if (m && m.id && !connus.has(m.id)) { lc.messages = lc.messages || []; lc.messages.push(m); } });
     if (lc.messages) lc.messages.sort(function (a, b) { return (a.at || 0) - (b.at || 0); });
     Object.keys(sc).forEach(function (k) {
-      if (k === "messages" || k === "draft" || k === "_otherReadAt" || k === "_otherRead" || k === "_convPage") return;
+      if (k === "messages" || k === "draft" || k === "_otherReadAt" || k === "_otherRead" || k === "_convPage" || k === "_nouvelle") return;
       lc[k] = sc[k];
     });
     if (window._openedConvId === lc.id) lc.unread = 0;
@@ -13445,6 +13448,12 @@ async function _rtAjoutConversationRecu(r) {
       messages: [],
       fromSupabase: true,
     };
+    // Nouvelle discussion ouverte PAR QUELQU'UN D'AUTRE (DM, groupe, discussion
+    // d'activité après acceptation) : pastille sur l'onglet Messages. Pas pour
+    // une conversation que j'ai créée moi-même depuis un autre appareil.
+    if (!(convData && convData.created_by === MY_UID) && typeof signalerNouvelleConversation === "function") {
+      signalerNouvelleConversation(newConv);
+    }
     conversationsState = deduplicateConversations([newConv, ...getConversations()]);
     saveConversations();
     if (window.PASSIO_REALTIME_V2 && window._subscribePrivateConv) window._subscribePrivateConv(convId);
@@ -13460,7 +13469,7 @@ async function _rtAjoutConversationRecu(r) {
           if (cc) {
             cc.messages = msgs;
             cc.lastAt = (msgs[msgs.length - 1] && msgs[msgs.length - 1].at) || cc.lastAt;
-            if (window._openedConvId !== convId) cc.unread = msgs.filter(m => m.from !== "me").length;
+            if (window._openedConvId !== convId) cc.unread = Math.max(cc._nouvelle ? 1 : 0, msgs.filter(m => m.from !== "me").length);
             conversationsState = deduplicateConversations(getConversations());
             saveConversations();
           }
@@ -13468,6 +13477,7 @@ async function _rtAjoutConversationRecu(r) {
       } catch(e) {}
     }
     try { renderMessages(); } catch(e) {}
+    try { if (typeof renderMsgBadge === "function") renderMsgBadge(); } catch(e) {}
   } catch(e) {
     // Jamais muet : un `catch` vide masquait aussi une ReferenceError.
     try { diagLog("rt_ajout_conversation : " + (e && e.message)); } catch (_e) {}
