@@ -945,7 +945,14 @@ function _nbInscrits(ev, kind) {
 // n'est inventé.
 function _nbDemandesConnues(ev) {
   if (!ev) return 0;
-  try { return _etatParticipationAffiche(ev) === "demande" ? 1 : 0; }
+  try {
+    if (_etatParticipationAffiche(ev) !== "demande") return 0;
+    // On ne retire que MA ligne, et seulement si elle est bien dans la liste :
+    // un état local périmé (demande supprimée côté organisation, pas encore
+    // relue) retirerait sinon un AUTRE participant (contre-revue du 2026-11-30).
+    const src = _sortiePourParticipation(ev) || ev;
+    return (src.attendees || []).some(a => a === MY_UID || a === "me") ? 1 : 0;
+  }
   catch (e) { try { diagLog("participants : demande — " + (e && e.message)); } catch (_) {} }
   return 0;
 }
@@ -5777,7 +5784,7 @@ function openEventDetails(id, remplaceModale = false) {
   const nbConfirmes = Math.max(0, nbVenants - (_maDemande ? 1 : 0));
   const _nbDemandes = _maDemande ? 1 : (() => {
     try { const n = _canManageEvent(ev) && typeof demandesAValider === "function" ? demandesAValider(ev.id) : null; return typeof n === "number" && n > 0 ? n : 0; }
-    catch (e) { return 0; }
+    catch (e) { try { diagLog("participants : demandes à valider — " + (e && e.message)); } catch (_) {} return 0; }
   })();
   const _attsAffiches = _maDemande ? atts.filter(a => a !== MY_UID && a !== "me") : atts;
   const participantsHtml = (_inconnus || _exemple) ? "" : _facesEtReste(_attsAffiches, 12, nbConfirmes);
