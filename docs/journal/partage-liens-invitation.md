@@ -20,6 +20,7 @@
 - 💌 « INVITER DES AMIS » — la porte contournait la boucle d'invitation (2026-11-09)
 - ✂️ LIEN COMPACT ET MESSAGE COURT — le texte sous l'aperçu WhatsApp était illisible (2026-11-14)
 - 🧭 AUDIT DES ROUTES NETLIFY — netlify.toml l'emportait sur _headers (2026-11-15)
+- 🤝 « TU Y VAS AVEC QUELQU'UN ? » — le participant invite à son tour (2026-11-30)
 
 ---
 
@@ -343,3 +344,30 @@ Relevé né de la relecture de #920 : chaque route de `netlify.toml`, de `_heade
   Supabase, `object/public` ignore les paramètres. À re-mesurer si ce renvoi vise un jour autre chose qu'un objet public.
 - Les réponses d'Edge Function ne reçoivent pas les `[[headers]]` : chacune pose son bac à sable (`sandbox; default-src 'none'`).
 - 404 : page Netlify, `max-age=0` — aucune règle `immutable` n'y fuit (`/app.js` n'a plus de règle).
+
+---
+
+## 🤝 « TU Y VAS AVEC QUELQU'UN ? » — le participant invite à son tour (2026-11-30)
+
+Question de Benjamin : « que peut-on faire pour améliorer l'app maintenant ? ». Mesuré d'abord (canal ①) :
+**18 profils, 4 actifs sur 7 jours, 7 sur 30, 5 publications et 3 activités en 30 jours**. La technique tient ;
+l'app est vide. Le levier codable : faire de chaque geste une occasion d'en amener un autre.
+
+L'organisateur se voit proposer d'inviter juste après avoir créé (`proposerInvitationActivite`, 2026-10-04). Le
+**participant**, jamais — or c'est à l'instant où il dit « je viens » qu'il a le plus envie de ne pas y aller seul.
+`proposerInviterAmi(ev)` (app-07) pose, après une inscription « je viens » réussie, un bandeau non bloquant
+(mêmes classes que `bandeauRappels`) : « Tu y vas avec quelqu'un ? » → `inviterActivite` (lien de `lienPartageDe`).
+
+- **Un seul bandeau à la fois** : si `proposerRappelsActivite` rend `"proposer"`, on se tait (les rappels d'abord).
+- **Seulement** une activité publique, du serveur, pas la mienne, pas annulée. Une **demande** en attente de
+  validation compte quand même : toute participation à une activité serveur est une demande tant que
+  l'organisation n'a pas validé — l'exclure éteignait le bandeau presque partout (piège trouvé en relisant
+  `_etatParticipationAffiche`).
+- **Une fois par activité** (`passio_inviter_ami_vus_v1`, 50 dernières). Télémétrie : `inviter_ami_propose`,
+  `inviter_ami_plus_tard`, et le partage se compte déjà par `activite_invite_partagee` + `tel.shareLink`.
+- Coupures : `localStorage.passio_invite_apres_inscription_v1 = "0"`, `window.PASSIO_INVITE_APRES_INSCRIPTION = false`.
+
+Dans le même lot : **`goTo` ne rend plus rien tant que `state` est nul** (app-02). Un toucher de navigation
+précédant la fin de `boot()` levait « reading 'currentMood' » (Android, production, 2026-11-30).
+
+Verrou : `tests/e2e/inviter-ami-apres-inscription.spec.js` (5) — le ⑤ réinjecté sans la garde : rouge. Livré dans une PR séparée : `tests/e2e/*` est un périmètre critique (contre-revue PASSIO74).
