@@ -12148,11 +12148,13 @@ function texteActivitePartagee(p) {
 // ouvre le profil de l'auteur — sans lui, les deux s'ouvraient l'un sur l'autre.
 // ⚠️ Le `textContent` reste celui d'avant à l'octet près (deux suites l'assertent).
 // Sans identifiant de passion, la mention reste un simple texte : il n'y a pas de
-// page à ouvrir, et `passionById` rendrait son générique « ✨ Passion ».
+// page à ouvrir. Idem pour un identifiant INCONNU (passion perso d'un autre
+// compte, référentiel pas encore chargé) : `passionById` rend alors son
+// générique « ✨ Passion », le seul retour SANS `id` — rien de vrai à ouvrir.
 // Activation clavier : le gestionnaire générique des `[role="button"]` (app-08).
 function _passionTagPostHTML(pid, passion) {
   const txt = escapeHtml(passion.emoji) + " " + escapeHtml(passion.label);
-  if (!pid) return '<span class="post-passion-tag">' + txt + '</span>';
+  if (!pid || !passion.id) return '<span class="post-passion-tag">' + txt + '</span>';
   return '<span class="post-passion-tag" role="button" tabindex="0" data-passion-id="' + escapeHtml(pid) + '"'
     + ' aria-label="Voir la passion ' + escapeHtml(passion.label) + '"'
     + ' onclick="event.stopPropagation();openPassionExplorer(\'' + escapeJsArg(pid) + '\',\'\',\'' + escapeJsArg(passion.label) + '\')">' + txt + '</span>';
