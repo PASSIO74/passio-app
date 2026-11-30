@@ -4840,8 +4840,9 @@ function goTo(screen) {
 
   // Un toucher de navigation peut précéder la fin de `boot()` : `state` vaut
   // encore `null` (app-01) et tout rendu levait — « reading 'currentMood' »,
-  // Android, production 2026-11-30. L'écran est déjà affiché ; `boot()` le
-  // peindra à son tour une fois l'état chargé.
+  // Android, production 2026-11-30. `boot()` repeint ensuite le fil, les
+  // messages et Rencontrer (`renderEverything`) ; Profil, Explorer et Studio,
+  // eux, se peignent au toucher suivant — avant, ils ne l'étaient pas non plus.
   if (!state) return;
 
   // Re-render dynamic screens on navigate

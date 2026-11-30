@@ -370,4 +370,4 @@ L'organisateur se voit proposer d'inviter juste après avoir créé (`proposerIn
 Dans le même lot : **`goTo` ne rend plus rien tant que `state` est nul** (app-02). Un toucher de navigation
 précédant la fin de `boot()` levait « reading 'currentMood' » (Android, production, 2026-11-30).
 
-Verrou : `tests/e2e/inviter-ami-apres-inscription.spec.js` (5) — le ⑤ réinjecté sans la garde : rouge. Livré dans une PR séparée : `tests/e2e/*` est un périmètre critique (contre-revue PASSIO74).
+Verrou : `tests/e2e/inviter-ami-apres-inscription.spec.js` (5) — le ⑤ réinjecté sans la garde : rouge.
