@@ -76,4 +76,35 @@ test.describe("Pastille Messages — conversation nouvelle", () => {
     });
     await expect(pastille(page)).toHaveText("1");
   });
+
+  test("un premier message dans une conversation nouvelle compte 1, pas 2", async ({ page }) => {
+    await bootOnboarded(page);
+    await viderConvs(page);
+    const n = await page.evaluate(() => {
+      const c = { id: "conv_premier", userId: "55555555-5555-4555-8555-555555555555", userName: "Autre",
+        unread: 0, lastAt: Date.now(), isGroup: false, messages: [] };
+      getConversations().unshift(c);
+      signalerNouvelleConversation(c);
+      compterMessageNonLu(c);
+      const apres1 = c.unread;
+      compterMessageNonLu(c);
+      return [apres1, c.unread, c._nouvelle];
+    });
+    expect(n).toEqual([1, 2, undefined]);
+  });
+
+  test("lue sur un autre appareil : le rechargement serveur éteint la marque", async ({ page }) => {
+    await bootOnboarded(page);
+    await viderConvs(page);
+    await page.evaluate(async () => {
+      const c = { id: "conv_ailleurs", userId: "66666666-6666-4666-8666-666666666666", userName: "Autre",
+        unread: 0, lastAt: Date.now(), isGroup: false, messages: [] };
+      getConversations().unshift(c);
+      signalerNouvelleConversation(c);
+      window.supaLoadMyConversations = async () => [{ id: c.id, userId: c.userId, userName: "Autre", isGroup: false,
+        unread: 0, _convLuA: Date.now(), messages: [], lastAt: c.lastAt, fromSupabase: true }];
+      await _rafraichirConversationsServeur({ fusion: true });
+    });
+    await expect(pastille(page)).toHaveCount(0);
+  });
 });

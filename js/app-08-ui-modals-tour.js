@@ -12613,7 +12613,13 @@ async function _rafraichirConversationsServeur(opts) {
       const lc = localConvs.find(function (x) { return x && x.id === sc.id; });
       // Une conversation NOUVELLE pas encore ouverte garde sa pastille : le
       // serveur la compte 0 tant qu'elle n'a aucun message (signalerNouvelleConversation).
-      if (lc && lc._nouvelle && window._openedConvId !== sc.id) { sc._nouvelle = true; sc.unread = Math.max(1, sc.unread || 0); }
+      // Lue depuis un AUTRE appareil (accusé `conv_reads` postérieur à la marque,
+      // une minute de marge d'horloge) : la marque tombe, le compte serveur fait foi.
+      if (lc && lc._nouvelle && sc._convLuA && sc._convLuA >= (lc._nouvelleAt || 0) - 60000) {
+        delete lc._nouvelle; delete lc._nouvelleAt; delete sc._nouvelle; delete sc._nouvelleAt;
+      } else if (lc && lc._nouvelle && window._openedConvId !== sc.id) {
+        sc._nouvelle = true; sc._nouvelleAt = lc._nouvelleAt; sc.unread = Math.max(1, sc.unread || 0);
+      }
       if (!lc || !Array.isArray(lc.messages)) return;
       // ⚠️ ET MES BULLES TEXTE AUSSI, ET LE BROUILLON (ETAT-07, 2026-11-10). Le filtre
       // portait `m.pj` : une bulle texte « envoi… » ou « réessayer » (refus, session
@@ -12668,7 +12674,7 @@ function _fusionnerConvsServeurDansLocal(supaConvs) {
     (sc.messages || []).forEach(function (m) { if (m && m.id && !connus.has(m.id)) { lc.messages = lc.messages || []; lc.messages.push(m); } });
     if (lc.messages) lc.messages.sort(function (a, b) { return (a.at || 0) - (b.at || 0); });
     Object.keys(sc).forEach(function (k) {
-      if (k === "messages" || k === "draft" || k === "_otherReadAt" || k === "_otherRead" || k === "_convPage" || k === "_nouvelle") return;
+      if (k === "messages" || k === "draft" || k === "_otherReadAt" || k === "_otherRead" || k === "_convPage" || k === "_nouvelle" || k === "_nouvelleAt") return;
       lc[k] = sc[k];
     });
     if (window._openedConvId === lc.id) lc.unread = 0;
@@ -12814,6 +12820,7 @@ async function supaLoadMyConversations() {
         userIds: members.map(m => m.user_id),
         lastAt: last ? supaTs(last.created_at) : supaTs(c.created_at),
         unread: nonLusParConv[c.id] || 0,
+        _convLuA: luJusquA[c.id] || 0, // ma dernière lecture (tous appareils) : éteint une marque « nouvelle »
         messages: lastMsg ? [lastMsg] : [],
         fromSupabase: true,
       };
@@ -13191,7 +13198,7 @@ async function _handleIncomingConvMessage(r, opts) {
     } catch(e) {}
     try { renderMessages(); } catch(e) {}
   } else {
-    conv.unread = (conv.unread || 0) + 1;
+    if (typeof compterMessageNonLu === "function") compterMessageNonLu(conv); else conv.unread = (conv.unread || 0) + 1;
     conversationsState = convs;
     saveConversations();
     // LOT-7 (MSG-C02) : en sourdine, le message est rangé (point non lu sur la
@@ -13280,7 +13287,7 @@ function _signalerMessageNonRelu(r) {
     if (_msgSignalesSansContenu.size > 500) _msgSignalesSansContenu.delete(_msgSignalesSansContenu.values().next().value);
     var at = supaTs(r.created_at) || Date.now();
     if (!(conv.lastAt >= at)) conv.lastAt = at;
-    if (window._openedConvId !== conv.id) conv.unread = (conv.unread || 0) + 1;
+    if (window._openedConvId !== conv.id) { if (typeof compterMessageNonLu === "function") compterMessageNonLu(conv); else conv.unread = (conv.unread || 0) + 1; }
     conversationsState = convs;
     saveConversations();
     try { renderMessages(); } catch (e) {}
@@ -13451,7 +13458,15 @@ async function _rtAjoutConversationRecu(r) {
     // Nouvelle discussion ouverte PAR QUELQU'UN D'AUTRE (DM, groupe, discussion
     // d'activité après acceptation) : pastille sur l'onglet Messages. Pas pour
     // une conversation que j'ai créée moi-même depuis un autre appareil.
-    if (!(convData && convData.created_by === MY_UID) && typeof signalerNouvelleConversation === "function") {
+    // Ni la discussion d'une activité que je GÈRE (un co-organisateur peut l'avoir créée).
+    let _jeGere = false;
+    try {
+      if (String(convId).indexOf("evgrp_") === 0 && typeof _findCanonicalEvent === "function" && typeof _canManageEvent === "function") {
+        const _ev = _findCanonicalEvent(String(convId).slice(6));
+        _jeGere = !!(_ev && _canManageEvent(_ev));
+      }
+    } catch (e) {}
+    if (!_jeGere && !(convData && convData.created_by === MY_UID) && typeof signalerNouvelleConversation === "function") {
       signalerNouvelleConversation(newConv);
     }
     conversationsState = deduplicateConversations([newConv, ...getConversations()]);
