@@ -930,6 +930,36 @@ function _nbInscrits(ev, kind) {
   const c = ev.counts ? Number(ev.counts[k]) : 0;
   return Math.max(n, c > 0 ? c : 0);
 }
+// ── UNE DEMANDE N'EST PAS UNE PARTICIPATION (2026-11-30) ─────────────────────
+// La base range une demande en attente en `rsvp = 'going'` (elle RÉSERVE une
+// place : `event_attendees_capacite_gardee` la compte), et `participants_compte`
+// la compte donc parmi les « going ». Signalé par Benjamin : demande envoyée,
+// pas encore acceptée, et la fiche le montrait déjà dans « Participants (2 / 10) ».
+// Les PLACES restent calculées sur `_nbInscrits` (la place est bien tenue) ; ce
+// qui s'affiche sous le mot « participants » retire ce qu'on SAIT être en
+// attente — et la seule chose sue avec certitude est MA propre demande
+// (`_etatParticipationAffiche`). L'organisation garde le total, avec la mention
+// « dont N en attente » (`demandesAValider`) : ce nombre est un cache d'une
+// minute, le soustraire pourrait retirer quelqu'un qui est déjà parti. Un tiers
+// ne peut pas savoir qui est validé (lecture réservée à l'organisation) : rien
+// n'est inventé.
+function _nbDemandesConnues(ev) {
+  if (!ev) return 0;
+  try {
+    if (_etatParticipationAffiche(ev) !== "demande") return 0;
+    // On ne retire que MA ligne, et seulement si elle est bien dans la liste :
+    // un état local périmé (demande supprimée côté organisation, pas encore
+    // relue) retirerait sinon un AUTRE participant (contre-revue du 2026-11-30).
+    const src = _sortiePourParticipation(ev) || ev;
+    return (src.attendees || []).some(a => a === MY_UID || a === "me") ? 1 : 0;
+  }
+  catch (e) { try { diagLog("participants : demande — " + (e && e.message)); } catch (_) {} }
+  return 0;
+}
+function _nbParticipantsConfirmes(ev) {
+  return Math.max(0, _nbInscrits(ev, "going") - _nbDemandesConnues(ev));
+}
+
 // Un geste optimiste (je viens / je quitte) déplace aussi le compteur serveur
 // mémorisé, sinon « quitter » laissait le nombre d'avant jusqu'au prochain
 // chargement (le max ci-dessus ne sait pas descendre tout seul).
@@ -5749,7 +5779,19 @@ function openEventDetails(id, remplaceModale = false) {
     const caches = Math.max(0, Math.max(total || 0, vus) - Math.min(vus, lim));
     return caches ? html + _pastilleReste(caches, "Autres inscrits") : html;
   };
-  const participantsHtml = (_inconnus || _exemple) ? "" : _facesEtReste(atts, 12, nbVenants);
+  // Ma demande en attente n'a ni visage ni place dans le nombre des participants.
+  const _maDemande = _nbDemandesConnues(ev) === 1;
+  const nbConfirmes = Math.max(0, nbVenants - (_maDemande ? 1 : 0));
+  const _nbDemandes = _maDemande ? 1 : (() => {
+    try { const n = _canManageEvent(ev) && typeof demandesAValider === "function" ? demandesAValider(ev.id) : null; return typeof n === "number" && n > 0 ? n : 0; }
+    catch (e) { try { diagLog("participants : demandes à valider — " + (e && e.message)); } catch (_) {} return 0; }
+  })();
+  const _attsAffiches = _maDemande ? atts.filter(a => a !== MY_UID && a !== "me") : atts;
+  const participantsHtml = (_inconnus || _exemple) ? "" : _facesEtReste(_attsAffiches, 12, nbConfirmes);
+  const demandesHtml = (_inconnus || _exemple || !_nbDemandes || _eventIsCancelled(ev) || _eventIsOver(ev)) ? ""
+    : `<div class="event-detail-demandes" style="font-size:12px;color:var(--muted);margin:-2px 0 8px;">${_maDemande
+      ? "Ta demande est en attente de validation par l'organisation."
+      : `dont ${_nbDemandes} demande${_nbDemandes > 1 ? "s" : ""} en attente de validation`}</div>`;
   const participantsVide = _inconnus
     ? (_compteAuthReel() ? "Participants indisponibles pour l'instant." : "Crée un compte pour voir qui vient.")
     : _exemple ? "Activité d'exemple · pas d'inscription."
@@ -5879,8 +5921,9 @@ function openEventDetails(id, remplaceModale = false) {
       <div style="font-size:14px;font-weight:700;">${escapeHtml(organizer.name || "?")}</div>
     </div>
 
-    <div class="event-detail-section-title">Participants${_inconnus || _exemple ? "" : ` (${nbVenants}${maxStr})`}</div>
+    <div class="event-detail-section-title">Participants${_inconnus || _exemple ? "" : ` (${nbConfirmes}${maxStr})`}</div>
     ${spotsHtml ? `<div style="margin-bottom:8px;">${spotsHtml}</div>` : ""}
+    ${demandesHtml}
     <div class="event-detail-participants">${participantsHtml || "<span style='font-size:13px;color:var(--muted);'>" + participantsVide + "</span>"}</div>
 
     ${!_exemple && _nbInscrits(ev, "maybe") ? `
@@ -6178,7 +6221,7 @@ function toggleJoinEventDetail(id) {
   const joined = (state.user.joinedEvents || []).includes(id);
   _refreshEventDetailCta(ev, joined);
   // Refresh spots count
-  const nbVenants = _nbInscrits(ev, "going");
+  const nbVenants = _nbParticipantsConfirmes(ev);
   const maxStr = ev.maxAttendees ? ` / ${ev.maxAttendees} max` : "";
   const titles = document.querySelectorAll(".event-detail-section-title");
   titles.forEach(t => { if (t.textContent.startsWith("Participants")) t.textContent = `Participants (${nbVenants}${maxStr})`; });
