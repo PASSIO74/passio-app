@@ -1183,9 +1183,8 @@
     if (!e) { z.append(carte("Pas encore lu", "", "La fonction « pilotage » n'est pas encore à jour.", "gris")); return; }
     if (e.vide) { z.append(carte("Pas encore de mesure", "", "Les étapes apparaissent à la première heure pleine après la migration « migration_croissance_entonnoir_2026-12-01.sql ».", "gris")); return; }
     const etapes = Array.isArray(e.etapes) ? e.etapes : [];
-    // Le maillon faible : le plus petit passage mesuré sur une base non nulle.
-    const mesures = etapes.filter((x) => x.passage != null);
-    const faible = mesures.length ? mesures.reduce((a, b) => (b.passage < a.passage ? b : a)) : null;
+    // Le maillon faible est choisi par entonnoir() (étapes obligatoires seules, jamais au-delà de 100 %).
+    const faible = etapes.find((x) => x.mesure === e.faible) || null;
     const c = el("article", "carte");
     const t = el("table", "tableau-retention");
     const tete = el("tr");
@@ -1199,7 +1198,9 @@
     c.append(t);
     if (faible) c.append(el("p", "geste", "Plus fort décrochage : « " + faible.libelle + " » (" + faible.passage + " % depuis l'étape d'avant)."));
     const notes = [];
-    if (e.google) notes.push(e.google + " départ(s) vers Google pour créer un compte");
+    if (e.passions) notes.push(e.passions + " ont choisi leurs passions (facultatif)");
+    if (e.google) notes.push("dont " + e.google + " départ(s) vers Google");
+    if (e.attente) notes.push(e.attente + " compte(s) créé(s) par e-mail, en attente de confirmation");
     if (Array.isArray(e.refus) && e.refus.length) notes.push("refus : " + e.refus.slice(0, 5).map((x) => x.valeur + " " + x.n).join(" · "));
     if (notes.length) c.append(el("p", "discret", notes.join(" · ")));
     z.append(c);
@@ -1208,6 +1209,7 @@
     rendreMois();
     const cr = d.croissance;
     const etat = $("croissanceEtat"), ch = vider("croissanceChiffres"), so = vider("croissanceSources"), li = vider("croissanceLiens"), re = vider("croissanceRetention");
+    vider("croissanceEntonnoir");
     if (cr === undefined) { etat.textContent = "La fonction « pilotage » n'est pas encore à jour."; graphe("grapheActifs", []); return; }
     if (!cr) { nonLu("croissanceSources", "Croissance", "croissance"); etat.textContent = ""; graphe("grapheActifs", []); return; }
     if (cr.absente) {

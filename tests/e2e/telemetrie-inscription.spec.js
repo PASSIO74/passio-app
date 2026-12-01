@@ -971,7 +971,7 @@ test.describe("Télémétrie — inscription, confirmation, connexion", () => {
     await page.locator("#authGoogleBtn").click();
     await attendreSignal(page, "google_refused");
     let evs = await capture(page);
-    expect(evs).toEqual([{ name: "google_refused", meta: { rc: "autre" } }]);
+    expect(evs).toEqual([{ name: "auth_google_started", meta: { kind: "signin" } }, { name: "google_refused", meta: { rc: "autre" } }]);
     expect(await page.evaluate(() => localStorage.getItem("passio_oauth_pending"))).toBeNull();
     // TÉMOIN : un refus garde son propre texte.
     await expect(page.locator("#authMsg")).toContainText("Unsupported provider");
@@ -983,7 +983,7 @@ test.describe("Télémétrie — inscription, confirmation, connexion", () => {
     });
     await page.locator("#authGoogleBtn").click();
     await attendreSignal(page, "google_refused");
-    expect(await capture(page)).toEqual([{ name: "google_refused", meta: { rc: "serveur" } }]);
+    expect(await capture(page)).toEqual([{ name: "auth_google_started", meta: { kind: "signin" } }, { name: "google_refused", meta: { rc: "serveur" } }]);
     await expect(page.locator("#authMsg")).toContainText("ne répond pas");
     await expect(page.locator("#authMsg")).not.toContainText("upstream");
 
@@ -997,7 +997,7 @@ test.describe("Télémétrie — inscription, confirmation, connexion", () => {
     });
     await page.locator("#authGoogleBtn").click();
     await attendreSignal(page, "google_refused");
-    expect(await capture(page)).toEqual([{ name: "google_refused", meta: { rc: "envoi" } }]);
+    expect(await capture(page)).toEqual([{ name: "auth_google_started", meta: { kind: "signin" } }, { name: "google_refused", meta: { rc: "envoi" } }]);
     await expect(page.locator("#authMsg")).toHaveText(await page.evaluate(() => messagePanneAuth("serveur")));
     await expect(page.locator("#authMsg")).toContainText("ne répond pas");
     await expect(page.locator("#authMsg")).not.toContainText("Continuer avec Google");
@@ -1010,7 +1010,7 @@ test.describe("Télémétrie — inscription, confirmation, connexion", () => {
     await page.locator("#authGoogleBtn").click();
     await attendreSignal(page, "auth_exception");
     evs = await capture(page);
-    expect(evs).toEqual([{ name: "auth_exception", meta: { kind: "google", rc: "code" } }]);
+    expect(evs).toEqual([{ name: "auth_google_started", meta: { kind: "signin" } }, { name: "auth_exception", meta: { kind: "google", rc: "code" } }]);
     await expect(page.locator("#authMsg")).toContainText("Connexion Google indisponible");
     // Le drapeau ne survit pas à un départ raté : au prochain démarrage il
     // ferait prendre une arrivée ordinaire pour un retour de Google.
@@ -1155,7 +1155,7 @@ test.describe("Télémétrie — inscription, confirmation, connexion", () => {
     await repartir();
     await page.locator("#authGoogleBtn").click();
     await verdict();
-    expect(await capture(page)).toEqual([{ name: "google_refused", meta: { rc: "sdk" } }]);
+    expect(await capture(page)).toEqual([{ name: "auth_google_started", meta: { kind: "signin" } }, { name: "google_refused", meta: { rc: "sdk" } }]);
     expect(await page.evaluate(() => localStorage.getItem("passio_oauth_pending"))).toBeNull();
 
     await repartir();

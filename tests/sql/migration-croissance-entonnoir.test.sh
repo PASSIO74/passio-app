@@ -8,7 +8,8 @@
 #   ② trafic d'équipe et environnement de développement écartés ;
 #   ③ `auth_submitted` ne compte que la création (kind=signup), jamais la connexion ;
 #   ④ les mesures d'avant (visite, inscription) inchangées ;
-#   ⑤ la fonction reste fermée aux clients ; ⑥ rejouable.
+#   ⑤ les fonctions restent fermées aux clients ; ⑥ rejouable ;
+#   ⑦ la purge courte (prédicat de purge_telemetrie_breve) ne vide plus l'entonnoir.
 # ═══════════════════════════════════════════════════════════════════════════
 set -euo pipefail
 
@@ -73,6 +74,17 @@ create table public.reports (id text primary key, reporter_id text, target_type 
 " >/dev/null
 
 FICHIER "$M1" >/dev/null
+# L'état du 2026-11-21 que la migration exige : la classe protégée, telle qu'en prod avant ce lot.
+Q "
+create function public.telemetrie_protegee(p_type text, p_action text, p_status text, p_severity text, p_http integer, p_correlation text)
+returns boolean language sql immutable set search_path to '' as \$\$
+  select coalesce(p_type, '') in ('error', 'connectivity', 'flow', 'link', 'rt_recv', 'push', 'release', 'session')
+      or coalesce(p_correlation, '') <> '' or coalesce(p_status, '') = 'error' or coalesce(p_http, 0) >= 400
+      or coalesce(p_severity, '') in ('warn', 'warning', 'error', 'fatal', 'critical')
+      or coalesce(p_action, '') in ('acq_signup', 'sentinel_observation_canary') \$\$;
+revoke execute on function public.telemetrie_protegee(text,text,text,text,integer,text) from public, anon, authenticated;
+grant execute on function public.telemetrie_protegee(text,text,text,text,integer,text) to service_role;
+" >/dev/null
 Q "
 insert into auth.users(id,email,created_at,email_confirmed_at) values ('$(U 1)','a@x.fr', now()-interval '30 days', now()-interval '30 days');
 insert into public.telemetry_events(received_at,env,type,action,device_id,meta,auth_uid) values
@@ -111,6 +123,15 @@ verif "① départ Google, refus, attente" "$(N depart_google signup)-$(N inscri
 verif "④ visite et inscription inchangées" "$(N visite instagram)-$(N inscription instagram)" "1-1"
 verif "⑤ authenticated n'agrège pas" "$(COMME authenticated "$(U 1)" "select public.agreger_croissance(current_date)")" "REFUS"
 verif "⑤ anon n'agrège pas" "$(COMME anon '' "select public.agreger_croissance(current_date)")" "REFUS"
+# ⑦ LA PURGE COURTE (contre-revue P0) : le prédicat de purge_telemetrie_breve retire les
+#    `action` non protégées, PUIS le jour est ré-agrégé — l'entonnoir doit survivre.
+Q "insert into public.telemetry_events(received_at,env,type,action,device_id,meta) values (now(),'production','action','ui_open','d1','{}')" >/dev/null
+Q "delete from public.telemetry_events x where x.type in ('perf','click','action','lifecycle')
+     and not public.telemetrie_protegee(x.type, x.action, x.status, x.severity, x.http_status, x.correlation_id)" >/dev/null
+verif "⑦ la purge courte ne retire que l'action ordinaire" "$(Q "select count(*) from public.telemetry_events where action = 'ui_open'")-$(Q "select count(*) from public.telemetry_events where action = 'welcome_shown'")" "0-2"
+Q "select public.agreger_croissance((now() at time zone 'UTC')::date)" >/dev/null
+verif "⑦ ré-agrégé après la purge, l'entonnoir tient" "$(T premiere_visite)-$(T bienvenue_vue)-$(T inscription_envoyee)" "2-1-1"
+verif "⑤ telemetrie_protegee fermée aux clients" "$(COMME authenticated "$(U 1)" "select public.telemetrie_protegee('action','x',null,null,null,null)")" "REFUS"
 verif "⑥ rejouable, même résultat" "$(FICHIER "$M2" >/dev/null 2>&1 && T premiere_visite)" "2"
 
 echo "banc entonnoir de croissance : $ok vert(s), $ko rouge(s)"

@@ -123,9 +123,9 @@ test("⑨ les migrations : pré-tri borné (3 anciens, restrictive, jamais de su
   }
 });
 
-test("⑩ entonnoir d'inscription : étapes dans l'ordre, passage contre l'étape d'avant, jamais 0 % sans mesure", () => {
+test("⑩ entonnoir d'inscription : étapes obligatoires, Google compté avec l'e-mail, maillon faible jamais au-delà de 100 %", () => {
   assert.deepEqual(ETAPES_ENTONNOIR.map((e) => e.mesure),
-    ["premiere_visite", "bienvenue_vue", "passions_choisies", "formulaire_inscription", "inscription_envoyee", "inscription_attente"]);
+    ["premiere_visite", "bienvenue_vue", "formulaire_inscription", "inscription_envoyee"]);
   const cumul = [
     { mesure: "premiere_visite", valeur: "0", n: 30 }, { mesure: "premiere_visite", valeur: "1", n: 10 },
     { mesure: "bienvenue_vue", valeur: "0", n: 36 },
@@ -138,15 +138,24 @@ test("⑩ entonnoir d'inscription : étapes dans l'ordre, passage contre l'étap
     { mesure: "visite", valeur: "direct", n: 99 },
   ];
   const e = entonnoir(cumul);
-  assert.deepEqual(e.etapes.map((x) => [x.n, x.passage]), [[40, null], [36, 90], [9, 25], [6, 67], [3, 50], [3, 100]]);
-  assert.equal(e.google, 2, "seuls les départs Google de CRÉATION comptent");
+  // 3 e-mails + 2 départs Google de CRÉATION (les connexions Google ne comptent pas).
+  assert.deepEqual(e.etapes.map((x) => [x.n, x.passage]), [[40, null], [36, 90], [6, 17], [5, 83]]);
+  assert.equal(e.faible, "formulaire_inscription");
+  assert.equal(e.google, 2);
+  assert.equal(e.passions, 9, "facultatif : une information, jamais une marche");
+  assert.equal(e.attente, 3);
   assert.deepEqual(e.refus, [{ valeur: "deja_utilise", n: 1 }]);
   assert.equal(e.vide, false);
+  // Un passage > 100 % (connexion puis bascule sur la création) n'est jamais le maillon faible.
+  const e3 = entonnoir([{ mesure: "premiere_visite", valeur: "0", n: 10 }, { mesure: "bienvenue_vue", valeur: "0", n: 8 },
+    { mesure: "formulaire_inscription", valeur: "x", n: 2 }, { mesure: "inscription_envoyee", valeur: "email", n: 3 }]);
+  assert.equal(e3.etapes[3].passage, 150);
+  assert.equal(e3.faible, "formulaire_inscription");
   // Une étape à zéro devant : le passage suivant est null (pas de base), jamais un faux taux.
   const e2 = entonnoir([{ mesure: "bienvenue_vue", valeur: "0", n: 4 }]);
   assert.equal(e2.etapes[1].passage, null);
+  assert.equal(e2.faible, "formulaire_inscription", "4 cartes vues, 0 formulaire : 0 %, un vrai décrochage");
   assert.equal(entonnoir([]).vide, true);
-  // croissance() l'expose.
   assert.equal(croissance({ cumul }).entonnoir.etapes[0].n, 40);
 });
 
@@ -160,4 +169,10 @@ test("⑪ migration de l'entonnoir : une clé par appareil, valeurs réduites, f
   assert.match(mig, /\(t\.meta ->> 'trafic'\) is null/, "public seulement");
   assert.match(mig, /security definer/i);
   assert.match(mig, /^begin;$/m); assert.match(mig, /^commit;$/m);
+  // Contre-revue P0 : sans la classe protégée, purge_telemetrie_breve vide l'agrégat en ~50 h.
+  const prot = mig.slice(mig.indexOf("function public.telemetrie_protegee"), mig.indexOf("function public.agreger_croissance"));
+  for (const a of ["acq_signup", "sentinel_observation_canary", "first_run_started", "welcome_shown", "guest_passions_saved", "guest_signup_started", "auth_submitted", "auth_google_started", "signup_refused", "signup_pending_confirmation"]) {
+    assert.ok(prot.includes("'" + a + "'"), a + " protégée de la purge courte");
+  }
+  assert.match(prot, /immutable/i);
 });

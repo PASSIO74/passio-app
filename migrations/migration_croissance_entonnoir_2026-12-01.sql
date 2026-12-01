@@ -7,13 +7,23 @@
 -- entre l'arrivée (130 visites-appareil-jour en 30 jours) et la création du
 -- compte, rien n'est lisible : les signaux existent dans `telemetry_events`
 -- (first_run_started, guest_passions_saved, guest_signup_started,
--- auth_submitted, signup_refused, signup_pending_confirmation) mais la classe
--- courte part à 3 jours, et 3 jours ne contenaient qu'UN nouveau visiteur.
+-- auth_submitted, signup_refused, signup_pending_confirmation) mais ce sont des
+-- `action` de la classe COURTE : `purge_telemetrie_breve` (:52) les retire au
+-- bout de 26 h, et 3 jours de télémétrie ne contenaient qu'UN nouveau visiteur.
 -- Aucun maillon ne peut donc être désigné, ni aucun correctif jugé.
 --
--- Ce lot ne change QUE `agreger_croissance(date)` : il ajoute à
--- `croissance_jour` une mesure par étape du parcours, UN APPAREIL PAR JOUR
--- (même clé que `visite`). Le client ajoute deux signaux (même lot) :
+-- Ce lot change DEUX fonctions, rien d'autre :
+--   ① `telemetrie_protegee(...)` : les huit actions de l'entonnoir entrent dans
+--      la classe PROTÉGÉE, comme `acq_signup`. ⚠️ SANS ÇA, L'AGRÉGAT SE VIDE
+--      (contre-revue du 2026-12-01, P0) : `agreger_croissance` réécrit le jour
+--      ENTIER, et `purge_telemetrie_breve` le ré-agrège chaque heure pendant
+--      qu'elle en retire les lignes ; au bout de ~50 h, le jour retombait à zéro.
+--      Protégées, elles vivent 3 jours comme `session`/`link`, et la purge des
+--      paliers ne ré-agrège jamais un jour après en avoir retiré les lignes.
+--      Volume : une poignée d'événements par nouveau visiteur ; au palier 2 du
+--      délestage, elles continuent d'être écrites (voulu : c'est l'acquisition).
+--   ② `agreger_croissance(date)` : une mesure par étape du parcours, UN
+--      APPAREIL PAR JOUR (même clé que `visite`). Le client ajoute deux signaux :
 -- `welcome_shown` (carte de bienvenue posée) et `auth_google_started`.
 --
 --   premiere_visite        first_run_started            valeur : deep (0/1)
@@ -31,15 +41,17 @@
 -- RECOPIÉ À L'IDENTIQUE de la définition lue en production le 2026-12-01
 -- (pg_get_functiondef), pas des fichiers de migrations.
 --
--- Aucune table, aucun droit, aucune planification ne change : la fonction
--- garde son propriétaire, `security definer`, `search_path = ''` et ses GRANT
--- (CREATE OR REPLACE conserve l'ACL). Le prochain passage horaire de
+-- Aucune table, aucun droit, aucune planification ne change : les deux
+-- fonctions gardent propriétaire, `search_path = ''` et GRANT (CREATE OR
+-- REPLACE conserve l'ACL) ; `telemetrie_protegee` reste IMMUTABLE (aucun index
+-- ne l'utilise, vérifié en prod le 01/12). Le prochain passage horaire de
 -- `agreger_croissance` réécrit les jours encore présents en télémétrie brute ;
 -- les jours déjà purgés ne gagnent rien (absence de preuve, pas zéro).
 --
 -- Canal ③ d'ADR-012 : `npm run migration:appliquer -- migrations/migration_croissance_entonnoir_2026-12-01.sql`
 -- REJOUABLE. RETOUR ARRIÈRE : réappliquer la définition de
--- migrations/migration_croissance_2026-11-01.sql (bloc `agreger_croissance`) ;
+-- migrations/migration_croissance_2026-11-01.sql (bloc `agreger_croissance`) et
+-- celle de `telemetrie_protegee` de migrations/migration_telemetrie_classes_2026-11-21.sql ;
 -- les lignes des nouvelles mesures peuvent rester (aucun lecteur ne les exige)
 -- ou partir : delete from public.croissance_jour where mesure in (…huit mesures…);
 -- BANC : tests/sql/migration-croissance-entonnoir.test.sh
@@ -52,11 +64,33 @@ set local statement_timeout = '60s';
 do $g$ begin
   if to_regclass('public.croissance_jour') is null
      or to_regclass('public.activite_jour') is null
-     or to_regprocedure('public.agreger_croissance(date)') is null then
-    raise exception 'croissance_jour / activite_jour / agreger_croissance absents : appliquer d''abord migration_croissance_2026-11-01.sql'
+     or to_regprocedure('public.agreger_croissance(date)') is null
+     or to_regprocedure('public.telemetrie_protegee(text,text,text,text,integer,text)') is null then
+    raise exception 'croissance_jour / activite_jour / agreger_croissance / telemetrie_protegee absents : appliquer d''abord migration_croissance_2026-11-01.sql et migration_telemetrie_classes_2026-11-21.sql'
       using errcode = 'object_not_in_prerequisite_state';
   end if;
 end $g$;
+
+-- ── ① La classe protégée : recopiée de la définition LUE EN PROD le 2026-12-01,
+--    seule la dernière liste d'actions s'allonge des huit signaux de l'entonnoir. ──
+create or replace function public.telemetrie_protegee(p_type text, p_action text, p_status text, p_severity text, p_http integer, p_correlation text)
+ returns boolean
+ language sql
+ immutable
+ set search_path to ''
+as $function$
+  select coalesce(p_type, '') in ('error', 'connectivity', 'flow', 'link', 'rt_recv', 'push', 'release', 'session')
+      or coalesce(p_correlation, '') <> ''
+      or coalesce(p_status, '') = 'error'
+      or coalesce(p_http, 0) >= 400
+      or coalesce(p_severity, '') in ('warn', 'warning', 'error', 'fatal', 'critical')
+      or coalesce(p_action, '') in ('acq_signup', 'sentinel_observation_canary',
+                                    'first_run_started', 'welcome_shown', 'guest_passions_saved',
+                                    'guest_signup_started', 'auth_submitted', 'auth_google_started',
+                                    'signup_refused', 'signup_pending_confirmation')
+$function$;
+
+-- ── ② L'agrégation ──
 
 create or replace function public.agreger_croissance(p_jour date)
  returns integer
@@ -159,6 +193,18 @@ union all select 2, true, 'security definer et search_path vide conservés',
 union all select 3, true, 'ni anon ni authenticated n''exécutent agreger_croissance',
        case when not has_function_privilege('anon', 'public.agreger_croissance(date)', 'EXECUTE')
              and not has_function_privilege('authenticated', 'public.agreger_croissance(date)', 'EXECUTE')
+            then 'OK' else 'ECHEC' end
+union all select 4, true, 'les huit actions de l''entonnoir sont protégées de la purge courte, une action ordinaire non',
+       case when (select bool_and(public.telemetrie_protegee('action', a, null, null, null, null))
+                    from unnest(array['first_run_started','welcome_shown','guest_passions_saved','guest_signup_started',
+                                      'auth_submitted','auth_google_started','signup_refused','signup_pending_confirmation']) a)
+             and not public.telemetrie_protegee('action', 'ui_open', null, null, null, null)
+             and public.telemetrie_protegee('action', 'acq_signup', null, null, null, null)
+             and public.telemetrie_protegee('session', 'start', null, null, null, null)
+            then 'OK' else 'ECHEC' end
+union all select 5, true, 'telemetrie_protegee reste fermée aux clients',
+       case when not has_function_privilege('anon', 'public.telemetrie_protegee(text,text,text,text,integer,text)', 'EXECUTE')
+             and not has_function_privilege('authenticated', 'public.telemetrie_protegee(text,text,text,text,integer,text)', 'EXECUTE')
             then 'OK' else 'ECHEC' end;
 
 do $$
@@ -175,7 +221,7 @@ end $$;
 
 -- Rejoue les jours encore présents en télémétrie brute (rejouable : chaque jour est réécrit entier).
 insert into passio_ce_verdict
-select 4, false, 'information — lignes réécrites pour J-2, J-1 et aujourd''hui',
+select 6, false, 'information — lignes réécrites pour J-2, J-1 et aujourd''hui',
        (public.agreger_croissance(((now() at time zone 'UTC')::date) - 2)
       + public.agreger_croissance(((now() at time zone 'UTC')::date) - 1)
       + public.agreger_croissance((now() at time zone 'UTC')::date))::text;

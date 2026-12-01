@@ -68,26 +68,39 @@ export function retentionCohorte(c, maintenant = Date.now()) {
  * chaque étape — le rapport entre étapes reste lisible, pas l'absolu.
  */
 export const ETAPES_ENTONNOIR = Object.freeze([
-  Object.freeze({ mesure: "premiere_visite", libelle: "Première visite" }),
+  Object.freeze({ mesure: "premiere_visite", libelle: "Visite sans compte" }),
   Object.freeze({ mesure: "bienvenue_vue", libelle: "Carte de bienvenue vue" }),
-  Object.freeze({ mesure: "passions_choisies", libelle: "Passions choisies" }),
   Object.freeze({ mesure: "formulaire_inscription", libelle: "Formulaire d'inscription ouvert" }),
-  Object.freeze({ mesure: "inscription_envoyee", libelle: "Inscription envoyée (e-mail)" }),
-  Object.freeze({ mesure: "inscription_attente", libelle: "Compte créé, e-mail envoyé" }),
+  // E-mail ET Google : le départ vers Google n'émet pas `auth_submitted`. Les
+  // compter à part désignerait « envoyée » comme décrochage à tort (contre-revue P2).
+  Object.freeze({ mesure: "inscription_envoyee", libelle: "Inscription envoyée (e-mail ou Google)", plus: "depart_google" }),
 ]);
 
-/** Les étapes, leur total et le passage depuis l'étape précédente (null sans base). */
+/**
+ * Les étapes OBLIGATOIRES du parcours, leur total et le passage depuis l'étape
+ * d'avant (null sans base). Choisir ses passions est FACULTATIF (« Créer un
+ * compte » mène au formulaire sans) : c'est une information à côté, jamais une
+ * marche — sinon le « plus faible » désignerait un faux coupable. Un passage
+ * au-delà de 100 % (on peut ouvrir la connexion puis basculer sur la création)
+ * n'est jamais le maillon faible.
+ */
 export function entonnoir(cumul) {
   let precedent = null;
+  const google = total(parValeur(cumul, "depart_google").filter((x) => x.valeur === "signup"));
   const etapes = ETAPES_ENTONNOIR.map((e) => {
-    const n = total(parValeur(cumul, e.mesure));
+    const n = total(parValeur(cumul, e.mesure)) + (e.plus ? google : 0);
     const passage = precedent === null ? null : pct(n, precedent);
     precedent = n;
     return { mesure: e.mesure, libelle: e.libelle, n, passage };
   });
+  const mesures = etapes.filter((x) => x.passage != null && x.passage < 100);
+  const faible = mesures.length ? mesures.reduce((m, x) => (x.passage < m.passage ? x : m)).mesure : null;
   return {
     etapes,
-    google: total(parValeur(cumul, "depart_google").filter((x) => x.valeur === "signup")),
+    faible,
+    google,
+    passions: total(parValeur(cumul, "passions_choisies")),
+    attente: total(parValeur(cumul, "inscription_attente")),
     refus: parValeur(cumul, "inscription_refusee"),
     // Rien encore agrégé : l'écran dit « pas encore de mesure », jamais 0 %.
     vide: etapes.every((e) => e.n === 0),
