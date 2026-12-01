@@ -41,7 +41,9 @@ test("une capture d'écran haute s'affiche en entier (Studio, fil, publication)"
       d.remove();
       return fit;
     };
-    const fil = mesure(document.getElementById("feedList") || document.body);
+    // Pas de repli sur <body> : il rendrait la mesure du fil creuse.
+    const feedList = document.getElementById("feedList");
+    const fil = feedList ? mesure(feedList) : "absent";
     const ailleurs = mesure(document.body);
     return { studio, fil, ailleurs };
   });
