@@ -127,7 +127,7 @@ test.describe("Contrôle général 2026-11-10", () => {
     expect(r.repli, "le repli a bien été essayé avant le retrait").toBe(r.attendu);
     expect(r.repliEssaye).toBe("1");
     expect(r.sansRepli).toBeNull();
-    expect(r.pastilles, "la bulle garde sa pastille d'emoji").toBe(2);
+    expect(r.pastilles, "plus de pastille d'emoji sur la bulle (2026-12-01)").toBe(0);
     expect(r.affichees, "l'échec efface l'image sans toucher à `display`").toBe(2);
   });
 

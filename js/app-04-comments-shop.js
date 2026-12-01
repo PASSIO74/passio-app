@@ -5109,7 +5109,10 @@ async function openUserProfile(authorId, source) {
           return passionTileHTML({
             emoji: p.emoji || "\u2728",
             label: label,
-            photoUrl: passionPhotoUrl(pas),
+            // Sa photo de passion (URL Storage publiée par `_chargeProfilComplete`)
+            // d'abord, l'illustration du catalogue ensuite. Contenu d'un autre
+            // compte : `passionTileHTML` le passe par `safeUrlAttr`.
+            photoUrl: (typeof p.photoUrl === "string" && /^https:\/\//i.test(p.photoUrl) ? p.photoUrl : null) || passionPhotoUrl(pas),
             fallbackUrl: passionPhotoFallback(p.id),
             selected: false,
             dimmed: false,
