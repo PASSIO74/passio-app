@@ -21,6 +21,7 @@
 - ✂️ LIEN COMPACT ET MESSAGE COURT — le texte sous l'aperçu WhatsApp était illisible (2026-11-14)
 - 🧭 AUDIT DES ROUTES NETLIFY — netlify.toml l'emportait sur _headers (2026-11-15)
 - 🤝 « TU Y VAS AVEC QUELQU'UN ? » — le participant invite à son tour (2026-11-30)
+- 📲 BANDEAU « INSTALLER » — un lien partagé, puis UN bouton (2026-12-01)
 
 ---
 
@@ -371,3 +372,33 @@ Dans le même lot : **`goTo` ne rend plus rien tant que `state` est nul** (app-0
 précédant la fin de `boot()` levait « reading 'currentMood' » (Android, production, 2026-11-30).
 
 Verrou : `tests/e2e/inviter-ami-apres-inscription.spec.js` (5) — le ⑤ réinjecté sans la garde : rouge.
+
+---
+
+## 📲 BANDEAU « INSTALLER » — un lien partagé, puis UN bouton (2026-12-01)
+
+Demande de Benjamin : « cliquer sur le lien et ensuite directement un bouton INSTALLER, tout très simple ».
+
+**Mesuré avant** (iPhone 13 et Pixel 7 émulés, visiteur neuf) : le lien ouvre DIRECTEMENT le fil (`first-run.js`,
+entrée directe). Le seul bouton « Installer l'application » (`#btn-install-app`) vivait sur la landing, qui n'est
+plus montrée à un visiteur ; l'« entrée des Paramètres » citée par platform.js n'existe pas. **Aucune porte
+d'installation visible au premier clic**, ni sur iPhone ni sur Android.
+
+**Ce qui est posé** — `js/installer-bandeau.js` (autonome, styles injectés, enfant de `<body>`) : bandeau en bas du
+fil, au-dessus de la barre de navigation : logo · « Installe l'app sur ton téléphone » · **INSTALLER** · ×.
+- Android Chrome/Edge/Samsung/Opera : la fenêtre NATIVE (`beforeinstallprompt`, capté par platform.js) ; jusqu'à
+  3 s d'attente si elle n'est pas encore arrivée (bouton « … »), sinon guide du menu ⋮ / ≡.
+- Android dans une appli (WebView `; wv)`, Instagram, Facebook, Messenger…) ou Firefox : le MÊME lien part dans
+  Chrome (`intent://…;package=com.android.chrome;S.browser_fallback_url=…`). Le fragment `#…` ne survit pas à
+  la syntaxe intent ; chemin et paramètres (`?plk`) oui.
+- iPhone Safari : Apple n'autorise AUCUNE installation par un bouton — guide en 3 étapes + flèche vers le bas.
+- iPhone hors Safari (Chrome iOS, navigateurs intégrés) : « Ouvrir dans Safari » par `x-safari-https://` (iOS 17+).
+  ⚠️ L'ancien bouton du même nom (app-09, cas 3) faisait `location.href = "https://…"` : il RESTAIT dans le même
+  navigateur. Repli écrit si l'appli hôte bloque le schéma.
+
+**Invariants** : jamais de mur (seulement sur `body.screen-feed-active`, z-index 900 < modales 10001) ; × le range
+3 jours (`passio_installer_ferme_le`) ; disparaît sur `appinstalled` ou en mode installé. Coupures :
+`localStorage.passio_ui_installer="0"`, `window.PASSIO_INSTALLER=false`. **Sous automate (`navigator.webdriver`)
+il se tait** — une vingtaine de suites émulent un téléphone et un fixe imprévu y intercepterait des clics ; sa
+suite l'appelle par `passio_installer_test="1"`. Verrou : `tests/e2e/installer-bandeau.spec.js` (8).
+
