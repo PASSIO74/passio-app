@@ -3977,11 +3977,10 @@ function identitePassionsHTML(u, cls) {
 // inbox, notifications. Elles sont toujours vivantes, et ADR-011 §3 avec elles.
 //
 // ⚠️ `openPassionExplorer(pid, retourUserId)` (app-07) garde son second argument
-// et son lien « ← Retour au profil » alors qu'AUCUN appelant ne le passe plus.
-// C'est délibéré : le jour où une porte vers la page d'une passion réapparaît
-// dans une modale, l'oublier rendrait la personne introuvable (`openModal`
-// n'empile pas). Le chemin est couvert par un test qui l'appelle directement,
-// et il ne peut rien peindre tant que personne ne passe l'argument.
+// et son lien « ← Retour au profil ». Ce jour est venu le 2026-11-30 : la
+// passion d'un post est cliquable, et dans le profil visité elle passe l'auteur
+// en retour (`_ouvrirPassionDepuisPost`) — sans lui, la personne devenait
+// introuvable (`openModal` n'empile pas).
 // ══════════════════════════════════════════════════════════════════════════
 
 function userById(id) {
@@ -12152,20 +12151,48 @@ function texteActivitePartagee(p) {
 // La passion d'une publication, CLIQUABLE (2026-11-30, demande de Benjamin :
 // « pouvoir cliquer et ouvrir la page de la passion sur un post »). Un seul
 // émetteur pour les deux en-têtes (carte du fil et `openPost`).
-// ⚠️ `event.stopPropagation()` : la mention vit DANS `.post-author`, dont le clic
-// ouvre le profil de l'auteur — sans lui, les deux s'ouvraient l'un sur l'autre.
+// ⚠️ `event.stopPropagation()` (dans `_ouvrirPassionDepuisPost`) : la mention vit
+// DANS `.post-author`, dont le clic ouvre le profil de l'auteur.
 // ⚠️ Le `textContent` reste celui d'avant à l'octet près (deux suites l'assertent).
-// Sans identifiant de passion, la mention reste un simple texte : il n'y a pas de
-// page à ouvrir. Idem pour un identifiant INCONNU (passion perso d'un autre
-// compte, référentiel pas encore chargé) : `passionById` rend alors son
-// générique « ✨ Passion », le seul retour SANS `id` — rien de vrai à ouvrir.
+// Sans identifiant de passion, la mention reste un simple texte. Idem pour un
+// identifiant INCONNU (passion perso d'un autre compte, référentiel pas encore
+// chargé) : `passionById` rend alors son générique « ✨ Passion », le seul
+// retour SANS `id` — rien de vrai à ouvrir.
 // Activation clavier : le gestionnaire générique des `[role="button"]` (app-08).
-function _passionTagPostHTML(pid, passion) {
+// ⚠️ Toute fonction appelée ici l'est aussi par `openPost`, que la fixture
+// `tests/e2e/medias-proteges-local.cjs` extrait avec ses dépendances NOMMÉES.
+function _lienPassionPost(pid, passion) { return !!(pid && passion && passion.id); }
+function _passionTagPostHTML(pid, passion, authorId) {
   const txt = escapeHtml(passion.emoji) + " " + escapeHtml(passion.label);
-  if (!pid || !passion.id) return '<span class="post-passion-tag">' + txt + '</span>';
+  if (!_lienPassionPost(pid, passion)) return '<span class="post-passion-tag">' + txt + '</span>';
   return '<span class="post-passion-tag" role="button" tabindex="0" data-passion-id="' + escapeHtml(pid) + '"'
     + ' aria-label="Voir la passion ' + escapeHtml(passion.label) + '"'
-    + ' onclick="event.stopPropagation();openPassionExplorer(\'' + escapeJsArg(pid) + '\',\'\',\'' + escapeJsArg(passion.label) + '\')">' + txt + '</span>';
+    + ' onclick="_ouvrirPassionDepuisPost(event,\'' + escapeJsArg(pid) + '\',\'' + escapeJsArg(passion.label) + '\',\'' + escapeJsArg(authorId || "") + '\')">' + txt + '</span>';
+}
+// ⚠️ UN BOUTON NE CONTIENT PAS DE BOUTON (ARIA). Quand la mention est cliquable,
+// `.post-author` devient un conteneur tabulable (`data-clavier`, la convention
+// DEV-02 d'app-08) au lieu d'un `role="button"` : Entrée l'active toujours, et
+// la photo garde son nom accessible « Profil de X ».
+function _roleAuteurPost(pid, passion) {
+  return _lienPassionPost(pid, passion) ? 'data-clavier="1"' : 'role="button"';
+}
+// Le CHEMIN DE RETOUR (2026-11-30). `openModal` N'EMPILE PAS : ouvrir la page
+// d'une passion depuis un post affiché dans le profil visité REMPLAÇAIT ce
+// profil, et la fermeture rendait le fil. Les posts de `#visitedContent` sont
+// ceux du compte visité : leur auteur EST le profil à restituer, et
+// `openPassionExplorer` sait peindre « ← Retour au profil » (son 2ᵉ argument,
+// gardé exprès pour ce jour — voir la note sur `openPassionExplorer` plus haut).
+function _ouvrirPassionDepuisPost(ev, pid, label, authorId) {
+  try { if (ev && ev.stopPropagation) ev.stopPropagation(); } catch (e) {}
+  let retour = "";
+  try {
+    // L'ENDROIT CLIQUÉ, pas le document : seule une carte peinte DANS le profil
+    // visité (modale active) restitue son auteur — une surface future peinte
+    // par `renderPostHTML` ailleurs au-dessus de la modale n'en hérite pas.
+    const ici = ev && ev.target && ev.target.closest ? ev.target.closest("#visitedContent") : null;
+    if (authorId && ici && ici.closest("#modalBackdrop.active")) retour = authorId;
+  } catch (e) { retour = ""; }
+  openPassionExplorer(pid, retour, label);
 }
 
 function renderPostHTML(p) {
@@ -12362,10 +12389,10 @@ function renderPostHTML(p) {
   return `<article class="post" data-postid="${escapeHtml(p.id)}">
     <div class="post-header">
       <div class="avatar" role="button" tabindex="0" aria-label="Profil de ${escapeHtml(author.name || "Moi")}" style="background:${avatarBg(author)};cursor:pointer;" onclick="_contexteDepuisPublication('${escapeJsArg(p.id)}');openUserProfile('${escapeJsArg(p.authorId)}','${escapeJsArg(p._source)}')">${avatarInner(author)}</div>
-      <div class="post-author" role="button" tabindex="0" style="cursor:pointer;" onclick="_contexteDepuisPublication('${escapeJsArg(p.id)}');openUserProfile('${escapeJsArg(p.authorId)}','${escapeJsArg(p._source)}')">
+      <div class="post-author" ${_roleAuteurPost(p.passion, passion)} tabindex="0" style="cursor:pointer;" onclick="_contexteDepuisPublication('${escapeJsArg(p.id)}');openUserProfile('${escapeJsArg(p.authorId)}','${escapeJsArg(p._source)}')">
         <div class="post-author-name">${escapeHtml(author.name || "Moi")}</div>
         <div class="post-author-meta">
-          ${_passionTagPostHTML(p.passion, passion)} · ${fmtTime(p.createdAt)}${p.editedAt ? ' · <span class="post-modifie">modifié</span>' : ""}
+          ${_passionTagPostHTML(p.passion, passion, p.authorId)} · ${fmtTime(p.createdAt)}${p.editedAt ? ' · <span class="post-modifie">modifié</span>' : ""}
           ${p._source === "me" && p.syncStatus ? `
             ${/* LOT-1 (CRE-C04) : 12 px et couleurs AA sur blanc (#0f5c3d 7,8:1, #7a4c05 7,3:1, #8f1d18 8,9:1) — l'ancien vert #22c55e en 10 px tombait à 2,3:1. */ ""}
             ${p.syncStatus === "syncing" ? '<span class="post-sync" style="margin-left:8px;font-size:12px;color:var(--muted);">Envoi…</span>' : ""}
@@ -12462,9 +12489,9 @@ async function openPost(id) {
     <div class="post" data-postid="${escapeHtml(id)}" style="cursor:default;">
       <div class="post-header">
         <div class="avatar" role="button" tabindex="0" aria-label="Profil de ${escapeHtml(author.name || "Utilisateur")}" style="background:${avatarBg(author)};cursor:pointer;" onclick="openUserProfile('${escapeJsArg(post.authorId)}','${escapeJsArg(post._source || "seed")}')">${avatarInner(author)}</div>
-        <div class="post-author" role="button" tabindex="0" style="cursor:pointer;" onclick="openUserProfile('${escapeJsArg(post.authorId)}','${escapeJsArg(post._source || "seed")}')">
+        <div class="post-author" ${_roleAuteurPost(post.passion, passion)} tabindex="0" style="cursor:pointer;" onclick="openUserProfile('${escapeJsArg(post.authorId)}','${escapeJsArg(post._source || "seed")}')">
           <div class="post-author-name">${escapeHtml(author.name || "Utilisateur")}</div>
-          <div class="post-author-meta">${_passionTagPostHTML(post.passion, passion)} · ${fmtTime(post.createdAt)}${post.editedAt ? ' · <span class="post-modifie">modifié</span>' : ""}</div>
+          <div class="post-author-meta">${_passionTagPostHTML(post.passion, passion, post.authorId)} · ${fmtTime(post.createdAt)}${post.editedAt ? ' · <span class="post-modifie">modifié</span>' : ""}</div>
         </div>
         ${_boutonOptionsPost(post)}
         ${_moodTagHTML(post.mood)}

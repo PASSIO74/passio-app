@@ -85,3 +85,64 @@ test("la vraie page de la passion s'ouvre depuis la carte", async ({ page }) => 
   await expect(page.locator("#modalBackdrop.active")).toBeVisible();
   await expect(page.locator("#modalBackdrop .modal")).toContainText("Cuisine");
 });
+
+// ── Suites du 2026-11-30 (« met en place ») ─────────────────────────────────
+// ④ Un bouton ne contient pas de bouton (ARIA) : quand la mention est cliquable,
+//    `.post-author` devient un conteneur tabulable (`data-clavier`), et Entrée
+//    sur lui ouvre toujours le profil. Sans mention cliquable, il reste bouton.
+test("④ .post-author n'est plus un bouton qui contient un bouton, et s'active toujours au clavier", async ({ page }) => {
+  await bootOnboarded(page);
+  await rendre(page, POST);
+  const avec = await page.evaluate(() => {
+    const a = document.querySelector("#__pcp .post-author");
+    return { role: a.getAttribute("role"), clavier: a.getAttribute("data-clavier"), tab: a.getAttribute("tabindex"),
+      imbriques: document.querySelectorAll('#__pcp [role="button"] [role="button"]').length };
+  });
+  expect(avec.role, "plus de role=button sur le conteneur").toBeNull();
+  expect(avec.clavier).toBe("1");
+  expect(avec.tab).toBe("0");
+  expect(avec.imbriques, "aucun bouton dans un bouton").toBe(0);
+  await page.locator("#__pcp .post-author").focus();
+  await page.keyboard.press("Enter");
+  expect((await page.evaluate(() => window.__appels)).map((a) => a[0])).toEqual(["profil"]);
+
+  await rendre(page, Object.assign({}, POST, { id: "p_pcp3", passion: "" }));
+  const sans = await page.evaluate(() => document.querySelector("#__pcp .post-author").getAttribute("role"));
+  expect(sans, "sans mention cliquable, le conteneur reste un bouton").toBe("button");
+});
+
+// ⑤ Le CHEMIN DE RETOUR : `openModal` n'empile pas. Depuis un post du profil
+//    visité, la page de la passion doit offrir « ← Retour au profil », et ce
+//    lien doit rendre le profil. Depuis le fil, pas de retour inventé.
+test("⑤ depuis le profil visité, la page de la passion ramène au profil", async ({ page }) => {
+  await bootOnboarded(page);
+  await page.evaluate(() => openUserProfile("u_lea"));
+  await expect(page.locator("#modalBackdrop.active #visitedContent")).toBeAttached();
+  await page.evaluate((post) => {
+    const c = document.getElementById("visitedContent");
+    const d = document.createElement("div");
+    d.id = "__pcp_v";
+    d.innerHTML = renderPostHTML(Object.assign({}, post, { id: "p_pcp_v", authorId: "u_lea" }));
+    c.prepend(d);
+  }, POST);
+  await page.locator("#__pcp_v .post-passion-tag").click();
+  await expect(page.locator("#modalBackdrop .passion-explorer-retour .link")).toBeVisible();
+  await expect(page.locator("#modalBackdrop .modal")).toContainText("Cuisine");
+  await page.locator("#modalBackdrop .passion-explorer-retour .link").click();
+  await expect(page.locator("#modalBackdrop.active #visitedContent")).toBeAttached();
+  // Le BON profil : un retour vers un autre compte passerait la ligne au-dessus.
+  expect(await page.evaluate(() => window._visited && window._visited.authorId)).toBe("u_lea");
+});
+
+test("⑤ bis depuis le fil, la page de la passion n'invente pas de retour", async ({ page }) => {
+  await bootOnboarded(page);
+  await page.evaluate((post) => {
+    const box = document.createElement("div");
+    box.id = "__pcp";
+    box.innerHTML = renderPostHTML(post);
+    document.body.prepend(box);
+  }, POST);
+  await page.locator("#__pcp .post-passion-tag").click();
+  await expect(page.locator("#modalBackdrop.active")).toBeVisible();
+  await expect(page.locator("#modalBackdrop .passion-explorer-retour")).toHaveCount(0);
+});
