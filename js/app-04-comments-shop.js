@@ -5253,10 +5253,13 @@ async function openUserProfile(authorId, source) {
   var _bloqueParMoi = (typeof isBlocked === "function") && isBlocked(authorId);
   // LOT-16 (PRO-C09) : la croix vient d'`openModal` ; la seconde (un span) est retirée.
   // LOT-16 (PRO-C10) : ouvert depuis une liste, le profil y ramène.
-  var _retourListe = source === "liste-abonnes"
-    ? '<button type="button" class="profil-retour-liste" onclick="openFollowersList()">← Abonnés</button>'
-    : source === "liste-abonnements"
-      ? '<button type="button" class="profil-retour-liste" onclick="openFollowingList()">← Abonnements</button>'
+  // 2026-12-01 : « liste-abonnes|<uid> » = la liste d'un AUTRE compte.
+  var _srcListe = String(source || "").split("|");
+  var _proprio = _srcListe[1] || "";
+  var _retourListe = _srcListe[0] === "liste-abonnes"
+    ? '<button type="button" class="profil-retour-liste" onclick="openFollowersList(\'' + escapeJsArg(_proprio) + '\')">← Abonnés</button>'
+    : _srcListe[0] === "liste-abonnements"
+      ? '<button type="button" class="profil-retour-liste" onclick="openFollowingList(\'' + escapeJsArg(_proprio) + '\')">← Abonnements</button>'
       : '';
   var html = _retourListe + '\
     <!-- OPTIONS DU PROFIL VISITE : voir openVisitedProfileMenu ci-dessus. -->\
@@ -5274,8 +5277,8 @@ async function openUserProfile(authorId, source) {
         ' + (rsLinks.length ? '<div class="main-profile-rs">' + rsLinks.map(function(l) { return '<a class="main-profile-rs-link" href="' + safeUrlAttr(l.url || "") + '" target="_blank" rel="noopener">' + (RS_ICONS[l.platform] || "🔗") + ' ' + escapeHtml(l.platform || "lien") + '</a>'; }).join("") + '</div>' : '') + '\
         <div class="main-profile-stats">\
           <div class="main-profile-stat"><span>' + postCount + '</span><span>publication' + (postCount > 1 ? "s" : "") + '</span></div>\
-          <div class="main-profile-stat"><span data-abonnes-visite="' + followerCount + '" data-suivi-initial="' + ((typeof etatSuivi === "function" && etatSuivi(authorId) === "suivi") ? 1 : 0) + '">' + followerCount + '</span><span>abonnés</span></div>\
-          <div class="main-profile-stat"><span>' + followingCount + '</span><span>abonnements</span></div>\
+          <div class="main-profile-stat stat-liste" role="button" tabindex="0" aria-label="Voir les abonnés" onclick="openFollowersList(\'' + escapeJsArg(authorId) + '\')" style="cursor:pointer;"><span data-abonnes-visite="' + followerCount + '" data-suivi-initial="' + ((typeof etatSuivi === "function" && etatSuivi(authorId) === "suivi") ? 1 : 0) + '">' + followerCount + '</span><span>abonnés</span></div>\
+          <div class="main-profile-stat stat-liste" role="button" tabindex="0" aria-label="Voir les abonnements" onclick="openFollowingList(\'' + escapeJsArg(authorId) + '\')" style="cursor:pointer;"><span>' + followingCount + '</span><span>abonnements</span></div>\
         </div>\
         <div class="stories-une" id="visitedStoriesUne" hidden></div>\
       </div>\

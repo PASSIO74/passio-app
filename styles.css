@@ -15048,3 +15048,5 @@ label.field > span.ev-champ-erreur {
 .post-author-meta .post-passion-tag[role="button"]:focus-visible {
   text-decoration: underline;
 }
+/* 2026-12-01 : listes abonnés/abonnements d'un autre compte — retour au profil dans le flux, pas en surimpression du titre. */
+.personnes-retour-profil { position: static; margin: 0 0 6px; box-shadow: none; background: rgba(124, 58, 237, 0.1); }
