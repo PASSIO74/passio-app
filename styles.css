@@ -13043,7 +13043,7 @@ button, a, label, select, summary,
 /* 2026-12-01 (retour testeuse : une capture d'écran publiée n'apparaissait jamais
    entière) : `contain`, plus `cover` — une photo haute se montre en ENTIER, bordée
    de la teinte du fond, dans le Studio, le fil et la page de la publication.
-   Verrou : tests/e2e/photo-entiere.spec.js (PR séparée, contre-revue). */
+   Verrou : tests/e2e/photo-entiere.spec.js. */
 #feedList .post-media img {
   max-height: min(480px, 70vh);
   object-fit: contain;
