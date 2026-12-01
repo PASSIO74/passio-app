@@ -17,8 +17,11 @@
 //      (`--rail-profil`) ; au-delà, à 667, la photo cède jusqu'à son plancher
 //      et les onglets restent à l'écran
 //   ⑤ aucun rail ne défile en hauteur
-//   ⑥ un mot qui tient sur sa ligne n'est jamais coupé (ni césure inutile, ni
-//      coupure d'équilibrage) ; la césure est posée et bornée sur les trois rails
+//   ⑥ un mot qui tient sur sa ligne n'est jamais coupé au hasard : seule la
+//      césure BORNÉE (10 lettres, 5 de part et d'autre) peut le couper, jamais
+//      une coupure d'équilibrage ; la césure est posée et bornée sur les trois
+//      rails. Qu'un mot tienne se MESURE dans la police de l'appareil (la CI
+//      rend `system-ui` en DejaVu Sans, bien plus large qu'Inter ou Roboto)
 //   ⑦ un rail RECRÉÉ est re-mesuré : la variable suit le nouveau nœud
 //
 // Compte de démonstration local (`bootOnboarded`) : aucune écriture réseau.
@@ -40,9 +43,11 @@ const PASSIONS = [
 const LE_PLUS_LONG = "Traceurs et objets connectés du quotidien";
 // Les mêmes, sans le plus long : deux lignes au plus sur mon profil (74 px).
 const DEUX_LIGNES = PASSIONS.filter((p) => p.titre !== LE_PLUS_LONG);
-// Des titres dont chaque MOT tient sur une ligne, sur les trois rails : aucun
-// ne doit être coupé (cas ⑥).
-const SANS_COUPURE = [
+// Des mots courts et des mots longs (cas ⑥). Qu'un mot TIENNE sur sa ligne ne
+// se suppose pas, il se mesure : sur le Fil (62 px), « Gymnastique » fait 60,1 px
+// en Inter mais 69,7 en DejaVu Sans, la police de `system-ui` sur la CI — il y
+// est coupé par césure, et la césure remplit la ligne suivante (« tique artis- »).
+const TITRES_COUPURE = [
   { id: "apprentissage-formation-continue", emoji: "🎓", titre: "Formation continue" },
   { id: "gym-artistique-feminine", emoji: "🤸", titre: "Gymnastique artistique féminine" },
   { id: "sport-preparation-physique", emoji: "🏋️", titre: "Préparation physique" },
@@ -153,31 +158,76 @@ function lireRail(page, sel) {
   }, sel);
 }
 
-// Les mots coupés d'un titre, et en combien de morceaux : une plage par lettre,
-// regroupées par ligne. Un trait d'union du titre lui-même est une coupure
-// légitime : on découpe les mots composés avant de mesurer.
-function motsCoupes(page, sel, titre) {
+// Les mots d'un titre tels que le rail les écrit. Pour chacun : sa largeur
+// NATURELLE, mesurée dans la police de l'appareil sur une sonde qui porte la
+// classe et le style du libellé (mêmes règles de rail, même taille, même
+// graisse) ; s'il TIENT sur une ligne du libellé ; en combien de morceaux il
+// est écrit (une plage par lettre, regroupées par ligne) ; et si une coupure
+// porte un trait d'union peint (`cesure`, pour lire un rouge). Un trait d'union
+// du titre lui-même est une coupure légitime : on découpe les mots composés
+// avant de mesurer.
+// `debutLigne` : le mot OUVRE sa ligne (il ouvre le titre, ou le dernier
+// caractère non blanc qui le précède est sur une autre ligne).
+// ⚠️ Au droit d'une césure, la plage d'une lettre porte AUSSI le rectangle du
+// trait d'union, en fin de ligne précédente : la lettre d'avant en a deux sur
+// SA ligne, et celle qui ouvre la ligne suivante rend d'abord ce rectangle-là.
+// Lire la ligne d'une lettre sur son premier rectangle décale donc la coupure
+// d'une lettre (« Gymnast / ique » pour « Gymnas- / tique ») : on lit le plus
+// BAS de ses rectangles, quel que soit l'ordre où le moteur les rend. Ce sont
+// ces rectangles en trop, de part et d'autre de la coupure, qui disent
+// `cesure` (la CI a montré celui de la lettre d'après) ; Playwright est
+// épinglé (package-lock) : si un Chromium cessait de le rendre, c'est la PR
+// de montée de version qui rougirait, pas un déploiement ordinaire.
+function motsDuTitre(page, sel, titre) {
   return page.evaluate(({ sel, titre }) => {
     const lab = [...document.querySelectorAll(sel + " .profile-tile-label")].find((l) => l.textContent === titre);
     if (!lab) return null;
     const node = lab.firstChild;
-    const coupes = [];
+    // `getComputedStyle` et non le rectangle : la bulle cochée est à `scale(1.07)`.
+    const largeurLigne = parseFloat(getComputedStyle(lab).width);
+    const sonde = document.createElement("div");
+    sonde.className = lab.className;
+    sonde.style.cssText = lab.style.cssText;
+    Object.assign(sonde.style, {
+      position: "absolute", visibility: "hidden", left: "0", top: "0", margin: "0",
+      maxWidth: "none", width: "max-content", whiteSpace: "nowrap",
+    });
+    lab.parentNode.appendChild(sonde);
+    const rectangles = (i) => {
+      const r = document.createRange();
+      r.setStart(node, i); r.setEnd(node, i + 1);
+      return [...r.getClientRects()];
+    };
+    const ligne = (i) => {
+      const rs = rectangles(i);
+      return rs.length ? Math.max(...rs.map((q) => Math.round(q.top))) : null;
+    };
+    const mots = [];
     const re = /[^\s-]+/g;
     let m;
     while ((m = re.exec(titre))) {
+      sonde.textContent = m[0];
+      const largeur = parseFloat(getComputedStyle(sonde).width);
+      let j = m.index - 1;
+      while (j >= 0 && /\s/.test(titre[j])) j--;
+      const debutLigne = j < 0 || ligne(j) !== ligne(m.index);
       const morceaux = [];
-      let prev = null, n = 0;
+      let prev = null, n = 0, cesure = false;
       for (let i = m.index; i < m.index + m[0].length; i++) {
-        const r = document.createRange();
-        r.setStart(node, i); r.setEnd(node, i + 1);
-        const top = Math.round(r.getClientRects()[0].top);
-        if (prev !== null && top !== prev) { morceaux.push(n); n = 0; }
+        const l = ligne(i);
+        const top = l === null ? prev : l;
+        if (prev !== null && top !== prev) {
+          morceaux.push(n); n = 0;
+          if (rectangles(i - 1).length > 1 || rectangles(i).length > 1) cesure = true;
+        }
         n++; prev = top;
       }
       morceaux.push(n);
-      if (morceaux.length > 1) coupes.push({ mot: m[0], morceaux });
+      // Un demi-pixel de marge : un mot au ras de la ligne ne compte pas comme tenant.
+      mots.push({ mot: m[0], largeur: Math.round(largeur * 10) / 10, tient: largeur <= largeurLigne - 0.5, debutLigne, morceaux, cesure });
     }
-    return coupes;
+    sonde.remove();
+    return { largeurLigne, mots };
   }, { sel, titre });
 }
 
@@ -233,9 +283,10 @@ test("① ② Fil — chaque titre en entier, toutes les bulles de même largeur
   // « Électrostimulation » ne tient pas sur une ligne de 62 px : il est coupé,
   // en morceaux d'au moins cinq lettres (borne de césure), et reste ENTIER
   // dans sa bulle (vérifié ci-dessus) — jamais rogné.
-  const coupes = await motsCoupes(page, "#profileStrip", "Électrostimulation");
-  expect(coupes.length, "le mot trop long pour une ligne est coupé").toBe(1);
-  expect(Math.min(...coupes[0].morceaux), "aucun morceau d'une ou deux lettres").toBeGreaterThanOrEqual(5);
+  const { mots } = await motsDuTitre(page, "#profileStrip", "Électrostimulation");
+  expect(mots[0].tient, `« Électrostimulation » est plus large que la ligne (${mots[0].largeur} px)`).toBe(false);
+  expect(mots[0].morceaux.length, "le mot trop long pour une ligne est coupé").toBeGreaterThan(1);
+  expect(Math.min(...mots[0].morceaux), "aucun morceau d'une ou deux lettres").toBeGreaterThanOrEqual(5);
   expect(Math.max(...bulles.map((b) => b.largeurLibelle)), "le libellé prend la largeur de la bulle (62 px)").toBe(bulles[0].largeurBulle);
   expect(errors.js, "aucune erreur JS").toEqual([]);
 });
@@ -247,9 +298,13 @@ test("③ cocher une bulle ne redécoupe pas son titre (profil visité, mon prof
   // adulte » — et le rail sautait d'une ligne.
   // `offsetHeight` et non le rectangle : la bulle cochée est à `scale(1.07)`,
   // ce qui agrandit son rectangle sans toucher à sa mise en page.
+  // La GRAISSE calculée se compare aussi : en DejaVu Sans (la CI), 600 et 800
+  // tombent sur la même face grasse — un passage à 800 n'y change aucune
+  // hauteur, et le verrou des hauteurs resterait vert.
   const hauteur = (sel) => page.evaluate((sel) => {
     const l = document.querySelector(sel + " .profile-tile-label");
-    return { h: l.offsetHeight, taille: getComputedStyle(l).fontSize };
+    const cs = getComputedStyle(l);
+    return { h: l.offsetHeight, taille: cs.fontSize, graisse: cs.fontWeight };
   }, sel);
 
   const errors = await poser(page);
@@ -259,6 +314,7 @@ test("③ cocher une bulle ne redécoupe pas son titre (profil visité, mon prof
   await expect(page.locator(p)).toHaveAttribute("aria-pressed", "true");
   const apresP = await hauteur(p);
   expect(apresP.taille, "mon profil : même taille de titre cochée ou non").toBe(avantP.taille);
+  expect(apresP.graisse, "mon profil : même graisse cochée ou non").toBe(avantP.graisse);
   expect(Math.abs(apresP.h - avantP.h), "mon profil : même nombre de lignes").toBeLessThan(2);
 
   await ouvrirProfilVisite(page);
@@ -268,6 +324,7 @@ test("③ cocher une bulle ne redécoupe pas son titre (profil visité, mon prof
   await expect(page.locator(v)).toHaveAttribute("aria-pressed", "true");
   const apresV = await hauteur(v);
   expect(apresV.taille, "profil visité : même taille de titre cochée ou non").toBe(avantV.taille);
+  expect(apresV.graisse, "profil visité : même graisse cochée ou non").toBe(avantV.graisse);
   expect(Math.abs(apresV.h - avantV.h), "profil visité : « Apprendre à l'âge adulte » garde ses deux lignes").toBeLessThan(2);
 
   await page.evaluate(() => closeModal());
@@ -278,6 +335,7 @@ test("③ cocher une bulle ne redécoupe pas son titre (profil visité, mon prof
   await expect(page.locator(f)).toHaveAttribute("aria-pressed", "true");
   const apresF = await hauteur(f);
   expect(apresF.taille, "Fil : même taille de titre cochée ou non").toBe(avantF.taille);
+  expect(apresF.graisse, "Fil : même graisse cochée ou non").toBe(avantF.graisse);
   expect(Math.abs(apresF.h - avantF.h), "Fil : « Gymnastique » n'est pas redécoupé").toBeLessThan(2);
   expect(errors.js, "aucune erreur JS").toEqual([]);
 });
@@ -332,13 +390,17 @@ test("④ 375×667 (iPhone SE) — un titre de QUATRE lignes : la photo cède ju
   // tenir sur la photo) et la rangée de formats passe alors ~12 px sous la
   // barre — elle revient au premier défilement. Les titres de quatre lignes
   // sont 9 sur 5 001 sur ce rail. Ce qui ne cède JAMAIS : les onglets.
+  // Le nombre de lignes du plus long titre dépend de la police : quatre en
+  // Inter et en DejaVu Sans (la CI), trois dans une police plus étroite. Ce qui
+  // vaut dans toute police : la photo ne passe jamais sous son plancher, les
+  // onglets restent à l'écran ; avec quatre lignes, la photo est À son plancher.
   await page.setViewportSize({ width: 375, height: 667 });
   await poser(page, { bio: BIO_BENJAMIN });
   const m = await page.evaluate(mesurerPage);
   const couverture = await page.evaluate(() => document.getElementById("mainProfileCover").getBoundingClientRect().height);
-  expect(m.rail.h, "le rail porte ses quatre lignes").toBeGreaterThan(95);
-  expect(couverture, "la photo a cédé jusqu'à son plancher, pas en dessous").toBeGreaterThanOrEqual(139);
-  expect(couverture).toBeLessThanOrEqual(145);
+  expect(m.rail.h, "le rail porte plusieurs lignes de titre").toBeGreaterThan(80);
+  expect(couverture, "la photo ne passe jamais sous son plancher").toBeGreaterThanOrEqual(139);
+  if (m.rail.h > 95) expect(couverture, "quatre lignes : la photo a cédé jusqu'à son plancher").toBeLessThanOrEqual(145);
   expect(m.onglets.bottom, "les onglets restent au-dessus de la barre du bas").toBeLessThanOrEqual(m.barre);
 });
 
@@ -377,34 +439,61 @@ test("⑤ aucun rail ne défile en hauteur, même avec une bulle haute cochée",
 });
 
 // ── ⑥ ────────────────────────────────────────────────────────────────────────
-test("⑥ un mot qui tient sur sa ligne n'est jamais coupé, sur les trois rails ; la césure est posée et bornée", async ({ page }) => {
+test("⑥ un mot qui tient sur sa ligne n'est jamais coupé au hasard, sur les trois rails ; la césure est posée et bornée", async ({ page }) => {
   // Deux défauts vécus au premier jet, tous deux sur des mots qui TENAIENT :
   // la césure sans borne coupait « Forma-tion continue » pour remplir une
   // ligne, et `text-wrap: balance` (Chromium équilibre avec les coupures de
   // secours d'`anywhere`) donnait « Gymnastique / artist / ique féminine ».
-  const errors = await poser(page, { passions: SANS_COUPURE });
-  for (const p of SANS_COUPURE) {
-    expect(await motsCoupes(page, "#v9ProfilePassions", p.titre), `mon profil : « ${p.titre} » n'a aucun mot coupé`).toEqual([]);
-  }
-  await ouvrirProfilVisite(page, SANS_COUPURE);
-  for (const p of SANS_COUPURE) {
-    expect(await motsCoupes(page, ".modal #visitedPassions", p.titre), `profil visité : « ${p.titre} » n'a aucun mot coupé`).toEqual([]);
-  }
+  // Ce qui reste permis, et seulement cela : la césure BORNÉE — un mot de dix
+  // lettres au moins, cinq de part et d'autre, trait d'union peint — qui coupe
+  // un mot long pour REMPLIR la ligne où il commence. Vécu en CI le 2026-12-01 :
+  // en DejaVu Sans, « Gymnastique » ne tient pas sur le Fil, se coupe
+  // « Gymnas- / tique », et « artis- / tique » remplit la ligne suivante. Le
+  // verrou d'avant supposait que ces mots tenaient partout : il a fait rougir
+  // la CI, pas le produit.
+  // Un remplissage glouton pose ENTIER un mot qui tient et ouvre sa ligne :
+  // une coupure à cet endroit est la signature de l'équilibrage (« Gymnastique
+  // / artis- / tique féminine » sous `text-wrap: balance`, en Inter).
+  const errors = await poser(page, { passions: TITRES_COUPURE });
+  const regles = [];
+  const eprouver = async (sel, surface) => {
+    const fautes = [];
+    const eprouves = [];
+    for (const p of TITRES_COUPURE) {
+      const lu = await motsDuTitre(page, sel, p.titre);
+      expect(lu, `${surface} : « ${p.titre} » est peint`).not.toBeNull();
+      for (const m of lu.mots) {
+        if (!m.tient) continue; // plus large que la ligne : il se coupe forcément
+        eprouves.push(m.mot);
+        if (m.morceaux.length === 1) continue;
+        const bornee = m.cesure && !m.debutLigne && m.mot.length >= 10 && m.morceaux.length === 2 && m.morceaux.every((n) => n >= 5);
+        if (!bornee) {
+          fautes.push(`« ${p.titre} » : ${m.mot} ${JSON.stringify(m.morceaux)}${m.cesure ? " avec" : " sans"} trait d'union${m.debutLigne ? ", en début de ligne" : ""} — ${m.largeur} px pour une ligne de ${lu.largeurLigne}`);
+        }
+      }
+    }
+    expect(fautes, `${surface} : aucun mot qui tient n'est coupé hors de la césure bornée`).toEqual([]);
+    // Jamais creux : ces mots de moins de dix lettres tiennent dans toute police
+    // (54 px au plus en DejaVu Sans sur le Fil) — ils sont éprouvés, donc entiers.
+    expect(eprouves, `${surface} : les mots courts sont éprouvés`).toEqual(expect.arrayContaining(["Formation", "continue", "physique", "féminine"]));
+    // La règle elle-même, lue sur CE rail tant qu'il est à l'écran (WebKit lit
+    // les deux propriétés préfixées, que Chromium ne calcule pas).
+    regles.push(await page.evaluate(({ sel, surface }) => {
+      const cs = getComputedStyle(document.querySelector(sel + " .profile-tile-label"));
+      return { surface, hyphens: cs.hyphens, limite: cs.getPropertyValue("hyphenate-limit-chars"), equilibre: cs.getPropertyValue("text-wrap") || cs.getPropertyValue("text-wrap-style") };
+    }, { sel, surface }));
+  };
+  await eprouver("#v9ProfilePassions", "mon profil");
+  await ouvrirProfilVisite(page, TITRES_COUPURE);
+  await eprouver(".modal #visitedPassions", "profil visité");
   await page.evaluate(() => closeModal());
   await ouvrirFil(page, "Gymnastique artistique féminine");
-  for (const p of SANS_COUPURE) {
-    expect(await motsCoupes(page, "#profileStrip", p.titre), `Fil : « ${p.titre} » n'a aucun mot coupé`).toEqual([]);
-  }
-  // Le mot trop long, lui, se coupe par césure BORNÉE — et c'est la règle qui
-  // le dit, sur chaque rail (WebKit lit les deux propriétés préfixées).
-  const regles = await page.evaluate(() => ["#profileStrip", "#v9ProfilePassions"].map((s) => {
-    const cs = getComputedStyle(document.querySelector(s + " .profile-tile-label"));
-    return { hyphens: cs.hyphens, limite: cs.getPropertyValue("hyphenate-limit-chars"), equilibre: cs.getPropertyValue("text-wrap") || cs.getPropertyValue("text-wrap-style") };
-  }));
+  await eprouver("#profileStrip", "Fil");
+  expect(regles.map((r) => r.surface)).toEqual(["mon profil", "profil visité", "Fil"]);
   for (const r of regles) {
-    expect(r.hyphens).toBe("auto");
-    expect(r.limite).toBe("10 5 5");
-    expect(r.equilibre).not.toContain("balance");
+    expect(r.hyphens, `${r.surface} : césure automatique`).toBe("auto");
+    expect(r.limite, `${r.surface} : césure bornée`).toBe("10 5 5");
+    expect(r.equilibre, `${r.surface} : pas d'équilibrage`).not.toContain("balance");
   }
   expect(errors.js, "aucune erreur JS").toEqual([]);
 });
@@ -413,10 +502,10 @@ test("⑥ un mot qui tient sur sa ligne n'est jamais coupé, sur les trois rails
 test("⑦ un rail RECRÉÉ est re-mesuré : la variable suit le nouveau nœud", async ({ page }) => {
   // La coupure d'UI-8 retire le rail, `renderProfilePassionRail` en refait un
   // AUTRE nœud. Un observateur resté sur l'ancien garderait la hauteur d'avant
-  // (101 px pour 65) : la formule réserverait 36 px qui n'existent plus.
+  // (101 px pour 65 en Inter) : la formule réserverait 36 px qui n'existent plus.
   const errors = await poser(page);
   const avant = await page.evaluate(() => Math.round(document.getElementById("v9ProfilePassions").getBoundingClientRect().height));
-  expect(avant, "le rail de départ porte un titre de quatre lignes").toBeGreaterThan(95);
+  expect(avant, "le rail de départ est plus haut qu'une ligne (65 px), quelle que soit la police").toBeGreaterThan(75);
   await page.evaluate(() => {
     document.getElementById("v9ProfilePassions").remove();
     ["musique", "sport", "cuisine", "photo", "voyage", "danse", "art"].forEach((p, i) => { state.user.profiles[i].passion = p; });
