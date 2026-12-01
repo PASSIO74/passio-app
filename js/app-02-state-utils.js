@@ -8755,7 +8755,7 @@ function passionTileHTML(o) {
   // image en échec (hors ligne, relais d'images en panne, bloqueur de contenu)
   // laissait l'icône « image cassée » du navigateur et le texte alternatif
   // tronqué dans chaque bulle — la première rangée du fil et l'en-tête du
-  // profil. Effacée, la bulle garde son fond et sa pastille d'emoji. Avec
+  // profil. Effacée, la bulle garde son fond. Avec
   // `fallbackUrl`, on l'essaie d'abord, UNE fois (`data-repli`) : une image de
   // repli elle-même en échec ne boucle pas.
   // ⚠️ `visibility`, JAMAIS `display` : `display` reste l'autorité de la MISE EN
@@ -8773,9 +8773,13 @@ function passionTileHTML(o) {
   var avatarContent = o.photoUrl
     ? '<img loading="lazy" decoding="async" class="profile-tile-photo" ' + passioMediaProteges.attributImage(passioThumb(o.photoUrl, 192)) + '="' + safeUrlAttr(passioThumb(o.photoUrl, 192)) + '" alt="' + escapeHtml(label) + '"'
       + surErreur
-      + '/><span class="profile-tile-emoji-badge">' + escapeHtml(emoji) + '</span>'
+      + '/>'
       + '<span class="profile-tile-glyph" aria-hidden="true">' + escapeHtml(emoji) + '</span>'
     : escapeHtml(emoji) + '<span class="profile-tile-glyph" aria-hidden="true">' + escapeHtml(emoji) + '</span>';
+  // ⚠️ PLUS DE PASTILLE D'EMOJI SUR LA PHOTO (Benjamin, 2026-12-01 : « supprime
+  // les petites icônes dans les onglets de passion »). La bulle à photo ne porte
+  // plus le rond blanc `.profile-tile-emoji-badge` en bas à droite, ni au Fil ni
+  // au Profil ; la classe est partie avec ses trois règles CSS.
   // ⚠️ PLUS DE PASTILLE CHIFFRÉE (Benjamin, 2026-11-13 : « supprime les chiffres
   // sur les onglets de passion »). La bulle n'annonce plus de nombre de
   // publications, ni au Fil ni au Profil : `o.count` est ignoré, et la classe
