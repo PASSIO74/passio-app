@@ -46,10 +46,15 @@ test("la photo posée sur une passion s'affiche sur sa bulle du Fil", async ({ p
     renderProfileStrip();
     const lire = (k) => {
       const img = document.querySelector('#profileStrip [data-passion-tile="' + k + '"] img.profile-tile-photo');
-      return img ? (img.getAttribute("src") || img.getAttribute("data-pj") || "") : null;
+      // `src` pour une URL Storage publique ; `data-pmp-src` pour un média privé
+      // (`passioMediaProteges.attributImage`, app-02).
+      return img ? (img.getAttribute("src") || img.getAttribute("data-pmp-src") || "") : null;
     };
-    return { cuisine: lire("cuisine") };
+    return { cuisine: lire("cuisine"), musique: lire("musique") };
   });
   expect(res.cuisine, "la bulle « cuisine » du Fil porte une image").not.toBeNull();
   expect(res.cuisine).toContain("passion_photos/pp_2");
+  // Sans photo perso, l'illustration du catalogue reste (ordre des replis).
+  expect(res.musique, "la bulle « musique » garde l'illustration du catalogue").not.toBeNull();
+  expect(res.musique).not.toContain("passion_photos/");
 });
