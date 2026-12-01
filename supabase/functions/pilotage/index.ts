@@ -1492,6 +1492,8 @@ async function listerInscrits(admin: Admin, corps: Record<string, unknown>) {
 // Au-delà de CONNECTES_LIGNES_PAGES pages de 1 000, le
 // nombre est une borne basse et le DIT (`tronque`).
 const CONNECTES_LIGNES_PAGES = 20;
+// Tours de recherche du compte des appareils restés « sans compte » (100 appareils par tour).
+const OUVERTURES_TOURS_COMPTE = 10;
 async function lireConnectesJour(admin: Admin) {
   const depuis = debutJourParis(Date.now());
   const depuisIso = new Date(depuis).toISOString();
@@ -1551,15 +1553,52 @@ async function lireOuverturesJour(admin: Admin) {
   let tronque = false;
   for (let p = 0; p < CONNECTES_LIGNES_PAGES; p++) {
     const { data, error } = await admin.from("telemetry_events")
-      .select("device_id,auth_uid,received_at,type,action,platform,connection,trafic:meta->>trafic,src:meta->>src")
+      .select("device_id,auth_uid,received_at,type,action,platform,connection,trafic:meta->>trafic,src:meta->>src,lieu:meta->>lieu,region:meta->>region,pays:meta->>pays")
       .eq("env", "production").gte("received_at", depuisIso).not("device_id", "is", null)
-      .in("type", ["session", "lifecycle"]).in("action", ["start", "visible", "heartbeat"])
+      .in("type", ["session", "lifecycle", "context"]).in("action", ["start", "visible", "heartbeat", "lieu"])
       .order("received_at", { ascending: false }).range(p * MAX_LIGNES_POSTGREST, (p + 1) * MAX_LIGNES_POSTGREST - 1);
     if (error) throw error;
     const lot = (data || []) as Record<string, unknown>[];
     lignes.push(...lot);
     if (lot.length < MAX_LIGNES_POSTGREST) break;
     if (p === CONNECTES_LIGNES_PAGES - 1) tronque = true;
+  }
+  // ⚠️ LE COMPTE D'UN APPAREIL SE LIT SUR TOUS SES ÉVÉNEMENTS (2026-12-01). À la
+  // réouverture d'une PWA dont le jeton a expiré, le PREMIER lot de télémétrie
+  // (session/start, heartbeat, hidden) part avant le rafraîchissement de la
+  // session, donc sans `auth_uid` ; les suivants (api, perf, action) le portent.
+  // Lire seulement les lignes d'ouverture classait un membre connecté en « Sans
+  // compte » (mesuré : Marc R, iPhone, 12 h 21). On cherche donc, pour les seuls
+  // appareils restés sans compte, une ligne du jour qui en porte un. Chaque tour
+  // retire les appareils trouvés : un appareil très actif ne cache pas les autres.
+  // `device_id` est écrit par le client, sans contrainte en base : seul le format
+  // émis par telemetry.js (`dev_…`) repart dans un filtre `.in()` — une valeur
+  // forgée (guillemet, virgule, 50 Ko) ferait échouer toute la liste (contre-revue 2026-12-01).
+  const ID_APPAREIL = /^[A-Za-z0-9_-]{1,64}$/;
+  const sansCompte = new Set(lignes.map((l) => String(l.device_id)).filter((id) => ID_APPAREIL.test(id)));
+  for (const l of lignes) if (l.auth_uid) sansCompte.delete(String(l.device_id));
+  for (let tour = 0; tour < OUVERTURES_TOURS_COMPTE && sansCompte.size; tour++) {
+    const cherches = [...sansCompte].slice(0, 100);
+    const { data, error } = await admin.from("telemetry_events")
+      .select("device_id,auth_uid,received_at")
+      .eq("env", "production").gte("received_at", depuisIso).in("device_id", cherches).not("auth_uid", "is", null)
+      .order("received_at", { ascending: false }).limit(MAX_LIGNES_POSTGREST);
+    if (error) throw error;
+    const lot = (data || []) as Record<string, unknown>[];
+    const trouves = new Set<string>();
+    for (const l of lot) {
+      const id = String(l.device_id);
+      if (trouves.has(id)) continue;
+      trouves.add(id);
+      // Une ligne d'IDENTITÉ seulement : ni ouverture, ni lieu, ni source ; sa date reste celle d'une vraie présence.
+      lignes.push({ device_id: l.device_id, auth_uid: l.auth_uid, received_at: l.received_at, type: "identite", action: null });
+    }
+    // Les appareils cherchés sans réponse n'ont aucun compte aujourd'hui : on ne les recherche pas.
+    if (lot.length < MAX_LIGNES_POSTGREST) for (const id of cherches) sansCompte.delete(id);
+    for (const id of trouves) sansCompte.delete(id);
+    // Un lot vide a retiré ses 100 appareils : on passe aux suivants. On ne s'arrête
+    // que sur un lot PLEIN sans aucun appareil trouvé (aucun progrès possible).
+    if (lot.length >= MAX_LIGNES_POSTGREST && !trouves.size) break;
   }
   // Les comptes d'auth ne servent qu'à écarter tests et éditeur : lus seulement si un appareil en porte un.
   const comptes: Record<string, unknown>[] = [];

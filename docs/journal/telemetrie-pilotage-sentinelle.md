@@ -65,6 +65,7 @@
 - ⏰ LA SENTINELLE PASSE CHAQUE HEURE — SON CRON N'ÉTAIT SERVI QUE 3,7 FOIS PAR JOUR (2026-11-21)
 - 📥 « INGESTION : LECTURES EN ÉCHEC » PARLAIT D'AUTRE CHOSE — UN `catch` QUI COUVRAIT AUSSI L'INGESTION (2026-11-23)
 - 🎬 UNE BOBINE SE COMPTAIT « PUBLICATION » — LE LIBELLÉ LISAIT LE NOM DE LA COLONNE (2026-11-27)
+- 📍 OUVERTURES DU JOUR — UN MEMBRE CLASSÉ « SANS COMPTE », ET LA VILLE DE CHAQUE APPAREIL (2026-12-01)
 
 ## 🤖 SENTINELLE AUTONOME — la chaîne tourne dans GitHub, et voici COMMENT ELLE MEURT (2026-09-09)
 
@@ -3160,3 +3161,33 @@ sous un processeur ralenti ×10, et à coup sûr quand la lecture a lieu après 
 **Règle : un objet local ne porte pas le nom d'une colonne (`isReel` ≠ `is_reel`) — un libellé de
 télémétrie se déduit du MÊME booléen que la ligne écrite, et un émetteur déclaré n'est prouvé que
 par un banc qui lit ce que son producteur réel fait partir.**
+
+## 📍 OUVERTURES DU JOUR — UN MEMBRE CLASSÉ « SANS COMPTE », ET LA VILLE DE CHAQUE APPAREIL (2026-12-01)
+
+**Constat** (Benjamin, capture du pilotage) : « 1 appareil, 0 avec un compte, Sans compte, iPhone, vu à
+12 h 21 ». Mesuré en base : c'était un membre confirmé (créé le 23/11, 2 publications), PWA iPhone. Son
+premier lot de télémétrie (`session/start`, `heartbeat`, `hidden`) est parti à 11:21:06 UTC SANS
+`auth_uid` — le jeton de la PWA rouverte avait expiré, le rafraîchissement (`POST /auth/v1/token`) est
+arrivé 2 s plus tard, et tous les lots suivants (`api`, `perf`, `action`) portaient le compte.
+`lireOuverturesJour` ne lisait que les lignes `session`/`lifecycle` : le compte n'y figurait pas.
+
+**Correctif** : pour les seuls appareils restés sans compte, `lireOuverturesJour` cherche une ligne du
+jour qui en porte un (100 appareils par tour, 10 tours, un appareil trouvé sort de la recherche) et
+l'ajoute comme ligne d'IDENTITÉ (`type: "identite"`) — ni ouverture, ni source, ni lieu.
+Verrou : `pilotage-chemins.test.mjs` (« ouvertures aujourd'hui », appareil `app-marc`) — réinjection :
+sans la recherche, le banc rougit.
+
+**La ville** : Netlify déduit de la connexion une ville, une région, un pays (`context.geo`). L'Edge
+Function `netlify/edge-functions/geo.js` (route `/geo`, **POST seulement** : un GET serait gardé par
+le service worker) ne rend que ces trois chaînes bornées — ni IP, ni latitude/longitude.
+`telemetry.js` (`lieuConnexion`) l'appelle une fois par onglet, en production, jamais pour un appareil
+hors public, et émet `context/lieu`. ⚠️ `DENY_KEY` écarte toujours `ville`/`city`/`location` de TOUT
+appelant : la ville est posée APRÈS `scrubMeta`, depuis la variable `LIEU` du module, sur ce seul
+événement, sous les clés `lieu`/`region`/`pays` (même régime que `trafic` et `ech`). Le pilotage lit le
+`context/lieu` le plus récent du jour (`ouverturesDuJour`) et l'affiche (`lieuLisible` : « Lyon »,
+« Bruxelles, BE »). La politique de confidentialité §3 le dit (version 2026-12-01).
+Bancs : `geo-edge.test.mjs`, `telemetrie-pii.test.mjs` ⑩, `pilotage.test.mjs` (lieu, identité).
+
+**Règle : le compte d'un appareil se lit sur TOUS ses événements du jour, jamais sur ses seules lignes
+d'ouverture — le premier lot d'une PWA rouverte part avant que la session soit rafraîchie.**
+
