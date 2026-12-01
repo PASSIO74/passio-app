@@ -12186,7 +12186,11 @@ function _ouvrirPassionDepuisPost(ev, pid, label, authorId) {
   try { if (ev && ev.stopPropagation) ev.stopPropagation(); } catch (e) {}
   let retour = "";
   try {
-    if (authorId && document.querySelector("#modalBackdrop.active #visitedContent")) retour = authorId;
+    // L'ENDROIT CLIQUÉ, pas le document : seule une carte peinte DANS le profil
+    // visité (modale active) restitue son auteur — une surface future peinte
+    // par `renderPostHTML` ailleurs au-dessus de la modale n'en hérite pas.
+    const ici = ev && ev.target && ev.target.closest ? ev.target.closest("#visitedContent") : null;
+    if (authorId && ici && ici.closest("#modalBackdrop.active")) retour = authorId;
   } catch (e) { retour = ""; }
   openPassionExplorer(pid, retour, label);
 }

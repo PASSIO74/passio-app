@@ -130,6 +130,8 @@ test("⑤ depuis le profil visité, la page de la passion ramène au profil", as
   await expect(page.locator("#modalBackdrop .modal")).toContainText("Cuisine");
   await page.locator("#modalBackdrop .passion-explorer-retour .link").click();
   await expect(page.locator("#modalBackdrop.active #visitedContent")).toBeAttached();
+  // Le BON profil : un retour vers un autre compte passerait la ligne au-dessus.
+  expect(await page.evaluate(() => window._visited && window._visited.authorId)).toBe("u_lea");
 });
 
 test("⑤ bis depuis le fil, la page de la passion n'invente pas de retour", async ({ page }) => {
