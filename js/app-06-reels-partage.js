@@ -4074,7 +4074,10 @@ function renderProfileStrip() {
       // Profil) applique déjà cet ordre — le Fil en était le seul survivant.
       emoji: passion.emoji || p.emoji,
       label: passion.label,
-      photoUrl: passionPhotoUrl(passion),
+      // La photo que l'utilisateur a posée sur SA passion (Profil → 📷) passe
+      // AVANT l'illustration du catalogue — même ordre que le rail du Profil
+      // (Benjamin, 2026-12-01 : « elle apparaît dans le profil mais pas dans le fil »).
+      photoUrl: p.photoUrl || p.photo || passionPhotoUrl(passion),
       fallbackUrl: passionPhotoFallback(p.passion),
       selected: isSelected,
       dimmed: isDimmed,
