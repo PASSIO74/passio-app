@@ -1025,6 +1025,10 @@ test("ouvertures aujourd'hui (2026-11-27) : le 3ᵉ nombre compte TOUT appareil 
         // 2026-12-01 : PWA rouverte, jeton expiré — l'ouverture part SANS compte, une ligne api le porte.
         ligne("app-marc", maintenant - 5000),
         ligne("app-marc", maintenant - 4000, { type: "api", action: "GET posts", auth_uid: marc.id }),
+        // Contre-revue 2026-12-01 : plus de 100 visiteurs PLUS récents que Marc (la recherche ne s'arrête
+        // pas au premier lot vide), et un identifiant d'appareil forgé qui ne repart jamais dans un filtre.
+        ...Array.from({ length: 120 }, (_, i) => ligne("anon-" + i, maintenant - 1500 - i)),
+        ligne('x",y(z)', maintenant - 1200),
         ligne("app-zoe", maintenant - 3000, { auth_uid: zoe.id, platform: "android" }),
         ligne("app-zoe", maintenant - 2000, { type: "lifecycle", action: "visible", auth_uid: zoe.id }),
         ligne("app-hier", minuit - 60e3),
@@ -1037,14 +1041,18 @@ test("ouvertures aujourd'hui (2026-11-27) : le 3ᵉ nombre compte TOUT appareil 
   });
   const e = await action({ action: "etat" });
   assert.equal(e.status, 200);
-  assert.equal(e.corps.ouvertures.total, 3);
-  assert.equal(e.corps.ouvertures.avecCompte, 2, "Marc, dont seule une ligne api porte le compte, est un compte");
-  assert.equal(e.corps.ouvertures.ouvertures, 4);
+  assert.equal(e.corps.ouvertures.total, 124);
+  assert.equal(e.corps.ouvertures.avecCompte, 2, "Marc, dont seule une ligne api porte le compte, est un compte — même derrière 120 visiteurs");
+  assert.equal(e.corps.ouvertures.ouvertures, 125);
   assert.ok(!("liste" in e.corps.ouvertures), "l'accueil ne porte que le nombre");
   const r = await action({ action: "ouvertures", page: 1 });
   assert.equal(r.status, 200);
-  assert.equal(r.corps.total, 3);
-  assert.deepEqual(r.corps.appareils.map((a) => [a.compte, a.nom, a.source, a.lieu]), [[false, null, "instagram", "Annecy"], [true, "Zoé d'Annecy", null, null], [true, "Marc R", null, null]]);
+  assert.equal(r.corps.total, 124);
+  const vus = [];
+  for (let p = 1; p <= (r.corps.pages || 1); p++) vus.push(...(p === 1 ? r.corps : (await action({ action: "ouvertures", page: p })).corps).appareils);
+  assert.deepEqual(vus[0], { ...vus[0], compte: false, source: "instagram", lieu: "Annecy" });
+  assert.ok(vus.some((a) => a.compte && a.nom === "Zoé d'Annecy"));
+  assert.ok(vus.some((a) => a.compte && a.nom === "Marc R"), "Marc est retrouvé au-delà des 100 premiers appareils");
   const texte = JSON.stringify(r.corps);
   assert.ok(!texte.includes("@") && !texte.includes(zoe.id) && !texte.includes("app-"), "ni e-mail, ni identifiant, ni appareil");
   assert.deepEqual(ecrituresHorsMarque(), [], "lire n'écrit rien");

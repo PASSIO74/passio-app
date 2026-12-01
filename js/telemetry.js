@@ -1770,6 +1770,8 @@
       // AUTH-04 : l'opposition emporte l'identifiant d'appareil ; la reprise en pose un NEUF.
       if (!on) {
         _oublierDeviceId(); DEVICE_ID = "dev_opposition";
+        // La ville gardée pour la session part avec l'opposition (contre-revue 2026-12-01).
+        LIEU = null; try { sessionStorage.removeItem("passio_lieu_v1"); } catch (e) {}
         // Le refus vaut aussi pour ce qui attend d'être envoyé (audit 2026-11-06).
         queue = [];
         if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
@@ -1819,7 +1821,7 @@
       fetch("/geo", { method: "POST", credentials: "omit", cache: "no-store" })
         .then(function (r) { return r && r.ok ? r.json() : null; })
         .then(function (l) {
-          if (!l) return;
+          if (!l || !(l.ville || l.region || l.pays)) return;   // rien de connu : ne pas figer l'échec pour la session
           try { sessionStorage.setItem(CLE, JSON.stringify(l)); } catch (e) {}
           emettre(l);
         }, function () {});

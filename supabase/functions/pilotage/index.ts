@@ -1571,7 +1571,11 @@ async function lireOuverturesJour(admin: Admin) {
   // compte » (mesuré : Marc R, iPhone, 12 h 21). On cherche donc, pour les seuls
   // appareils restés sans compte, une ligne du jour qui en porte un. Chaque tour
   // retire les appareils trouvés : un appareil très actif ne cache pas les autres.
-  const sansCompte = new Set(lignes.map((l) => String(l.device_id)));
+  // `device_id` est écrit par le client, sans contrainte en base : seul le format
+  // émis par telemetry.js (`dev_…`) repart dans un filtre `.in()` — une valeur
+  // forgée (guillemet, virgule, 50 Ko) ferait échouer toute la liste (contre-revue 2026-12-01).
+  const ID_APPAREIL = /^[A-Za-z0-9_-]{1,64}$/;
+  const sansCompte = new Set(lignes.map((l) => String(l.device_id)).filter((id) => ID_APPAREIL.test(id)));
   for (const l of lignes) if (l.auth_uid) sansCompte.delete(String(l.device_id));
   for (let tour = 0; tour < OUVERTURES_TOURS_COMPTE && sansCompte.size; tour++) {
     const cherches = [...sansCompte].slice(0, 100);
@@ -1592,7 +1596,9 @@ async function lireOuverturesJour(admin: Admin) {
     // Les appareils cherchés sans réponse n'ont aucun compte aujourd'hui : on ne les recherche pas.
     if (lot.length < MAX_LIGNES_POSTGREST) for (const id of cherches) sansCompte.delete(id);
     for (const id of trouves) sansCompte.delete(id);
-    if (!trouves.size) break;
+    // Un lot vide a retiré ses 100 appareils : on passe aux suivants. On ne s'arrête
+    // que sur un lot PLEIN sans aucun appareil trouvé (aucun progrès possible).
+    if (lot.length >= MAX_LIGNES_POSTGREST && !trouves.size) break;
   }
   // Les comptes d'auth ne servent qu'à écarter tests et éditeur : lus seulement si un appareil en porte un.
   const comptes: Record<string, unknown>[] = [];
