@@ -1214,8 +1214,11 @@ function openMyPostsTab() {
 // est un vrai bouton (rôle, clavier) ; le profil ouvert depuis une LISTE sait
 // y revenir (« ← Abonnés »), au lieu de ramener à mon profil.
 // 2026-11-13 (Benjamin) : plus de ligne de passions sous le pseudo, ici non plus.
-function _personRowHTML(id, u, liste) {
-  return '<div class="personne-ligne" role="button" tabindex="0" onclick="closeModal();openUserProfile(\'' + escapeJsArg(id) + '\',\'' + escapeJsArg(liste ? "liste-" + liste : "") + '\')" style="display:flex;align-items:center;gap:10px;padding:8px;border:1px solid var(--border);border-radius:12px;cursor:pointer;">'
+function _personRowHTML(id, u, liste, proprio) {
+  // 2026-12-01 : la liste d'un AUTRE compte porte son propriétaire dans la
+  // source (« liste-abonnes|<uid> »), pour que « ← Abonnés » ramène à SA liste.
+  var src = liste ? "liste-" + liste + (proprio ? "|" + proprio : "") : "";
+  return '<div class="personne-ligne" role="button" tabindex="0" onclick="closeModal();openUserProfile(\'' + escapeJsArg(id) + '\',\'' + escapeJsArg(src) + '\')" style="display:flex;align-items:center;gap:10px;padding:8px;border:1px solid var(--border);border-radius:12px;cursor:pointer;">'
     + '<div style="width:40px;height:40px;border-radius:50%;background:' + avatarBg(u) + ';display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0;">' + avatarInner(u) + '</div>'
     + '<div style="min-width:0;"><div style="font-weight:700;font-size:14px;color:var(--text);">' + escapeHtml(u.name || 'Utilisateur') + '</div>'
     + '</div></div>';
@@ -1223,14 +1226,70 @@ function _personRowHTML(id, u, liste) {
 function _peopleEmpty(msg) {
   return '<div style="text-align:center;padding:24px;color:var(--muted);font-size:13px;">' + escapeHtml(msg) + '</div>';
 }
-function _peopleModal(title, bodyHTML) {
+function _peopleModal(title, bodyHTML, proprio) {
   // LOT-16 (PRO-C09) : une seule croix — celle d'`openModal`.
-  openModal('<div class="modal-title">' + title + '</div>'
+  // Liste d'un autre compte : un retour vers SON profil (openModal remplace le profil).
+  var retour = proprio
+    ? '<button type="button" class="profil-retour-liste personnes-retour-profil" onclick="openUserProfile(\'' + escapeJsArg(proprio) + '\')">← Profil</button>'
+    : '';
+  openModal(retour + '<div class="modal-title">' + escapeHtml(title) + '</div>'
     + '<div id="peopleListBody" style="display:flex;flex-direction:column;gap:8px;margin-top:8px;max-height:60vh;overflow-y:auto;">' + bodyHTML + '</div>');
 }
+function _estMaListe(uid) {
+  return !uid || (typeof MY_UID !== "undefined" && MY_UID && uid === MY_UID);
+}
+// Lignes de personnes à partir d'identifiants, profils lus en base.
+async function _rangeesPersonnes(ids, liste, proprio) {
+  const { data: profs, error } = await supa.from("profiles").select("id,username,emoji,color,passions,avatar_url").in("id", ids);
+  if (error) throw error;
+  var map = {}; (profs || []).forEach(function(p){ map[p.id] = p; });
+  return ids.map(function(id){
+    var p = map[id] || {};
+    var connu = userById(id) || {};
+    var u = { name: p.username || connu.name || "Utilisateur", profileEmoji: p.emoji || "👤", avatar: p.color || "#64748b",
+      photoUrl: p.avatar_url || connu.photoUrl || null, passions: Array.isArray(p.passions) ? p.passions : (connu.passions || []) };
+    return _personRowHTML(id, u, liste, proprio);
+  }).join("");
+}
+// Liste d'un AUTRE compte (abonnés ou abonnements), lue en base. La RLS de
+// `follows` (follows_lecture : seulement `accepted`, et `graphe_visible` des
+// deux bouts) décide de ce qui sort ; un compte privé que je ne suis pas
+// n'ouvre pas sa liste ici non plus.
+async function _openListeAutreCompte(uid, sens) {
+  var titre = sens === "abonnes" ? "Abonnés" : "Abonnements";
+  _peopleModal(titre, '<div style="text-align:center;padding:20px;color:var(--muted);font-size:12px;">Chargement…</div>', uid);
+  var body = document.getElementById("peopleListBody");
+  var v = window._visited;
+  if (v && v.authorId === uid && v.locked) {
+    if (body) body.innerHTML = _peopleEmpty("Ce compte est privé : abonne-toi pour voir sa liste.");
+    return;
+  }
+  if (typeof supa === "undefined" || !supa) {
+    if (body) body.innerHTML = _peopleEmpty("Liste indisponible pour l'instant.");
+    return;
+  }
+  try {
+    var col = sens === "abonnes" ? "following_id" : "follower_id";
+    var autre = sens === "abonnes" ? "follower_id" : "following_id";
+    const { data: rels, error } = await seulementAbonnementsAcceptes(supa.from("follows").select(autre).eq(col, uid)).limit(500);
+    if (error) throw error;
+    var ids = (rels || []).map(function(r){ return r[autre]; }).filter(Boolean);
+    var vide = sens === "abonnes" ? "Personne ne suit ce compte pour l'instant." : "Ce compte ne suit personne pour l'instant.";
+    if (!ids.length) { if (body) body.innerHTML = _peopleEmpty(vide); return; }
+    var rows = await _rangeesPersonnes(ids, sens, uid);
+    body = document.getElementById("peopleListBody");
+    if (body) body.innerHTML = rows || _peopleEmpty(vide);
+  } catch (e) {
+    console.warn("[_openListeAutreCompte]", e);
+    body = document.getElementById("peopleListBody");
+    if (body) body.innerHTML = _peopleEmpty("Impossible de charger la liste.");
+  }
+}
 
-// Clic « abonnements » : liste des gens que je suis (vraie donnée locale)
-function openFollowingList() {
+// Clic « abonnements » : liste des gens que je suis (vraie donnée locale),
+// ou — avec un identifiant — la liste d'un autre compte (2026-12-01).
+function openFollowingList(uid) {
+  if (!_estMaListe(uid)) return _openListeAutreCompte(uid, "abonnements");
   var ids = state.user.following || [];
   var rows = ids.map(function(id){
     var u = userById(id) || { name: "Utilisateur", profileEmoji: "👤", avatar: "#64748b" };
@@ -1240,7 +1299,8 @@ function openFollowingList() {
 }
 
 // Clic « abonnés » : liste réelle depuis Supabase (follows + profiles)
-async function openFollowersList() {
+async function openFollowersList(uid) {
+  if (!_estMaListe(uid)) return _openListeAutreCompte(uid, "abonnes");
   _peopleModal("Abonnés", '<div style="text-align:center;padding:20px;color:var(--muted);font-size:12px;">Chargement…</div>');
   var body = document.getElementById("peopleListBody");
   if (typeof supa === "undefined" || !supa || typeof MY_UID === "undefined" || !MY_UID) {
@@ -1252,15 +1312,7 @@ async function openFollowersList() {
     var ids = (rels || []).map(function(r){ return r.follower_id; }).filter(Boolean);
     if (!ids.length) { if (body) body.innerHTML = _peopleEmpty("Personne ne te suit encore."); return; }
     // LOT-16 (PRO-C09) : la photo et les passions, comme dans « Abonnements ».
-    const { data: profs } = await supa.from("profiles").select("id,username,emoji,color,passions,avatar_url").in("id", ids);
-    var map = {}; (profs || []).forEach(function(p){ map[p.id] = p; });
-    var rows = ids.map(function(id){
-      var p = map[id] || {};
-      var connu = userById(id) || {};
-      var u = { name: p.username || connu.name || "Utilisateur", profileEmoji: p.emoji || "👤", avatar: p.color || "#64748b",
-        photoUrl: p.avatar_url || connu.photoUrl || null, passions: Array.isArray(p.passions) ? p.passions : (connu.passions || []) };
-      return _personRowHTML(id, u, "abonnes");
-    }).join("");
+    var rows = await _rangeesPersonnes(ids, "abonnes");
     if (body) body.innerHTML = rows || _peopleEmpty("Personne ne te suit encore.");
   } catch (e) {
     if (body) body.innerHTML = _peopleEmpty("Impossible de charger les abonnés.");
