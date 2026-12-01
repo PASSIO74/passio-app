@@ -1052,6 +1052,57 @@ function _suivreCorpsCarteProfil() {
   }
 }
 
+// ── La hauteur RÉELLE du rail des passions, pour la même répartition
+// (2026-12-01). Le titre d'une passion s'écrit désormais EN ENTIER, sur autant de
+// lignes qu'il lui faut (Benjamin : « affiche les titres des passions en entier
+// sur les bulles de passion, que l'on puisse tout lire ») : le rail n'a plus la
+// hauteur fixe de 65 px que `--espace-profil` supposait — 101 px mesurés avec un
+// titre de quatre lignes, et la rangée de formats repassait sous la barre du
+// bas. On le MESURE donc, exactement comme le corps de la carte, et on pose
+// `--rail-profil` sur l'écran (styles.css, bloc `#screen-profiles`).
+// ⚠️ Le rail est un nœud qui peut être RECRÉÉ (retiré par la coupure d'UI-8,
+// refait par `renderProfilePassionRail`) : on suit le nœud COURANT, jamais le
+// premier vu — un observateur resté sur un nœud détaché ne mesure plus rien.
+// ⚠️ La variable ne règle que des MARGES autour du rail et la hauteur de la photo
+// au-dessus : la boîte du rail n'en dépend pas, aucune boucle. Écran masqué =
+// hauteur 0 : on garde la dernière mesure. Rail retiré (`rail` nul) : la variable
+// part avec lui, et la formule retombe sur ses 65 px d'avant.
+var _railProfilObs = null;
+var _railProfilNoeud = null;
+var _railProfilPx = 0;
+function _suivreRailProfil(rail) {
+  var ecran = document.getElementById("screen-profiles");
+  if (!ecran) return;
+  if (!rail) {
+    if (_railProfilObs && _railProfilNoeud) { try { _railProfilObs.unobserve(_railProfilNoeud); } catch (e) {} }
+    _railProfilNoeud = null;
+    _railProfilPx = 0;
+    ecran.style.removeProperty("--rail-profil");
+    return;
+  }
+  if (rail === _railProfilNoeud || typeof ResizeObserver !== "function") return;
+  try {
+    if (!_railProfilObs) {
+      _railProfilObs = new ResizeObserver(function () {
+        var r = _railProfilNoeud;
+        if (!r) return;
+        var h = Math.round(r.getBoundingClientRect().height);
+        if (!(h > 0) || h === _railProfilPx) return;
+        _railProfilPx = h;
+        ecran.style.setProperty("--rail-profil", h + "px");
+      });
+    } else if (_railProfilNoeud) {
+      _railProfilObs.unobserve(_railProfilNoeud);
+    }
+    _railProfilNoeud = rail;
+    _railProfilObs.observe(rail);
+  } catch (e) {
+    // Repli : la formule garde son rail supposé de 65 px. Journalisé, jamais muet.
+    _railProfilNoeud = null;
+    try { if (typeof diagLog === "function") diagLog("profil_rail_mesure " + (e && e.message)); } catch (x) {}
+  }
+}
+
 function renderMainProfile() {
   _suivreCorpsCarteProfil();
   var g = state.user.general || {};
@@ -2768,6 +2819,7 @@ function renderProfilePassionRail() {
   // passions », ce rail n'a pas de sens — l'écran historique revient entier.
   if (!passionsUnifieesActives()) {
     if (rail && rail.parentNode) rail.parentNode.removeChild(rail);
+    _suivreRailProfil(null);
     return null;
   }
 
@@ -2780,6 +2832,9 @@ function renderProfilePassionRail() {
   }
   // Sa place : juste avant l'ancre (le `scrollLeft` y est préservé).
   ancrerRailPassions(rail);
+  // Sa hauteur, que les titres écrits en entier font varier (2026-12-01) :
+  // mesurée pour que « tout tienne sur une page » (`--rail-profil`).
+  _suivreRailProfil(rail);
 
   var vivantes = passionsVivantes();
   var selIds = {};
