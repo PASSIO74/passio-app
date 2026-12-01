@@ -956,7 +956,20 @@ function _nbDemandesConnues(ev) {
   catch (e) { try { diagLog("participants : demande — " + (e && e.message)); } catch (_) {} }
   return 0;
 }
+// Depuis `migration_participants_confirmes_2026-11-30.sql`, la base rend aussi
+// `counts.confirmes` (validés + organisation) : c'est LUI qui fait foi pour le
+// mot « participants ». Un geste optimiste ne le touche pas — une inscription
+// est une DEMANDE, elle ne confirme rien — sauf celui d'une participation déjà
+// confirmée qui se retire (`_ajusterCompteInscrits`). Base pas migrée ou
+// compteur illisible : l'ancien calcul (tous les « going », moins MA demande).
+function _confirmesServeur(ev) {
+  const src = ev ? (_sortiePourParticipation(ev) || ev) : null;
+  const c = src && src.counts ? src.counts.confirmes : undefined;
+  return typeof c === "number" && isFinite(c) && c >= 0 ? c : null;
+}
 function _nbParticipantsConfirmes(ev) {
+  const c = _confirmesServeur(ev);
+  if (c !== null) return Math.min(c, _nbInscrits(ev, "going"));
   return Math.max(0, _nbInscrits(ev, "going") - _nbDemandesConnues(ev));
 }
 
@@ -4641,6 +4654,10 @@ async function _setEventRsvpUn(id, rsvp) {
   else if (rsvp === "maybe") ev.maybes.push(meId);
   else if (rsvp === "waitlist") ev.waitlist.push(meId);
   // Le compteur serveur mémorisé suit le geste (C-04) : −1 sur l'état quitté, +1 sur l'état pris.
+  // `confirmes` ne bouge qu'au départ d'une participation DÉJÀ confirmée (une
+  // inscription neuve est une demande : elle ne confirme rien). `myRsvp` lit
+  // encore l'état d'avant le geste ici.
+  if (prev === "going" && rsvp !== "going" && _etatParticipationAffiche(ev) === "confirmee") _ajusterCompteInscrits(ev, "confirmes", -1);
   if (prev === "going" || prev === "maybe" || prev === "waitlist") _ajusterCompteInscrits(ev, prev, -1);
   if (rsvp === "going" || rsvp === "maybe" || rsvp === "waitlist") _ajusterCompteInscrits(ev, rsvp, +1);
 
@@ -5781,9 +5798,16 @@ function openEventDetails(id, remplaceModale = false) {
   };
   // Ma demande en attente n'a ni visage ni place dans le nombre des participants.
   const _maDemande = _nbDemandesConnues(ev) === 1;
-  const nbConfirmes = Math.max(0, nbVenants - (_maDemande ? 1 : 0));
+  const nbConfirmes = _nbParticipantsConfirmes(ev);
   const _nbDemandes = _maDemande ? 1 : (() => {
-    try { const n = _canManageEvent(ev) && typeof demandesAValider === "function" ? demandesAValider(ev.id) : null; return typeof n === "number" && n > 0 ? n : 0; }
+    try {
+      if (!_canManageEvent(ev)) return 0;
+      // Le compteur serveur le dit exactement (`confirmes`) ; sinon le cache
+      // d'une minute de `participants_validation`.
+      if (_confirmesServeur(ev) !== null) return Math.max(0, nbVenants - nbConfirmes);
+      const n = typeof demandesAValider === "function" ? demandesAValider(ev.id) : null;
+      return typeof n === "number" && n > 0 ? n : 0;
+    }
     catch (e) { try { diagLog("participants : demandes à valider — " + (e && e.message)); } catch (_) {} return 0; }
   })();
   const _attsAffiches = _maDemande ? atts.filter(a => a !== MY_UID && a !== "me") : atts;

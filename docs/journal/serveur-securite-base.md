@@ -2552,3 +2552,23 @@ livré drapeau éteint.
   `migration_story_sondage_2026-11-26.sql` supprime `story_a_un_sondage` AVANT la table dont la policy en
   dépend — il échoue tel quel ; inverser les deux lignes le jour où on le joue.
 - Non éprouvé : PostgreSQL 17 (banc en 16), PostgREST, comptes réels, staging.
+
+## 🙋 UNE DEMANDE EN ATTENTE N'EST PAS UNE PARTICIPATION (2026-11-30)
+
+Signalé par Benjamin : demande envoyée à une activité, pas encore acceptée, et la fiche affichait déjà
+« Participants (2 / 10 max) ». Cause : la base range une demande en `rsvp = 'going'` (elle tient sa place :
+`event_attendees_capacite_gardee` la compte), et tout ce qui lit « going » la prenait pour une participation.
+
+- **Client (PR #1154, en ligne le 2026-11-30)** : le nombre écrit « participants » retire MA demande
+  (`_nbParticipantsConfirmes`, app-07) ; ni visage, mais la ligne « Ta demande est en attente de validation ».
+  Les PLACES restent calculées sur tous les « going ». Seule MA demande est retirée, et seulement si ma ligne
+  est bien comptée (un état local périmé retirait sinon quelqu'un d'autre — contre-revue).
+- **Serveur, `migration_participants_confirmes_2026-11-30.sql`** :
+  - `participants_compte` rend `confirmes` (validés + organisation) à côté de `going`, qui ne change pas ;
+    le client le préfère quand il est là, et retombe sur l'ancien calcul sinon (aucun prérequis d'ordre) ;
+  - la troisième branche de `event_attendees_select_lien` exige que la ligne LUE soit validée
+    (`participation_validee(event_id, user_id)`) : un participant validé ne voit plus le visage d'une demande ;
+  - `participation_validee` rend FAUX à qui n'a pas déjà droit à la liste (soi, l'organisation, un validé) :
+    pas un oracle. Banc : `tests/sql/migration-participants-confirmes.test.sh` (reproduit le défaut AVANT).
+- **Piège** : `going` = places TENUES, `confirmes` = personnes ATTENDUES. Ne jamais calculer des places
+  restantes sur `confirmes` (on vendrait la place d'une demande en attente).
