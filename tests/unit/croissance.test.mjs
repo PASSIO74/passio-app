@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { croissance, retentionCohorte, parValeur, libelleSource } from "../../supabase/functions/_shared/croissance.js";
+import { croissance, retentionCohorte, parValeur, libelleSource, entonnoir, ETAPES_ENTONNOIR } from "../../supabase/functions/_shared/croissance.js";
 import { jauges, coutMensuel, bandePassanteEstimee, OCTETS_PAR_VERSION, VERSIONS_PAR_MOIS, OCTETS_PAGE, JOURS_PAR_MOIS, aFaire, PLAFONDS } from "../../supabase/functions/_shared/pilotage.js";
 
 const J = (s) => Date.parse(s + "T12:00:00Z");
@@ -121,4 +121,58 @@ test("⑨ les migrations : pré-tri borné (3 anciens, restrictive, jamais de su
   for (const f of ["pilotage_croissance(integer)", "purge_telemetrie_paliers()", "agreger_croissance(date)"]) {
     assert.ok(cr.includes("revoke execute on function public." + f + " from public, anon, authenticated"), f + " fermée aux clients");
   }
+});
+
+test("⑩ entonnoir d'inscription : étapes obligatoires, Google compté avec l'e-mail, maillon faible jamais au-delà de 100 %", () => {
+  assert.deepEqual(ETAPES_ENTONNOIR.map((e) => e.mesure),
+    ["premiere_visite", "bienvenue_vue", "formulaire_inscription", "inscription_envoyee"]);
+  const cumul = [
+    { mesure: "premiere_visite", valeur: "0", n: 30 }, { mesure: "premiere_visite", valeur: "1", n: 10 },
+    { mesure: "bienvenue_vue", valeur: "0", n: 36 },
+    { mesure: "passions_choisies", valeur: "bienvenue", n: 9 },
+    { mesure: "formulaire_inscription", valeur: "bienvenue", n: 6 },
+    { mesure: "inscription_envoyee", valeur: "email", n: 3 },
+    { mesure: "inscription_attente", valeur: "?", n: 3 },
+    { mesure: "depart_google", valeur: "signup", n: 2 }, { mesure: "depart_google", valeur: "signin", n: 5 },
+    { mesure: "inscription_refusee", valeur: "deja_utilise", n: 1 },
+    { mesure: "visite", valeur: "direct", n: 99 },
+  ];
+  const e = entonnoir(cumul);
+  // 3 e-mails + 2 départs Google de CRÉATION (les connexions Google ne comptent pas).
+  assert.deepEqual(e.etapes.map((x) => [x.n, x.passage]), [[40, null], [36, 90], [6, 17], [5, 83]]);
+  assert.equal(e.faible, "formulaire_inscription");
+  assert.equal(e.google, 2);
+  assert.equal(e.passions, 9, "facultatif : une information, jamais une marche");
+  assert.equal(e.attente, 3);
+  assert.deepEqual(e.refus, [{ valeur: "deja_utilise", n: 1 }]);
+  assert.equal(e.vide, false);
+  // Un passage > 100 % (connexion puis bascule sur la création) n'est jamais le maillon faible.
+  const e3 = entonnoir([{ mesure: "premiere_visite", valeur: "0", n: 10 }, { mesure: "bienvenue_vue", valeur: "0", n: 8 },
+    { mesure: "formulaire_inscription", valeur: "x", n: 2 }, { mesure: "inscription_envoyee", valeur: "email", n: 3 }]);
+  assert.equal(e3.etapes[3].passage, 150);
+  assert.equal(e3.faible, "formulaire_inscription");
+  // Une étape à zéro devant : le passage suivant est null (pas de base), jamais un faux taux.
+  const e2 = entonnoir([{ mesure: "bienvenue_vue", valeur: "0", n: 4 }]);
+  assert.equal(e2.etapes[1].passage, null);
+  assert.equal(e2.faible, "formulaire_inscription", "4 cartes vues, 0 formulaire : 0 %, un vrai décrochage");
+  assert.equal(entonnoir([]).vide, true);
+  assert.equal(croissance({ cumul }).entonnoir.etapes[0].n, 40);
+});
+
+test("⑪ migration de l'entonnoir : une clé par appareil, valeurs réduites, fonction toujours fermée", () => {
+  const mig = fs.readFileSync("migrations/migration_croissance_entonnoir_2026-12-01.sql", "utf8");
+  for (const e of ETAPES_ENTONNOIR) assert.ok(mig.includes("'" + e.mesure + "'"), e.mesure + " agrégée");
+  for (const a of ["first_run_started", "welcome_shown", "guest_passions_saved", "guest_signup_started", "auth_submitted", "auth_google_started", "signup_refused", "signup_pending_confirmation"]) {
+    assert.ok(mig.includes("'" + a + "'"), a + " lue");
+  }
+  assert.match(mig, /regexp_replace\(lower\(coalesce\(m\.valeur, ''\)\), '\[\^a-z0-9_\.-\]'/, "valeurs réduites");
+  assert.match(mig, /\(t\.meta ->> 'trafic'\) is null/, "public seulement");
+  assert.match(mig, /security definer/i);
+  assert.match(mig, /^begin;$/m); assert.match(mig, /^commit;$/m);
+  // Contre-revue P0 : sans la classe protégée, purge_telemetrie_breve vide l'agrégat en ~50 h.
+  const prot = mig.slice(mig.indexOf("function public.telemetrie_protegee"), mig.indexOf("function public.agreger_croissance"));
+  for (const a of ["acq_signup", "sentinel_observation_canary", "first_run_started", "welcome_shown", "guest_passions_saved", "guest_signup_started", "auth_submitted", "auth_google_started", "signup_refused", "signup_pending_confirmation"]) {
+    assert.ok(prot.includes("'" + a + "'"), a + " protégée de la purge courte");
+  }
+  assert.match(prot, /immutable/i);
 });

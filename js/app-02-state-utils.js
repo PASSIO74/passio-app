@@ -7283,6 +7283,11 @@ async function onbGoogleAuth() {
   // valeur, sinon la trace serveur et la trace locale se contrediraient.
   const _cguAccepteA = new Date().toISOString();
   if (authHorsLigne()) return;
+  // Entonnoir d'inscription (2026-12-01) : le départ vers Google quitte la page
+  // et n'émet pas `auth_submitted` ; sans ce signal, un tiers des comptes
+  // naissaient hors de toute mesure. Envoi IMMÉDIAT en keepalive, comme `signin_ok` :
+  // iOS coupe les requêtes en vol avant le `pagehide` (contre-revue P3).
+  try { if (window.tel) { tel.action("auth_google_started", { kind: _authMode === "signup" ? "signup" : "signin" }); if (tel.flush) tel.flush({ keepalive: true }); } } catch (e) {}
   try {
     try { localStorage.setItem("passio_oauth_pending", "1"); } catch (e) {}
     // ⚠️ `signInWithOAuth` QUITTE LA PAGE : il n'y a pas d'`options.data` sur ce
