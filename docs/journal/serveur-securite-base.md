@@ -2570,5 +2570,11 @@ Signalé par Benjamin : demande envoyée à une activité, pas encore acceptée,
     (`participation_validee(event_id, user_id)`) : un participant validé ne voit plus le visage d'une demande ;
   - `participation_validee` rend FAUX à qui n'a pas déjà droit à la liste (soi, l'organisation, un validé) :
     pas un oracle. Banc : `tests/sql/migration-participants-confirmes.test.sh` (reproduit le défaut AVANT).
+- **Contre-revue (2026-12-01)** : la première version de `participation_validee` ne testait pas le BLOCAGE
+  sur la personne visée — un validé apprenait, par appel RPC direct, que le compte qui l'a bloqué viendrait
+  (ce que la policy et `amis_qui_y_vont` cachent). Corrigé (`is_blocked_with` + `rencontres_prive.bloque`),
+  cas ajoutés au banc. Une fonction appelée PAR une policy reste appelable SEULE en RPC : elle doit porter
+  elle-même toutes les exclusions de la policy. Assumé : `going − confirmes` dit à tout connecté COMBIEN de
+  demandes attendent (un nombre, jamais une identité).
 - **Piège** : `going` = places TENUES, `confirmes` = personnes ATTENDUES. Ne jamais calculer des places
   restantes sur `confirmes` (on vendrait la place d'une demande en attente).

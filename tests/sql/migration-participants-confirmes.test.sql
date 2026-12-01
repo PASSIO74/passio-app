@@ -172,11 +172,46 @@ do $$ declare r record; begin
   if r.going <> 4 or r.confirmes <> 4 then raise exception 'après validation : going % confirmes %', r.going, r.confirmes; end if;
 end $$;
 
+-- Blocage entre deux validés (contre-revue P1) : V et B2 validés, B2 bloque V.
+-- V ne lit pas la ligne de B2 (policy) ET la fonction ne le lui dit pas.
+reset role;
+insert into public.event_attendees(event_id,user_id,rsvp) values ('e1', '88888888-8888-4888-8888-888888888888', 'going');
+insert into rencontres_prive.accords values ('e1', '88888888-8888-4888-8888-888888888888');
+insert into public.blocks values ('88888888-8888-4888-8888-888888888888', :'V');
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'V', false);
+do $$ begin
+  if exists (select 1 from public.event_attendees where user_id = '88888888-8888-4888-8888-888888888888') then
+    raise exception 'V lit la ligne de qui l''a bloqué'; end if;
+  if public.participation_validee('e1', '88888888-8888-4888-8888-888888888888') then
+    raise exception 'oracle : V apprend que qui l''a bloqué viendra'; end if;
+end $$;
+-- Blocage avec l'ORGANISATION : la ligne n'est plus confirmée (ni comptée, ni montrée).
+reset role;
+delete from public.blocks;
+insert into public.blocks values (:'O', '88888888-8888-4888-8888-888888888888');
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'V', false);
+do $$ declare r record; begin
+  if exists (select 1 from public.event_attendees where user_id = '88888888-8888-4888-8888-888888888888') then
+    raise exception 'V lit un participant bloqué par l''organisation'; end if;
+  select * into r from public.participants_compte(array['e1']);
+  if r.going <> 5 or r.confirmes <> 4 then raise exception 'blocage orga : going % confirmes %', r.going, r.confirmes; end if;
+end $$;
+reset role;
+delete from public.blocks;
+delete from public.event_attendees where user_id = '88888888-8888-4888-8888-888888888888';
+
 -- anon : ni compteur ni fonction.
 reset role;
 do $$ begin
   if has_function_privilege('anon', 'public.participants_compte(text[])', 'execute')
      or has_function_privilege('anon', 'public.participation_validee(text,text)', 'execute') then
     raise exception 'anon exécute une fonction réservée'; end if;
+end $$;
+do $$ begin
+  -- L'empreinte que la garde de rejeu accepte doit être celle que la migration écrit.
+  if (select md5(replace(prosrc, chr(13), '')) from pg_proc where oid = 'public.participants_compte(text[])'::regprocedure)
+     <> '86d05cbbe3b7f56ac75085656e5af7ac' then raise exception 'garde de rejeu : empreinte de la nouvelle définition changée'; end if;
 end $$;
 select 'OK : participants_confirmes — compteur, liste, oracle, rejouable' as resultat;

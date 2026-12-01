@@ -4658,6 +4658,9 @@ async function _setEventRsvpUn(id, rsvp) {
   // inscription neuve est une demande : elle ne confirme rien). `myRsvp` lit
   // encore l'état d'avant le geste ici.
   if (prev === "going" && rsvp !== "going" && _etatParticipationAffiche(ev) === "confirmee") _ajusterCompteInscrits(ev, "confirmes", -1);
+  // L'organisation qui se dit « je viens » est confirmée d'office (la base la
+  // compte dans `confirmes` sans accord) : +1 tout de suite, comme `going`.
+  if (rsvp === "going" && prev !== "going" && ev.fromSupabase && _canManageEvent(ev)) _ajusterCompteInscrits(ev, "confirmes", +1);
   if (prev === "going" || prev === "maybe" || prev === "waitlist") _ajusterCompteInscrits(ev, prev, -1);
   if (rsvp === "going" || rsvp === "maybe" || rsvp === "waitlist") _ajusterCompteInscrits(ev, rsvp, +1);
 
@@ -12794,8 +12797,26 @@ async function validerEventParticipant(id, uid, accepter, rouvrir) {
     // rouvre pas par-dessus ce que la personne fait maintenant.
     if (rouvrir !== false || _validationOuverte(id)) await openEventParticipantValidation(id, uid);
     else rafraichirDemandesAValider(id, true);
+    // Les compteurs (`confirmes`) viennent de changer en base : on les relit,
+    // sinon la fiche gardait la personne validée « en attente » jusqu'au
+    // prochain chargement (contre-revue du 2026-12-01, P2).
+    _relireComptesSortie(id);
     return true;
   } catch (e) { toast("Modification non confirmée — réessaie"); return false; }
+}
+async function _relireComptesSortie(id) {
+  if (!window._supaReal || typeof supaLireParticipants !== "function") return;
+  const compte = MY_UID, etat = state;
+  try {
+    const lu = await supaLireParticipants([id], "validation participants");
+    if (MY_UID !== compte || state !== etat || !lu || !lu.comptesLus) return;
+    const c = lu.countsByEvent ? lu.countsByEvent[id] : null;
+    if (!c) return;
+    for (const copie of _copiesSortieOrganisation(id)) copie.counts = Object.assign({}, copie.counts || {}, c);
+    saveState();
+    _patchEventCardJoin(id);
+    _refreshEventDetailIfOpen(id);
+  } catch (e) { try { diagLog("validation : relecture des compteurs — " + (e && e.message)); } catch (_) {} }
 }
 
 // ── RETIRER / REFUSER : 5 S POUR ANNULER (2026-11-27, ergonomie c) ──────────

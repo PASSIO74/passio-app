@@ -34,6 +34,10 @@
 --   activité. À tout autre appelant elle rend FAUX, quel que soit l'état réel :
 --   elle n'est pas un oracle sur qui est validé où.
 --
+--   Assumé (contre-revue du 2026-12-01) : `going − confirmes` dit à tout compte
+--   connecté COMBIEN de demandes attendent sur une activité qu'il peut lire —
+--   un nombre, jamais une identité. Jusqu'ici seule l'organisation le savait.
+--
 -- Rien d'autre ne change : capacité, liste d'attente, promotions, discussion de
 -- groupe, adresse (`adresses_activites`) lisent leurs propres règles.
 --
@@ -56,14 +60,13 @@ begin
      or to_regprocedure('public.participants_compte(text[])') is null then
     raise exception 'participants_confirmes : prérequis absents (validation de l''organisation, activités privées, compteur public)';
   end if;
-  -- Réapplication : la nouvelle définition (avec `confirmes`) est acceptée telle quelle.
-  if not exists (select 1 from pg_proc p where p.oid = 'public.participants_compte(text[])'::regprocedure
-                   and pg_get_function_result(p.oid) like '%confirmes%') then
-    select md5(replace(p.prosrc, chr(13), '')) into emp from pg_proc p
-     where p.oid = 'public.participants_compte(text[])'::regprocedure;
-    if emp is distinct from 'e905c28271e23245408452919ce187aa' then
-      raise exception 'participants_confirmes : participants_compte a changé depuis la mesure du 2026-11-30 (md5 %) — relire avant de réécrire', emp;
-    end if;
+  -- Deux empreintes acceptées : la production mesurée le 2026-11-30, et CETTE
+  -- migration (réapplication). Toute autre version — y compris une version
+  -- future qui garderait `confirmes` — est refusée : on ne l'écrase pas sans bruit.
+  select md5(replace(p.prosrc, chr(13), '')) into emp from pg_proc p
+   where p.oid = 'public.participants_compte(text[])'::regprocedure;
+  if emp is distinct from 'e905c28271e23245408452919ce187aa' and emp is distinct from '86d05cbbe3b7f56ac75085656e5af7ac' then
+    raise exception 'participants_confirmes : participants_compte a changé depuis la mesure du 2026-11-30 (md5 %) — relire avant de réécrire', emp;
   end if;
 end
 $garde$;
@@ -94,6 +97,13 @@ as $$
     and (p_user_id = auth.uid()::text
          or public.organise_activite(p_event_id)
          or public.vient_a_activite(p_event_id))
+    -- Le blocage entre comptes (contre-revue du 2026-12-01, P1) : sans lui, un
+    -- validé apprenait que la personne qui l'a bloqué VIENDRA — ce que la
+    -- policy et `amis_qui_y_vont` cachent. FAUX pour soi-même.
+    and not public.is_blocked_with(p_user_id)
+    -- Un blocage avec l'organisation retire de la rencontre (comme
+    -- `vient_a_activite`), même si l'accord n'a pas encore été défait.
+    and not rencontres_prive.bloque(p_event_id, p_user_id)
     and (exists (select 1 from rencontres_prive.accords v
                   where v.event_id = p_event_id and v.user_id = p_user_id)
          or exists (select 1 from public.events e
@@ -117,6 +127,7 @@ as $$
     count(*) filter (where a.rsvp = 'waitlist')::int,
     count(*) filter (where a.checked_in_at is not null)::int,
     count(*) filter (where coalesce(a.rsvp, 'going') not in ('maybe','waitlist','declined')
+      and not rencontres_prive.bloque(a.event_id, a.user_id)
       and (exists (select 1 from rencontres_prive.accords v
                     where v.event_id = a.event_id and v.user_id = a.user_id)
            or exists (select 1 from public.events e
