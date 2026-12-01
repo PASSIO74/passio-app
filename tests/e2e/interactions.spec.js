@@ -576,6 +576,8 @@ test.describe("Interactions — like d'un commentaire", () => {
     await expect(visible).toHaveText(/🤍\s*0/);
     await visible.click();
     await expect(visible).toHaveText(/❤️\s*1/);
+    // Le cœur est rouge dès un j'aime (2026-11-30) : « aimé par MOI » se lit à la classe.
+    await expect(visible).toHaveClass(/\bliked\b/);
 
     // TOUTES les copies suivent (sinon rouvrir l'autre vue afficherait l'ancien état).
     const all = await page.locator(`[data-cmtlike="${cid}"]`).allTextContents();
@@ -584,6 +586,7 @@ test.describe("Interactions — like d'un commentaire", () => {
     // Et le toggle inverse fonctionne.
     await visible.click();
     await expect(visible).toHaveText(/🤍\s*0/);
+    await expect(visible).not.toHaveClass(/\bliked\b/);
   });
 
   // Régression 2026-08-09 : dans l'APERÇU du fil (2 commentaires sous la carte),
@@ -610,6 +613,8 @@ test.describe("Interactions — like d'un commentaire", () => {
     // L'état survit à un re-rendu du fil (calcul « aimé » sur toutes mes identités).
     await page.evaluate(() => { window._feedDomSig = null; renderFeed(); });
     await expect(page.locator(`#feedList [data-postid="${id}"] [data-cmtlike="${cid}"]`)).toHaveText(/❤️\s*1/);
+    // Le cœur rouge ne dit plus « aimé par moi » (rouge dès un j'aime) : la classe, si.
+    await expect(page.locator(`#feedList [data-postid="${id}"] [data-cmtlike="${cid}"]`)).toHaveClass(/\bliked\b/);
   });
 
   // Régression 2026-08-09 : « répondre » depuis la modale insérait le champ dans

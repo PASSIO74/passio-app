@@ -195,7 +195,7 @@ function heritageClient(raw,rows,tokens) {
   const presentation=block(source08,'passioMediaProteges.presentation=function','// END PRIVATE MEDIA UPLOAD v1');
   const complements=block(source08,'const FIL_COMPTEURS_ABSENTE_CLE','// La copie précédente');
   const functions=[fn(source08,'async function supaLoadPosts('),fn(source08,'function _discussionChargee('),fn(source08,'async function _resolveProfilesByIds('),
-    fn(source08,'async function supaLoadEventPosts('),fn(source07,'async function _loadEventAlbum('),fn(raw,'function findPostAnywhere('),fn(raw,'function allPostCopies('),fn(raw,'async function openPost('),fn(source03,'function closePost('),fn(raw,'function safeUrlAttr(')].join('\n');
+    fn(source08,'async function supaLoadEventPosts('),fn(source07,'async function _loadEventAlbum('),fn(raw,'function findPostAnywhere('),fn(raw,'function allPostCopies('),fn(raw,'function _passionTagPostHTML('),fn(raw,'async function openPost('),fn(source03,'function closePost('),fn(raw,'function safeUrlAttr(')].join('\n');
   return `
   // Sessions ordinaires synthetiques, claims de forme JWT ; verification Auth doublee.
   syntheticSession=function(id){return {data:{session:id?{user:{id},access_token:${JSON.stringify(tokens)}[id],expires_at:Date.now()/1000+3600}:null}};};

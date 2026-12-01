@@ -231,7 +231,7 @@ test.describe("R37 — un retrait d'interaction se voit en direct", () => {
     const avant = await etatCommentaire(page);
     expect(avant).toEqual({
       likes: 2, likedBy: [ALICE, ZOE].sort(), emojis: ["🔥"], gifs: 1, reponses: ["Réponse d'Alice"],
-      boutonLike: "🤍 2", pastille: "🔥 1", gifAffiche: true, reponseAffichee: true,
+      boutonLike: "❤️ 2", pastille: "🔥 1", gifAffiche: true, reponseAffichee: true,
     });
 
     await page.evaluate(() => { __lectures.length = 0; });
@@ -239,7 +239,7 @@ test.describe("R37 — un retrait d'interaction se voit en direct", () => {
     let r = await etatCommentaire(page);
     expect(r.likes, "le like d'Alice est retiré").toBe(1);
     expect(r.likedBy, "celui de Zoé reste").toEqual([ZOE]);
-    expect(r.boutonLike, "le bouton, à l'écran").toBe("🤍 1");
+    expect(r.boutonLike, "le bouton, à l'écran").toBe("❤️ 1");
 
     await page.evaluate(() => __supprimer("ci_emoji_A"));
     r = await etatCommentaire(page);
@@ -459,7 +459,9 @@ test.describe("R37 — un retrait d'interaction se voit en direct", () => {
       return { likes: n.likes, likedBy: n.likedBy.slice(), indexee: _ciIndex.has("ci_like_A") };
     });
     expect(r, "le like d'Alice n'est ni compté ni indexé").toEqual({ likes: 1, likedBy: [ZOE], indexee: false });
-    await expect(page.locator('#commentsBox [data-cmtlike="c_r37"]')).toHaveText("🤍 1");
+    await expect(page.locator('#commentsBox [data-cmtlike="c_r37"]')).toHaveText("❤️ 1");
+    // Aimé par Zoé seule : cœur rouge, mais pas « aimé par moi ».
+    await expect(page.locator('#commentsBox [data-cmtlike="c_r37"]')).not.toHaveClass(/\bliked\b/);
   });
 
   test("⑩ bornes : une publication trop réagie n'est jamais demandée, une réponse tronquée recule au lieu de relire à chaque DELETE", async ({ page }) => {

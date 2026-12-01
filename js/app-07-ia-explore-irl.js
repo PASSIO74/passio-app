@@ -1186,7 +1186,7 @@ async function _entrerDiscussionValidee(id) {
     if (typeof convTombLoad === "function" && typeof convTombHas === "function" && convTombHas(convTombLoad(), "conv", ev.convId)) return false;
   } catch (e) { return false; }
   _discussionsTentees.add(ev.convId);
-  const entre = await _joinEventConversation(ev);
+  const entre = await _joinEventConversation(ev, { signaler: true });
   if (entre) { try { if (typeof renderMessages === "function") renderMessages(); } catch (e) {} }
   return entre;
 }
@@ -4790,7 +4790,7 @@ async function _setEventRsvpUn(id, rsvp) {
   // serveur le refuse aussi (`can_join_event_conversation`, migration
   // participants_visibilite) ; le client ne le demande plus, et sort de la
   // discussion en quittant « je viens ».
-  if (rsvp === "going") _joinEventConversation(ev);
+  if (rsvp === "going") _joinEventConversation(ev, { signaler: true });
   else _leaveEventConversation(ev);
 }
 
@@ -5038,7 +5038,9 @@ function _relirePromotionPlusTard(id) {
 // n'admettait pas avant la migration du même jour) laissait le miroir local
 // se créer quand même — une conversation à l'écran où rien ne peut s'écrire.
 // Rend true si la personne est bien membre ; false sinon, sans miroir local.
-async function _joinEventConversation(ev) {
+// `opts.signaler` : la discussion s'OUVRE pour un participant (inscription
+// admise, ou acceptation par l'organisation) → pastille sur l'onglet Messages.
+async function _joinEventConversation(ev, opts) {
   if (!ev || !window._supaReal) return false;
   try {
     if (!ev.convId) {
@@ -5055,7 +5057,7 @@ async function _joinEventConversation(ev) {
         return false;
       }
     }
-    _ensureLocalEventConv(ev);
+    _ensureLocalEventConv(ev, opts);
     return true;
   } catch (e) { return false; }
 }
@@ -5080,7 +5082,7 @@ async function _leaveEventConversation(ev) {
 }
 
 // Miroir local de la conversation de groupe (la messagerie lit conversationsState).
-function _ensureLocalEventConv(ev) {
+function _ensureLocalEventConv(ev, opts) {
   if (!ev || !ev.convId || typeof getConversations !== "function") return;
   // ⚠️ REVENU = PIERRE LEVÉE (2026-11-27, sujet 136). On n'arrive ici qu'après un
   // verdict serveur positif (`_joinEventConversation`) ou en mode local : la
@@ -5104,6 +5106,11 @@ function _ensureLocalEventConv(ev) {
       lastAt: Date.now(),
       messages: [],
     });
+    // Acceptée dans l'activité : sa discussion vient de s'ouvrir → l'onglet
+    // Messages le dit (jamais pour qui gère l'activité : c'est SA discussion).
+    if (opts && opts.signaler && !_canManageEvent(ev) && typeof signalerNouvelleConversation === "function") {
+      signalerNouvelleConversation(convs[0]);
+    }
     conversationsState = convs;
     saveConversations();
   } catch (e) {}
