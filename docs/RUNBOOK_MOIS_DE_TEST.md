@@ -38,7 +38,7 @@
 | `base` : anon ≠ 200 | Projet en pause, clé anon régénérée, ou API en panne | status.supabase.com ; Supabase > Project settings |
 | `base` : > 6 / 7,5 Go | La base approche du plan (8 Go) | Supabase > Database : `select purge_telemetry(7)` puis vacuum ; ou palier supérieur |
 | `base` : purge non planifiée | `cron.job` ne porte plus `purge_telemetry_*` | Rejoue la section « rétention » de `migrations/OUVERTURE_2026-09-11.sql` par `npm run migration:appliquer` |
-| `jetons` | Un jeton expire ou est refusé | github.com/settings/tokens (`SENTINELLE_TOKEN`), supabase.com/dashboard/account/tokens, app.netlify.com/user/applications → nouveau jeton → Settings > Secrets |
+| `jetons` | Un jeton expire ou est refusé | github.com/settings/tokens (`SENTINELLE_TOKEN`), supabase.com/dashboard/account/tokens, app.netlify.com/user/applications → nouveau jeton → Settings > Secrets. Pour `SENTINELLE_TOKEN`, lui redonner l'accès au dépôt `PASSIO74/passio-app` **et** « Issues: Read and write » : sans elle le jeton est valide (`gh api user` répond 200, l'étape « Le jeton est-il vivant ? » passe au vert) mais n'ouvre plus aucune enquête — fiche 14 de `docs/SENTINELLE_AUTONOME.md` |
 
 ## 3. Les trois gestes du poste (quand tu es devant)
 
@@ -72,7 +72,7 @@ Le poste (Centre de pilotage, `dashboard/`) est l'œil temps réel. Il n'est pas
 | **2026-10-01** | RES-05 — version client | Échéance du registre : décider ou reporter avec une date |
 | **2026-10-15** | RES-02, RES-03, RES-16 | Purge des marqueurs (planifier sur la cible), élargissement du pilote : décider, dater, écrire |
 | **2026-10-31** | RES-07, RES-09, RES-12 | Idem — le digest te les rappelle 7 jours avant |
-| **≈ début décembre 2026** | `SENTINELLE_TOKEN` (jeton GitHub 90 j, posé vers le 2026-09-09) | La veille compte les jours (`jetons` : attention < 14 j, alerte < 3 j). Régénérer sur github.com/settings/tokens, coller dans Settings > Secrets |
+| **≈ début décembre 2026** | `SENTINELLE_TOKEN` (jeton GitHub 90 j, posé vers le 2026-09-09) | La veille compte les jours (`jetons` : attention < 14 j, alerte < 3 j). Régénérer sur github.com/settings/tokens, coller dans Settings > Secrets. ⚠️ **Et cocher l'accès au dépôt `PASSIO74/passio-app` + « Issues: Read and write »** : un PAT fin neuf naît sans aucune permission, le contrôle de vie du workflow passe quand même au vert, et le canal meurt à la première écriture (`createIssue`, `addLabelsToLabelable`) — vécu les 2026-11-23 et 2026-12-01 |
 | **Tous les < 60 jours** | Crons GitHub | Un commit sur `main` suffit ; sinon la veille dit `crons : DÉSACTIVÉ` et le geste est *Enable workflow* |
 
 Les résidus vivent dans `.passio/residus/registre-residus.json` : un résidu devenu traitable et laissé « en_attente » fait rougir la CI (`npm run verif`). Le digest le liste 7 jours avant l'échéance.
