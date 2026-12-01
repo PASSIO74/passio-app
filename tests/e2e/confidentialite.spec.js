@@ -358,6 +358,13 @@ test.describe("Confidentialité cross-compte (RLS)", () => {
       expect(attendu.going, "prémisse : B compte parmi les venants").toBeGreaterThanOrEqual(1);
       const compte = await C.evaluate(async (eid) => { const r = await supa.rpc("participants_compte", { p_event_ids: [eid] }); return { err: r.error ? String(r.error.code) + " " + r.error.message : null, lignes: r.data || [] }; }, eventId);
       expect(compte.err, "le tiers appelle participants_compte").toBeNull();
+      // `confirmes` (migration_participants_confirmes_2026-11-30) : les « going »
+      // validés par l'organisation, l'organisation comprise. B n'est jamais validé
+      // ici : seule l'organisatrice (A) est confirmée. Une base pas encore migrée
+      // ne rend pas la colonne, et l'attendu ne l'exige alors pas.
+      if (compte.lignes[0] && Object.prototype.hasOwnProperty.call(compte.lignes[0], "confirmes")) {
+        attendu.confirmes = orga.lignes.filter((x) => x.user_id === uidA && !["maybe", "waitlist", "declined"].includes(x.rsvp || "going")).length;
+      }
       expect(compte.lignes, "…et lit le NOMBRE exact, sans aucun nom").toEqual([attendu]);
       // ② Les retours d'expérience ne se lisent plus en direct : refus de COLONNE.
       for (const col of ["feedback", "rating", "rated_at"]) {
