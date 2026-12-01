@@ -60,6 +60,40 @@ export function retentionCohorte(c, maintenant = Date.now()) {
   return out;
 }
 
+/**
+ * Entonnoir d'inscription (2026-12-01, migration_croissance_entonnoir) : une
+ * mesure par étape, un appareil par jour. L'ordre est celui du parcours ; le
+ * taux d'une étape se lit contre l'étape PRÉCÉDENTE. Les sommes sont des
+ * appareils-jours : un même appareil revenu deux jours compte deux fois à
+ * chaque étape — le rapport entre étapes reste lisible, pas l'absolu.
+ */
+export const ETAPES_ENTONNOIR = Object.freeze([
+  Object.freeze({ mesure: "premiere_visite", libelle: "Première visite" }),
+  Object.freeze({ mesure: "bienvenue_vue", libelle: "Carte de bienvenue vue" }),
+  Object.freeze({ mesure: "passions_choisies", libelle: "Passions choisies" }),
+  Object.freeze({ mesure: "formulaire_inscription", libelle: "Formulaire d'inscription ouvert" }),
+  Object.freeze({ mesure: "inscription_envoyee", libelle: "Inscription envoyée (e-mail)" }),
+  Object.freeze({ mesure: "inscription_attente", libelle: "Compte créé, e-mail envoyé" }),
+]);
+
+/** Les étapes, leur total et le passage depuis l'étape précédente (null sans base). */
+export function entonnoir(cumul) {
+  let precedent = null;
+  const etapes = ETAPES_ENTONNOIR.map((e) => {
+    const n = total(parValeur(cumul, e.mesure));
+    const passage = precedent === null ? null : pct(n, precedent);
+    precedent = n;
+    return { mesure: e.mesure, libelle: e.libelle, n, passage };
+  });
+  return {
+    etapes,
+    google: total(parValeur(cumul, "depart_google").filter((x) => x.valeur === "signup")),
+    refus: parValeur(cumul, "inscription_refusee"),
+    // Rien encore agrégé : l'écran dit « pas encore de mesure », jamais 0 %.
+    vide: etapes.every((e) => e.n === 0),
+  };
+}
+
 /** Ce que l'onglet Croissance affiche, depuis la réponse de `pilotage_croissance`. */
 export function croissance(d, maintenant = Date.now()) {
   if (!d || typeof d !== "object") return null;
@@ -93,5 +127,6 @@ export function croissance(d, maintenant = Date.now()) {
     // Part des inscriptions venues d'un lien partagé par un membre : la boucle virale.
     viralite: pct(liens.inscriptions, nbInscriptions),
     actifs, actifsHier, moyenne7, cohortes,
+    entonnoir: entonnoir(cumul),
   };
 }

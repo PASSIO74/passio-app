@@ -1176,6 +1176,34 @@
     c.append(t);
     zone.append(c);
   }
+  // Entonnoir d'inscription (2026-12-01) : `entonnoir()` de _shared/croissance.js.
+  // Champ absent (fonction pas encore redéployée) : rien n'est inventé.
+  function rendreEntonnoir(e) {
+    const z = vider("croissanceEntonnoir");
+    if (!e) { z.append(carte("Pas encore lu", "", "La fonction « pilotage » n'est pas encore à jour.", "gris")); return; }
+    if (e.vide) { z.append(carte("Pas encore de mesure", "", "Les étapes apparaissent à la première heure pleine après la migration « migration_croissance_entonnoir_2026-12-01.sql ».", "gris")); return; }
+    const etapes = Array.isArray(e.etapes) ? e.etapes : [];
+    // Le maillon faible : le plus petit passage mesuré sur une base non nulle.
+    const mesures = etapes.filter((x) => x.passage != null);
+    const faible = mesures.length ? mesures.reduce((a, b) => (b.passage < a.passage ? b : a)) : null;
+    const c = el("article", "carte");
+    const t = el("table", "tableau-retention");
+    const tete = el("tr");
+    ["Étape", "Appareils", "Passage"].forEach((x) => tete.append(el("th", null, x)));
+    t.append(tete);
+    etapes.forEach((x) => {
+      const r = el("tr", faible && x.mesure === faible.mesure ? "maillon-faible" : null);
+      r.append(el("td", null, x.libelle), el("td", null, String(x.n)), el("td", null, x.passage == null ? "—" : x.passage + " %"));
+      t.append(r);
+    });
+    c.append(t);
+    if (faible) c.append(el("p", "geste", "Plus fort décrochage : « " + faible.libelle + " » (" + faible.passage + " % depuis l'étape d'avant)."));
+    const notes = [];
+    if (e.google) notes.push(e.google + " départ(s) vers Google pour créer un compte");
+    if (Array.isArray(e.refus) && e.refus.length) notes.push("refus : " + e.refus.slice(0, 5).map((x) => x.valeur + " " + x.n).join(" · "));
+    if (notes.length) c.append(el("p", "discret", notes.join(" · ")));
+    z.append(c);
+  }
   function rendreCroissance(d) {
     rendreMois();
     const cr = d.croissance;
@@ -1207,6 +1235,7 @@
       c.append(ul);
       so.append(c);
     }
+    rendreEntonnoir(cr.entonnoir);
     if (cr.campagnes && cr.campagnes.length) so.append(carte("Campagnes (utm_campaign)", String(cr.campagnes.length), cr.campagnes.slice(0, 8).map((x) => x.valeur + " : " + x.n + " inscrit" + (x.n > 1 ? "s" : "")).join(" · "), ""));
     const lk = cr.liens || {};
     const cl = el("article", "carte");

@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { croissance, retentionCohorte, parValeur, libelleSource } from "../../supabase/functions/_shared/croissance.js";
+import { croissance, retentionCohorte, parValeur, libelleSource, entonnoir, ETAPES_ENTONNOIR } from "../../supabase/functions/_shared/croissance.js";
 import { jauges, coutMensuel, bandePassanteEstimee, OCTETS_PAR_VERSION, VERSIONS_PAR_MOIS, OCTETS_PAGE, JOURS_PAR_MOIS, aFaire, PLAFONDS } from "../../supabase/functions/_shared/pilotage.js";
 
 const J = (s) => Date.parse(s + "T12:00:00Z");
@@ -121,4 +121,43 @@ test("⑨ les migrations : pré-tri borné (3 anciens, restrictive, jamais de su
   for (const f of ["pilotage_croissance(integer)", "purge_telemetrie_paliers()", "agreger_croissance(date)"]) {
     assert.ok(cr.includes("revoke execute on function public." + f + " from public, anon, authenticated"), f + " fermée aux clients");
   }
+});
+
+test("⑩ entonnoir d'inscription : étapes dans l'ordre, passage contre l'étape d'avant, jamais 0 % sans mesure", () => {
+  assert.deepEqual(ETAPES_ENTONNOIR.map((e) => e.mesure),
+    ["premiere_visite", "bienvenue_vue", "passions_choisies", "formulaire_inscription", "inscription_envoyee", "inscription_attente"]);
+  const cumul = [
+    { mesure: "premiere_visite", valeur: "0", n: 30 }, { mesure: "premiere_visite", valeur: "1", n: 10 },
+    { mesure: "bienvenue_vue", valeur: "0", n: 36 },
+    { mesure: "passions_choisies", valeur: "bienvenue", n: 9 },
+    { mesure: "formulaire_inscription", valeur: "bienvenue", n: 6 },
+    { mesure: "inscription_envoyee", valeur: "email", n: 3 },
+    { mesure: "inscription_attente", valeur: "?", n: 3 },
+    { mesure: "depart_google", valeur: "signup", n: 2 }, { mesure: "depart_google", valeur: "signin", n: 5 },
+    { mesure: "inscription_refusee", valeur: "deja_utilise", n: 1 },
+    { mesure: "visite", valeur: "direct", n: 99 },
+  ];
+  const e = entonnoir(cumul);
+  assert.deepEqual(e.etapes.map((x) => [x.n, x.passage]), [[40, null], [36, 90], [9, 25], [6, 67], [3, 50], [3, 100]]);
+  assert.equal(e.google, 2, "seuls les départs Google de CRÉATION comptent");
+  assert.deepEqual(e.refus, [{ valeur: "deja_utilise", n: 1 }]);
+  assert.equal(e.vide, false);
+  // Une étape à zéro devant : le passage suivant est null (pas de base), jamais un faux taux.
+  const e2 = entonnoir([{ mesure: "bienvenue_vue", valeur: "0", n: 4 }]);
+  assert.equal(e2.etapes[1].passage, null);
+  assert.equal(entonnoir([]).vide, true);
+  // croissance() l'expose.
+  assert.equal(croissance({ cumul }).entonnoir.etapes[0].n, 40);
+});
+
+test("⑪ migration de l'entonnoir : une clé par appareil, valeurs réduites, fonction toujours fermée", () => {
+  const mig = fs.readFileSync("migrations/migration_croissance_entonnoir_2026-12-01.sql", "utf8");
+  for (const e of ETAPES_ENTONNOIR) assert.ok(mig.includes("'" + e.mesure + "'"), e.mesure + " agrégée");
+  for (const a of ["first_run_started", "welcome_shown", "guest_passions_saved", "guest_signup_started", "auth_submitted", "auth_google_started", "signup_refused", "signup_pending_confirmation"]) {
+    assert.ok(mig.includes("'" + a + "'"), a + " lue");
+  }
+  assert.match(mig, /regexp_replace\(lower\(coalesce\(m\.valeur, ''\)\), '\[\^a-z0-9_\.-\]'/, "valeurs réduites");
+  assert.match(mig, /\(t\.meta ->> 'trafic'\) is null/, "public seulement");
+  assert.match(mig, /security definer/i);
+  assert.match(mig, /^begin;$/m); assert.match(mig, /^commit;$/m);
 });
