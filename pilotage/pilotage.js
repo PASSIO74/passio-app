@@ -866,7 +866,7 @@
   // Ouvertes en touchant le 3ᵉ nombre : chaque appareil qui a ouvert l'app depuis
   // minuit (heure de Paris), avec ou sans compte, le dernier venu d'abord. Le NOM
   // du compte quand il y en a un (écrit par la personne : rendu en TEXTE), sinon
-  // « Sans compte » ; l'appareil, la source d'arrivée et le nombre d'ouvertures.
+  // « Sans compte » ; l'appareil, la ville, la source d'arrivée et le nombre d'ouvertures.
   const SOURCES = { direct: "lien direct ou appli", lien: "lien partagé", instagram: "Instagram", facebook: "Facebook", tiktok: "TikTok",
     google: "Google", whatsapp: "WhatsApp", x: "X", linkedin: "LinkedIn", snapchat: "Snapchat", youtube: "YouTube", reddit: "Reddit", autre: "un autre site" };
   function listeOuvertures(liste) {
@@ -882,6 +882,8 @@
       const n = Number(x.ouvertures) || 0;
       const morceaux = [el("span", null, n ? n + " ouverture" + (n > 1 ? "s" : "") + (n > 1 ? ", la première à " + heureParis(x.premier) : "") : "app déjà ouverte avant minuit")];
       if (x.plateforme) morceaux.push(el("span", null, x.plateforme === "autre" ? "autre appareil" : x.plateforme));
+      // La ville approximative de la connexion (2026-12-01) : texte, jamais du HTML.
+      if (typeof x.lieu === "string" && x.lieu) morceaux.push(el("span", "compte-lieu", "📍 " + x.lieu));
       if (x.source) morceaux.push(el("span", null, "venu par " + (Object.hasOwn(SOURCES, x.source) ? SOURCES[x.source] : x.source)));
       const det = el("p", "compte-detail");
       morceaux.forEach((m, i) => { if (i) det.append(document.createTextNode(" · ")); det.append(m); });

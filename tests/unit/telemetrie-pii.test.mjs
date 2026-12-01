@@ -48,7 +48,7 @@ const DATA_URI = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAf
  * `setInterval` sont inertes (aucun battement de cœur, aucun hook différé) ; les
  * `setTimeout` sont réels mais détachés (`unref`) : le processus se termine.
  */
-function demarrer({ uid = null, label = null, search = "" } = {}) {
+function demarrer({ uid = null, label = null, search = "", lieu = null } = {}) {
   const memoire = new Map([["passio_telemetry", "1"]]);
   const stockage = {
     getItem: (k) => (memoire.has(k) ? memoire.get(k) : null),
@@ -56,6 +56,7 @@ function demarrer({ uid = null, label = null, search = "" } = {}) {
     removeItem: (k) => memoire.delete(k),
   };
   const envois = [];
+  const geos = [];
   const ecoutes = [];   // les écouteurs posés sur `document` : [type, capture, fonction]
   const ctx = {
     navigator: { userAgent: "Mozilla/5.0 (Linux; Android 14; SM-S921B) AppleWebKit/537.36 Chrome/141.0.0.0 Mobile Safari/537.36", onLine: true },
@@ -69,6 +70,8 @@ function demarrer({ uid = null, label = null, search = "" } = {}) {
     performance: { now: () => Date.now(), getEntriesByType: () => [] },
     requestAnimationFrame: (f) => setTimeout(f, 0).unref(),
     fetch: (url, init) => {
+      // L'Edge Function /geo (2026-12-01) : la ville de la connexion, hors des lots.
+      if (url === "/geo") { geos.push(init || {}); return Promise.resolve({ ok: !!lieu, status: lieu ? 200 : 404, json: () => Promise.resolve(lieu) }); }
       envois.push({ url, body: String((init && init.body) || "") });
       return Promise.resolve({ ok: true, status: 200 });
     },
@@ -83,7 +86,7 @@ function demarrer({ uid = null, label = null, search = "" } = {}) {
   if (label) ctx.state = { user: { general: { username: label } } };
   ctx.window = ctx;
   vm.runInNewContext(SOURCE, ctx, { filename: "telemetry.js" });
-  return { tel: ctx.tel, envois, ctx, ecoutes };
+  return { tel: ctx.tel, envois, ctx, ecoutes, geos };
 }
 
 /**
@@ -365,4 +368,24 @@ test("médias : un bilan demandé sans rien de compté ne pose aucune ligne", as
   assert.equal(b.tel._mediaBilan("sortie"), 0);
   const corps = await corpsEnvoyes(b);
   assert.ok(!corps.includes('"type":"media"'));
+});
+
+test("⑩ la ville (2026-12-01) : lue en POST chez /geo, posée APRÈS le filtre sur le seul `context/lieu` ; un appelant ne la forge pas", async () => {
+  const b = demarrer({ lieu: { ville: "Annecy", region: "Auvergne-Rhône-Alpes", pays: "FR", lat: 45.9 } });
+  assert.equal(b.geos.length, 1, "un seul appel /geo par session");
+  assert.equal(b.geos[0].method, "POST");
+  await new Promise((r) => setImmediate(r));
+  b.tel.action("forge", { lieu: "Faux", region: "Faux", pays: "XX", ville: "Faux" });
+  await corpsEnvoyes(b);
+  const evs = partis(b);
+  const lieu = evs.filter((e) => e.type === "context" && e.action === "lieu");
+  assert.equal(lieu.length, 1);
+  assert.deepEqual([lieu[0].meta.lieu, lieu[0].meta.region, lieu[0].meta.pays], ["Annecy", "Auvergne-Rhône-Alpes", "FR"]);
+  assert.ok(!("lat" in lieu[0].meta), "rien d'autre que ville, région, pays");
+  const forge = evs.find((e) => e.action === "forge");
+  for (const k of ["lieu", "region", "pays", "ville"]) assert.ok(!(k in forge.meta), "clé « " + k + " » forgée par l'appelant : jetée");
+  // /geo muet (hors Netlify, panne) : rien ne part.
+  const sansLieu = demarrer({ lieu: null });
+  await corpsEnvoyes(sansLieu);
+  assert.ok(!partis(sansLieu).some((e) => e.action === "lieu"), "pas de ville connue : aucun événement");
 });
