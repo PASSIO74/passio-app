@@ -8794,7 +8794,14 @@ function passionTileHTML(o) {
     + ' style="opacity:' + (dimmed ? "0.3" : "1") + ';transform:' + (selected ? "scale(1.07)" : "scale(1)") + ';transition:all 0.2s;">'
     + '<div class="profile-tile-avatar" style="position:relative;' + (o.photoUrl ? "overflow:hidden;" : "") + (o.avatarStyle || "") + '">'
     + avatarContent + '</div>'
-    + '<div class="profile-tile-label" style="font-weight:' + (selected ? "800" : "600") + ';color:' + (selected ? "var(--accent)" : "") + ';">'
+    // ⚠️ GRAISSE CONSTANTE, cochée ou non (2026-12-01). Le titre revient à la
+    // ligne en entier (styles.css, `.profile-tile-label`) : passer de 600 à 800
+    // au toucher élargissait le texte et REDÉCOUPAIT 3 à 4 % des titres —
+    // « Gymnastique » tenait sur sa ligne du Fil et devenait « Gymnas-tique »,
+    // et le rail sautait d'une ligne sous le doigt. L'accent de la bulle cochée
+    // vient de la classe `active` (couleur + trait `-webkit-text-stroke`, qui
+    // épaissit le dessin sans toucher aux métriques), de l'anneau et du scale.
+    + '<div class="profile-tile-label" style="font-weight:600;color:' + (selected ? "var(--accent)" : "") + ';">'
     + escapeHtml(label) + '</div>'
     + '</div>';
 }

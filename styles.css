@@ -4490,6 +4490,16 @@
       display: flex;
       gap: 14px;
       overflow-x: auto;
+      /* ⚠️ `overflow-y: hidden` EXPLICITE (2026-12-01). Sans lui, `overflow-x:
+         auto` fait calculer `overflow-y: auto` : le rail devient défilable en
+         HAUTEUR dès qu'une bulle dépasse de sa boîte. Ça n'arrivait pas tant
+         que les bulles avaient toutes la même hauteur ; avec les titres écrits
+         en entier, la bulle cochée d'un titre de quatre lignes, agrandie à
+         `scale(1.07)` (style en ligne), dépassait d'1 px le bas du rail de mon
+         profil (2 px de marge) — mesuré `scrollHeight` 102 pour 101 : le rail
+         se laissait défiler d'un pixel en hauteur sous le pouce. Le découpage
+         ne change pas (`auto` découpait déjà) : seul ce défilement disparaît. */
+      overflow-y: hidden;
       overscroll-behavior-x: contain;
       padding: 12px 16px 8px;
       scrollbar-width: none;
@@ -4566,13 +4576,15 @@
     .profile-tile {
       flex: 0 0 auto;
       width: 84px;
-      /* `min-width: 0` est conservé, et il est INERTE aujourd'hui : un flex
-         item retombe sinon sur `min-width: auto` (sa taille min-content), mais
-         `.profile-tile-label` porte `overflow: hidden`, ce qui ramène ce
-         min-content à zéro — mesuré, un libellé de 36 caractères ne pousse pas
-         la bulle d'un pixel. Il reste là pour que la largeur déclarée demeure
-         la vérité si un enfant cessait un jour de rogner son texte. Ce n'est
-         PAS lui qui causait le chevauchement : c'était `flex: 1 1 0`. */
+      /* `min-width: 0` est conservé, et il reste INERTE — y compris depuis que
+         le libellé ne rogne plus son texte (2026-12-01) : un `width` déclaré
+         plafonne le minimum automatique d'un flex item (suggestion de taille
+         spécifiée), donc même un mot insécable sans `overflow-wrap` ne pousse
+         pas la bulle d'un pixel (mesuré en contre-revue). C'est
+         `overflow-wrap: anywhere`, sur le libellé, qui garde le TEXTE dans la
+         bulle. Il reste là pour que la largeur déclarée demeure la vérité si
+         ce `width` changeait un jour de nature. Ce n'est PAS lui qui causait le
+         chevauchement du 2026-09-02 : c'était `flex: 1 1 0`. */
       min-width: 0;
       display: flex;
       flex-direction: column;
@@ -4638,21 +4650,90 @@
       display: none;
     }
 
+    /* ⚠️ LE TITRE D'UNE PASSION S'ÉCRIT EN ENTIER (2026-12-01). Benjamin, capture
+       du profil de Mag à l'appui : « affiche les titres des passions en entier
+       sur les bulles de passion, que l'on puisse tout lire ». Le libellé tenait
+       sur UNE ligne rognée par une ellipse — « Formation co… », « Apprendre à
+       … », « Vendre de la f… » — et le titre complet n'existait qu'au survol
+       (`title`), que le doigt ne connaît pas. Mesuré sur les 5 001 titres du
+       référentiel (Chromium, police système, graisse 600 du rendu) : 2 739
+       étaient rognés sur le profil visité, 2 868 sur mon profil, 3 301 sur le
+       Fil — plus de la moitié. Aucune largeur de bulle ne les aurait tenus (le
+       plus long fait 41 caractères) : le titre revient donc à la LIGNE, centré,
+       sous la vignette. La bulle garde sa largeur FIXE (jamais `flex: 1 1 0`,
+       cf. `.profile-tile`) : c'est la HAUTEUR du rail qui suit le plus long
+       titre de la rangée — une ou deux lignes pour 95 à 97 % des titres sur
+       les profils (90 % sur le Fil), quatre au plus.
+       · Le libellé prend TOUTE la largeur de sa bulle (`max-width` = largeur
+         de la bulle, marges négatives sur son padding et sa bordure : 84 / 74
+         / 62 px au lieu de 76 / 70 / 58). Rogné, il pouvait s'arrêter avant
+         le bord ; revenu à la ligne, chaque pixel est une lettre de plus par
+         ligne. Mesuré : sur le Fil, 23 titres coupés n'importe où
+         (« Bodybuildin / g ») tombent à 3, et plus aucun sur les profils. Les bulles, elles,
+         ne bougent pas, et l'écart entre deux libellés reste celui des bulles.
+       · Césure (`hyphens`, document en `lang="fr"`) pour le mot qui ne tient
+         pas sur une ligne : « Électrosti-mulation ». BORNÉE à 5 lettres de
+         part et d'autre (`hyphenate-limit-chars` pour Chromium et Firefox,
+         `-webkit-hyphenate-limit-before/after` pour Safari, qui ignore la
+         première) : sans borne, un mot court qui tenait sur sa ligne était
+         coupé pour remplir la précédente (« Forma-tion continue »). Firefox
+         ne coupe pas un mot à majuscule (choix délibéré du navigateur) : pour
+         lui, c'est le filet ci-dessous qui sert.
+       · `overflow-wrap: anywhere` en filet, pour un mot que la césure ne sait
+         pas couper (nom propre, titre créé par un membre) : il se casse plutôt
+         que de déborder sur la bulle voisine. Même règle que `.passion-tile-label`.
+       · PAS de `text-wrap: balance` (il y était au premier jet). Chromium
+         équilibre en utilisant AUSSI les coupures de secours d'`anywhere` et
+         de la césure : il cassait des mots qui tenaient sur leur ligne
+         (« Gymnastique / artist / ique féminine »), mesuré sur 37 à 51 titres
+         selon le rail. Sans lui, le retour à la ligne est l'ordinaire : on ne
+         coupe un mot que s'il le faut.
+       · JAMAIS de `-webkit-line-clamp` ni de retour de l'ellipse : la demande
+         est de TOUT lire.
+       ⚠️ La page « Mon profil » doit toujours tenir sur un écran : la hauteur du
+       rail y est MESURÉE (`--rail-profil`, `_suivreRailProfil`, app-06) et non
+       plus supposée de 65 px. */
     .profile-tile-label {
       font-size: 10.5px;
       font-weight: 700;
       color: var(--muted);
-      max-width: 76px;
+      /* = la largeur de la bulle (84 px ici, 74 sur mon profil, 62 sur le
+         Fil : chaque palier réécrit ce `max-width`). */
+      max-width: 84px;
       text-align: center;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
+      white-space: normal;
+      -webkit-hyphens: auto;
+      hyphens: auto;
+      -webkit-hyphenate-limit-before: 5;
+      -webkit-hyphenate-limit-after: 5;
+      hyphenate-limit-chars: 10 5 5;
+      overflow-wrap: anywhere;
       line-height: 1.2;
+      /* Marges négatives sur le padding et la bordure transparente de la
+         bulle (4 + 1 px ici, 2 + 1 sur les paliers) : la boîte de contenu de
+         la bulle fait 74 / 68 / 56 px, le libellé peut en couvrir toute la
+         largeur. -5 px vaut pour les trois paliers : le `max-width` plafonne,
+         et le centrage garde le libellé dans la bulle. */
+      margin-inline: -5px;
     }
+    /* ⚠️ LE LIBELLÉ COCHÉ NE GROSSIT PLUS ET NE CHANGE PLUS DE GRAISSE
+       (2026-12-01, avec le titre en entier). Il passait à 12,5 px (11,5 sur
+       mon profil, 11 sur le Fil) et de la graisse 600 à 800 : sur une ligne
+       rognée, ça ne changeait que la largeur coupée ; sur un titre qui revient
+       à la ligne, ça REDÉCOUPE le titre au toucher. Mesuré : 21 à 26 % des
+       titres changeaient de nombre de lignes une fois cochés à cause de la
+       taille, encore 3 à 4 % à cause de la seule graisse — « Gymnastique »
+       tenait sur sa ligne du Fil et devenait « Gymnas-tique », et le rail
+       entier sautait d'une ligne sous le doigt (sur mon profil, toute la page
+       suivait). Métriques constantes, donc : taille et graisse 600 identiques
+       (graisse en ligne, `passionTileHTML` et `_syncVisitedUI`), et l'accent
+       vient d'un TRAIT (`-webkit-text-stroke`, lu par les trois moteurs), qui
+       épaissit le dessin des lettres sans changer leur chasse. Avec la
+       couleur, l'anneau de la vignette et le `scale(1.07)` de la bulle, la
+       bulle cochée reste évidente. */
     .profile-tile.active .profile-tile-label {
       color: var(--accent-2);
-      font-weight: 800;
-      font-size: 12.5px;
+      -webkit-text-stroke: 0.45px currentColor;
     }
 
     /* ⚠️ `.profile-tile-new` A ÉTÉ RETIRÉE ICI (2026-09-02) : plus aucun émetteur
@@ -9966,11 +10047,13 @@ body.ctx-locked #appMain { overflow: hidden; }
 }
 :root.passio-ui-7 #screen-feed .profile-tile-label {
   font-size: 9.5px;
-  max-width: 58px;
+  /* 58 → 62 px le 2026-12-01 : la largeur de la bulle (titres écrits en
+     entier, cf. `.profile-tile-label`). */
+  max-width: 62px;
 }
-:root.passio-ui-7 #screen-feed .profile-tile.active .profile-tile-label {
-  font-size: 11px;
-}
+/* (Le libellé coché ne grossit plus — il passait ici à 11 px jusqu'au
+   2026-12-01 : revenu à la ligne, un titre plus gros se redécoupait au toucher.
+   Cf. `.profile-tile.active .profile-tile-label`.) */
 /* Le glyphe (emoji sans vignette) ne sert plus nulle part : il reste dans le
    markup, inerte, plutôt que de faire bouger `renderProfileStrip`. */
 .profile-tile-glyph { display: none; }
@@ -10369,8 +10452,10 @@ body.ctx-locked #appMain { overflow: hidden; }
    qui déborde coulisse toujours depuis son vrai début.
 
    ⚠️ Le libellé reste à 10 px : en dessous, un nom de passion cesse d'être
-   lisible avant même d'être rogné par l'ellipse. C'est la VIGNETTE qui donne la
-   hauteur, pas le texte. */
+   lisible. (Jusqu'au 2026-12-01 la VIGNETTE donnait seule la hauteur du rail ;
+   depuis, le titre revient à la ligne en entier et la hauteur suit le plus long
+   — elle est MESURÉE pour la répartition « tout tient sur une page »,
+   `--rail-profil`.) */
 #v9ProfilePassions.v9-profile-strip { padding: 6px 16px 4px; gap: 10px; }
 #v9ProfilePassions .profile-tile {
   width: 72px;
@@ -10385,7 +10470,8 @@ body.ctx-locked #appMain { overflow: hidden; }
 }
 #v9ProfilePassions .profile-tile.active .profile-tile-avatar { font-size: 28px; }
 #v9ProfilePassions .profile-tile-label { font-size: 10px; max-width: 64px; }
-#v9ProfilePassions .profile-tile.active .profile-tile-label { font-size: 11.5px; }
+/* (Le libellé coché ne grossit plus — 11,5 px ici jusqu'au 2026-12-01, cf.
+   `.profile-tile.active .profile-tile-label`.) */
 
 /* ⚠️ DIÈTE VERTICALE DE LA PAGE PROFIL (2026-09-10, second tour). Le premier
    tour a rendu visibles les onglets « Publications | Activité » ; la rangée de
@@ -10485,22 +10571,34 @@ body.ctx-locked #appMain { overflow: hidden; }
      `_suivreCorpsCarteProfil` (app-06, un ResizeObserver, jamais de rAF) ; 145 px
      reste le repli avant la première mesure.
      La borne de survie (4e terme) suit la même mesure, avec un PLANCHER de
-     140 px : l'avatar (116 + 14 de garde) doit toujours tenir sur la photo. */
+     140 px : l'avatar (116 + 14 de garde) doit toujours tenir sur la photo.
+     ⚠️ 2026-12-01 : LE RAIL DES PASSIONS EST MESURÉ LUI AUSSI. Ses 65 px étaient
+     une constante juste tant que chaque titre tenait sur UNE ligne rognée ; le
+     titre s'écrit désormais en entier, sur deux lignes pour la moitié des
+     passions, jusqu'à quatre — 101 px avec un titre de quatre lignes. La
+     formule aurait vu 36 px qui n'existaient pas, et la rangée de formats
+     serait repassée sous la barre. `--rail-profil` est posé par
+     `_suivreRailProfil` (app-06, même ResizeObserver que le corps de la
+     carte) ; 65 px reste le repli avant la première mesure, et c'est la
+     hauteur exacte d'un rail à une ligne : rien ne bouge tant qu'aucun titre
+     ne revient à la ligne. Les deux constantes perdent donc ces 65 px :
+     349 → 284 et 331 → 266. */
   --couverture-profil: max(140px, min(
     calc((min(100vw, 440px) - 32px) / 1.5),
     calc(var(--app-vh, 100svh) * 0.34),
     420px,
-    calc(var(--app-vh, 100svh) - 349px - var(--corps-carte-profil, 145px) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))
+    calc(var(--app-vh, 100svh) - 284px - var(--rail-profil, 65px) - var(--corps-carte-profil, 145px) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))
   ));
-  /* Le tiers de ce qui reste une fois la couverture et le corps de la carte
-     posés, et les 331 px incompressibles retirés (haut de page 80, rail 65,
-     onglets 52, rangée de formats 56, barre 66 — mesurée, `--v2-nav-height` —,
-     bordures de la carte 2, talon 10) — PLUS les zones sûres de l'iPhone :
+  /* Le tiers de ce qui reste une fois la couverture, le corps de la carte et le
+     rail des passions posés (ces deux-là MESURÉS), et les 266 px
+     incompressibles retirés (haut de page 80, onglets 52, rangée de formats 56,
+     barre 66 — mesurée, `--v2-nav-height` —, bordures de la carte 2, talon
+     10) — PLUS les zones sûres de l'iPhone :
      `--app-vh` vaut `innerHeight`, la page est en `viewport-fit=cover`, et
      `.app-shell` porte `env(safe-area-inset-top)` en haut, la barre du bas
      `env(safe-area-inset-bottom)` en plus de ses 66 px. Sans elles, une PWA
      installée (47 + 34 px) remettait les formats 68 px sous la barre. */
-  --espace-profil: clamp(6px, calc((var(--app-vh, 100svh) - 331px - var(--corps-carte-profil, 145px) - var(--couverture-profil) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) / 3), 36px);
+  --espace-profil: clamp(6px, calc((var(--app-vh, 100svh) - 266px - var(--rail-profil, 65px) - var(--corps-carte-profil, 145px) - var(--couverture-profil) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) / 3), 36px);
 }
 #screen-profiles .main-profile-cover { max-height: var(--couverture-profil); }
 #screen-profiles .main-profile-card { margin-bottom: 0; }
@@ -13526,7 +13624,9 @@ body.passio-hors-ligne #conv-fullpage .conv-fp-head::after {
   gap: 8px;
 }
 #screen-profiles #v9ProfilePassions .profile-tile { width: 74px; padding: 2px 2px 2px; }
-#screen-profiles #v9ProfilePassions .profile-tile-label { max-width: 70px; }
+/* 70 → 74 px le 2026-12-01 : la largeur de la bulle (titres écrits en entier,
+   cf. `.profile-tile-label`). « Course à pied » tient toujours sur une ligne. */
+#screen-profiles #v9ProfilePassions .profile-tile-label { max-width: 74px; }
 /* ④ Les onglets « Publications | Activité » RESTENT À PORTÉE quand on défile.
    Une fois dans ses publications, il fallait remonter tout le profil pour
    passer à « Activité ». `position: sticky` : aucun écouteur de défilement,

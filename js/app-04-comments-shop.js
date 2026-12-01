@@ -5511,7 +5511,10 @@ function _syncVisitedUI() {
     c.style.opacity = on ? "1" : (_unFiltre ? "0.3" : "1");
     c.style.transform = on ? "scale(1.07)" : "scale(1)";
     var lbl = c.querySelector(".profile-tile-label");
-    if (lbl) { lbl.style.fontWeight = on ? "800" : "600"; lbl.style.color = on ? "var(--accent)" : ""; }
+    // Graisse CONSTANTE (2026-12-01, cf. `passionTileHTML`) : la bulle cochée
+    // s'épaissit par la classe `active` (trait CSS), jamais par une graisse qui
+    // redécouperait son titre écrit en entier.
+    if (lbl) { lbl.style.fontWeight = "600"; lbl.style.color = on ? "var(--accent)" : ""; }
   });
   document.querySelectorAll("#visitedTabs .profile-tab").forEach(function(b) {
     var k = b.getAttribute("data-vtab");
