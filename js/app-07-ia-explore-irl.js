@@ -956,7 +956,20 @@ function _nbDemandesConnues(ev) {
   catch (e) { try { diagLog("participants : demande — " + (e && e.message)); } catch (_) {} }
   return 0;
 }
+// Depuis `migration_participants_confirmes_2026-11-30.sql`, la base rend aussi
+// `counts.confirmes` (validés + organisation) : c'est LUI qui fait foi pour le
+// mot « participants ». Un geste optimiste ne le touche pas — une inscription
+// est une DEMANDE, elle ne confirme rien — sauf celui d'une participation déjà
+// confirmée qui se retire (`_ajusterCompteInscrits`). Base pas migrée ou
+// compteur illisible : l'ancien calcul (tous les « going », moins MA demande).
+function _confirmesServeur(ev) {
+  const src = ev ? (_sortiePourParticipation(ev) || ev) : null;
+  const c = src && src.counts ? src.counts.confirmes : undefined;
+  return typeof c === "number" && isFinite(c) && c >= 0 ? c : null;
+}
 function _nbParticipantsConfirmes(ev) {
+  const c = _confirmesServeur(ev);
+  if (c !== null) return Math.min(c, _nbInscrits(ev, "going"));
   return Math.max(0, _nbInscrits(ev, "going") - _nbDemandesConnues(ev));
 }
 
@@ -4641,6 +4654,13 @@ async function _setEventRsvpUn(id, rsvp) {
   else if (rsvp === "maybe") ev.maybes.push(meId);
   else if (rsvp === "waitlist") ev.waitlist.push(meId);
   // Le compteur serveur mémorisé suit le geste (C-04) : −1 sur l'état quitté, +1 sur l'état pris.
+  // `confirmes` ne bouge qu'au départ d'une participation DÉJÀ confirmée (une
+  // inscription neuve est une demande : elle ne confirme rien). `myRsvp` lit
+  // encore l'état d'avant le geste ici.
+  if (prev === "going" && rsvp !== "going" && _etatParticipationAffiche(ev) === "confirmee") _ajusterCompteInscrits(ev, "confirmes", -1);
+  // L'organisation qui se dit « je viens » est confirmée d'office (la base la
+  // compte dans `confirmes` sans accord) : +1 tout de suite, comme `going`.
+  if (rsvp === "going" && prev !== "going" && ev.fromSupabase && typeof _canManageEvent === "function" && _canManageEvent(ev)) _ajusterCompteInscrits(ev, "confirmes", +1);
   if (prev === "going" || prev === "maybe" || prev === "waitlist") _ajusterCompteInscrits(ev, prev, -1);
   if (rsvp === "going" || rsvp === "maybe" || rsvp === "waitlist") _ajusterCompteInscrits(ev, rsvp, +1);
 
@@ -5788,9 +5808,16 @@ function openEventDetails(id, remplaceModale = false) {
   };
   // Ma demande en attente n'a ni visage ni place dans le nombre des participants.
   const _maDemande = _nbDemandesConnues(ev) === 1;
-  const nbConfirmes = Math.max(0, nbVenants - (_maDemande ? 1 : 0));
+  const nbConfirmes = _nbParticipantsConfirmes(ev);
   const _nbDemandes = _maDemande ? 1 : (() => {
-    try { const n = _canManageEvent(ev) && typeof demandesAValider === "function" ? demandesAValider(ev.id) : null; return typeof n === "number" && n > 0 ? n : 0; }
+    try {
+      if (!_canManageEvent(ev)) return 0;
+      // Le compteur serveur le dit exactement (`confirmes`) ; sinon le cache
+      // d'une minute de `participants_validation`.
+      if (_confirmesServeur(ev) !== null) return Math.max(0, nbVenants - nbConfirmes);
+      const n = typeof demandesAValider === "function" ? demandesAValider(ev.id) : null;
+      return typeof n === "number" && n > 0 ? n : 0;
+    }
     catch (e) { try { diagLog("participants : demandes à valider — " + (e && e.message)); } catch (_) {} return 0; }
   })();
   const _attsAffiches = _maDemande ? atts.filter(a => a !== MY_UID && a !== "me") : atts;
@@ -12770,8 +12797,26 @@ async function validerEventParticipant(id, uid, accepter, rouvrir) {
     // rouvre pas par-dessus ce que la personne fait maintenant.
     if (rouvrir !== false || _validationOuverte(id)) await openEventParticipantValidation(id, uid);
     else rafraichirDemandesAValider(id, true);
+    // Les compteurs (`confirmes`) viennent de changer en base : on les relit,
+    // sinon la fiche gardait la personne validée « en attente » jusqu'au
+    // prochain chargement (contre-revue du 2026-12-01, P2).
+    if (typeof _relireComptesSortie === "function") _relireComptesSortie(id);
     return true;
   } catch (e) { toast("Modification non confirmée — réessaie"); return false; }
+}
+async function _relireComptesSortie(id) {
+  if (!window._supaReal || typeof supaLireParticipants !== "function") return;
+  const compte = MY_UID, etat = state;
+  try {
+    const lu = await supaLireParticipants([id], "validation participants");
+    if (MY_UID !== compte || state !== etat || !lu || !lu.comptesLus) return;
+    const c = lu.countsByEvent ? lu.countsByEvent[id] : null;
+    if (!c) return;
+    for (const copie of _copiesSortieOrganisation(id)) copie.counts = Object.assign({}, copie.counts || {}, c);
+    saveState();
+    _patchEventCardJoin(id);
+    _refreshEventDetailIfOpen(id);
+  } catch (e) { try { diagLog("validation : relecture des compteurs — " + (e && e.message)); } catch (_) {} }
 }
 
 // ── RETIRER / REFUSER : 5 S POUR ANNULER (2026-11-27, ergonomie c) ──────────

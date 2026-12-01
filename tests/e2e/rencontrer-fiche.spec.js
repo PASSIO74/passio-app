@@ -534,4 +534,49 @@ test.describe("Rencontrer — carte et fiche d'activité", () => {
     await expect(neuf.locator("#eventDetailPage")).toBeVisible({ timeout: 20000 });
     expect(await neuf.evaluate(() => window._openEventDetailId)).toBe("e1");
   });
+
+  // ⑲ 2026-11-30 — base migrée (`migration_participants_confirmes_2026-11-30.sql`) :
+  // `participants_compte` rend `confirmes` (validés + organisation) et la policy
+  // ne montre plus une demande en attente aux participants validés. La fiche
+  // dit le nombre CONFIRMÉ à tous ; les places restent celles tenues.
+  test("⑲ base migrée : un participant validé ne compte ni ne voit une demande en attente ; l'organisation la voit « en attente »", async ({ browser }) => {
+    const srv = avecAdresses(new FauxServeur().migrerParticipants());
+    srv.compte(ORGA, "orga_fic"); srv.compte(B, "bob_fic"); srv.compte(C, "cleo_fic");
+    activite(srv, "evt_fic_19", { title: "Confirmés", max_attendees: 6 });
+    srv.t.event_attendees.push(ligne("evt_fic_19", ORGA, "going"), ligne("evt_fic_19", C, "going"), ligne("evt_fic_19", B, "going"));
+    srv.accords.add("evt_fic_19|" + C);
+    const valide = (evId, u) => srv.accords.has(evId + "|" + u) || srv.organiseActivite(evId, u);
+    // Miroir de la policy migrée : la branche des co-participants exige une ligne validée.
+    const selectOk = srv.selectOk.bind(srv);
+    srv.selectOk = (table, r, me, role) => {
+      if (table !== "event_attendees" || role !== "authenticated" || r.user_id === me || srv.organiseActivite(r.event_id, me)) return selectOk(table, r, me, role);
+      return r.rsvp === "going" && valide(r.event_id, me) && valide(r.event_id, r.user_id);
+    };
+    // Miroir du compteur migré : `confirmes` à côté de `going`.
+    const traiter = srv.traiter;
+    srv.traiter = async (req) => {
+      const rep = await traiter(req);
+      if (!/\/rest\/v1\/rpc\/participants_compte$/.test(new URL(req.url()).pathname) || !rep || rep.status !== 200) return rep;
+      const lignes = JSON.parse(rep.body || "[]").map((c) => Object.assign(c, {
+        confirmes: srv.t.event_attendees.filter((a) => a.event_id === c.event_id && a.rsvp === "going" && valide(a.event_id, a.user_id)).length }));
+      return Object.assign({}, rep, { body: JSON.stringify(lignes) });
+    };
+    for (const [uid, nom, demandes] of [[C, "cleo_fic", false], [ORGA, "orga_fic", true]]) {
+      const { ctx, page } = await ouvrir(browser, srv, uid, nom);
+      try {
+        await charger(page);
+        await page.evaluate(() => openEventDetails("evt_fic_19"));
+        const contenu = page.locator("#eventDetailContent");
+        await expect(contenu.locator(".event-detail-section-title", { hasText: "Participants" })).toHaveText("Participants (2 / 6 max)");
+        await expect(contenu).toContainText("Plus que 3 places");
+        if (demandes) {
+          await expect(contenu.locator(".event-detail-demandes")).toHaveText("dont 1 demande en attente de validation");
+        } else {
+          await expect(contenu.locator(".event-detail-demandes")).toHaveCount(0);
+          await expect(contenu.locator('.event-detail-participants [data-presence-membre="' + B + '"]')).toHaveCount(0);
+          await expect(contenu.locator(".v4b-rdv-places")).toContainText("2 participants");
+        }
+      } finally { await ctx.close(); }
+    }
+  });
 });

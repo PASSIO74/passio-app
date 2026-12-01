@@ -11176,6 +11176,11 @@ async function supaLireParticipants(evIds, origine) {
             going: Number(c.going) || 0, maybe: Number(c.maybe) || 0,
             waitlist: Number(c.waitlist) || 0, checked_in: Number(c.checked_in) || 0,
           };
+          // `confirmes` (migration_participants_confirmes_2026-11-30) : les « going »
+          // validés par l'organisation, l'organisation comprise. Absent d'une base
+          // pas encore migrée : le client garde alors l'ancien calcul.
+          if (c.confirmes !== undefined && c.confirmes !== null && isFinite(Number(c.confirmes)))
+            lu.countsByEvent[c.event_id].confirmes = Number(c.confirmes);
         });
         lu.comptesLus = true;
       }
@@ -11393,7 +11398,7 @@ function _evenementsSig(evs) {
   return (evs || []).map(function (e) {
     return e ? [e.id, e.title, e.date, e.status, e.updatedAt, e._accesPrive,
       (e.attendees || []).length, (e.maybes || []).length, (e.waitlist || []).length,
-      e.counts ? [e.counts.going, e.counts.maybe, e.counts.waitlist, e.counts.checked_in].join(",") : ""].join("|") : "";
+      e.counts ? [e.counts.going, e.counts.maybe, e.counts.waitlist, e.counts.checked_in, e.counts.confirmes].join(",") : ""].join("|") : "";
   }).sort().join("~");
 }
 function fusionnerEvenementsServeur(evs) {
