@@ -6610,13 +6610,13 @@ function openCreditsPhotosPassions() {
         var c = photos[id] || [];
         var nom = String(c[0] || ""), libelle = id;
         try { var m = passionById(id); if (m && m.label && m.label !== "Passion") libelle = m.label; } catch (e) {}
-        return { libelle: libelle, nom: nom, auteur: String(c[1] || "auteur inconnu"), licence: String(c[2] || "") };
+        return { libelle: libelle, nom: nom, auteur: String(c[1] || ""), licence: String(c[2] || "") };
       }).sort(function (a, b) { return a.libelle.localeCompare(b.libelle, "fr"); });
       cible.innerHTML = '<p style="margin:0 0 10px;">Photos de Wikimedia Commons, sous licences libres. Une passion sans photo propre reprend celle de la passion plus générale.</p>' +
         lignes.map(function (l) {
           var lien = "https://commons.wikimedia.org/wiki/File:" + encodeURIComponent(l.nom.replace(/ /g, "_"));
           return '<div style="padding:6px 0;border-bottom:1px solid var(--border);"><strong style="color:var(--text);">' + escapeHtml(l.libelle) + '</strong> — ' +
-            escapeHtml(l.auteur) + (l.licence ? ' · ' + escapeHtml(l.licence) : '') +
+            (l.auteur || l.licence ? escapeHtml(l.auteur || "auteur non précisé") + (l.licence ? ' · ' + escapeHtml(l.licence) : '') : 'auteur et licence indiqués sur la page source') +
             ' · <a href="' + safeUrlAttr(lien) + '" target="_blank" rel="noopener noreferrer">source</a></div>';
         }).join("");
     })

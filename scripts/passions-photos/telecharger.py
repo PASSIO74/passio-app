@@ -1,68 +1,128 @@
 #!/usr/bin/env python3
 # ═══════════════════════════════════════════════════════════════════════════
-# PASSIO · PHOTOS DES PASSIONS — étape 3 : VÉRIFIER, TÉLÉCHARGER, PRODUIRE
+# PASSIO · PHOTOS DES PASSIONS — étape 3 : TÉLÉCHARGER, PRODUIRE
 #
-#   ① lit la licence, l'auteur et la miniature de chaque fichier choisi
-#      (Commons, lots de 50) et ÉCARTE ce qui n'est pas sous licence libre ;
-#   ② télécharge la miniature (330 px, taille standard de Wikimedia), la
-#      recadre au CARRÉ centré et l'écrit en WebP 192 × 192 dans
-#      img/passions/<id>.webp — servie par PASSIO, jamais par Wikimedia ;
-#   ③ une passion sans photo propre reçoit celle de sa passion plus générale,
-#      de proche en proche (`broader`) : le fichier est COPIÉ (git ne stocke
-#      qu'une fois un contenu identique) ;
-#   ④ écrit data/passions-photos-credits.json : auteur et licence de chaque
-#      photo, lu par l'écran « Crédits photos » (CC BY / BY-SA l'exigent).
+#   python3 telecharger.py telecharger [--budget SECONDES]
+#       télécharge la miniature Commons (250 px, taille standard) de chaque
+#       fichier choisi, dans .cache/ (hors dépôt), PAR PRIORITÉ : les passions
+#       générales d'abord (leur image sert, par héritage, à toutes celles qui en
+#       dépendent), puis par popularité. Reprenable, borné par un budget.
+#   python3 telecharger.py licences
+#       facultatif : auteur et licence de chaque fichier (API Commons, lots de
+#       50) dans .cache/licences.json ; un fichier NON LIBRE y est marqué et
+#       ne sera jamais produit.
+#   python3 telecharger.py produire
+#       recadre au CARRÉ, écrit img/passions/<id>.webp (192 px, WebP) ; une
+#       passion sans image propre COPIE celle de sa passion plus générale
+#       (`broader`, de proche en proche) ; écrit data/passions-photos-credits.json.
 #
-# Reprenable : les miniatures brutes sont gardées dans .cache/ (hors dépôt).
-# Dépendance : Pillow (pip install pillow).
+# ⚠️ WIKIMEDIA BRIDE L'IP PARTAGÉE de l'atelier (429 + Retry-After, ~1 image /
+# 10 s mesuré le 2026-12-02, et l'API de métadonnées pire encore). D'où l'ordre
+# de priorité et l'étape `licences` séparée : on peut produire et livrer avec ce
+# qui est déjà téléchargé, puis compléter. Commons n'héberge QUE des fichiers
+# sous licence libre ; les crédits renvoient à la page du fichier, qui porte
+# l'auteur et la licence (et les nomment directement quand `licences` a tourné).
+#
+# Les images ne sont JAMAIS servies par Wikimedia : PASSIO les sert lui-même.
+# Dépendance : Pillow.
 # ═══════════════════════════════════════════════════════════════════════════
-import json, os, re, io, time, hashlib, urllib.parse, urllib.request, urllib.error, ssl
+import json, os, re, io, sys, time, hashlib, urllib.parse, urllib.request, urllib.error, ssl
 from PIL import Image, ImageOps
 
 ICI = os.path.dirname(os.path.abspath(__file__))
 RACINE = os.path.abspath(os.path.join(ICI, "..", ".."))
 CHOIX = os.path.join(ICI, "choix.json")
 CACHE = os.path.join(ICI, ".cache")
+LICENCES = os.path.join(CACHE, "licences.json")
 SORTIE_IMG = os.path.join(RACINE, "img", "passions")
 CREDITS = os.path.join(RACINE, "data", "passions-photos-credits.json")
 UA = "PassioPassionPhotos/1.0 (https://passio-app.netlify.app/; illustration du referentiel des passions)"
 CA = "/root/.ccr/ca-bundle.crt" if os.path.exists("/root/.ccr/ca-bundle.crt") else None
 CTX = ssl.create_default_context(cafile=CA) if CA else ssl.create_default_context()
 COTE = 192
-PAUSE = float(os.environ.get("PAUSE", "0.25"))
 COM = "https://commons.wikimedia.org/w/api.php"
 
-_dernier = [0.0]
-def get(url, binaire=False):
-    for essai in range(12):
-        attente = _dernier[0] + PAUSE - time.time()
-        if attente > 0: time.sleep(attente)
-        _dernier[0] = time.time()
+def get(url, binaire=False, essais=8):
+    for essai in range(essais):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": UA})
             with urllib.request.urlopen(req, timeout=60, context=CTX) as r:
                 b = r.read()
                 return b if binaire else json.loads(b.decode("utf-8"))
         except urllib.error.HTTPError as e:
-            if e.code == 404: return None
+            if e.code in (400, 403, 404, 410): return None
             ra = e.headers.get("Retry-After")
-            time.sleep((int(ra) if ra and ra.isdigit() else 5) + 1 + essai)
+            time.sleep(min(30, (int(ra) if ra and ra.isdigit() else 5)) + 1)
         except Exception:
-            time.sleep(3 + essai * 2)
+            time.sleep(3 + essai)
     return None
+
+def cle(nom): return hashlib.sha1(nom.encode()).hexdigest()
+
+def urls_miniature(nom):
+    n = nom.replace(" ", "_")
+    h = hashlib.md5(n.encode()).hexdigest()
+    q = urllib.parse.quote(n)
+    suffixe = ".jpg" if n.lower().endswith((".tif", ".tiff")) else ""
+    base = "https://upload.wikimedia.org/wikipedia/commons/"
+    return [base + "thumb/%s/%s/%s/250px-%s%s" % (h[0], h[:2], q, q, suffixe),
+            base + "thumb/%s/%s/%s/120px-%s%s" % (h[0], h[:2], q, q, suffixe)]
+
+def referentiel():
+    ref = json.load(open(os.path.join(RACINE, "data", "passions-v1.json"), encoding="utf-8"))
+    return ref["passions"]
+
+def profondeur(pid, parent):
+    d, a = 0, parent.get(pid)
+    while a and d < 10: d, a = d + 1, parent.get(a)
+    return d
+
+def licences_lues():
+    return json.load(open(LICENCES, encoding="utf-8")) if os.path.exists(LICENCES) else {}
+
+def telecharger(budget):
+    passions = referentiel()
+    parent = {p[0]: p[5] for p in passions}
+    pop = {p[0]: p[6] or 0 for p in passions}
+    choix = json.load(open(CHOIX, encoding="utf-8"))
+    lic = licences_lues()
+    os.makedirs(CACHE, exist_ok=True)
+    ordre = sorted((pid for pid, c in choix.items() if c.get("fichier")),
+                   key=lambda pid: (profondeur(pid, parent), -pop.get(pid, 0), pid))
+    t0, faits, deja, echecs = time.time(), 0, 0, 0
+    for i, pid in enumerate(ordre, 1):
+        if time.time() - t0 > budget: print("budget atteint", flush=True); break
+        nom = choix[pid]["fichier"]
+        if (lic.get(nom) or {}).get("nonlibre"): continue
+        brut = os.path.join(CACHE, cle(nom))
+        if os.path.exists(brut): deja += 1; continue
+        b = None
+        for u in urls_miniature(nom):
+            b = get(u, binaire=True)
+            if b: break
+        if b:
+            open(brut, "wb").write(b); faits += 1
+        else:
+            echecs += 1
+        if i % 50 == 0:
+            print("téléchargées", faits, "· déjà là", deja, "· échecs", echecs, "·", i, "/", len(ordre), flush=True)
+        time.sleep(1.0)
+    print("fin : téléchargées", faits, "· déjà là", deja, "· échecs", echecs, flush=True)
 
 def nettoyer(s):
     return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", str(s or ""))).strip()
 
-def infos(noms):
-    res = {}
-    noms = sorted(set(noms))
+def licences():
+    choix = json.load(open(CHOIX, encoding="utf-8"))
+    lic = licences_lues()
+    noms = sorted({c["fichier"] for c in choix.values() if c.get("fichier")} - set(lic))
+    print(len(noms), "fichier(s) sans licence lue", flush=True)
     for i in range(0, len(noms), 50):
-        lot = ["File:" + n for n in noms[i:i + 50]]
+        lot = noms[i:i + 50]
         d = get(COM + "?" + urllib.parse.urlencode({
-            "action": "query", "format": "json", "formatversion": "2", "titles": "|".join(lot),
-            "prop": "imageinfo", "iiprop": "url|size|mime|extmetadata", "iiurlwidth": "330",
-            "iiextmetadatafilter": "LicenseShortName|Artist|NonFree"})) or {}
+            "action": "query", "format": "json", "formatversion": "2",
+            "titles": "|".join("File:" + n for n in lot), "prop": "imageinfo",
+            "iiprop": "extmetadata", "iiextmetadatafilter": "LicenseShortName|Artist|NonFree"})) or {}
         q = d.get("query", {})
         norm = {n["to"]: n["from"] for n in q.get("normalized", [])}
         for p in q.get("pages", []):
@@ -70,63 +130,40 @@ def infos(noms):
             if not ii: continue
             em = ii.get("extmetadata", {})
             v = lambda k: nettoyer((em.get(k) or {}).get("value", ""))
-            inf = {"thumb": ii.get("thumburl"), "page": ii.get("descriptionurl"), "w": ii.get("width"),
-                   "h": ii.get("height"), "mime": ii.get("mime"), "licence": v("LicenseShortName"),
-                   "auteur": v("Artist")[:140], "nonlibre": v("NonFree")}
+            inf = {"auteur": v("Artist")[:140], "licence": v("LicenseShortName"), "nonlibre": bool(v("NonFree"))}
             for t in (p["title"], norm.get(p["title"], "")):
-                if t: res[re.sub(r"^File:", "", t)] = inf
-        if (i // 50) % 10 == 0: print("infos", min(i + 50, len(noms)), "/", len(noms), flush=True)
-    return res
+                if t: lic[re.sub(r"^File:", "", t)] = inf
+        os.makedirs(CACHE, exist_ok=True)
+        json.dump(lic, open(LICENCES, "w", encoding="utf-8"), ensure_ascii=False)
+        print("licences", min(i + 50, len(noms)), "/", len(noms), flush=True)
 
-LIBRES = re.compile(r"^(cc[ -]?by|cc[ -]?by-sa|cc0|public domain|pd|domaine public|gfdl|attribution|"
-                    r"free art|fal|copyrighted free use|no restrictions|cc-by|cc-zero)", re.I)
-def acceptable(inf):
-    if not inf or not inf.get("thumb"): return False
-    if inf.get("mime") not in ("image/jpeg", "image/png", "image/webp", "image/tiff"): return False
-    w, h = inf.get("w") or 0, inf.get("h") or 0
-    if w < 250 or h < 250 or w / h > 2.8 or w / h < 0.36: return False
-    if inf.get("nonlibre"): return False
-    return bool(LIBRES.search(inf.get("licence") or ""))
-
-def produire(octets, cible):
+def produire_image(octets, cible):
     im = Image.open(io.BytesIO(octets))
     im = ImageOps.exif_transpose(im).convert("RGB")
     im = ImageOps.fit(im, (COTE, COTE), Image.LANCZOS, centering=(0.5, 0.45))
     im.save(cible, "WEBP", quality=68, method=6)
 
-def main():
-    ref = json.load(open(os.path.join(RACINE, "data", "passions-v1.json"), encoding="utf-8"))
-    passions = ref["passions"]
+def produire():
+    passions = referentiel()
     parent = {p[0]: p[5] for p in passions}
     choix = json.load(open(CHOIX, encoding="utf-8"))
-    os.makedirs(CACHE, exist_ok=True); os.makedirs(SORTIE_IMG, exist_ok=True)
-
-    candidats = {}
-    for pid, c in choix.items():
-        if c.get("fichier"):
-            candidats[pid] = [c["fichier"]] + [n for n in c.get("autres", []) if n]
-    meta = infos([n for l in candidats.values() for n in l])
-
+    lic = licences_lues()
+    os.makedirs(SORTIE_IMG, exist_ok=True)
+    for f in os.listdir(SORTIE_IMG):
+        if f.endswith(".webp"): os.remove(os.path.join(SORTIE_IMG, f))
     propres, credits = {}, {}
-    for n, (pid, liste) in enumerate(sorted(candidats.items()), 1):
-        for nom in liste:
-            inf = meta.get(nom)
-            if not acceptable(inf): continue
-            cle = hashlib.sha1(nom.encode()).hexdigest()
-            brut = os.path.join(CACHE, cle)
-            if not os.path.exists(brut):
-                b = get(inf["thumb"], binaire=True)
-                if not b: continue
-                open(brut, "wb").write(b)
-            try:
-                produire(open(brut, "rb").read(), os.path.join(SORTIE_IMG, pid + ".webp"))
-            except Exception as e:
-                print("image illisible", pid, nom, e); continue
-            propres[pid] = nom
-            credits[pid] = [nom, inf.get("auteur") or "", inf.get("licence") or ""]
-            break
-        if n % 200 == 0: print("images", n, "/", len(candidats), "·", len(propres), "produites", flush=True)
-
+    for pid, c in sorted(choix.items()):
+        nom = c.get("fichier")
+        if not nom or (lic.get(nom) or {}).get("nonlibre"): continue
+        brut = os.path.join(CACHE, cle(nom))
+        if not os.path.exists(brut): continue
+        try:
+            produire_image(open(brut, "rb").read(), os.path.join(SORTIE_IMG, pid + ".webp"))
+        except Exception as e:
+            print("image illisible", pid, nom, e); continue
+        propres[pid] = nom
+        l = lic.get(nom) or {}
+        credits[pid] = [nom, l.get("auteur", ""), l.get("licence", "")]
     herite, sans = {}, []
     for p in passions:
         pid = p[0]
@@ -135,18 +172,21 @@ def main():
         while a and a not in propres and vus < 10:
             a, vus = parent.get(a), vus + 1
         if a and a in propres:
-            src = os.path.join(SORTIE_IMG, a + ".webp")
-            open(os.path.join(SORTIE_IMG, pid + ".webp"), "wb").write(open(src, "rb").read())
+            open(os.path.join(SORTIE_IMG, pid + ".webp"), "wb").write(open(os.path.join(SORTIE_IMG, a + ".webp"), "rb").read())
             herite[pid] = a
         else:
             sans.append(pid)
-            try: os.remove(os.path.join(SORTIE_IMG, pid + ".webp"))
-            except FileNotFoundError: pass
-
     json.dump({"v": 1, "source": "Wikimedia Commons", "photos": credits, "herite": herite},
               open(CREDITS, "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"), sort_keys=True)
     print("photos propres :", len(propres), "· héritées :", len(herite), "· sans photo :", len(sans))
-    if sans: print("sans photo :", ", ".join(sans[:60]))
+    if sans: print("sans photo (", len(sans), ") :", ", ".join(sans[:80]))
 
 if __name__ == "__main__":
-    main()
+    a = sys.argv[1:]
+    etape = a[0] if a else "produire"
+    if etape == "telecharger":
+        telecharger(int(a[a.index("--budget") + 1]) if "--budget" in a else 10 ** 9)
+    elif etape == "licences":
+        licences()
+    else:
+        produire()
