@@ -12360,7 +12360,11 @@ function renderPostHTML(p) {
   const _citee = carteCiteeHTML(p);
   // Tronquer le texte long avec un "Lire la suite"
   const fullText = _citee ? "" : texteActivitePartagee(p);
-  const truncated = fullText.length > 220;
+  // « Lire la suite » DÉPLIE le texte sur place (Benjamin, 2026-12-02 : « qu'il
+  // agrandisse et prolonge simplement le texte, pas qu'il ouvre en grand »).
+  // L'état déplié survit aux re-rendus du fil (`_postsDeplies`, par id).
+  const _deplie = !!(window._postsDeplies && window._postsDeplies.has(p.id));
+  const truncated = !_deplie && fullText.length > 220;
   const displayText = truncated ? fullText.slice(0, 220) + "…" : fullText;
   // Le HTML historique reste littéralement identique quand le flag est OFF.
   const FEED_POST_OPEN_FN = feedIntentsEnabled() ? "openFeedPost" : "openPost";
@@ -12425,7 +12429,7 @@ function renderPostHTML(p) {
       ${_moodTagHTML(p.mood)}
     </div>
 
-    ${_citee ? "" : `<div class="post-body" onclick="${FEED_POST_OPEN_FN}('${escapeJsArg(p.id)}')" style="cursor:pointer;">${escapeHtml(displayText)}${truncated ? ` <span style="color:var(--accent);font-weight:700;white-space:nowrap;">Lire la suite</span>` : ""}</div>`}
+    ${_citee ? "" : `<div class="post-body" onclick="${FEED_POST_OPEN_FN}('${escapeJsArg(p.id)}')" style="cursor:pointer;">${escapeHtml(displayText)}${truncated ? ` <span class="post-lire-suite" role="button" tabindex="0" onclick="return deplierTextePost(event, '${escapeJsArg(p.id)}', this);" style="color:var(--accent);font-weight:700;white-space:nowrap;cursor:pointer;">Lire la suite</span>` : ""}</div>`}
     ${_citee}
     <div onclick="${FEED_POST_OPEN_FN}('${escapeJsArg(p.id)}')" style="cursor:pointer;">${media}</div>
 
@@ -12443,6 +12447,27 @@ function renderPostHTML(p) {
 
     ${commentsPreview ? `<div style="margin-top:8px;" onclick="openPost('${escapeJsArg(p.id)}')" style="cursor:pointer;">${commentsPreview}</div>` : ""}
   </article>`;
+}
+
+// « Lire la suite » : prolonge le texte DANS la carte, sans ouvrir la page.
+// Le toucher s'arrête ici (sinon le `.post-body` parent ouvrirait la publication).
+// Toutes les copies de la carte (fil, profil visité…) se déplient ensemble.
+function deplierTextePost(ev, id, el) {
+  if (ev) { ev.stopPropagation(); ev.preventDefault(); }
+  const p = findPostAnywhere(id);
+  const corps = el && el.closest(".post-body");
+  // Introuvable (tampon de rafraîchissement…) : jamais un bouton mort — on ouvre.
+  if (!p || !corps) { try { openPost(id); } catch (e) {} return false; }
+  (window._postsDeplies = window._postsDeplies || new Set()).add(id);
+  const texte = texteActivitePartagee(p);
+  // textContent : aucun HTML injecté (le texte est celui d'un autre compte).
+  // Le prochain rendu complet relit `_postsDeplies` : il rend la même chose.
+  document.querySelectorAll('.post[data-postid="' + CSS.escape(id) + '"] .post-body').forEach(function (b) {
+    if (b.querySelector(".post-lire-suite")) b.textContent = texte;
+  });
+  // Le span focalisé vient de partir : le clavier garde sa place sur la carte.
+  try { corps.setAttribute("tabindex", "-1"); corps.focus({ preventScroll: true }); } catch (e) {}
+  return false;
 }
 
 var _postDetailProjectionSequence=0;
