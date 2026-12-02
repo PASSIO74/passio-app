@@ -8930,7 +8930,9 @@ function _photoPassionUrlValide(u) {
   if (typeof u !== "string" || !u) return false;
   if (/^data:image\/[a-z0-9.+-]+;base64,/i.test(u)) return true;   // aperçu optimiste, jamais envoyé
   if (/^\/img\/passions\/[a-z0-9-]{1,80}\.webp$/.test(u)) return true;
-  return /^https:\/\/[a-z0-9]+\.supabase\.co\/storage\/v1\/object\/public\/content\/passion_photos\/[0-9a-f-]{36}\/[A-Za-z0-9._-]{1,120}$/.test(u);
+  // Hôte ÉPINGLÉ aux projets de PASSIO : un projet Supabase tiers servirait le
+  // même chemin hors de toute modération (revue de sécurité du 2026-12-02).
+  return /^https:\/\/(njkiyoklssvefstljemx|fcksxofaelcdmmifnwjo)\.supabase\.co\/storage\/v1\/object\/public\/content\/passion_photos\/[0-9a-f-]{36}\/[A-Za-z0-9._-]{1,120}$/.test(u);
 }
 function _photoPassionAbsolue(u) {
   if (u.charAt(0) !== "/") return u;

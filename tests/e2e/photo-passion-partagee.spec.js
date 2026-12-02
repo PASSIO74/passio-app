@@ -99,6 +99,11 @@ test("② photo posée en base : elle gagne ; passion créée sans photo : l'emo
   await page.evaluate(() => { _photosPassionsServeur = { metallerie: { u: "https://pisteur.example/x.jpg", c: "99999999-2222-4333-8444-555555555555" } }; });
   r = await lire(page);
   expect(r.metallerie, "une adresse tierce n'est jamais affichée").toBeNull();
+
+  // Même chemin, projet Supabase TIERS (contrôlé par l'appelant) : refusé.
+  await page.evaluate(() => { _photosPassionsServeur = { metallerie: { u: "https://attaquant123.supabase.co/storage/v1/object/public/content/passion_photos/11111111-2222-4333-8444-555555555555/x.jpg", c: "99999999-2222-4333-8444-555555555555" } }; });
+  r = await lire(page);
+  expect(r.metallerie, "un projet Supabase étranger n'est jamais affiché").toBeNull();
 });
 
 test("③ le 📷 : ni au visiteur, ni à un autre compte ; au créateur et à l'éditeur", async ({ page }) => {

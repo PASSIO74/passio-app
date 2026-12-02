@@ -20,7 +20,8 @@
 -- ⚠️ AUCUNE ÉCRITURE DIRECTE. `passions` n'a toujours qu'une policy SELECT : la
 -- photo ne s'écrit que par `definir_photo_passion` (SECURITY DEFINER), qui
 -- vérifie le DROIT (créateur ou éditeur) et la FORME de l'URL :
---   · une image du seau `content` rangée sous `passion_photos/<l'appelant>/` —
+--   · une image du seau `content` DE PASSIO (hôte épinglé), rangée sous
+--     `passion_photos/<l'appelant>/` —
 --     `storage_chemin_autorise` impose déjà que ce dossier soit le sien : l'URL
 --     prouve que l'appelant a lui-même déposé ce fichier ;
 --   · ou le chemin d'une image du catalogue (`/img/passions/<slug>.webp`) ;
@@ -90,7 +91,10 @@ begin
     raise exception 'photo_reservee' using errcode = '42501';
   end if;
   if v_url is not null
-     and v_url !~ ('^https://[a-z0-9]+\.supabase\.co/storage/v1/object/public/content/passion_photos/'
+     -- Hôte ÉPINGLÉ aux projets de PASSIO (prod, préproduction) : un motif
+     -- `[a-z0-9]+.supabase.co` laissait pointer un projet tiers, contrôlé par
+     -- l'appelant, avec ce même chemin — une image hors de toute modération.
+     and v_url !~ ('^https://(njkiyoklssvefstljemx|fcksxofaelcdmmifnwjo)\.supabase\.co/storage/v1/object/public/content/passion_photos/'
                    || v_uid::text || '/[A-Za-z0-9._-]{1,120}$')
      and v_url !~ '^/img/passions/[a-z0-9-]{1,80}\.webp$' then
     raise exception 'url_refusee' using errcode = '22023';
