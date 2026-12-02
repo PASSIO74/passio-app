@@ -12447,6 +12447,12 @@ function renderPostHTML(p) {
 
 var _postDetailProjectionSequence=0;
 async function openPost(id) {
+  // La modale ouverte AU GESTE (avant tout `await`) : c'est elle, et elle seule,
+  // que la page devra fermer plus bas. Une modale ouverte APRÈS le toucher
+  // (commentaires enchaînés par l'appelant) n'est pas à nous.
+  const _fondAuGeste = document.getElementById("modalBackdrop");
+  const _contenuAuGeste = _fondAuGeste && _fondAuGeste.classList.contains("active")
+    ? (document.getElementById("modalContent") || {}).firstElementChild || null : null;
   const projectionSequence=++_postDetailProjectionSequence;
   const projectionUid=typeof MY_UID==="string"?MY_UID:null;
   await passioMediaProteges.projeterHeritageCartes(allPostCopies(id));
@@ -12542,8 +12548,10 @@ async function openPost(id) {
   // télémétrie : quatre `ios_tap_post_open` d'affilée sur la même publication).
   // Même schéma que `ouvrirBobineDepuisProfil` : on ferme la modale, et
   // `closePost` ramène au profil d'où l'on venait.
+  // Seulement la modale du geste, et seulement si elle est toujours là.
   const _fondModale = document.getElementById("modalBackdrop");
-  if (_fondModale && _fondModale.classList.contains("active")) {
+  if (_contenuAuGeste && _fondModale && _fondModale.classList.contains("active") && _contenuAuGeste.isConnected
+      && _fondModale.contains(_contenuAuGeste)) {
     const _v = window._visited;
     window._postRetourProfil = (_v && _v.authorId && _fondModale.querySelector("#visitedContent")) ? String(_v.authorId) : null;
     try { closeModal(); } catch (e) {}
