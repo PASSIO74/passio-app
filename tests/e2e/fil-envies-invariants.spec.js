@@ -13,6 +13,9 @@
 //       non cochée — et JAMAIS une de MES publications : ce que j'ai publié
 //       n'est pas une découverte (défaut vu sur la capture du 2026-11-14 :
 //       « Rénovation marquise », publiée par le lecteur, en tête d'Explorer).
+//   MES PUBLICATIONS (2026-12-02) : « Suivis » coché me comprend — elles entrent
+//       comme celles d'un compte suivi et passent le filtre d'envie (elles ne
+//       satisfont toujours pas « Explorer », elles n'en ont plus besoin).
 //   ORDRE : le réel d'abord, puis les exemples, chacun en chronologique ;
 //           aucune carte en double.
 // ══════════════════════════════════════════════════════════════════════════
@@ -58,6 +61,8 @@ async function semer(page) {
     state.userPosts = [
       P("m_yoga_crea", moi, "yoga", "creation", 13),
       P("m_voyage_irl", moi, "voyage", "irl", 14),
+      // Hors de mes passions cochées : n'entre QUE par « Suivis » (qui me comprend).
+      P("m_cuisine_learn", moi, "cuisine", "learn", 15),
     ];
     state.user.profiles = [
       { id: "pp_yoga", name: "Moi", passion: "yoga", emoji: "🧘", color: "#7c3aed", createdAt: 1 },
@@ -75,9 +80,10 @@ function oracle(posts, moi, suivis, envies) {
   const suit = new Set(["u_ami"]);
   return posts
     .filter((p) => !p.isReel)
-    .filter((p) => passions.has(p.passion) || (suivis && suit.has(p.authorId)))
+    .filter((p) => passions.has(p.passion) || (suivis && (suit.has(p.authorId) || p.authorId === moi)))
     .filter((p) => {
       if (!envies.length) return true;
+      if (suivis && p.authorId === moi) return true;
       return envies.some((e) => {
         if (e === "discover") {
           if (p.authorId === moi) return false;
@@ -100,12 +106,14 @@ test("le fil peint exactement l'oracle, pour 32 combinaisons sources × envies",
   for (const suivis of [true, false]) {
     for (let masque = 0; masque < 16; masque++) {
       const envies = ENVIES.filter((_, i) => masque & (1 << i));
-      const peint = await page.evaluate(({ suivis, envies }) => {
+      const peint = await page.evaluate(async ({ suivis, envies }) => {
         state.feedFollowingOn = suivis;
         setFeedIntents(envies);
         window._feedRenderLimit = 100;
         window._feedDomSig = null;
         renderFeed();
+        // Au-delà de 12 cartes (FAST), le reste est peint au complément idle.
+        await new Promise((r) => setTimeout(r, 500));
         return Array.from(document.querySelectorAll("#feedList .post[data-postid]"))
           .map((el) => el.getAttribute("data-postid"));
       }, { suivis, envies });
@@ -126,4 +134,22 @@ test("« Explorer » n'est jamais satisfait par MA publication", async ({ page }
   }));
   expect(r.mienne).toBe(false);
   expect(r.autre).toBe(true);
+});
+
+test("cas de Mag (2026-12-02) : « Suivis » + « Explorer » cochés, ma publication est dans mon fil ; « Suivis » décoché, elle suit la règle des passions", async ({ page }) => {
+  await semer(page);
+  const r = await page.evaluate(async () => {
+    const peindre = async (suivis, envies) => {
+      state.feedFollowingOn = suivis;
+      setFeedIntents(envies);
+      window._feedRenderLimit = 100;
+      window._feedDomSig = null;
+      renderFeed();
+      await new Promise((r) => setTimeout(r, 500));
+      return Array.from(document.querySelectorAll("#feedList .post[data-postid]")).map((el) => el.getAttribute("data-postid"));
+    };
+    return { suivisExplorer: await peindre(true, ["discover"]), sansSuivisExplorer: await peindre(false, ["discover"]) };
+  });
+  expect(r.suivisExplorer).toEqual(expect.arrayContaining(["m_yoga_crea", "m_voyage_irl", "m_cuisine_learn"]));
+  expect(r.sansSuivisExplorer.filter((id) => id.startsWith("m_")), "sans « Suivis », Explorer n'est jamais satisfait par MA publication").toEqual([]);
 });

@@ -11422,6 +11422,15 @@ function renderFeed() {
   const enviesChoisies = intentsEnabled ? feedIntentsSelected() : [];
   const followingIds = (state.user && state.user.following) || [];
   const suitQuelquun = followingIds.length > 0;
+  // ⚠️ « SUIVIS » ME COMPREND (2026-12-02, Benjamin, compte de Mag : « je suis
+  // censé voir mon post dans mon fil, j'ai coché Suivis »). Ma publication entre
+  // par « Suivis » comme celle d'un compte suivi, et passe le filtre d'envie :
+  // elle n'est jamais une DÉCOUVERTE (`feedPostMatchesIntent`, 2026-11-14), mais
+  // elle n'a plus besoin d'en être une pour être vue. « Suivis » décoché : inchangé.
+  const _moiFil = (typeof MY_UID !== "undefined" && MY_UID) ? MY_UID : null;
+  function _estMienneFil(p) {
+    return !!p && !!p.authorId && (p.authorId === "me" || (!!_moiFil && p.authorId === _moiFil));
+  }
 
   let combinedPosts = [];
 
@@ -11457,6 +11466,9 @@ function renderFeed() {
     }
     if (suivisOn && suitQuelquun) {
       combinedPosts = combinedPosts.concat(allPosts.filter(function(p) { return followingIds.includes(p.authorId); }));
+    }
+    if (suivisOn) {
+      combinedPosts = combinedPosts.concat(allPosts.filter(_estMienneFil));
     }
     // ⚠️ AUCUNE TROISIÈME CONCATÉNATION ICI, ET C'EST LE CORRECTIF DU 2026-09-09.
     // Les envies s'appliquent PLUS BAS, sur l'union déjà constituée (`_envieRetient`).
@@ -11545,6 +11557,7 @@ function renderFeed() {
   // de filtre : le neutre laisse passer l'union entière.
   function _envieRetient(p) {
     if (!enviesChoisies.length) return true;
+    if (suivisOn && _estMienneFil(p)) return true;
     for (var _i = 0; _i < enviesChoisies.length; _i++) {
       if (feedPostMatchesIntent(p, enviesChoisies[_i])) return true;
     }
