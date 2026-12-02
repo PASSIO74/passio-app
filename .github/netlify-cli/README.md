@@ -241,6 +241,36 @@ réinstalle 947 paquets sur ce poste, sans scripts. Cela ne remplace pas la preu
 Le workflow `netlify-compat.yml` installe le lockfile sans scripts ni secrets et impose audit JSON
 sans avis puis ces vrais callers sur **Ubuntu et Windows, Node 22**. Il doit être vert avant fusion.
 
+### Correctif du 2026-12-02 (alertes Dependabot ws, tar, minimatch, http-proxy-middleware)
+
+Dependabot a ouvert quatre mises à jour de sécurité pour ce dossier le 2026-12-01 : les quatre ont
+**échoué côté Dependabot**, sans PR. Correctif refait à la main, par la procédure ci-dessus (npm 11.13.0,
+`--package-lock-only --ignore-scripts`). Sept avis élevés avant, **zéro après** (`npm audit --json`).
+
+| Paquet | Avant | Après | Publiée | Avis | Comment |
+| --- | --- | --- | --- | --- | --- |
+| ws | 8.22.1 | 8.23.0 | 2026-11-12 | GHSA-37g9-w4hg-h9qr | plage de netlify-cli (`^8.19.0`) |
+| http-proxy-middleware | 3.0.10 | 3.0.11 | 2026-11-15 | GHSA-hvp5-3mrg-q5hg | plage de netlify-cli (`^3.0.5`) |
+| minimatch | 11.0.1 (+ 11.0.5 sous glob) | 11.0.9, copie unique | 2026-11-16 | GHSA-c859-jr93-m5j4, GHSA-hqmv-qgp3-jx75, GHSA-cf2h-pxjq-68xw | override GLOBAL |
+| tar | 7.5.22 | 8.0.2 | **2026-11-28** | 17 avis (GHSA-7c32-79xj-j3jp < 8.0.2, les autres < 8.0.0) | override GLOBAL |
+
+- **minimatch passe du ciblé au global.** Les cinq substitutions par parent laissaient la copie 11.0.5
+  sous `glob`, vulnérable elle aussi. Un override global SANS condition de version passe sous npm 10
+  (comme `cross-spawn`) ; c'est la forme conditionnelle `minimatch@x.y.z` qui échouait.
+- **tar 8 a moins de 7 jours, par exception de sécurité.** Aucun de ces avis n'est corrigé en 7.x (la
+  dernière, 7.5.24, n'en corrige qu'un). 8.0.2 est la PLUS ANCIENNE version qui les corrige tous. tar 8 est
+  une réécriture, sans dépendance, Node ≥ 22 (runner : Node 22). Ses deux consommateurs demandent `^7` :
+  - `@netlify/edge-bundler` 16.2.0 importe `tar` au chargement (`formats/tarball.js`) et n'appelle
+    `tar.create` que sous les drapeaux `edge_bundler_generate_tarball` / `…_dry_run_…`. tar 8 exporte
+    toujours `create` (ESM et CommonJS) ; le module se charge (vérifié) ;
+  - `@mapbox/node-pre-gyp` ne charge `tar` que dans ses commandes `install`/`package`/`testpackage`,
+    que `--ignore-scripts` ne lance pas ; `@vercel/nft` n'en utilise que `find` (`pre-binding`), sans tar.
+  Les avis portent sur l'EXTRACTION et l'analyse d'archives hostiles : le déploiement n'en extrait aucune.
+- Retirées de l'arbre avec tar 7 : `@isaacs/fs-minipass`, `chownr`, `minizlib`, `yallist`.
+- `npm ci --ignore-scripts` sous npm 10.9.9 (celui du runner) : 944 paquets, lockfile non réécrit.
+  `tests/integration/outils-netlify-compat.test.mjs` : 15 verts, aucun skip (Linux, Node 22).
+  Le bundling Edge natif (Deno 2.9.8) n'a pas été rejoué sur le poste : `netlify-compat.yml` le prouve.
+
 ### Preuve de bundling Edge natif
 
 Le complément `tests/integration/outils-netlify-edge.test.mjs` appelle le **vrai bundle() de
