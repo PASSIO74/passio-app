@@ -12,6 +12,7 @@
 ## Sommaire
 
 - 🤖 SENTINELLE AUTONOME — la chaîne tourne dans GitHub, et voici COMMENT ELLE MEURT (2026-09-09)
+- 🔁 RÉPARATION DE LA SENTINELLE — SA PR RETROUVE LA CI PAR UN JOB ISOLÉ (2026-12-02)
 - 🤖 SENTINELLE v2, VEILLE ET DIGEST — ce qui tourne seul pendant les mois de test (2026-09-18)
 - 🔄 PWA — « newestWorker is null » : PREMIER défaut réparé de bout en bout par la chaîne autonome (2026-09-09)
 - 📡 TÉLÉMÉTRIE — UN JETON DE SESSION MORT FAISAIT JETER LES LOTS (2026-09-16)
@@ -3191,3 +3192,13 @@ Bancs : `geo-edge.test.mjs`, `telemetrie-pii.test.mjs` ⑩, `pilotage.test.mjs` 
 **Règle : le compte d'un appareil se lit sur TOUS ses événements du jour, jamais sur ses seules lignes
 d'ouverture — le premier lot d'une PWA rouverte part avant que la session soit rafraîchie.**
 
+
+
+## 🔁 RÉPARATION DE LA SENTINELLE — SA PR RETROUVE LA CI PAR UN JOB ISOLÉ (2026-12-02)
+
+Zéro réparation autonome depuis #370 (13/09) : la PR de l'agent naissait sous `GITHUB_TOKEN`, donc sans CI
+ni auto-fusion (#1170). Le job `relancer-ci-sentinelle` (runner neuf, sans checkout, `permissions: {}`) la
+rouvre avec `SENTINELLE_TOKEN` et arme l'auto-fusion liée au commit publié. Règle : il agit sur le NUMÉRO et
+le COMMIT transmis par le job `claude`, jamais sur une recherche par branche (un fork peut ouvrir une PR du
+même nom — revue adverse du jour) ; coupure `vars.SENTINELLE_AUTOFUSION=0`. Détail : `docs/SENTINELLE_AUTONOME.md`.
+Verrou : `tests/unit/relance-ci-sentinelle.test.mjs` (7).
