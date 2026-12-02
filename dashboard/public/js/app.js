@@ -2263,6 +2263,18 @@ VIEWS.sources = async () => {
       dk.lastCheckAt ? "mesuré il y a " + ago(dk.lastCheckAt) : "—",
       dk.error ? "Inconnu" : dk.low ? "Presque plein" : "Sain");
   }
+  // Combien coûte l'IA (assistant ask-ai + pilotage) : API de coût d'Anthropic, clé admin.
+  const ac = ov.aiCost || {};
+  if (ac.checked) {
+    const usd = (v) => v == null ? "—" : v.toLocaleString("fr-FR", { style: "currency", currency: "USD" });
+    const modeles = (ac.byModel || []).slice(0, 4).map((x) => `<span class='mono'>${esc(x.model)}</span> ${usd(x.usd)}`).join(" · ");
+    push("Coût IA (API Anthropic)", !ac.configured ? "off" : ac.error ? "warn" : "ok",
+      !ac.configured ? "Renseigner <span class='mono'>ANTHROPIC_ADMIN_KEY</span> (clé admin) dans <span class='mono'>dashboard/.env</span>"
+        : ac.noData ? "Pas encore de données pour ce mois (l'API les publie sous ~4 h) — ce n'est pas 0 $"
+        : `Mois en cours : <b>${usd(ac.monthUsd)}</b> · 7 derniers jours : ${usd(ac.weekUsd)}${modeles ? " — " + modeles : ""}${ac.error ? ` — <b>dernière lecture en échec</b> : ${esc(ac.error)}` : ""}`,
+      ac.refreshedAt ? "données jusqu'à il y a " + ago(Date.parse(ac.refreshedAt)) : "—",
+      !ac.configured ? "Non configuré" : ac.error ? "Lecture en échec" : undefined);
+  }
   // Le superviseur : combien de fois il a dû relancer ce serveur depuis le logon.
   // 22 relances en dix jours (ENOSPC) n'avaient aucun témoin à l'écran.
   const sv = ov.supervise || {};

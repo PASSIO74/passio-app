@@ -23,6 +23,7 @@ import { signups } from "./signups.js";
 import { accounts } from "./accounts.js";
 import { detectClaudeCli, claudeCliState, startClaudeCliWatch, claudeCliWatchTick } from "./claudecli.js";
 import { startDiskWatch, diskState } from "./disque.js";
+import { startAiCostWatch, aiCostState } from "./cout-ia.js";
 import { storageHealth } from "./jsondb.js";
 import { chaineAutonome, startChaineAutonome } from "./chaine-autonome.js";
 import { attente } from "./attente.js";
@@ -125,7 +126,7 @@ api.get("/stream", auth.requireAuth, (req, res) => {
 
 // `supervise` : compteurs transmis par supervise.mjs (relances depuis le logon) —
 // un serveur relancé 22 fois en dix jours ne doit plus le cacher (revue 2026-09-13).
-api.get("/overview", auth.requireAuth, (req, res) => res.json({ ...store.overview(), ingest: ingestState(), disk: diskState(), supervise: superviseState(), storage: storageHealth() }));
+api.get("/overview", auth.requireAuth, (req, res) => res.json({ ...store.overview(), ingest: ingestState(), disk: diskState(), aiCost: aiCostState(), supervise: superviseState(), storage: storageHealth() }));
 api.get("/timeseries", auth.requireAuth, (req, res) => res.json(store.timeseries(Number(req.query.minutes) || 30)));
 api.get("/events", auth.requireAuth, (req, res) => {
   const { type, severity, user, device, session, env, screen, status, q, limit } = req.query;
@@ -400,6 +401,8 @@ app.listen(config.port, config.host, () => {
   // Le sol sous le pilotage : un disque plein a déjà tué le serveur 22 fois
   // (ENOSPC, sept. 2026) et fait perdre sa session au CLI. Voir disque.js.
   startDiskWatch();
+  // Combien coûte l'IA (Usage and Cost Analytics d'Anthropic) — voir cout-ia.js.
+  startAiCostWatch();
   // Rattrapée (2026-09-18) : une détection qui rejette ne doit ni tuer le
   // processus (rejet non traité, Node ≥ 15) ni empêcher la sentinelle de
   // démarrer — elle démarre alors en veille (« aucune source d'analyse »).
