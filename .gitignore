@@ -101,3 +101,4 @@ livrables_investisseurs/
 
 # Atelier des photos de passions : miniatures brutes (reprise), hors dépôt
 scripts/passions-photos/.cache/
+scripts/passions-photos/__pycache__/
