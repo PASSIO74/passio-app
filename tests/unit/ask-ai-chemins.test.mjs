@@ -208,3 +208,19 @@ test("⑪ réseau en panne ou délai dépassé : 502, journalisé, jamais une ex
   assert.deepEqual(r.corps, { error: "Appel IA indisponible" });
   assert.ok(banc.journaux.some((j) => /ask-ai : appel échoué — TimeoutError/.test(j)), banc.journaux.join(" | "));
 });
+
+test("⑫ Haiku 5.5 (2026-12-02) : effort « low », et un refus du modèle (HTTP 200) devient « Réponse vide » journalisé par catégorie", async () => {
+  remettre();
+  banc.fetch = reponseAnthropic([{ type: "text", text: "ok" }]);
+  await appeler({ query: "Bonjour" });
+  const corps = JSON.parse(banc.fetchs[0].init.body);
+  assert.equal(corps.model, "claude-haiku-5-5");
+  assert.deepEqual(corps.output_config, { effort: "low" });
+  assert.equal(corps.thinking, undefined, "budget_tokens / disabled = 400 sur Haiku 5.5");
+  remettre();
+  banc.fetch = async () => new Response(JSON.stringify({ content: [{ type: "text", text: "partiel" }], stop_reason: "refusal", stop_details: { category: "cyber" } }), { status: 200, headers: { "content-type": "application/json" } });
+  const r = await appeler({ query: "Bonjour" });
+  assert.equal(r.status, 502);
+  assert.deepEqual(r.corps, { error: "Réponse vide" });
+  assert.ok(banc.journaux.some((j) => /ask-ai : refus du modèle — cyber/.test(j)), banc.journaux.join(" | "));
+});

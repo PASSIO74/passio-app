@@ -67,7 +67,8 @@ export const config = {
   allowMutations: env.DASH_ALLOW_MUTATIONS === "true" && (env.DASH_ENV || "development") !== "production",
 
   anthropicKey: env.ANTHROPIC_API_KEY || "",
-  anthropicModel: env.ANTHROPIC_MODEL || "claude-opus-4-8",
+  anthropicModel: env.ANTHROPIC_MODEL || "claude-opus-5-5",
+  anthropicEffort: env.ANTHROPIC_EFFORT || "high",
   // Modèle du `claude` local pour la réparation en 1 clic. Sonnet = rapide (le
   // bouton doit répondre vite) ; surchargeable via CLAUDE_CLI_MODEL (ex. "opus").
   claudeCliModel: env.CLAUDE_CLI_MODEL || "sonnet",

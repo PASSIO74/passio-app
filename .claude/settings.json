@@ -3,7 +3,7 @@
   "model": "claude-fable-5-2",
   "availableModels": [
     "claude-fable-5-2",
-    "claude-opus-5",
+    "claude-opus-5-5",
     "claude-fable-5-1"
   ],
   "teammateDefaultModel": "claude-fable-5-2",
@@ -59,7 +59,7 @@
   "env": {
     "ENABLE_STOP_REVIEW": "0",
     "ANTHROPIC_MODEL": "claude-fable-5-2",
-    "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5"
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-5"
   },
   "extraKnownMarketplaces": {
     "context7-marketplace": {
