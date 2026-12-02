@@ -4785,6 +4785,7 @@ function goTo(screen) {
   // pour « Mes passions » juste au-dessus — et ça vaut sur tout moteur, parce
   // que la seule autre sortie était un « ← » de 18 px hors de vue. Une page
   // qu'on ne peut pas quitter est une application bloquée.
+  window._postRetourProfil = null; // une navigation ne rouvre pas le profil visité
   try { if (typeof closePost === "function") closePost(); } catch (e) {}
   try { if (typeof closeEventDetail === "function") closeEventDetail(); } catch (e) {}
   // ⚠️ ET LA CONVERSATION, SUR ORDINATEUR (2026-11-14, disposition pleine page).
@@ -12533,6 +12534,20 @@ async function openPost(id) {
     </div>
     <div style="height:20px;"></div>
   `;
+
+  // ⚠️ UNE MODALE OUVERTE PASSE DEVANT LA PAGE (2026-12-02). `#modalBackdrop`
+  // est en z-index 10001, `#postDetailPage` en 200 : toucher « Lire la suite »
+  // (ou le texte, ou la photo) d'une carte du PROFIL VISITÉ ouvrait la page
+  // DERRIÈRE la modale — rien ne bougeait à l'écran (capture de Benjamin,
+  // télémétrie : quatre `ios_tap_post_open` d'affilée sur la même publication).
+  // Même schéma que `ouvrirBobineDepuisProfil` : on ferme la modale, et
+  // `closePost` ramène au profil d'où l'on venait.
+  const _fondModale = document.getElementById("modalBackdrop");
+  if (_fondModale && _fondModale.classList.contains("active")) {
+    const _v = window._visited;
+    window._postRetourProfil = (_v && _v.authorId && _fondModale.querySelector("#visitedContent")) ? String(_v.authorId) : null;
+    try { closeModal(); } catch (e) {}
+  }
 
   // Une entrée d'historique, pour que le geste de retour ferme la page au lieu
   // de changer d'écran DERRIÈRE elle. Seulement à l'OUVERTURE : rouvrir une

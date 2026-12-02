@@ -7,6 +7,13 @@ function closePost() {
   // Reprend l'entrée posée par openPost — sinon elle reste morte sur la pile et
   // avale un appui « retour ». Inerte quand la fermeture VIENT d'un retour.
   if (etaitOuverte && typeof releaseOverlayHistory === "function") releaseOverlayHistory();
+  // Ouverte depuis le profil VISITÉ (openPost a fermé sa modale) : on y revient.
+  // Une navigation (goTo) ou une suppression remettent la marque à null AVANT.
+  const retour = window._postRetourProfil;
+  window._postRetourProfil = null;
+  if (etaitOuverte && retour && typeof openUserProfile === "function") {
+    setTimeout(function () { try { openUserProfile(retour); } catch (e) {} }, 0);
+  }
 }
 
 function sharePost(id) {

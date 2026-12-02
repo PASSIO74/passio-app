@@ -375,6 +375,7 @@ function deletePost(postId) {
 
   closeModal();
   // Fermer la page de détail si elle affichait ce post (sinon il reste à l'écran)
+  window._postRetourProfil = null;
   if (typeof closePost === "function") closePost();
   // Re-render selon l'écran courant
   renderFeed();
