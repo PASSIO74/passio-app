@@ -110,8 +110,12 @@ test("④ SOURCE : avatars et couvertures demandent tous une taille", () => {
   const app06 = lire("app-06-reels-partage.js");
   expect(app06).toContain("passioThumb(g.avatarPhoto, 352)");   // mon avatar
   expect(app06).toContain("passioThumb(g.coverPhoto, 880)");    // ma couverture
-  expect(app06).toContain("passioThumb(_pPhoto, 192)");         // photo de passion
-  expect(app06).toContain("passioThumb(photo, 192)");           // passion, 56 px
+  // Photo de passion (cartes et modale, 56 px) : depuis la photo PARTAGÉE
+  // (2026-12-02), elle passe par UN calque, `photoPassionCalque` (app-02), qui
+  // demande sa taille une fois pour toutes.
+  expect(app06).toContain("photoPassionCalque(_pPhoto)");        // photo de passion
+  expect(app06).toContain("photoPassionCalque(photo)");          // passion, 56 px
+  expect(lire("app-02-state-utils.js")).toMatch(/function photoPassionCalque\(url\)[\s\S]{0,400}passioThumb\(url, 192\)/);
   expect(app06).toContain("passioThumb(cover, 880)");           // couverture de passion
 
   const app04 = lire("app-04-comments-shop.js");
