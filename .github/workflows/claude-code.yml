@@ -142,6 +142,13 @@ jobs:
       cancel-in-progress: false
       queue: max
     runs-on: ubuntu-latest
+    # Lus par le job isolé `relancer-ci-sentinelle` (plan de remédiation D-2) : le nom
+    # de la branche imposée et le fait qu'une PR ait été ouverte. Rien d'autre ne sort.
+    outputs:
+      branche: ${{ steps.branche.outputs.nom }}
+      pr_ouverte: ${{ steps.publier.outputs.pr_ouverte }}
+      pr_numero: ${{ steps.publier.outputs.pr_numero }}
+      sha_publie: ${{ steps.publier.outputs.sha_publie }}
     # Le tour n'est pas une borne suffisante : sans plafond horaire, le défaut
     # GitHub est de 360 minutes. Trois fois plus de tours sans limite de temps
     # ni d'argent, sur un runner facturé, ce n'est pas « borné ».
@@ -1410,9 +1417,14 @@ jobs:
             # create or approve pull requests ». Un travail correctement
             # produit ne doit pas etre invalide par un reglage du depot :
             # on signale, on n'echoue pas.
-            if gh pr create --repo "${DEPOT}" --base main --head "${ATTENDUE}" \
-                 --title "${titre}" --body-file "${RUNNER_TEMP}/pr.md"; then
+            if url_pr="$(gh pr create --repo "${DEPOT}" --base main --head "${ATTENDUE}" \
+                 --title "${titre}" --body-file "${RUNNER_TEMP}/pr.md")"; then
+              echo "${url_pr}"
               echo "pr_ouverte=true" >> "$GITHUB_OUTPUT"
+              # Ancrage du job isolé `relancer-ci-sentinelle` : LE numéro de CETTE PR et LE
+              # commit publié — jamais une recherche par nom de branche, qu'un fork peut porter.
+              echo "pr_numero=${url_pr##*/}" >> "$GITHUB_OUTPUT"
+              echo "sha_publie=${tip}" >> "$GITHUB_OUTPUT"
               if [ "${JETON_PERSONNEL}" != "oui" ]; then
                 echo "::warning title=PR sans integration continue::La PR est ouverte par le workflow avec le GITHUB_TOKEN : GitHub ne declenchera aucun controle dessus. La rouvrir depuis un compte humain sur la branche « ${ATTENDUE} » pour obtenir une CI. Poser le secret SENTINELLE_TOKEN rend cette etape autonome."
                 echo "auto_fusion=impossible (PR sans CI : jeton GITHUB_TOKEN)" >> "$GITHUB_OUTPUT"
@@ -1716,3 +1728,97 @@ jobs:
           } > "${RUNNER_TEMP}/echec.md"
           gh issue comment "${NUMERO}" --repo "${DEPOT}" --body-file "${RUNNER_TEMP}/echec.md"
 
+
+  # ── RELANCE DE LA CI D'UNE RÉPARATION DE LA SENTINELLE (plan de remédiation D-2, 2026-12-02) ──
+  # POURQUOI. Depuis l'audit du 2026-11-06 (E-01, E-02), le job `claude` publie avec le
+  # GITHUB_TOKEN : la PR naît sans CI (règle anti-boucle de GitHub), l'auto-fusion ne
+  # s'arme pas, et AUCUNE réparation de la Sentinelle n'a abouti seule depuis le 13/09.
+  # Le jeton personnel avait été retiré parce que ce job-là exécute `node scripts/…` dans
+  # un runner où l'agent vient d'écrire : le jeton s'y volait (E-01, réglé ici).
+  # CE QUE FAIT CE JOB, ET SURTOUT CE QU'IL NE FAIT PAS. Il tourne sur un runner NEUF,
+  # ne fait AUCUN checkout et n'exécute AUCUN fichier du dépôt : il n'a que l'API GitHub.
+  # Il ferme puis rouvre LA PR que le job `claude` a ouverte (numéro + commit publié,
+  # transmis en sortie) avec SENTINELLE_TOKEN — l'événement `reopened` porte alors PASSIO74
+  # et la CI part, le geste humain que l'encart de la PR demande —, puis arme l'auto-fusion
+  # ANCRÉE sur ce commit (`--match-head-commit`). C'est la CI (`deploy.yml`) qui décide :
+  # le plafond « 2 fichiers / 60 lignes, js/*.js » des réparations de la Sentinelle et
+  # toutes les suites y sont REQUIS.
+  # ⚠️ E-02 (fusion sans relecture d'un correctif né d'un texte lu par l'agent) redevient le
+  # comportement d'avant le 06/11 : c'est le prix de l'autonomie, borné par ce plafond.
+  # Interrupteur : variable de dépôt SENTINELLE_AUTOFUSION=0 → le job ne tourne plus.
+  # Revue adverse du 2026-12-02 (passio-red-team) : jamais de recherche par nom de branche
+  # (un fork peut ouvrir une PR sur le même nom) ; PR d'un fork, auteur ou commit
+  # inattendus = refus.
+  # QUAND. Seulement pour une issue qui réunit les TROIS marques de la Sentinelle (label
+  # `sentinelle`, titre « [SENTINELLE] », auteur OWNER/MEMBER) et seulement si une PR a été
+  # ouverte. Une tâche commandée par Benjamin reste sous ses yeux, comme avant.
+  relancer-ci-sentinelle:
+    needs: claude
+    if: |
+      needs.claude.outputs.pr_ouverte == 'true' &&
+      vars.SENTINELLE_AUTOFUSION != '0' &&
+      github.event_name == 'issues' &&
+      contains(github.event.issue.labels.*.name, 'sentinelle') &&
+      startsWith(github.event.issue.title, '[SENTINELLE]') &&
+      (github.event.issue.author_association == 'OWNER' || github.event.issue.author_association == 'MEMBER')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Le GITHUB_TOKEN de ce job ne sert à rien : tout passe par SENTINELLE_TOKEN.
+    permissions: {}
+    steps:
+      - name: Rouvrir la PR au nom de PASSIO74 et armer l'auto-fusion
+        env:
+          GH_TOKEN: ${{ secrets.SENTINELLE_TOKEN }}
+          DEPOT: ${{ github.repository }}
+          ATTENDUE: ${{ needs.claude.outputs.branche }}
+          PR: ${{ needs.claude.outputs.pr_numero }}
+          SHA: ${{ needs.claude.outputs.sha_publie }}
+          NUMERO: ${{ github.event.issue.number }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::warning title=SENTINELLE_TOKEN absent::La PR reste sans CI : la rouvrir à la main."
+            exit 0
+          fi
+          case "${ATTENDUE}" in
+            claude/issue-[0-9]*-[0-9]*) ;;
+            *) echo "::error title=Nom de branche inattendu::Refus."; exit 1 ;;
+          esac
+          case "${NUMERO}" in ''|*[!0-9]*) echo "::error title=Issue illisible::Refus."; exit 1 ;; esac
+          case "${PR}" in ''|*[!0-9]*) echo "::error title=PR illisible::Refus."; exit 1 ;; esac
+          case "${SHA}" in *[!0-9a-f]*|"") echo "::error title=Commit illisible::Refus."; exit 1 ;; esac
+          [ "${#SHA}" -eq 40 ] || { echo "::error title=Commit illisible::Refus."; exit 1; }
+          # LA PR attendue, et rien d'autre : même dépôt, même branche, même commit, vers main,
+          # ouverte par le workflow (github-actions).
+          fiche="$(gh pr view "${PR}" --repo "${DEPOT}" --json isCrossRepository,headRefName,headRefOid,baseRefName,author,state \
+            --jq '[.isCrossRepository, .headRefName, .headRefOid, .baseRefName, .author.login, .state] | @tsv')"
+          IFS=$'\t' read -r croise tete commit base auteur etat_pr <<< "${fiche}"
+          if [ "${croise}" != "false" ] || [ "${tete}" != "${ATTENDUE}" ] || [ "${commit}" != "${SHA}" ] \
+             || [ "${base}" != "main" ] || [ "${etat_pr}" != "OPEN" ]; then
+            echo "::error title=PR inattendue::#${PR} ne correspond pas à la publication de ce run (fork, branche, commit, base ou état). Refus."
+            exit 1
+          fi
+          case "${auteur}" in
+            app/github-actions|github-actions|'github-actions[bot]') ;;
+            *) echo "::error title=Auteur inattendu::#${PR} n'a pas été ouverte par le workflow. Refus."; exit 1 ;;
+          esac
+          gh pr close "${PR}" --repo "${DEPOT}"
+          # Une PR fermée par ce job ne doit jamais le rester : trois essais, puis on le DIT.
+          rouverte=non
+          for essai in 1 2 3; do
+            if gh pr reopen "${PR}" --repo "${DEPOT}"; then rouverte=oui; break; fi
+            sleep $((essai * 5))
+          done
+          if [ "${rouverte}" != "oui" ]; then
+            gh issue comment "${NUMERO}" --repo "${DEPOT}" --body "⚠️ #${PR} a été fermée pour relancer sa CI mais n'a pas pu être rouverte : la rouvrir à la main." || true
+            echo "::error title=PR restée fermée::#${PR} à rouvrir à la main."
+            exit 1
+          fi
+          if gh pr merge "${PR}" --repo "${DEPOT}" --auto --squash --match-head-commit "${SHA}"; then
+            etat="armée sur le commit ${SHA:0:12} : GitHub fusionnera si toute la CI (plafond 2 fichiers / 60 lignes compris) est verte"
+          else
+            etat="refusée par GitHub : fusion manuelle attendue"
+            echo "::warning title=Auto-fusion non armée::PR #${PR} rouverte avec CI, mais l'auto-fusion a été refusée."
+          fi
+          gh issue comment "${NUMERO}" --repo "${DEPOT}" --body "CI relancée sur #${PR} par le job isolé relancer-ci-sentinelle (PR rouverte au nom de PASSIO74, aucun code du dépôt exécuté). Auto-fusion ${etat}. L'encart « AUCUNE intégration continue » de la PR ne vaut plus."
+          echo "PR #${PR} rouverte ; auto-fusion ${etat}." >> "${GITHUB_STEP_SUMMARY}"

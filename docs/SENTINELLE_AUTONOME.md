@@ -254,3 +254,29 @@ comptes seulement"`. Il ne classe plus tous les libellés d'au moins dix clics, 
 
 Verrous : `tests/unit/sentinelle-detecter.test.mjs` (T4-01 à T4-20), `tests/unit/sentinelle-workflows.test.mjs`
 (T4-w1 à T4-w6), `tests/unit/pilotage.test.mjs` (T4-a à T4-d), `tests/unit/pilotage-chemins.test.mjs` (T4-k).
+
+## La réparation retrouve sa CI : job isolé `relancer-ci-sentinelle` (2026-12-02)
+
+**Constat.** Aucune réparation de la Sentinelle n'a abouti seule depuis #370 (13/09). Depuis l'audit du
+2026-11-06 (E-01, E-02), le job `claude` publie avec le `GITHUB_TOKEN` : la PR naît **sans CI** (règle
+anti-boucle de GitHub), l'auto-fusion ne s'arme jamais (« Auto-fusion impossible (PR sans CI) », #1170).
+
+**Remède (plan D-2).** Un second job, `relancer-ci-sentinelle` (fin de `claude-code.yml`), sur un runner
+NEUF, **sans checkout ni aucun fichier du dépôt exécuté** (`permissions: {}`, l'API GitHub seule) :
+1. il ne vise que LA PR ouverte par ce run — numéro et commit publiés transmis en sortie du job `claude`,
+   jamais une recherche par nom de branche (un fork peut ouvrir une PR du même nom : trouvé par la revue
+   adverse du jour) ; fork, autre branche, autre commit, autre auteur que le workflow = refus avant tout geste ;
+2. il la ferme et la rouvre avec `SENTINELLE_TOKEN` : `reopened` porte PASSIO74, la CI part ;
+3. il arme `gh pr merge --auto --squash --match-head-commit <sha>` ; c'est `deploy.yml` qui tranche
+   (plafond 2 fichiers / 60 lignes de `js/*.js`, toutes les suites requises).
+
+Conditions : les trois marques de la Sentinelle (label, titre, OWNER/MEMBER) et une PR ouverte.
+**Interrupteur** : variable de dépôt `SENTINELLE_AUTOFUSION=0` (Settings > Secrets and variables > Actions
+> Variables) — le job ne tourne plus, on revient au geste humain.
+
+**Ce que ça rouvre, délibérément.** E-02 : un correctif né d'un texte lu par l'agent peut atteindre la
+production sans relecture, borné par le plafond ci-dessus. C'est l'état d'avant le 06/11, rendu sans E-01.
+
+**Geste requis.** `SENTINELLE_TOKEN` doit porter, sur `PASSIO74/passio-app` : *Issues* et *Pull requests*
+en lecture-écriture (fermer/rouvrir, armer l'auto-fusion, commenter). Verrou :
+`tests/unit/relance-ci-sentinelle.test.mjs` (7, dont 3 qui EXÉCUTENT le script avec un faux `gh`).
