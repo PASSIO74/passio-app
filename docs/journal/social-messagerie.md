@@ -1228,3 +1228,7 @@ Demande de Benjamin (capture du formulaire) : « dans créer une activité rajou
 - **Pièges évités.** Le contexte direct n'est relu QUE si sa section est encore dans le formulaire (`lireInvitationFormulaire`) : un formulaire refermé ne prête jamais ses invités à une autre publication (Studio). Ouvert depuis une conversation, `poserInvitationFormulaire` RETIRE la section directe — un seul `#evInviteBandeau`. Sans invité, rien ne change (fenêtre « Inviter mes amis » après publication, comme avant).
 - **Coupures** : `localStorage.passio_invite_directe_v1="0"` ou `window.PASSIO_INVITE_DIRECTE=false` (et celles de l'invitation de conversation).
 - **Verrou** : `tests/e2e/invitation-directe.spec.js` (5).
+
+## 2026-12-02 — « Lire la suite » inerte sur le profil visité
+
+Capture de Benjamin : « Lire la suite » sur une publication de Mag ne faisait rien. Télémétrie : Explorer → « Mag · Voir → », puis quatre `ios_tap_post_open` d'affilée — la page s'ouvrait, mais **derrière** la modale (`#modalBackdrop` z-index 10001, `#postDetailPage` 200). `openPost` ferme désormais la modale ouverte AU GESTE (capturée avant le premier `await` : une modale ouverte après le toucher, comme les commentaires enchaînés, n'est pas à elle), et `closePost` ramène au profil visité (`_postRetourProfil`, remis à null par `goTo` et `deletePost`). Verrou : `tests/e2e/profil-visite-lire-la-suite.spec.js` (2), réinjection faite.
