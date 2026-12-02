@@ -1996,10 +1996,61 @@ function changeAvatarPhoto(event) {
     .catch(function() {});
 }
 
+// ── LA PHOTO PARTAGÉE D'UNE PASSION (2026-12-02) ─────────────────────────
+// Elle se pose pour TOUT LE MONDE : envoi dans Storage (`passion_photos/<moi>/`),
+// puis `definir_photo_passion`, qui vérifie côté serveur le droit (créateur de
+// la passion ou éditeur) et la forme de l'URL. L'aperçu est optimiste et
+// ANNULÉ si le serveur refuse : `{ error }` est toujours lu (une RPC refusée ne
+// lève pas).
+async function changerPhotoPartageePassion(passionId, dataUrl) {
+  if (!peutChangerPhotoPassion(passionId)) { toast("Seul le créateur de cette passion peut changer sa photo", "error"); return false; }
+  if (typeof supa === "undefined" || !supa || !window._supaReal || typeof supaUploadMedia !== "function") {
+    toast("Connexion nécessaire pour changer la photo", "error"); return false;
+  }
+  var avant = (_photosPassionsServeur[passionId] || {}).u || null;
+  poserPhotoPassionLocale(passionId, dataUrl);
+  var url = null;
+  // Un NOM NEUF à chaque changement : réécrire le même chemin gardait l'ancienne
+  // image dans les caches (navigateurs, CDN) des autres comptes jusqu'à une heure.
+  try { url = await supaUploadMedia("passion_" + passionId + "_" + Date.now(), "passion_photos", dataUrl, "photo", { legere: true, cache: "31536000" }); } catch (e) { url = null; }
+  if (!url || String(url).indexOf("https://") !== 0) {
+    poserPhotoPassionLocale(passionId, avant);
+    toast("La photo n'a pas pu être envoyée", "error"); return false;
+  }
+  var r = null;
+  try { r = await supa.rpc("definir_photo_passion", { p_id: passionId, p_url: url }); } catch (e) { r = { error: e }; }
+  if (!r || r.error) {
+    poserPhotoPassionLocale(passionId, avant);
+    // Refusé : le fichier déposé ne sert à personne — on le retire du seau public.
+    try {
+      var _chemin = decodeURIComponent(String(url).split("/storage/v1/object/public/content/")[1] || "");
+      if (_chemin) {
+        var _aRetirer = [_chemin];
+        var _orig = _chemin.replace(/\.v720\.(webp|jpg|png)$/, "");
+        if (_orig !== _chemin) _aRetirer.push(_orig);
+        supa.storage.from("content").remove(_aRetirer).catch(function () {});
+      }
+    } catch (e) {}
+    try { diagLog("definir_photo_passion : " + ((r && r.error && (r.error.code || r.error.message)) || "?")); } catch (e) {}
+    toast("La photo n'a pas été enregistrée", "error"); return false;
+  }
+  poserPhotoPassionLocale(passionId, url);
+  toast("Photo de la passion mise à jour pour tout le monde", "success");
+  return true;
+}
+
 function changePassionPhoto(event, profileId) {
   const file = event.target.files[0];
   if (event.target) event.target.value = "";
   if (!file) { _reopenEditPassionAfterPhoto(); return; }
+  if (photoPassionPartageeActive()) {
+    const profP = state.user.profiles.find(p => p.id === profileId);
+    if (!profP) return;
+    _readAndCrop(file, { aspect: 1, outW: 480, outH: 480, round: true, title: "Recadre la photo de la passion" })
+      .then(function (dataUrl) { _reopenEditPassionAfterPhoto(); return changerPhotoPartageePassion(profP.passion, dataUrl); })
+      .catch(function () { _reopenEditPassionAfterPhoto(); });
+    return;
+  }
   _readAndCrop(file, { aspect: 1, outW: 480, outH: 480, round: true, title: "Recadre la photo de la passion" })
     .then(async function(base64) {
     const prof = state.user.profiles.find(p => p.id === profileId);
@@ -2188,10 +2239,12 @@ function openPassionProfileMenu(ev, profileId) {
     : { label: "Supprimer ce profil", danger: true, run: function() { confirmDeleteProfile(profileId, (passion && passion.label) || ""); } };
   _profileDotsOpen(ev, [
     { label: v8 ? "Modifier cette passion" : "Modifier ce profil", run: function() { openEditPassionProfile(profileId); } },
-    { label: v8 ? "Photo de la passion" : "Photo du profil", run: function() { const i = document.getElementById("passionPhoto_" + profileId); if (i) i.click(); } },
+    // La photo de la passion est PARTAGÉE (2026-12-02) : l'entrée n'existe que
+    // pour qui peut la changer — le créateur de la passion, ou un éditeur.
+    badgePhotoPassionVisible(p.passion) ? { label: v8 ? "Photo de la passion" : "Photo du profil", run: function() { const i = document.getElementById("passionPhoto_" + profileId); if (i) i.click(); } } : null,
     { label: "Photo de fond", run: function() { const i = document.getElementById("passionCover_" + profileId); if (i) i.click(); }, sep: true },
     dernier
-  ]);
+  ].filter(Boolean));
 }
 
 // ⚠️ PREUVE D'INTERACTION, pas déduction. Le marqueur `privacyChoisi` ne doit
@@ -2921,7 +2974,7 @@ function renderProfilePassionRail() {
     return passionTileHTML({
       emoji: et.emoji,
       label: et.label,
-      photoUrl: pr.photoUrl || pr.photo || passionPhotoUrl(meta),
+      photoUrl: photoBullePassion(pr.passion, pr, meta),   // photo PARTAGÉE (app-02)
       fallbackUrl: passionPhotoFallback(pr.passion),
       selected: on,
       dimmed: !on && nbSel > 0,
@@ -3649,12 +3702,11 @@ function renderProfilesScreen() {
     // page existe déjà (`refonte-multi-passion` ① quater).
     list.innerHTML = passionsVivantes().filter(function (p) { return !_estRemplissagePassion(p); }).map(function (p) {
       var et = _passionEtiquette(p);
-      var _pPhoto = p.photoUrl || p.photo || null;
-      var _pPhotoSure = _pPhoto ? _cssUrl(passioThumb(_pPhoto, 192)) : null;
-      var avatarStyle = _pPhotoSure
-        ? "background:url('" + _pPhotoSure + "') center/cover;"
-        : "background:" + _couleurSure(p.color) + ";";
-      var avatarContent = _pPhoto ? "" : escapeHtml(et.emoji);
+      // Photo PARTAGÉE en calque par-dessus l'emoji (`photoPassionCalque`, app-02) :
+      // une image absente laisse l'emoji, jamais un disque vide.
+      var _pPhoto = photoBullePassion(p.passion, p, passionById(p.passion));
+      var avatarStyle = "background:" + _couleurSure(p.color) + ";";
+      var avatarContent = escapeHtml(et.emoji) + photoPassionCalque(_pPhoto);
       var _pCover = p.coverUrl || p.coverPhoto || null;
       var _pCoverSure = _pCover ? _cssUrl(urlMediaDirecte(_pCover)) : null;
       var coverStyle = _pCoverSure
@@ -3677,7 +3729,7 @@ function renderProfilesScreen() {
         + ' data-v8-card="' + escapeHtml(String(p.id)) + '" style="' + coverStyle + '"'
         + ' onclick="openEditPassionProfile(\'' + escapeJsArg(String(p.id)) + '\')">'
         + '<div class="avatar lg" style="' + avatarStyle + 'position:relative;">' + avatarContent
-        + '<div class="passion-photo-badge" role="button" tabindex="0" aria-label="Changer la photo de cette passion" onclick="event.stopPropagation();document.getElementById(\'passionPhoto_' + escapeJsArg(String(p.id)) + '\').click()">📷</div>'
+        + (badgePhotoPassionVisible(p.passion) ? '<div class="passion-photo-badge" role="button" tabindex="0" aria-label="Changer la photo de cette passion" onclick="event.stopPropagation();document.getElementById(\'passionPhoto_' + escapeJsArg(String(p.id)) + '\').click()">📷</div>' : '')
         + '<input type="file" id="passionPhoto_' + escapeHtml(String(p.id)) + '" accept="image/*" style="display:none;" onclick="event.stopPropagation();" onchange="event.stopPropagation();changePassionPhoto(event,\'' + escapeJsArg(String(p.id)) + '\')"/>'
         + '<input type="file" id="passionCover_' + escapeHtml(String(p.id)) + '" accept="image/*" style="display:none;" onclick="event.stopPropagation();" onchange="event.stopPropagation();changePassionCoverPhoto(event,\'' + escapeJsArg(String(p.id)) + '\')"/>'
         + '</div>'
@@ -3707,13 +3759,9 @@ function renderProfilesScreen() {
     list.innerHTML = state.user.profiles.map(p => {
       const passion    = passionById(p.passion);
       const isSelected = window.profilesFilterSelection.has(p.id);
-      const _pPhoto = p.photoUrl || p.photo || null;
-      const hasPhoto   = !!_pPhoto;
-      const _pPhotoSure = hasPhoto ? _cssUrl(passioThumb(_pPhoto, 192)) : null;
-      const avatarStyle = _pPhotoSure
-        ? `background:url('${_pPhotoSure}') center/cover;`
-        : `background:${_cssColor(p.color)};`;
-      const avatarContent = hasPhoto ? "" : escapeHtml(p.emoji);
+      const _pPhoto = photoBullePassion(p.passion, p, passion);
+      const avatarStyle = `background:${_cssColor(p.color)};`;
+      const avatarContent = escapeHtml(p.emoji) + photoPassionCalque(_pPhoto);
 
       // Photo de fond du profil passion (facultative) : voile sombre par-dessus
       // pour que le nom et la bio restent lisibles.
@@ -3725,7 +3773,7 @@ function renderProfilesScreen() {
 
       return `<div class="profile-card ${isSelected?"selected":""} ${_pCover?"has-cover":""}" style="${coverStyle}${isSelected ? "border:2px solid var(--accent);" : ""}" onclick="toggleProfileSelect('${escapeJsArg(p.id)}')">
         <div class="avatar lg" style="${avatarStyle}position:relative;">${avatarContent}
-          <div class="passion-photo-badge" role="button" tabindex="0" aria-label="Changer la photo de cette passion" onclick="event.stopPropagation();document.getElementById('passionPhoto_${escapeJsArg(p.id)}').click()">📷</div>
+          ${badgePhotoPassionVisible(p.passion) ? `<div class="passion-photo-badge" role="button" tabindex="0" aria-label="Changer la photo de cette passion" onclick="event.stopPropagation();document.getElementById('passionPhoto_${escapeJsArg(p.id)}').click()">📷</div>` : ""}
           <input type="file" id="passionPhoto_${p.id}" accept="image/*" style="display:none;" onclick="event.stopPropagation();" onchange="event.stopPropagation();changePassionPhoto(event,'${escapeJsArg(p.id)}')"/>
           <input type="file" id="passionCover_${p.id}" accept="image/*" style="display:none;" onclick="event.stopPropagation();" onchange="event.stopPropagation();changePassionCoverPhoto(event,'${escapeJsArg(p.id)}')"/>
         </div>
@@ -3897,7 +3945,10 @@ function openEditPassionProfile(profileId) {
   // `state.userPosts` — mettrait la suppression destructrice à deux taps, plus
   // près qu'avant le lot. Sous UI-8, c'est l'archivage, et lui seul.
   const _v8 = passionsUnifieesActives();
-  const photo = p.photoUrl || p.photo || null;
+  // La photo de la passion est PARTAGÉE (2026-12-02) : on montre celle que tout
+  // le monde voit, et « Changer » n'existe que pour qui en a le droit.
+  const photo = photoBullePassion(p.passion, p, passion);
+  const _photoModifiable = badgePhotoPassionVisible(p.passion);
   const cover = p.coverUrl || p.coverPhoto || null;
 
   openModal(`
@@ -3907,8 +3958,10 @@ function openEditPassionProfile(profileId) {
     <div class="field">
       <span>Photo de la passion</span>
       <div style="display:flex;gap:10px;align-items:center;">
-        <div style="width:56px;height:56px;border-radius:50%;flex-shrink:0;${photo && _cssUrl(passioThumb(photo, 192)) ? "background:url('" + _cssUrl(passioThumb(photo, 192)) + "') center/cover;" : "background:" + _cssColor(p.color || "var(--accent)") + ";display:flex;align-items:center;justify-content:center;font-size:24px;"}">${photo ? "" : escapeHtml(p.emoji || "")}</div>
-        <button class="btn ghost" onclick="_editPassionPhotoFromModal('${escapeJsArg(p.id)}')">Changer</button>
+        <div style="position:relative;overflow:hidden;width:56px;height:56px;border-radius:50%;flex-shrink:0;background:${_cssColor(p.color || "#8b5cf6")};display:flex;align-items:center;justify-content:center;font-size:24px;">${escapeHtml(p.emoji || "")}${photoPassionCalque(photo)}</div>
+        ${_photoModifiable
+          ? `<button class="btn ghost" onclick="_editPassionPhotoFromModal('${escapeJsArg(p.id)}')">Changer</button>`
+          : `<span class="passion-photo-commune" style="font-size:12px;color:var(--muted);">La même pour tous les passionnés</span>`}
       </div>
     </div>
 
@@ -4181,10 +4234,10 @@ function renderProfileStrip() {
       // Profil) applique déjà cet ordre — le Fil en était le seul survivant.
       emoji: passion.emoji || p.emoji,
       label: passion.label,
-      // La photo que l'utilisateur a posée sur SA passion (Profil → 📷) passe
-      // AVANT l'illustration du catalogue — même ordre que le rail du Profil
-      // (Benjamin, 2026-12-01 : « elle apparaît dans le profil mais pas dans le fil »).
-      photoUrl: p.photoUrl || p.photo || passionPhotoUrl(passion),
+      // La photo PARTAGÉE de la passion, la même au Fil, au Profil et chez les
+      // autres (2026-12-02, `photoBullePassion`, app-02) — elle a remplacé la
+      // photo personnelle que l'utilisateur posait sur SA passion.
+      photoUrl: photoBullePassion(p.passion, p, passion),
       fallbackUrl: passionPhotoFallback(p.passion),
       selected: isSelected,
       dimmed: isDimmed,

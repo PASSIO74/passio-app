@@ -187,6 +187,10 @@ function passioTexteMentionsLegales() {
     p("Hébergement des données.", _legalEscapeHtml(PASSIO_EDITEUR.hebergeurDonnees) + ', sous-traitant technique au sens du RGPD.') +
     p("Signalement d’un contenu illicite.", 'Un contenu peut être signalé directement dans l’application (menu « ⋯ » d’une publication ou d’un profil) ou par e-mail à ' + _legalEscapeHtml(PASSIO_EDITEUR.email) + '. Conformément à l’article 16 du règlement européen sur les services numériques (DSA), un signalement gagne à préciser l’emplacement exact du contenu, une explication du motif invoqué, et de quoi recontacter son auteur.') +
     p("Propriété intellectuelle.", 'La marque, le logo, l’interface et le code du service sont protégés. Les contenus publiés par les membres restent la propriété de leurs auteurs.') +
+    // Photos des passions (2026-12-02) : images de Wikimedia Commons sous licence
+    // libre (CC BY, CC BY-SA, domaine public…). Les licences « BY » exigent de
+    // nommer l'auteur : la liste complète est dans « Crédits photos ».
+    p("Photos des passions.", 'Les photos qui illustrent les passions proviennent de Wikimedia Commons, sous licences libres. L’auteur et la licence de chacune sont indiqués dans « Crédits photos ».') +
     p("Données personnelles.", 'Voir la politique de confidentialité, accessible depuis Paramètres → Support. Réclamation possible auprès de la CNIL (cnil.fr).') +
     '<p style="margin:0;font-size:11.5px;">Conditions générales d’utilisation : accessibles depuis Paramètres → Support et depuis l’écran de création de compte.</p>';
 }

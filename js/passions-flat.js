@@ -1051,6 +1051,9 @@
           if (!ligne || !ligne.id) return replisurDemande(texte, a);
           var p = injecterPassion(ligne);
           noterUtilisation(p.id);
+          // Création EFFECTIVE (pas un doublon rendu) : ce compte en est le
+          // créateur — sa photo partagée est à lui (app-02, 2026-12-02).
+          if (ligne.cree !== false) { try { if (typeof noterPassionCreeeParMoi === "function") noterPassionCreeeParMoi(p.id); } catch (e) {} }
           // Publiable TOUT DE SUITE : `estPassionCanonique` (app-02) est la
           // seule autorité de publication, et son cache serveur ne sera pas
           // rechargé de la session.

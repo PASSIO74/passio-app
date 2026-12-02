@@ -459,6 +459,12 @@ test.describe("Rencontrer — le catalogue (faux serveur)", () => {
     srv.t.events.push(activite("ev-atelier-a", { titre: "Atelier A", dans: 2 * 86400000, creeIlYa: 3600000 }));
     const { ctx, page } = await ouvrirB(browser, srv);
     srv.pannes.push({ table: "events", methode: "GET", status: 500, fois: 50 });
+    // ⚠️ COURSE (2026-12-02) : la lecture du DÉMARRAGE (bloc différé de supaInit)
+    // peut être encore en vol, partie AVANT la panne. `rafraichirEvenements` ignore
+    // alors l'appel du test (`_evenementsLectureEnVol`), la lecture de démarrage
+    // réussit, et l'avis ne vient jamais — rouge en CI sous charge, vert seul.
+    // On attend qu'aucune lecture ne vole : la suivante rencontre la panne.
+    await expect.poll(() => page.evaluate(() => _evenementsLectureEnVol)).toBe(false);
     await page.evaluate(() => goTo("irl"));
     await page.evaluate(() => rafraichirEvenements(true));
     await expect(page.locator("#irlAvisLecture")).toBeVisible();

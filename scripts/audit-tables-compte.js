@@ -74,6 +74,8 @@ const EXCEPTIONS = {
   // `stories(id)` ON DELETE CASCADE (la purge supprime ses stories). Les nommer
   // dans TABLES_COMPTE ferait ÉCHOUER toute purge tant que la migration n'est pas
   // appliquée (table absente = échec nommé, fail-closed).
+  // Photo partagée des passions (2026-12-02, migration_passion_photo_partagee_2026-12-02.sql) : même règle.
+  "passion_photo_editeurs.user_id": "clé étrangère vers auth.users(id) ON DELETE CASCADE : le droit d'éditeur part avec le compte, sans passer par la purge",
   "story_likes.user_id": "clé étrangère vers profiles(id) ON DELETE CASCADE : la ligne part avec le profil purgé, sans passer par la purge",
   // Activités privées (2026-11-26, migration_activites_privees_2026-11-26.sql) : même règle.
   "event_invites.user_id": "clé étrangère vers profiles(id) ON DELETE CASCADE : l'invitation reçue part avec le profil purgé, sans passer par la purge",
