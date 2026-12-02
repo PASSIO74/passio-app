@@ -74,6 +74,17 @@ This standing authorization does **not** cover authentication, authorization/RLS
 
 PASSIO has a single human GitHub account (PASSIO74). Benjamin decided, explicitly, that the migration barrier accepts a **declared sole-maintainer self-review** instead of an independent approval: `.passio/migrations/relecteurs-autorises.json` names `mainteneur_unique`, and for that account only, on its own PR, a review in state COMMENTED (GitHub forbids self-approval) carrying the marker « Contre-revue technique indépendante », the phrase « revue de mainteneur unique : j'assume l'application de cette migration », the file and the target (`cible: <ref>`) is accepted as proof. Everything else is unchanged (authorized list, SHA anchoring, content fingerprint, target, journal). This is a **traceable decision, not an independent review**: the applied-migrations journal records `auto_revue_mainteneur_unique`. Removing the `mainteneur_unique` field restores the strict rule. An AI agent may prepare the review text, but the review is posted from Benjamin's account under his explicit instruction, and the text must say who produced it.
 
+### Claude posts the counter-reviews (2026-12-02)
+
+Benjamin, explicitly: « Fais les contre-revues toi-même à l'avenir ». When a PR's « Gouvernance critique » job asks for a counter-review, Claude posts it itself, from the PASSIO74 `gh` identity (the only `TRUSTED_REVIEWER` the job counts), without asking Benjamin first:
+
+1. Run an `audit-passio` review of the PR's diff at its head SHA, apply what is real, and rerun the relevant checks.
+2. Post a review in state COMMENTED on that head SHA (`commit_id`), carrying the marker « Contre-revue technique indépendante ». The text says plainly that Claude posted it at Benjamin's standing request and that **it is not a human review**. It also states the SHA reviewed, the verdict, what was run and what was checked.
+3. For a PR carrying a migration, also include everything the sole-maintainer amendment above requires: the phrase « revue de mainteneur unique : j'assume l'application de cette migration », the file and `cible: <ref>`.
+4. Any new commit on the PR asks for the review again.
+
+Like the sole-maintainer amendment, this is a **traceable decision, not an independent review**: rule 9 above is met by Benjamin's standing decision, not by a second reviewer.
+
 ## PASSIO product guardrails
 
 - Core values: **Découvrir / Partager / Rencontrer (IRL)**.
