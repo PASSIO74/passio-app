@@ -69,8 +69,8 @@ async function lire(page) {
     const carte = (id) => {
       const c = document.querySelector('[data-v8-card="' + id + '"]') || (document.getElementById("passionPhoto_" + id) || {}).closest?.(".profile-card");
       if (!c) return { trouvee: false };
-      const av = c.querySelector(".avatar");
-      return { trouvee: true, fond: av ? av.getAttribute("style") || "" : "", badge: !!c.querySelector(".passion-photo-badge") };
+      const img = c.querySelector(".avatar img.passion-photo-calque");
+      return { trouvee: true, fond: img ? img.getAttribute("src") || "" : "", badge: !!c.querySelector(".passion-photo-badge") };
     };
     return { musique: bulle("musique"), metallerie: bulle("metallerie"), carteMusique: carte("pp_1"), carteMetal: carte("pp_2") };
   });
@@ -147,7 +147,9 @@ test("④ changer la photo : URL confirmée par le serveur, ou aperçu ANNULÉ s
   }, { m: MOI, url: STOCKAGE });
   expect(r.ok).toBe(true);
   expect(r.apres).toBe(STOCKAGE);
-  expect(r.appels[0]).toEqual(["upload", "passion_metallerie", "passion_photos"]);
+  expect(r.appels[0][0]).toBe("upload");
+  expect(r.appels[0][1], "un nom neuf à chaque changement").toMatch(/^passion_metallerie_\d{10,}$/);
+  expect(r.appels[0][2]).toBe("passion_photos");
   expect(r.appels[1]).toEqual(["rpc", "definir_photo_passion", "metallerie", STOCKAGE]);
   expect(r.ko, "un refus du serveur n'est pas un succès").toBe(false);
   expect(r.apresRefus, "le refus rend la photo d'avant, pas l'aperçu").toBe(STOCKAGE);
@@ -176,3 +178,22 @@ test("⑤ coupure : la bulle retrouve la photo personnelle", async ({ page }) =>
   expect(r.musique).toContain("perso.jpg");
   expect(r.carteMusique.badge, "sous la coupure, le 📷 est rendu à tous (photo personnelle)").toBe(true);
 });
+
+test("⑥ une image absente laisse l'emoji de la carte, jamais un disque vide", async ({ page }) => {
+  await demarrer(page);
+  const r = await page.evaluate(async () => {
+    _photosPassionsServeur = {};
+    goTo("profiles"); renderProfilesScreen();
+    const c = document.querySelector('[data-v8-card="pp_1"]') || document.getElementById("passionPhoto_pp_1").closest(".profile-card");
+    const av = c.querySelector(".avatar");
+    const img = av.querySelector("img.passion-photo-calque");
+    const avant = !!img;
+    if (img) img.dispatchEvent(new Event("error"));
+    await new Promise((res) => setTimeout(res, 50));
+    return { avant, apres: !!av.querySelector("img.passion-photo-calque"), texte: av.textContent };
+  });
+  expect(r.avant, "la photo est posée en calque").toBe(true);
+  expect(r.apres, "l'image en échec se retire").toBe(false);
+  expect(r.texte, "l'emoji de la passion reste affiché").toMatch(/\p{Extended_Pictographic}/u);
+});
+

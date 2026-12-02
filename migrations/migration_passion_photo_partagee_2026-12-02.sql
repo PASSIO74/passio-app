@@ -37,12 +37,14 @@
 --   drop function if exists public.definir_photo_passion(text, text);
 --   drop table if exists public.passion_photo_editeurs;
 --   alter table public.passions drop column if exists photo_url,
---     drop column if exists photo_par, drop column if exists photo_maj;
+--     drop column if exists photo_maj;
+--
+-- ⚠️ PAS de colonne « qui l'a posée » : `passions` est lisible par tous, elle
+-- désignerait publiquement les comptes éditeurs (revue du 2026-12-02).
 -- ═══════════════════════════════════════════════════════════════════════════
 begin;
 
 alter table public.passions add column if not exists photo_url text;
-alter table public.passions add column if not exists photo_par uuid;
 alter table public.passions add column if not exists photo_maj timestamptz;
 
 comment on column public.passions.photo_url is
@@ -59,7 +61,7 @@ alter table public.passion_photo_editeurs enable row level security;
 drop policy if exists passion_photo_editeurs_select_own on public.passion_photo_editeurs;
 create policy passion_photo_editeurs_select_own on public.passion_photo_editeurs
   for select using (user_id = (select auth.uid()));
-revoke insert, update, delete on public.passion_photo_editeurs from anon, authenticated;
+revoke all on public.passion_photo_editeurs from anon, authenticated;
 grant select on public.passion_photo_editeurs to authenticated;
 
 insert into public.passion_photo_editeurs (user_id, note)
@@ -71,7 +73,7 @@ create or replace function public.definir_photo_passion(p_id text, p_url text)
 returns text
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, pg_temp
 as $$
 declare
   v_uid     uuid := auth.uid();
@@ -100,7 +102,7 @@ begin
     raise exception 'url_refusee' using errcode = '22023';
   end if;
   update public.passions
-     set photo_url = v_url, photo_par = v_uid, photo_maj = now()
+     set photo_url = v_url, photo_maj = now()
    where id = p_id;
   return v_url;
 end;
@@ -112,9 +114,9 @@ grant execute on function public.definir_photo_passion(text, text) to authentica
 -- ── Verdict ───────────────────────────────────────────────────────────────
 create temp table passio_pp_verdict (n int, bloquant boolean, controle text, valeur text) on commit drop;
 insert into passio_pp_verdict
-select 1, true, 'colonnes photo_url, photo_par, photo_maj présentes',
+select 1, true, 'colonnes photo_url, photo_maj présentes',
        case when (select count(*) from information_schema.columns where table_schema = 'public'
-                   and table_name = 'passions' and column_name in ('photo_url', 'photo_par', 'photo_maj')) = 3
+                   and table_name = 'passions' and column_name in ('photo_url', 'photo_maj')) = 2
             then 'OK' else 'ECHEC' end
 union all select 2, true, 'passions : toujours aucune policy d''écriture',
        case when not exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'passions' and cmd <> 'SELECT')

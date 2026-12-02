@@ -8957,15 +8957,37 @@ function photoBullePassion(passionId, profil, meta) {
   return (profil && (profil.photoUrl || profil.photo)) || passionPhotoUrlSocle(meta);
 }
 
+// La photo d'une CARTE ou d'un aperçu, en calque PAR-DESSUS l'emoji : si
+// l'image manque (pas encore produite, réseau), `onerror` la retire et l'emoji
+// reste visible. En `background:` sur l'avatar, un 404 laissait un disque vide,
+// sans photo ni emoji (revue du 2026-12-02).
+function photoPassionCalque(url) {
+  if (!url || safeUrlAttr(passioThumb(url, 192)) === "#") return "";
+  return '<img class="passion-photo-calque" src="' + safeUrlAttr(passioThumb(url, 192)) + '" alt="" loading="lazy" decoding="async"'
+    + ' onerror="this.remove()" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit;"/>';
+}
+
 // Qui voit le 📷 : le créateur d'une passion créée dans l'app, ou un éditeur.
 function peutChangerPhotoPassion(passionId) {
   if (!photoPassionPartageeActive() || !passionId) return false;
   try { if (typeof _compteAuthReel === "function" && !_compteAuthReel()) return false; } catch (e) { return false; }
   if (_editeurPhotosPassions) return true;
+  // ⚠️ JAMAIS `_passionsCreees` : ce Set dit « publiable », pas « à moi » —
+  // `passionResolue` (passions-flat) y inscrit aussi une passion EXISTANTE rendue
+  // sur un doublon ou un alias (revue du 2026-12-02). Seul le créateur réel compte.
   var s = _photosPassionsServeur[passionId];
-  if (s && s.c && s.c === MY_UID) return true;
-  try { if (_passionsCreees.has(passionId)) return true; } catch (e) {}
-  return false;
+  return !!(s && s.c && s.c === MY_UID);
+}
+
+// Une passion que CE compte vient de CRÉER (`creer_passion`, création effective) :
+// sans photo tant qu'il n'en pose pas une, et le 📷 est à lui — sans attendre le
+// prochain `chargerPhotosPassions`. Appelée par passions-flat.js.
+function noterPassionCreeeParMoi(passionId) {
+  if (typeof passionId !== "string" || !passionId) return;
+  try { if (typeof _compteAuthReel === "function" && !_compteAuthReel()) return; } catch (e) { return; }
+  var s = _photosPassionsServeur[passionId] || {};
+  _photosPassionsServeur[passionId] = { u: s.u || null, c: MY_UID };
+  _enregistrerPhotosPassions();
 }
 
 // Le 📷 d'une carte passion : sous la photo partagée, à qui peut la changer ;
@@ -8975,7 +8997,15 @@ function badgePhotoPassionVisible(passionId) {
 }
 
 function _enregistrerPhotosPassions() {
-  try { localStorage.setItem(CLE_PHOTOS_PASSIONS, JSON.stringify({ t: Date.now(), p: _photosPassionsServeur })); } catch (e) {}
+  // L'aperçu optimiste (`data:`) n'est JAMAIS persisté : un onglet fermé pendant
+  // l'envoi le laisserait passer pour la photo partagée, et 480 px en base64
+  // pèsent sur le quota du localStorage.
+  var copie = {};
+  Object.keys(_photosPassionsServeur).forEach(function (id) {
+    var s = _photosPassionsServeur[id] || {};
+    copie[id] = { u: (typeof s.u === "string" && s.u.indexOf("data:") === 0) ? null : (s.u || null), c: s.c || null };
+  });
+  try { localStorage.setItem(CLE_PHOTOS_PASSIONS, JSON.stringify({ t: Date.now(), p: copie })); } catch (e) {}
 }
 
 // Pose (ou retire) localement la photo partagée d'une passion et repeint les
@@ -9005,13 +9035,25 @@ function repeindreBullesPassions() {
 async function chargerPhotosPassions() {
   if (!photoPassionPartageeActive()) return false;
   if (typeof supa === "undefined" || !supa || !window._supaReal) return false;
-  var r = await supa.from("passions").select("id,photo_url,created_by")
-    .or("photo_url.not.is.null,source.eq.user_suggested").limit(1000);
-  if (r && r.error) { try { diagLog("photos passions : " + (r.error.code || r.error.message)); } catch (e) {} return false; }
-  var neuf = {};
-  (r && r.data || []).forEach(function (l) {
-    if (!l || typeof l.id !== "string") return;
-    neuf[l.id] = { u: _photoPassionUrlValide(l.photo_url) ? l.photo_url : null, c: l.created_by || null };
+  // PAGINÉ, ordonné : max-rows de PostgREST = 1 000 — au-delà, une page sans
+  // `order` rendait un sous-ensemble arbitraire, différent à chaque lecture.
+  var neuf = {}, PAS = 1000;
+  for (var debut = 0; debut < 20000; debut += PAS) {
+    var r = await supa.from("passions").select("id,photo_url,created_by")
+      .or("photo_url.not.is.null,source.eq.user_suggested").order("id").range(debut, debut + PAS - 1);
+    if (r && r.error) { try { diagLog("photos passions : " + (r.error.code || r.error.message)); } catch (e) {} return false; }
+    var lignes = (r && r.data) || [];
+    lignes.forEach(function (l) {
+      if (!l || typeof l.id !== "string") return;
+      neuf[l.id] = { u: _photoPassionUrlValide(l.photo_url) ? l.photo_url : null, c: l.created_by || null };
+    });
+    if (lignes.length < PAS) break;
+  }
+  // Un envoi EN COURS (aperçu `data:`) n'est pas effacé par une lecture qui
+  // se termine pendant qu'il vole : l'URL finale le remplacera.
+  Object.keys(_photosPassionsServeur).forEach(function (id) {
+    var s = _photosPassionsServeur[id];
+    if (s && typeof s.u === "string" && s.u.indexOf("data:") === 0) neuf[id] = { u: s.u, c: (neuf[id] && neuf[id].c) || s.c || null };
   });
   var change = JSON.stringify(neuf) !== JSON.stringify(_photosPassionsServeur);
   _photosPassionsServeur = neuf;

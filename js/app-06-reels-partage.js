@@ -2010,7 +2010,9 @@ async function changerPhotoPartageePassion(passionId, dataUrl) {
   var avant = (_photosPassionsServeur[passionId] || {}).u || null;
   poserPhotoPassionLocale(passionId, dataUrl);
   var url = null;
-  try { url = await supaUploadMedia("passion_" + passionId, "passion_photos", dataUrl, "photo", { legere: true, cache: "3600" }); } catch (e) { url = null; }
+  // Un NOM NEUF à chaque changement : réécrire le même chemin gardait l'ancienne
+  // image dans les caches (navigateurs, CDN) des autres comptes jusqu'à une heure.
+  try { url = await supaUploadMedia("passion_" + passionId + "_" + Date.now(), "passion_photos", dataUrl, "photo", { legere: true, cache: "31536000" }); } catch (e) { url = null; }
   if (!url || String(url).indexOf("https://") !== 0) {
     poserPhotoPassionLocale(passionId, avant);
     toast("La photo n'a pas pu être envoyée", "error"); return false;
@@ -2019,6 +2021,16 @@ async function changerPhotoPartageePassion(passionId, dataUrl) {
   try { r = await supa.rpc("definir_photo_passion", { p_id: passionId, p_url: url }); } catch (e) { r = { error: e }; }
   if (!r || r.error) {
     poserPhotoPassionLocale(passionId, avant);
+    // Refusé : le fichier déposé ne sert à personne — on le retire du seau public.
+    try {
+      var _chemin = decodeURIComponent(String(url).split("/storage/v1/object/public/content/")[1] || "");
+      if (_chemin) {
+        var _aRetirer = [_chemin];
+        var _orig = _chemin.replace(/\.v720\.(webp|jpg|png)$/, "");
+        if (_orig !== _chemin) _aRetirer.push(_orig);
+        supa.storage.from("content").remove(_aRetirer).catch(function () {});
+      }
+    } catch (e) {}
     try { diagLog("definir_photo_passion : " + ((r && r.error && (r.error.code || r.error.message)) || "?")); } catch (e) {}
     toast("La photo n'a pas été enregistrée", "error"); return false;
   }
@@ -3690,12 +3702,11 @@ function renderProfilesScreen() {
     // page existe déjà (`refonte-multi-passion` ① quater).
     list.innerHTML = passionsVivantes().filter(function (p) { return !_estRemplissagePassion(p); }).map(function (p) {
       var et = _passionEtiquette(p);
+      // Photo PARTAGÉE en calque par-dessus l'emoji (`photoPassionCalque`, app-02) :
+      // une image absente laisse l'emoji, jamais un disque vide.
       var _pPhoto = photoBullePassion(p.passion, p, passionById(p.passion));
-      var _pPhotoSure = _pPhoto ? _cssUrl(passioThumb(_pPhoto, 192)) : null;
-      var avatarStyle = _pPhotoSure
-        ? "background:url('" + _pPhotoSure + "') center/cover, " + _couleurSure(p.color) + ";"
-        : "background:" + _couleurSure(p.color) + ";";
-      var avatarContent = _pPhoto ? "" : escapeHtml(et.emoji);
+      var avatarStyle = "background:" + _couleurSure(p.color) + ";";
+      var avatarContent = escapeHtml(et.emoji) + photoPassionCalque(_pPhoto);
       var _pCover = p.coverUrl || p.coverPhoto || null;
       var _pCoverSure = _pCover ? _cssUrl(urlMediaDirecte(_pCover)) : null;
       var coverStyle = _pCoverSure
@@ -3749,12 +3760,8 @@ function renderProfilesScreen() {
       const passion    = passionById(p.passion);
       const isSelected = window.profilesFilterSelection.has(p.id);
       const _pPhoto = photoBullePassion(p.passion, p, passion);
-      const hasPhoto   = !!_pPhoto;
-      const _pPhotoSure = hasPhoto ? _cssUrl(passioThumb(_pPhoto, 192)) : null;
-      const avatarStyle = _pPhotoSure
-        ? `background:url('${_pPhotoSure}') center/cover, ${_cssColor(p.color)};`
-        : `background:${_cssColor(p.color)};`;
-      const avatarContent = hasPhoto ? "" : escapeHtml(p.emoji);
+      const avatarStyle = `background:${_cssColor(p.color)};`;
+      const avatarContent = escapeHtml(p.emoji) + photoPassionCalque(_pPhoto);
 
       // Photo de fond du profil passion (facultative) : voile sombre par-dessus
       // pour que le nom et la bio restent lisibles.
@@ -3951,7 +3958,7 @@ function openEditPassionProfile(profileId) {
     <div class="field">
       <span>Photo de la passion</span>
       <div style="display:flex;gap:10px;align-items:center;">
-        <div style="width:56px;height:56px;border-radius:50%;flex-shrink:0;${photo && _cssUrl(passioThumb(photo, 192)) ? "background:url('" + _cssUrl(passioThumb(photo, 192)) + "') center/cover, " + _cssColor(p.color || "#8b5cf6") + ";" : "background:" + _cssColor(p.color || "var(--accent)") + ";display:flex;align-items:center;justify-content:center;font-size:24px;"}">${photo ? "" : escapeHtml(p.emoji || "")}</div>
+        <div style="position:relative;overflow:hidden;width:56px;height:56px;border-radius:50%;flex-shrink:0;background:${_cssColor(p.color || "#8b5cf6")};display:flex;align-items:center;justify-content:center;font-size:24px;">${escapeHtml(p.emoji || "")}${photoPassionCalque(photo)}</div>
         ${_photoModifiable
           ? `<button class="btn ghost" onclick="_editPassionPhotoFromModal('${escapeJsArg(p.id)}')">Changer</button>`
           : `<span class="passion-photo-commune" style="font-size:12px;color:var(--muted);">La même pour tous les passionnés</span>`}
