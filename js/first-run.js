@@ -973,6 +973,38 @@
   var _selPassions = null;    // sélection EN COURS dans le panneau
   var _selSpecialites = null;
   var _panneauOrigine = "";
+  var _selAmorce = "";        // la sélection telle qu'à l'OUVERTURE du panneau
+
+  function signatureSelection() {
+    return Object.keys(_selPassions || {}).sort().join(",") + "|"
+      + Object.keys(_selSpecialites || {}).sort().join(",");
+  }
+
+  // ⚠️ « REVOIR LES REPÈRES » NE JETTE PLUS LE CHOIX EN COURS (2026-12-02).
+  // Le bouton vit sous « Voir mon fil », dans le panneau même : le toucher
+  // fermait la feuille sans rien enregistrer. Mesuré en production : le seul
+  // nouveau visiteur des trois derniers jours à avoir personnalisé son fil a
+  // coché quatre passions, touché « Revoir les repères »… et perdu les quatre,
+  // sans un mot. Le choix MODIFIÉ (jamais la seule amorce, qui n'est pas un
+  // choix) est donc gardé avant que le tour reparte. Le panneau doit être
+  // OUVERT : depuis les Paramètres, `_selPassions` est un reste d'une ouverture
+  // précédente, qui ne dit plus rien de ce que la personne veut.
+  function garderSelectionEnCours() {
+    if (!_selPassions || !document.querySelector("#modalBackdrop.active #frGrid")) return false;
+    if (signatureSelection() === _selAmorce) return false;
+    var ids = Object.keys(_selPassions);
+    if (!ids.length) return false;
+    var p = prefs();
+    p.passions = ids.slice();
+    p.specialites = Object.keys(_selSpecialites || {}).filter(specialiteValide);
+    if (!p.debut) p.debut = Date.now();
+    p.migre = false;
+    sauverPrefs();
+    _premierFil = { ids: interetsDuVisiteur(p), owner: MY_UID, phase: "initial", cursor: null, debut: 0 };
+    appliquerPrefs();
+    tel("guest_passions_saved", { n: p.passions.length, s: p.specialites.length, from: "reperes" });
+    return true;
+  }
 
   function ouvrirPersonnalisation(origine) {
     _panneauOrigine = String(origine || "menu");
@@ -983,6 +1015,7 @@
     (p.passions.length ? p.passions : passionsDuFil()).forEach(function (id) { _selPassions[id] = 1; });
     _selSpecialites = {};
     p.specialites.forEach(function (id) { _selSpecialites[id] = 1; });
+    _selAmorce = signatureSelection();
     _panneauTout = false;
     _panneauQuery = "";
     // Une recherche laissée en vol par une ouverture précédente ne doit pas
@@ -2289,6 +2322,8 @@
   // zéro et repart de la première. Utilisable même quand le tour a été abandonné.
   function relancerTour() {
     if (!actif() || !appPrete()) return;
+    var choixGarde = false;
+    try { choixGarde = garderSelectionEnCours(); } catch (e) { journal("choix avant repères", e); }
     fermerBulle();
     if (typeof fermerHint === "function") fermerHint();
     _lectureApresValidation = false;
@@ -2302,6 +2337,10 @@
     try { closeModal(); } catch (e) {}
     if (estVisiteur()) fermerBienvenue();
     try { if (typeof goTo === "function" && ecranActif() !== "feed") goTo("feed"); } catch (e) {}
+    if (choixGarde) {
+      rendreFil();
+      try { if (typeof renderProfileStrip === "function") renderProfileStrip(); } catch (e) {}
+    }
     planifierTour();
   }
 

@@ -169,6 +169,31 @@ test.describe("Les repères atteignent un compte neuf", () => {
     await expect(carte).toHaveCount(0);
   });
 
+  // ⚠️ MESURÉ EN PRODUCTION (2026-12-02) : un nouveau visiteur coche quatre
+  // passions, touche « Revoir les repères » — juste sous « Voir mon fil » — et
+  // perd les quatre. Le tour repart, le choix MODIFIÉ reste.
+  test("« Revoir les repères » garde les passions cochées dans le panneau", async ({ page }) => {
+    await bootVisiteur(page);
+    await page.locator("#frWelcome").getByRole("button", { name: "Choisir mes passions" }).click();
+    const tuile = page.locator('#frGrid [data-fr-passion="cuisine"]');
+    await expect(tuile).toBeVisible();
+    const avant = await page.evaluate(() => PassioFirstRun.prefs().passions.slice());
+    expect(avant).not.toContain("cuisine");
+    await tuile.click();
+    await page.locator("#modalBackdrop").getByRole("button", { name: "Revoir les repères" }).click();
+
+    await expect(page.locator('.fr-tip[data-fr-tip="decouvrir"]')).toBeVisible();
+    expect(await page.evaluate(() => PassioFirstRun.prefs().passions)).toContain("cuisine");
+  });
+
+  test("« Revoir les repères » sans rien cocher n'invente aucun choix", async ({ page }) => {
+    await bootVisiteur(page);
+    await page.locator("#frWelcome").getByRole("button", { name: "Choisir mes passions" }).click();
+    await page.locator("#modalBackdrop").getByRole("button", { name: "Revoir les repères" }).click();
+    await expect(page.locator('.fr-tip[data-fr-tip="decouvrir"]')).toBeVisible();
+    expect(await page.evaluate(() => PassioFirstRun.prefs().passions)).toEqual([]);
+  });
+
   test("⑥ lot coupé : le bouton disparaît au lieu de rendre un tap mort", async ({ page }) => {
     // `relancerTour` sortirait sur la garde `actif()` de `planifierTour` : un
     // refus qui ne se prononce pas est indiscernable d'une panne (2026-09-04).
