@@ -20,7 +20,7 @@ Pour regrouper les fonctions de bord, cette CLI exécute Deno, avec le même jet
 Les verrous :
 
 - `tests/unit/outils-ci-figes.test.mjs` (dans `npm run verif`) : lockfile, étapes, plages de Deno, et
-  50 réinjections ;
+  58 réinjections (2026-12-02) ;
 - `scripts/audit-workflows.js` lit chaque workflow et action composite par le lecteur YAML fermé du dépôt,
   et toute valeur comme du shell, libellés exceptés (noms, `run-name`, `author`, `description`). Il refuse
   les installations npm et npx hors lockfile qu'il reconnaît, pnpm, yarn et bun, un `npm ci`, `rebuild`,
@@ -247,6 +247,15 @@ Dependabot a ouvert quatre mises à jour de sécurité pour ce dossier le 2026-1
 **échoué côté Dependabot**, sans PR. Correctif refait à la main, par la procédure ci-dessus (npm 11.13.0,
 `--package-lock-only --ignore-scripts`). Sept avis élevés avant, **zéro après** (`npm audit --json`).
 
+Régénération, en deux passes (la seconde seulement pour l'exception tar) :
+
+```sh
+npm install --package-lock-only --ignore-scripts --no-audit --no-fund --before=2026-11-27T00:00:00Z
+npm update ws http-proxy-middleware --package-lock-only --ignore-scripts --no-audit --no-fund --before=2026-11-27T00:00:00Z
+# override tar 8.0.2, publiée le 2026-11-28 à 06:01 UTC :
+npm install --package-lock-only --ignore-scripts --no-audit --no-fund --before=2026-11-28T12:00:00Z
+```
+
 | Paquet | Avant | Après | Publiée | Avis | Comment |
 | --- | --- | --- | --- | --- | --- |
 | ws | 8.22.1 | 8.23.0 | 2026-11-12 | GHSA-37g9-w4hg-h9qr | plage de netlify-cli (`^8.19.0`) |
@@ -261,14 +270,22 @@ Dependabot a ouvert quatre mises à jour de sécurité pour ce dossier le 2026-1
   dernière, 7.5.24, n'en corrige qu'un). 8.0.2 est la PLUS ANCIENNE version qui les corrige tous. tar 8 est
   une réécriture, sans dépendance, Node ≥ 22 (runner : Node 22). Ses deux consommateurs demandent `^7` :
   - `@netlify/edge-bundler` 16.2.0 importe `tar` au chargement (`formats/tarball.js`) et n'appelle
-    `tar.create` que sous les drapeaux `edge_bundler_generate_tarball` / `…_dry_run_…`. tar 8 exporte
-    toujours `create` (ESM et CommonJS) ; le module se charge (vérifié) ;
+    `tar.create` que sous les drapeaux `edge_bundler_generate_tarball` / `…_dry_run_…`. ⚠️ Ces drapeaux
+    ne viennent PAS de nous : `netlify deploy` les lit dans la réponse de l'API Netlify pour le site
+    (`getFeatureFlagsFromSiteInfo`). Netlify peut donc ouvrir ce chemin sans aucun changement ici — en
+    `generate_tarball`, un échec ferait tomber le déploiement de production (le dry-run avale l'erreur).
+    D'où le test « vrai tar 8 sous edge-bundler » de `outils-netlify-compat` : `create` avec EXACTEMENT les
+    options de `tarball.js` (gzip, noDirRecurse, portable, noMtime, onWriteEntry), en ESM et en CommonJS,
+    archive relue par `list` ;
   - `@mapbox/node-pre-gyp` ne charge `tar` que dans ses commandes `install`/`package`/`testpackage`,
     que `--ignore-scripts` ne lance pas ; `@vercel/nft` n'en utilise que `find` (`pre-binding`), sans tar.
   Les avis portent sur l'EXTRACTION et l'analyse d'archives hostiles : le déploiement n'en extrait aucune.
 - Retirées de l'arbre avec tar 7 : `@isaacs/fs-minipass`, `chownr`, `minizlib`, `yallist`.
+- tar 8 bouge encore (8.0.3 → 8.0.5 du 30/11 au 02/12) et se publie désormais par « trusted publisher »
+  GitHub Actions avec provenance SLSA (7.5.22 l'était directement par son mainteneur) : relire les
+  avis de tar à la prochaine montée, et viser une 8.x de plus de 7 jours.
 - `npm ci --ignore-scripts` sous npm 10.9.9 (celui du runner) : 944 paquets, lockfile non réécrit.
-  `tests/integration/outils-netlify-compat.test.mjs` : 15 verts, aucun skip (Linux, Node 22).
+  `tests/integration/outils-netlify-compat.test.mjs` : 16 verts, aucun skip (Linux, Node 22).
   Le bundling Edge natif (Deno 2.9.8) n'a pas été rejoué sur le poste : `netlify-compat.yml` le prouve.
 
 ### Preuve de bundling Edge natif
