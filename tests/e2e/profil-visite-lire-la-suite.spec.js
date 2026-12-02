@@ -43,15 +43,28 @@ test("« Lire la suite » sur le profil visité ouvre la publication AU PREMIER 
   await expect(page.locator("#modalBackdrop.active #visitedContent")).toBeVisible();
 });
 
-test("une navigation (goTo) depuis la publication ne rouvre PAS le profil visité", async ({ page }) => {
-  await bootOnboarded(page);
-  await page.evaluate(() => {
+// Un espion sur `openUserProfile` (appelé par son nom global, dans le
+// `setTimeout(…, 0)` de closePost) : déterministe, aucune fenêtre de temps.
+async function retoursAuProfil(page, avecGoTo) {
+  return page.evaluate(async (nav) => {
     const p = (state.seed.posts || []).find((x) => x && x.authorId && !x.isReel);
+    window.__rouvert = 0;
+    const o = window.openUserProfile;
+    window.openUserProfile = function () { window.__rouvert++; return o.apply(this, arguments); };
     window._postRetourProfil = p.authorId;
     document.getElementById("postDetailPage").style.display = "flex";
-    goTo("feed");
-  });
-  await page.waitForTimeout(150);
-  await expect(page.locator("#modalBackdrop")).not.toHaveClass(/active/);
-  expect(await page.evaluate(() => window._postRetourProfil)).toBeNull();
+    if (nav) goTo("feed"); else closePost();
+    await new Promise((r) => setTimeout(() => setTimeout(r, 0), 0));
+    return window.__rouvert;
+  }, avecGoTo);
+}
+
+test("une navigation (goTo) depuis la publication ne rouvre PAS le profil visité", async ({ page }) => {
+  await bootOnboarded(page);
+  expect(await retoursAuProfil(page, true), "goTo ne ramène pas au profil").toBe(0);
+});
+
+test("contrôle positif : fermer la publication (←) rouvre bien le profil — l'espion capte l'appel", async ({ page }) => {
+  await bootOnboarded(page);
+  expect(await retoursAuProfil(page, false)).toBe(1);
 });
