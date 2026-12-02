@@ -294,10 +294,10 @@ args=claude.get('with',{}).get('claude_args','')
 settings=claude.get('with',{}).get('settings','')
 run=modele.get('run','')
 exigences=[
- ("fallback autorisé Opus 5 demandé explicitement", '--model claude-opus-5' in args),
+ ("fallback autorisé Opus 5 demandé explicitement", '--model claude-opus-5-5' in args),
  ("budget borne a 80 tours apres les incidents 40 tours", '--max-turns 80' in args and '--max-turns 40' not in args),
  ("aucun fallback implicite vers un troisième modèle", '--fallback-model' not in args),
- ("modèle principal et sous-agents figés sur Opus 5", env.get('ANTHROPIC_MODEL') == 'claude-opus-5' and env.get('CLAUDE_CODE_SUBAGENT_MODEL') == 'claude-opus-5' and 'CLAUDE_CODE_SUBAGENT_MODEL' in settings),
+ ("modèle principal et sous-agents figés sur Opus 5", env.get('ANTHROPIC_MODEL') == 'claude-opus-5-5' and env.get('CLAUDE_CODE_SUBAGENT_MODEL') == 'claude-opus-5-5' and 'CLAUDE_CODE_SUBAGENT_MODEL' in settings),
  ("ANTHROPIC_API_KEY vidée", env.get('ANTHROPIC_API_KEY') == ''),
  ("bypassPermissions neutralisé explicitement", '--permission-mode default' in args and 'disableBypassPermissionsMode' in settings),
  ("trace JSON ou JSONL system/init lue", 'JSON.parse(raw)' in run and "event?.subtype === 'init'" in run and 'event.model' in run),

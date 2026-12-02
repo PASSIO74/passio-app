@@ -37,10 +37,14 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-// Haiku 4.5 : rapide et économique, adapté à un assistant grand public à
-// l'échelle. Passer à "claude-sonnet-5" pour des réponses plus fouillées.
-const MODEL = "claude-haiku-4-5-20251001";
-const MAX_TOKENS = 600;
+// Haiku 5.5 (2026-12-02) : dix fois moins cher que Haiku 4.5 (0,10 $ / 0,50 $
+// le million de jetons) et meilleur. Sa réflexion est TOUJOURS active et compte
+// dans max_tokens : effort « low » (assistant grand public) et une marge de
+// jetons, sinon la réponse visible se fait tronquer par la réflexion.
+// Passer à "claude-sonnet-5-5" pour des réponses plus fouillées.
+const MODEL = "claude-haiku-5-5";
+const MAX_TOKENS = 1024;
+const EFFORT = "low";
 
 const SYSTEM_PROMPT = [
   "Tu es l'assistant de PASSIO, le réseau social des passions (photographie,",
@@ -107,6 +111,7 @@ Deno.serve(async (req) => {
       body: JSON.stringify({
         model: MODEL,
         max_tokens: MAX_TOKENS,
+        output_config: { effort: EFFORT },
         system: SYSTEM_PROMPT,
         messages: [{ role: "user", content: query }],
       }),
@@ -121,6 +126,12 @@ Deno.serve(async (req) => {
       return json({ error: "Appel IA indisponible (" + resp.status + ")" }, 502);
     }
     const data = await resp.json();
+    // Un refus de sécurité est un HTTP 200 sans texte : il se journalise côté
+    // serveur (catégorie seulement) et le client retombe sur le moteur local.
+    if (data?.stop_reason === "refusal") {
+      console.error("ask-ai : refus du modèle — " + String(data?.stop_details?.category ?? "sans catégorie"));
+      return json({ error: "Réponse vide" }, 502);
+    }
     const text = Array.isArray(data?.content)
       ? data.content.filter((b: { type?: string }) => b.type === "text").map((b: { text?: string }) => b.text || "").join("\n").trim()
       : "";

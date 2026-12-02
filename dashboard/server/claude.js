@@ -119,12 +119,27 @@ export function buildPlatformDiagnosis(d = {}) {
 async function callClaudeApi(prompt) {
   const resp = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
-    headers: { "content-type": "application/json", "x-api-key": config.anthropicKey, "anthropic-version": "2023-06-01" },
-    body: JSON.stringify({ model: config.anthropicModel, max_tokens: 2000, messages: [{ role: "user", content: prompt }] }),
+    headers: {
+      "content-type": "application/json",
+      "x-api-key": config.anthropicKey,
+      "anthropic-version": "2023-06-01",
+      // Repli côté serveur si le modèle refuse (classifieurs plus larges sur Opus 5.5).
+      "anthropic-beta": "server-side-fallback-2026-07-01",
+    },
+    // Opus 5.5 : réflexion toujours active, comptée dans max_tokens (2 000 tronquait
+    // le diagnostic) ; effort par défaut « medium » côté API, posé à « high » ici.
+    body: JSON.stringify({
+      model: config.anthropicModel,
+      max_tokens: 16000,
+      output_config: { effort: config.anthropicEffort },
+      fallbacks: "default",
+      messages: [{ role: "user", content: prompt }],
+    }),
   });
   if (!resp.ok) { const t = await resp.text(); throw new Error(`API ${resp.status}: ${t.slice(0, 300)}`); }
   const data = await resp.json();
-  return (data.content || []).map((c) => c.text).join("\n");
+  if (data.stop_reason === "refusal") throw new Error(`Refus du modèle (${data.stop_details?.category ?? "sans catégorie"})`);
+  return (data.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n");
 }
 
 /**
