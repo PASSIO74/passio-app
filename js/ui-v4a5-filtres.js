@@ -541,7 +541,13 @@
     var reset = el(RESET_ID);
     if (!done) return;
     var n = window._irlResultCount;
-    var txt = (typeof n !== "number") ? "Afficher les résultats"
+    // Les exemples sont comptés À PART (2026-11-28, sujet 112) : le nombre
+    // publié n'est que le réel, le libellé ajoute « · N exemples ».
+    var ex = window._irlResultExemples > 0 ? window._irlResultExemples : 0;
+    var avecEx = null;
+    try { if (typeof irlTexteCompteExemples === "function") avecEx = irlTexteCompteExemples("Afficher"); } catch (e) {}
+    var txt = avecEx ? avecEx
+      : (typeof n !== "number") ? "Afficher les résultats"
       : n === 0 ? "Aucun résultat"
       : n === 1 ? "Afficher 1 résultat"
       : "Afficher " + n + " résultats";
@@ -551,12 +557,12 @@
     if (sig === sigPied) return;
     sigPied = sig;
     done.textContent = txt;
-    done.disabled = (n === 0);
+    done.disabled = (n === 0 && !ex);
     if (reset) {
       reset.disabled = off;
       reset.hidden = off;
     }
-    piedSansResultat(n === 0 && !off);
+    piedSansResultat(n === 0 && !ex && !off);
   }
 
   // LOT-25 (audit UX/UI du 2026-11-10, IRL-C05) : des choix sans résultat
@@ -1120,6 +1126,13 @@
       if (apply() && !panneau() && essais++ < 80) setTimeout(boot, 150);
     } catch (e) { fail("boot", e); }
   }
+
+  // Coupure ou levée distante en cours de session (reglages-distants.js,
+  // 2026-11-27) : déposer le lot AVANT UI-4A4 et UI-4A3, qui diffèrent la leur
+  // d'un tour — les nœuds déménagés doivent rentrer chez eux d'abord.
+  window.addEventListener("passio:coupures", function () {
+    try { apply(); } catch (e) { fail("coupures", e); }
+  });
 
   // Surface publique unique (aucun global top-level : `audit:globals` reste vert).
   window.PassioUIV4A5 = {

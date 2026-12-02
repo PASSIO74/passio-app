@@ -866,7 +866,7 @@
   // Ouvertes en touchant le 3ᵉ nombre : chaque appareil qui a ouvert l'app depuis
   // minuit (heure de Paris), avec ou sans compte, le dernier venu d'abord. Le NOM
   // du compte quand il y en a un (écrit par la personne : rendu en TEXTE), sinon
-  // « Sans compte » ; l'appareil, la source d'arrivée et le nombre d'ouvertures.
+  // « Sans compte » ; l'appareil, la ville, la source d'arrivée et le nombre d'ouvertures.
   const SOURCES = { direct: "lien direct ou appli", lien: "lien partagé", instagram: "Instagram", facebook: "Facebook", tiktok: "TikTok",
     google: "Google", whatsapp: "WhatsApp", x: "X", linkedin: "LinkedIn", snapchat: "Snapchat", youtube: "YouTube", reddit: "Reddit", autre: "un autre site" };
   function listeOuvertures(liste) {
@@ -882,6 +882,8 @@
       const n = Number(x.ouvertures) || 0;
       const morceaux = [el("span", null, n ? n + " ouverture" + (n > 1 ? "s" : "") + (n > 1 ? ", la première à " + heureParis(x.premier) : "") : "app déjà ouverte avant minuit")];
       if (x.plateforme) morceaux.push(el("span", null, x.plateforme === "autre" ? "autre appareil" : x.plateforme));
+      // La ville approximative de la connexion (2026-12-01) : texte, jamais du HTML.
+      if (typeof x.lieu === "string" && x.lieu) morceaux.push(el("span", "compte-lieu", "📍 " + x.lieu));
       if (x.source) morceaux.push(el("span", null, "venu par " + (Object.hasOwn(SOURCES, x.source) ? SOURCES[x.source] : x.source)));
       const det = el("p", "compte-detail");
       morceaux.forEach((m, i) => { if (i) det.append(document.createTextNode(" · ")); det.append(m); });
@@ -1176,10 +1178,40 @@
     c.append(t);
     zone.append(c);
   }
+  // Entonnoir d'inscription (2026-12-01) : `entonnoir()` de _shared/croissance.js.
+  // Champ absent (fonction pas encore redéployée) : rien n'est inventé.
+  function rendreEntonnoir(e) {
+    const z = vider("croissanceEntonnoir");
+    if (!e) { z.append(carte("Pas encore lu", "", "La fonction « pilotage » n'est pas encore à jour.", "gris")); return; }
+    if (e.vide) { z.append(carte("Pas encore de mesure", "", "Les étapes apparaissent à la première heure pleine après la migration « migration_croissance_entonnoir_2026-12-01.sql ».", "gris")); return; }
+    const etapes = Array.isArray(e.etapes) ? e.etapes : [];
+    // Le maillon faible est choisi par entonnoir() (étapes obligatoires seules, jamais au-delà de 100 %).
+    const faible = etapes.find((x) => x.mesure === e.faible) || null;
+    const c = el("article", "carte");
+    const t = el("table", "tableau-retention");
+    const tete = el("tr");
+    ["Étape", "Appareils", "Passage"].forEach((x) => tete.append(el("th", null, x)));
+    t.append(tete);
+    etapes.forEach((x) => {
+      const r = el("tr", faible && x.mesure === faible.mesure ? "maillon-faible" : null);
+      r.append(el("td", null, x.libelle), el("td", null, String(x.n)), el("td", null, x.passage == null ? "—" : x.passage + " %"));
+      t.append(r);
+    });
+    c.append(t);
+    if (faible) c.append(el("p", "geste", "Plus fort décrochage : « " + faible.libelle + " » (" + faible.passage + " % depuis l'étape d'avant)."));
+    const notes = [];
+    if (e.passions) notes.push(e.passions + " ont choisi leurs passions (facultatif)");
+    if (e.google) notes.push("dont " + e.google + " départ(s) vers Google");
+    if (e.attente) notes.push(e.attente + " compte(s) créé(s) par e-mail, en attente de confirmation");
+    if (Array.isArray(e.refus) && e.refus.length) notes.push("refus : " + e.refus.slice(0, 5).map((x) => x.valeur + " " + x.n).join(" · "));
+    if (notes.length) c.append(el("p", "discret", notes.join(" · ")));
+    z.append(c);
+  }
   function rendreCroissance(d) {
     rendreMois();
     const cr = d.croissance;
     const etat = $("croissanceEtat"), ch = vider("croissanceChiffres"), so = vider("croissanceSources"), li = vider("croissanceLiens"), re = vider("croissanceRetention");
+    vider("croissanceEntonnoir");
     if (cr === undefined) { etat.textContent = "La fonction « pilotage » n'est pas encore à jour."; graphe("grapheActifs", []); return; }
     if (!cr) { nonLu("croissanceSources", "Croissance", "croissance"); etat.textContent = ""; graphe("grapheActifs", []); return; }
     if (cr.absente) {
@@ -1207,6 +1239,7 @@
       c.append(ul);
       so.append(c);
     }
+    rendreEntonnoir(cr.entonnoir);
     if (cr.campagnes && cr.campagnes.length) so.append(carte("Campagnes (utm_campaign)", String(cr.campagnes.length), cr.campagnes.slice(0, 8).map((x) => x.valeur + " : " + x.n + " inscrit" + (x.n > 1 ? "s" : "")).join(" · "), ""));
     const lk = cr.liens || {};
     const cl = el("article", "carte");

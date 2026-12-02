@@ -206,7 +206,10 @@ test.describe("R25 — ajouts et notifications poussés sur user:<moi>", () => {
     expect(r.autre).toBe(false);
     expect(r.lecturesPourAutrui, "un ajout qui ne me concerne pas ne coûte aucune requête").toBe(0);
     expect(r.lectures).toEqual(["conversations", "conv_members"]);
-    expect(r).toMatchObject({ n: 1, groupe: true, nom: "Rando du dimanche", messages: 0, unread: 0, rendus: 1 });
+    // Sans message fantôme (0 message), mais une discussion NOUVELLE ouverte par
+    // quelqu'un d'autre compte 1 non-lu : la pastille de l'onglet Messages le dit
+    // (`signalerNouvelleConversation`, 2026-11-30).
+    expect(r).toMatchObject({ n: 1, groupe: true, nom: "Rando du dimanche", messages: 0, unread: 1, rendus: 1 });
     expect(r.membres).toEqual([COMPTE, "u_lea"]);
   });
 

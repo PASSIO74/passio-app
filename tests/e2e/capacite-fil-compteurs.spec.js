@@ -826,7 +826,7 @@ test("aperçus du fil : les réponses et les « j'aime » d'un commentaire sont 
   expect(r.reponses).toBe(4);
   expect(r.likes).toBe(7);
   expect(r.lienReponses).toBe("▼ 4 réponses");
-  expect(r.coeur).toBe("🤍 7");
+  expect(r.coeur).toBe("❤️ 7");
   expect(r.bulle).toBe("49"); // 45 commentaires + 4 réponses, comme sur la page de la publication
   expect(r.voisin).toBeUndefined(); // un aperçu sans interaction reste tel quel
   expect(r.apresPanne).toEqual({ reponses: 4, likes: 7 });

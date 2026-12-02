@@ -3022,5 +3022,173 @@
       "fournisseur": "github",
       "auto_revue_mainteneur_unique": true
     }
+  },
+  {
+    "fichier": "migrations/migration_rencontrer_activites_2026-11-28.sql",
+    "empreinte": "59f4312e2e92386deabb542d40f51d49a1fba9d20a5a33c7aa1acc400ac41262",
+    "cibles": [
+      "fcksxofaelcdmmifnwjo"
+    ],
+    "pr": "#1138",
+    "commit": "3e2da6fd061eaf259a70dac6e710a26f82f1e32b",
+    "revue_id": 6097507089,
+    "relecteur": "PASSIO74",
+    "revue_le": "2026-11-28",
+    "consigne_le": "2026-11-28",
+    "source": "https://github.com/PASSIO74/passio-app/pull/1138#pullrequestreview-6097507089",
+    "revue": {
+      "etat": "COMMENTED",
+      "soumise_le": "2026-11-28T11:31:06Z",
+      "auteur_pr": "PASSIO74",
+      "fournisseur": "github",
+      "auto_revue_mainteneur_unique": true
+    }
+  },
+  {
+    "fichier": "migrations/migration_rencontrer_activites_2026-11-28.sql",
+    "empreinte": "59f4312e2e92386deabb542d40f51d49a1fba9d20a5a33c7aa1acc400ac41262",
+    "cibles": [
+      "njkiyoklssvefstljemx"
+    ],
+    "pr": "#1138",
+    "commit": "3e2da6fd061eaf259a70dac6e710a26f82f1e32b",
+    "revue_id": 6097507089,
+    "relecteur": "PASSIO74",
+    "revue_le": "2026-11-28",
+    "consigne_le": "2026-11-28",
+    "source": "https://github.com/PASSIO74/passio-app/pull/1138#pullrequestreview-6097507089",
+    "revue": {
+      "etat": "COMMENTED",
+      "soumise_le": "2026-11-28T11:31:06Z",
+      "auteur_pr": "PASSIO74",
+      "fournisseur": "github",
+      "auto_revue_mainteneur_unique": true
+    }
+  },
+  {
+    "fichier": "migrations/migration_rencontrer_diffusion_2026-11-28.sql",
+    "empreinte": "c0cd559f521de471cbfe9f26d8b84f9253ac05929d7fcbdf03e7d92ccd67ec30",
+    "cibles": [
+      "fcksxofaelcdmmifnwjo"
+    ],
+    "pr": "#1139",
+    "commit": "d3e2e7e28f3266addb33b7d5c34c9186f371ff8e",
+    "revue_id": 6097961474,
+    "relecteur": "PASSIO74",
+    "revue_le": "2026-11-28",
+    "consigne_le": "2026-11-28",
+    "source": "https://github.com/PASSIO74/passio-app/pull/1139#pullrequestreview-6097961474",
+    "revue": {
+      "etat": "COMMENTED",
+      "soumise_le": "2026-11-28T13:12:27Z",
+      "auteur_pr": "PASSIO74",
+      "fournisseur": "github",
+      "auto_revue_mainteneur_unique": true
+    }
+  },
+  {
+    "fichier": "migrations/migration_rencontrer_diffusion_2026-11-28.sql",
+    "empreinte": "c0cd559f521de471cbfe9f26d8b84f9253ac05929d7fcbdf03e7d92ccd67ec30",
+    "cibles": [
+      "njkiyoklssvefstljemx"
+    ],
+    "pr": "#1139",
+    "commit": "d3e2e7e28f3266addb33b7d5c34c9186f371ff8e",
+    "revue_id": 6097961474,
+    "relecteur": "PASSIO74",
+    "revue_le": "2026-11-28",
+    "consigne_le": "2026-11-28",
+    "source": "https://github.com/PASSIO74/passio-app/pull/1139#pullrequestreview-6097961474",
+    "revue": {
+      "etat": "COMMENTED",
+      "soumise_le": "2026-11-28T13:12:27Z",
+      "auteur_pr": "PASSIO74",
+      "fournisseur": "github",
+      "auto_revue_mainteneur_unique": true
+    }
+  },
+  {
+    "fichier": "migrations/purge_discussion_activite_orpheline_2026-11-28.sql",
+    "empreinte": "750389e04ea552ae4e5295b4e859c40e6264057bd815d6e43b591056973d702b",
+    "cibles": [
+      "njkiyoklssvefstljemx"
+    ],
+    "pr": "#1140",
+    "commit": "18e1ad8666c41247ffe17e98a04087b92c51df30",
+    "revue_id": 6098527863,
+    "relecteur": "PASSIO74",
+    "revue_le": "2026-11-28",
+    "consigne_le": "2026-11-28",
+    "source": "https://github.com/PASSIO74/passio-app/pull/1140#pullrequestreview-6098527863",
+    "revue": {
+      "etat": "COMMENTED",
+      "soumise_le": "2026-11-28T14:58:08Z",
+      "auteur_pr": "PASSIO74",
+      "fournisseur": "github",
+      "auto_revue_mainteneur_unique": true
+    }
+  },
+  {
+    "fichier": "migrations/migration_participants_confirmes_2026-11-30.sql",
+    "empreinte": "1907816156f6694aed0b2c444639a78df82aa651a6294574b9d5d6d76f8ff02a",
+    "cibles": [
+      "njkiyoklssvefstljemx"
+    ],
+    "pr": "#1160",
+    "commit": "7947fbda9f41013d5b2f991975983c616cc382a2",
+    "revue_id": 6129081095,
+    "relecteur": "PASSIO74",
+    "revue_le": "2026-12-01",
+    "consigne_le": "2026-12-01",
+    "source": "https://github.com/PASSIO74/passio-app/pull/1160#pullrequestreview-6129081095",
+    "revue": {
+      "etat": "COMMENTED",
+      "soumise_le": "2026-12-01T10:08:24Z",
+      "auteur_pr": "PASSIO74",
+      "fournisseur": "github",
+      "auto_revue_mainteneur_unique": true
+    }
+  },
+  {
+    "fichier": "migrations/migration_participants_confirmes_2026-11-30.sql",
+    "empreinte": "1907816156f6694aed0b2c444639a78df82aa651a6294574b9d5d6d76f8ff02a",
+    "cibles": [
+      "fcksxofaelcdmmifnwjo"
+    ],
+    "pr": "#1160",
+    "commit": "3968e7948df970712c6081ace452002b4439a530",
+    "revue_id": 6130114951,
+    "relecteur": "PASSIO74",
+    "revue_le": "2026-12-01",
+    "consigne_le": "2026-12-01",
+    "source": "https://github.com/PASSIO74/passio-app/pull/1160#pullrequestreview-6130114951",
+    "revue": {
+      "etat": "COMMENTED",
+      "soumise_le": "2026-12-01T11:14:28Z",
+      "auteur_pr": "PASSIO74",
+      "fournisseur": "github",
+      "auto_revue_mainteneur_unique": true
+    }
+  },
+  {
+    "fichier": "migrations/migration_croissance_entonnoir_2026-12-01.sql",
+    "empreinte": "e26d228c425b4c3d25f16d5edd13729bf7f73c638ff581cf598f57e8d43eefae",
+    "cibles": [
+      "njkiyoklssvefstljemx"
+    ],
+    "pr": "#1161",
+    "commit": "4a637e92a8e07301fd8db18f200661189a5a3ecc",
+    "revue_id": 6134752151,
+    "relecteur": "PASSIO74",
+    "revue_le": "2026-12-01",
+    "consigne_le": "2026-12-01",
+    "source": "https://github.com/PASSIO74/passio-app/pull/1161#pullrequestreview-6134752151",
+    "revue": {
+      "etat": "COMMENTED",
+      "soumise_le": "2026-12-01T15:48:41Z",
+      "auteur_pr": "PASSIO74",
+      "fournisseur": "github",
+      "auto_revue_mainteneur_unique": true
+    }
   }
 ]

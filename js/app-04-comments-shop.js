@@ -927,7 +927,7 @@ function _renderCommentsList(allComments, postId) {
         <div class="comment-meta">${fmtTime(c.createdAt || c.at)}${c.edited ? " · modifié" : ""}${typeof _cmtStatusHtml === "function" ? _cmtStatusHtml(postId, c) : ""}</div>
         <div class="comment-actions">
           <span class="comment-action ${cLiked ? "liked" : ""}" role="button" aria-label="J'aime ce commentaire — ${cLikes}" data-cmtlike="${escapeHtml(c.id)}" onclick="return likeComment('${escapeJsArg(postId)}','${escapeJsArg(c.id)}', event);">
-            ${cLiked ? "❤️" : "🤍"} ${cLikes}
+            ${coeurCommentaire(cLiked, cLikes)} ${cLikes}
           </span>
           <span class="comment-action" role="button" aria-label="Répondre" onclick="return replyToComment('${escapeJsArg(postId)}','${escapeJsArg(c.id)}','${escapeJsArg(name)}', event);" title="Répondre">💬</span>
           <span class="comment-action" role="button" aria-label="Réagir" onclick="return showEmojiPickerForComment('${escapeJsArg(postId)}','${escapeJsArg(c.id)}', event);" title="Emoji & GIF">😊</span>
@@ -985,7 +985,7 @@ function _reponseLigneHtml(postId, r, _selfIds) {
     <div style="flex:1;min-width:0;"><span class="comment-reply-author" style="font-size:11px;font-weight:600;cursor:pointer;" onclick="event.stopPropagation();closeModal();openUserProfile('${escapeJsArg(r.authorId)}','${escapeJsArg(rSrc)}')">${escapeHtml(ru.name)}</span> ${_commentBodyHtml(r.text)}
     <div class="comment-reply-actions" style="display:flex;align-items:center;gap:10px;margin-top:2px;">
       <span style="font-size:10px;color:var(--muted);">${fmtTime(r.createdAt)}${typeof _cmtStatusHtml === "function" ? _cmtStatusHtml(postId, r) : ""}</span>
-      <span class="comment-action ${rLiked ? "liked" : ""}" data-cmtlike="${escapeHtml(r.id)}" style="font-size:12px;" onclick="return likeCommentNode('${escapeJsArg(postId)}','${escapeJsArg(r.id)}', event);" title="J'aime">${rLiked ? "❤️" : "🤍"} ${rLikes}</span>
+      <span class="comment-action ${rLiked ? "liked" : ""}" data-cmtlike="${escapeHtml(r.id)}" style="font-size:12px;" onclick="return likeCommentNode('${escapeJsArg(postId)}','${escapeJsArg(r.id)}', event);" title="J'aime">${coeurCommentaire(rLiked, rLikes)} ${rLikes}</span>
       <span class="comment-action" style="font-size:12px;" onclick="return reactToReply('${escapeJsArg(postId)}','${escapeJsArg(r.id)}', event);" title="Réagir">😊</span>
       <span class="cmt-chip-holder" data-cmtchip="${escapeHtml(r.id)}">${rReactChip}</span>
     </div></div>
@@ -1288,7 +1288,7 @@ function _patchCmtLike(threadId, nodeId, pop) {
   var node = found.node;
   var _selfIds = [(typeof MY_UID !== "undefined" && MY_UID) ? MY_UID : null, (state.user && state.user.id), "me"].filter(Boolean);
   var liked = (node.likedBy || []).some(function(x){ return _selfIds.indexOf(x) > -1; });
-  els.forEach(function(el){ el.classList.toggle("liked", liked); el.innerHTML = (liked ? "❤️" : "🤍") + " " + (node.likes || 0); if (pop && typeof _likePop === "function") _likePop(el); });
+  els.forEach(function(el){ el.classList.toggle("liked", liked); el.innerHTML = coeurCommentaire(liked, node.likes) + " " + (node.likes || 0); if (pop && typeof _likePop === "function") _likePop(el); });
   return true;
 }
 // Localise un NŒUD de commentaire — un commentaire de premier niveau OU une réponse
@@ -4161,6 +4161,34 @@ function _convNonLus() {
   return n;
 }
 
+// Une conversation NOUVELLE — quelqu'un m'y ajoute, ou une activité accepte ma
+// participation et sa discussion s'ouvre — n'a souvent encore AUCUN message :
+// `unread` restait à 0 et l'onglet Messages ne disait rien (demande du
+// 2026-11-30 : « une notification sur l'onglet messagerie à chaque message reçu,
+// nouvelle discussion, après acceptation d'activité quand une conversation
+// s'ouvre »). La marque `_nouvelle` la compte pour 1 non-lu tant qu'elle n'a pas
+// été ouverte ; elle survit au rechargement serveur (`_rafraichirConversationsServeur`)
+// et tombe à l'ouverture (`openConversation`). Jamais pour la conversation
+// affichée, jamais pour la démonstration.
+function signalerNouvelleConversation(c) {
+  if (!c || !c.id || window._openedConvId === c.id) return false;
+  try { if (typeof _estConvDemo === "function" && _estConvDemo(c)) return false; } catch (e) {}
+  c._nouvelle = true;
+  c._nouvelleAt = Date.now();
+  c.unread = Math.max(1, c.unread || 0);
+  try { if (typeof renderMsgBadge === "function") renderMsgBadge(); } catch (e) {}
+  return true;
+}
+// Un message reçu dans une conversation encore « nouvelle » PREND la place de la
+// marque au lieu de s'y ajouter (contre-revue du 2026-11-30 : un DM créé puis
+// écrit aussitôt affichait « 2 » pour un seul message). Le serveur compte
+// désormais ce message : la marque n'a plus de raison d'être.
+function compterMessageNonLu(c) {
+  if (!c) return;
+  if (c._nouvelle) { delete c._nouvelle; delete c._nouvelleAt; c.unread = Math.max(1, c.unread || 0); }
+  else c.unread = (c.unread || 0) + 1;
+}
+
 function getConversations() {
   if (conversationsState) return conversationsState;
   try {
@@ -5081,7 +5109,10 @@ async function openUserProfile(authorId, source) {
           return passionTileHTML({
             emoji: p.emoji || "\u2728",
             label: label,
-            photoUrl: passionPhotoUrl(pas),
+            // Sa photo de passion (URL Storage publiée par `_chargeProfilComplete`)
+            // d'abord, l'illustration du catalogue ensuite. Contenu d'un autre
+            // compte : `passionTileHTML` le passe par `safeUrlAttr`.
+            photoUrl: (typeof p.photoUrl === "string" && /^https:\/\//i.test(p.photoUrl) ? p.photoUrl : null) || passionPhotoUrl(pas),
             fallbackUrl: passionPhotoFallback(p.id),
             selected: false,
             dimmed: false,
@@ -5225,10 +5256,13 @@ async function openUserProfile(authorId, source) {
   var _bloqueParMoi = (typeof isBlocked === "function") && isBlocked(authorId);
   // LOT-16 (PRO-C09) : la croix vient d'`openModal` ; la seconde (un span) est retirée.
   // LOT-16 (PRO-C10) : ouvert depuis une liste, le profil y ramène.
-  var _retourListe = source === "liste-abonnes"
-    ? '<button type="button" class="profil-retour-liste" onclick="openFollowersList()">← Abonnés</button>'
-    : source === "liste-abonnements"
-      ? '<button type="button" class="profil-retour-liste" onclick="openFollowingList()">← Abonnements</button>'
+  // 2026-12-01 : « liste-abonnes|<uid> » = la liste d'un AUTRE compte.
+  var _srcListe = String(source || "").split("|");
+  var _proprio = _srcListe[1] || "";
+  var _retourListe = _srcListe[0] === "liste-abonnes"
+    ? '<button type="button" class="profil-retour-liste" onclick="openFollowersList(\'' + escapeJsArg(_proprio) + '\')">← Abonnés</button>'
+    : _srcListe[0] === "liste-abonnements"
+      ? '<button type="button" class="profil-retour-liste" onclick="openFollowingList(\'' + escapeJsArg(_proprio) + '\')">← Abonnements</button>'
       : '';
   var html = _retourListe + '\
     <!-- OPTIONS DU PROFIL VISITE : voir openVisitedProfileMenu ci-dessus. -->\
@@ -5246,8 +5280,8 @@ async function openUserProfile(authorId, source) {
         ' + (rsLinks.length ? '<div class="main-profile-rs">' + rsLinks.map(function(l) { return '<a class="main-profile-rs-link" href="' + safeUrlAttr(l.url || "") + '" target="_blank" rel="noopener">' + (RS_ICONS[l.platform] || "🔗") + ' ' + escapeHtml(l.platform || "lien") + '</a>'; }).join("") + '</div>' : '') + '\
         <div class="main-profile-stats">\
           <div class="main-profile-stat"><span>' + postCount + '</span><span>publication' + (postCount > 1 ? "s" : "") + '</span></div>\
-          <div class="main-profile-stat"><span data-abonnes-visite="' + followerCount + '" data-suivi-initial="' + ((typeof etatSuivi === "function" && etatSuivi(authorId) === "suivi") ? 1 : 0) + '">' + followerCount + '</span><span>abonnés</span></div>\
-          <div class="main-profile-stat"><span>' + followingCount + '</span><span>abonnements</span></div>\
+          <div class="main-profile-stat stat-liste" role="button" tabindex="0" aria-label="Voir les abonnés" onclick="openFollowersList(\'' + escapeJsArg(authorId) + '\')" style="cursor:pointer;"><span data-abonnes-visite="' + followerCount + '" data-suivi-initial="' + ((typeof etatSuivi === "function" && etatSuivi(authorId) === "suivi") ? 1 : 0) + '">' + followerCount + '</span><span>abonnés</span></div>\
+          <div class="main-profile-stat stat-liste" role="button" tabindex="0" aria-label="Voir les abonnements" onclick="openFollowingList(\'' + escapeJsArg(authorId) + '\')" style="cursor:pointer;"><span>' + followingCount + '</span><span>abonnements</span></div>\
         </div>\
         <div class="stories-une" id="visitedStoriesUne" hidden></div>\
       </div>\
@@ -5341,6 +5375,8 @@ function openVisitedProfileMenu(ev, authorId, name) {
 // « Toutes », qui faisait double emploi avec l'état vide.
 function setVisitedPassion(pid) {
   var v = window._visited; if (!v) return;
+  // Toucher la passion « focus » (appui long, app-06) rétablit la sélection d'avant.
+  if (typeof _tapFocusVisite === "function" && _tapFocusVisite(pid)) { try { toast("Sélection rétablie"); } catch (e) {} return; }
   if (!pid) { v.passionSel = new Set(); }
   else if (v.passionSel.has(pid)) { v.passionSel.delete(pid); }
   else { v.passionSel.add(pid); }
@@ -5475,7 +5511,10 @@ function _syncVisitedUI() {
     c.style.opacity = on ? "1" : (_unFiltre ? "0.3" : "1");
     c.style.transform = on ? "scale(1.07)" : "scale(1)";
     var lbl = c.querySelector(".profile-tile-label");
-    if (lbl) { lbl.style.fontWeight = on ? "800" : "600"; lbl.style.color = on ? "var(--accent)" : ""; }
+    // Graisse CONSTANTE (2026-12-01, cf. `passionTileHTML`) : la bulle cochée
+    // s'épaissit par la classe `active` (trait CSS), jamais par une graisse qui
+    // redécouperait son titre écrit en entier.
+    if (lbl) { lbl.style.fontWeight = "600"; lbl.style.color = on ? "var(--accent)" : ""; }
   });
   document.querySelectorAll("#visitedTabs .profile-tab").forEach(function(b) {
     var k = b.getAttribute("data-vtab");
@@ -6407,7 +6446,9 @@ function renderMessages() {
       : (c.isGroup ? `background:${displayAvatar};` : `background:${avatarBg(_convU)};`));
     const _convAvInner = ((c.isGroup && c.groupPhoto) || _photoActivite) ? '' : (c.isGroup ? displayEmoji : avatarInner(_convU));
 
-    const membresLine = c.isGroup
+    const membresLine = (c.isGroup && convActiviteAnnulee(c.id))
+      ? `<div class="msg-passion conv-activite-annulee" style="font-size:11px;color:var(--muted);">${TEXTE_CONV_ACTIVITE_ANNULEE}</div>`
+      : c.isGroup
       ? `<div class="msg-passion" style="font-size:11px;color:var(--muted);">👥 ${(typeof nbMembresGroupe === "function" ? nbMembresGroupe(c) : ((c.userIds||[]).length || 0))} membres</div>`
       : "";
 
@@ -6554,6 +6595,24 @@ function photoActiviteConv(c) {
   } catch (e) { console.warn("photoActiviteConv", e); return ""; }
 }
 
+// ⚠️ ACTIVITÉ ANNULÉE = DISCUSSION FERMÉE (2026-11-27, sujet 146). La base ferme
+// lecture et écriture d'un `evgrp_` dès que l'activité passe à `cancelled`
+// (`can_join_event_conversation` exige `status = 'active'`), organisation
+// comprise. La conversation restait dans la messagerie, muette : un message
+// tapé partait en échec sans un mot. Vrai seulement si l'activité est CONNUE ici
+// et annulée — une activité inconnue ne ferme rien.
+var TEXTE_CONV_ACTIVITE_ANNULEE = "Activité annulée — discussion fermée";
+function convActiviteAnnulee(convId) {
+  try {
+    var id = String(convId || "");
+    if (id.indexOf("evgrp_") !== 0 || typeof _eventIsCancelled !== "function") return false;
+    var evId = id.slice(6);
+    var ev = (typeof _findCanonicalEvent === "function" && _findCanonicalEvent(evId))
+      || (typeof allEvents === "function" ? (allEvents() || []).find(function (e) { return e && e.id === evId; }) : null);
+    return !!ev && _eventIsCancelled(ev);
+  } catch (e) { console.warn("convActiviteAnnulee", e); return false; }
+}
+
 async function openConversation(convId) {
   // LOT-46 (PCS-C02) : l'origine posée par startDirectMessage, ou aucune.
   window._convOrigine = window._convOrigineEnAttente || null;
@@ -6593,6 +6652,7 @@ async function openConversation(convId) {
   }
 
   c.unread = 0;
+  delete c._nouvelle; delete c._nouvelleAt; // vue : elle n'est plus « nouvelle » (signalerNouvelleConversation)
   saveConversations();
   try { if (typeof renderMsgBadge === "function") renderMsgBadge(); } catch(e) {}
 
@@ -6624,7 +6684,7 @@ async function openConversation(convId) {
   var _evConnue = !!(_evIdConv && typeof allEvents === "function" && (allEvents() || []).some(function (e) { return e && e.id === _evIdConv; }));
   var _ligneGroupe = c.isGroup
     ? (_evConnue
-        ? `<span class="conv-fp-lien-activite" data-ev="${escapeHtml(_evIdConv)}" onclick="event.stopPropagation();openEventDetails('${escapeJsArg(_evIdConv)}')">Voir l'activité ›</span>`
+        ? `<span class="conv-fp-lien-activite" data-ev="${escapeHtml(_evIdConv)}" onclick="event.stopPropagation();openEventDetails('${escapeJsArg(_evIdConv)}')">${convActiviteAnnulee(convId) ? TEXTE_CONV_ACTIVITE_ANNULEE + " · voir ›" : "Voir l'activité ›"}</span>`
         : `👥 ${nbMembresGroupe(c)} membres`)
     : (_estConvDemo(c) ? 'Exemple PASSIO' : 'Voir le profil');
 
@@ -6857,6 +6917,7 @@ async function _rattraperConversationOuverte() {
   // accusé côté serveur), et les lectures de l'AUTRE pendant le repos sont
   // relues (✓✓) — sinon la liste recomptait ces messages « non lus ».
   c.unread = 0;
+  delete c._nouvelle; delete c._nouvelleAt;
   if ((c.messages || []).length > avant) { try { if (typeof supaMarkRead === "function") supaMarkRead(convId); } catch (e) {} }
   try { if (typeof supaLoadOtherRead === "function") await supaLoadOtherRead(convId); } catch (e) {}
   try { if (typeof renderMsgBadge === "function") renderMsgBadge(); } catch (e) {}
@@ -8539,6 +8600,9 @@ function sendMessageFp(convId, displayName) {
     var _cDemo = getConversations().find(function (x) { return x.id === convId; });
     if (_estConvDemo(_cDemo)) { toast("Conversation de démonstration — écris à un vrai membre depuis son profil"); return; }
   } catch (e) {}
+  // Sujet 146 : la base refuse tout envoi dans la discussion d'une activité
+  // annulée — on le DIT, et le texte reste dans le champ (au lieu d'une bulle en échec).
+  if (convActiviteAnnulee(convId)) { toast(TEXTE_CONV_ACTIVITE_ANNULEE + " : ton message n'a pas été envoyé.", "warning"); return; }
   // 1. Récupérer le texte
   var inp = document.getElementById("convFpInput");
   if (!inp) { console.error("sendMessageFp: input not found"); return; }

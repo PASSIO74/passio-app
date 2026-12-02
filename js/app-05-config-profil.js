@@ -4078,7 +4078,7 @@ function loadReelComments(postId) {
           </div>
           <div class="reel-comment-text">${escapeHtml(c.text || c.content || "")}</div>
           <div class="reel-comment-footer">
-            <button type="button" class="reel-comment-like ${isLiked ? 'liked' : ''}" aria-pressed="${isLiked ? 'true' : 'false'}" aria-label="J'aime ce commentaire — ${likesCount}" onclick="likeReelComment('${escapeJsArg(postId)}', ${idx})">${isLiked ? '❤️' : '🤍'} ${likesCount}</button>
+            <button type="button" class="reel-comment-like ${isLiked ? 'liked' : ''}" aria-pressed="${isLiked ? 'true' : 'false'}" aria-label="J'aime ce commentaire — ${likesCount}" onclick="likeReelComment('${escapeJsArg(postId)}', ${idx})">${coeurCommentaire(isLiked, likesCount)} ${likesCount}</button>
             <button type="button" class="reel-comment-reply" aria-label="Répondre à ${escapeHtml(commenter.name)}" onclick="replyToReelCommentBox('${escapeJsArg(postId)}', ${idx}, '${escapeJsArg(commenter.name)}')">💬 Répondre</button>
             ${replies.length > 0 ? `<span class="reel-comment-reply-count" onclick="toggleReelCommentReplies(${idx})">${replies.length} réponse${replies.length > 1 ? 's' : ''}</span>` : ''}
           </div>

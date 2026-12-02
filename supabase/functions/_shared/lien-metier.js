@@ -172,7 +172,17 @@ export async function autoriserPushNotif(admin, fromUid, toUserId, maintenantMs)
   }
   const texte = textePush(genre, idn.name);
   if (!texte) return { ok: false, raison: "genre sans gabarit : " + lien.kind };
-  return { ok: true, raison: "", id: lien.id, texte, kind: lien.kind };
+  return { ok: true, raison: "", id: lien.id, texte, kind: lien.kind, refId: lien.refId || null };
+}
+
+// L'activité qu'une push ouvre au toucher (2026-11-28) : seulement pour un genre
+// d'ACTIVITÉ et un identifiant de la forme des liens. Le service worker n'ouvre que
+// `./#irl-event-<id>` ; tout le reste ouvre l'accueil, comme avant.
+const GENRES_ACTIVITE = new Set(["event_update", "event_cancelled", "event_comment", "event_join",
+  "event_invite", "event_accepted", "event_feedback", "event_reminder", "event_like", "event_reaction"]);
+export function activiteDePush(kind, refId) {
+  const r = String(refId == null ? "" : refId);
+  return GENRES_ACTIVITE.has(String(kind || "")) && /^[\w-]{1,100}$/.test(r) ? r : null;
 }
 
 /**
@@ -252,9 +262,15 @@ export async function membreEnSourdine(admin, convId, userId) {
   return !r.erreur && !!r.ligne && r.ligne.muted === true;
 }
 
-async function unSeul(admin, table, filtres) {
+// `ordre` : la colonne dont on veut la ligne la PLUS RÉCENTE. ⚠️ SANS ORDRE, LA
+// PREUVE ÉTAIT LA PLUS ANCIENNE (2026-11-27, sujet 155) : `limit(1)` rend l'ordre
+// du tas — en pratique le premier commentaire de la personne sur l'activité, jugé
+// trop vieux par `recent`. Dès le deuxième commentaire (ou message), plus aucune
+// push. Même défaut de forme que celui corrigé pour les mentions plus bas.
+async function unSeul(admin, table, filtres, ordre) {
   let q = admin.from(table).select("*");
   for (const [col, v] of filtres) q = q.eq(col, v);
+  if (ordre) q = q.order(ordre, { ascending: false });
   const r = await q.limit(1);
   if (!r || r.error) return { erreur: true };
   return { ligne: (r.data || [])[0] || null };
@@ -344,7 +360,7 @@ export async function lienEvenement(admin, kind, fromUid, toUserId, refId, maint
   try {
     if (k === "message" || k === "mention") {
       if (ref) {
-        const msg = await unSeul(admin, "conv_messages", [["conv_id", ref], ["from_id", fromUid]]);
+        const msg = await unSeul(admin, "conv_messages", [["conv_id", ref], ["from_id", fromUid]], "created_at");
         if (msg.erreur) return { ok: false, raison: "lecture conv_messages" };
         const membre = await unSeul(admin, "conv_members", [["conv_id", ref], ["user_id", toUserId]]);
         if (membre.erreur) return { ok: false, raison: "lecture conv_members" };
@@ -364,7 +380,7 @@ export async function lienEvenement(admin, kind, fromUid, toUserId, refId, maint
       if (!post.ligne || post.ligne.author_id !== toUserId) return { ok: false, raison: "le destinataire n'est pas l'auteur de la publication" };
       const fait = k === "like"
         ? await unSeul(admin, "post_likes", [["post_id", ref], ["user_id", fromUid]])
-        : await unSeul(admin, "post_comments", [["post_id", ref], ["author_id", fromUid]]);
+        : await unSeul(admin, "post_comments", [["post_id", ref], ["author_id", fromUid]], "created_at");
       if (fait.erreur) return { ok: false, raison: "lecture " + (k === "like" ? "post_likes" : "post_comments") };
       if (fait.ligne && recent(fait.ligne, "created_at", maintenant, fenetre)) return { ok: true, raison: "" };
       return { ok: false, raison: "aucun " + k + " récent de l'appelant sur cette publication" };
@@ -374,7 +390,7 @@ export async function lienEvenement(admin, kind, fromUid, toUserId, refId, maint
       const org = await organisateurDe(admin, ref);
       if (!estOrganisateur(org, toUserId)) return { ok: false, raison: "le destinataire n'organise pas cette activité" };
       const fait = k === "event_comment"
-        ? await unSeul(admin, "event_comments", [["event_id", ref], ["author_id", fromUid]])
+        ? await unSeul(admin, "event_comments", [["event_id", ref], ["author_id", fromUid]], "created_at")
         : await unSeul(admin, "event_attendees", [["event_id", ref], ["user_id", fromUid]]);
       if (fait.erreur) return { ok: false, raison: "lecture " + (k === "event_comment" ? "event_comments" : "event_attendees") };
       if (fait.ligne && recent(fait.ligne, k === "event_feedback" ? "rated_at" : "created_at", maintenant, fenetre)) return { ok: true, raison: "" };
@@ -423,4 +439,93 @@ export async function lienEvenement(admin, kind, fromUid, toUserId, refId, maint
     }
     return { ok: false, raison: "genre de notification inconnu : " + k };
   } catch (_e) { return { ok: false, raison: "exception" }; }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ⚠️ UNE DIFFUSION SE POUSSE EN UNE INVOCATION (2026-11-28, sujets 140 et 154).
+// La base écrit désormais elle-même les lignes d'une diffusion — tous les membres
+// d'une conversation (`notifier_message_conversation`), tous les inscrits d'une
+// activité (`prevenir_inscrits_activite`) —, mais la push partait du navigateur de
+// l'émetteur, UNE invocation de `notify-call` par destinataire : 20 par minute au
+// plus (plafond par appelant), donc 20 téléphones réveillés sur 99, aucun depuis un
+// appareil qui ne connaissait pas la liste, et les autres pushes de l'émetteur
+// refusées pendant la minute. `{ type: "diffusion", genre, refId, msgId? }` compte
+// pour UNE unité de plafond : la fonction relit ELLE-MÊME les lignes que la base
+// vient d'écrire, et rien d'autre :
+//   · d'origine SERVEUR (un client ne les forge pas : `trg_notifications_origine`),
+//     de l'appelant, de CE genre, pour CETTE référence, récentes (2 min), sans
+//     push encore (`push_le` nul — `reserverPush` la réserve ensuite, une à une) ;
+//   · un message : l'appelant est MEMBRE et AUTEUR d'un message récent de la
+//     conversation, et la ligne porte l'identifiant de CE message (`n_<msgId>_…`) ;
+//   · une activité : l'appelant l'ORGANISE ; « annulée » exige l'annulation EN BASE ;
+//     la ligne est une diffusion (`n_pi_` + 20 hexadécimaux : ni un retrait, ni un refus).
+// Blocages relus (dans les deux sens) et sourdine (message) : une ligne écrite avant
+// un blocage ne pousse pas. Lecture en erreur = refus (fail-closed), comme le reste.
+// Rend `{ ok, raison, lignes: [{ id, user_id }], reste, texte, kind }` ; `reste` :
+// d'autres lignes attendent au-delà de MAX_LIGNES_DIFFUSION (le client rappelle).
+export const MAX_LIGNES_DIFFUSION = 200;
+const GENRES_DIFFUSION = Object.freeze(["message", "event_update", "event_cancelled"]);
+const ID_DIFFUSION_ACTIVITE = /^n_pi_[0-9a-f]{20}$/;
+
+export async function lignesDiffusion(admin, fromUid, demande, maintenantMs) {
+  const maintenant = typeof maintenantMs === "number" ? maintenantMs : Date.now();
+  const refus = (raison) => ({ ok: false, raison, lignes: [], reste: false });
+  const d = demande && typeof demande === "object" ? demande : {};
+  const genre = typeof d.genre === "string" ? d.genre : "";
+  const ref = typeof d.refId === "string" ? d.refId : "";
+  const msgId = typeof d.msgId === "string" ? d.msgId : "";
+  if (!GENRES_DIFFUSION.includes(genre)) return refus("genre de diffusion inconnu");
+  // Les caractères d'un identifiant, rien d'autre : la valeur entre dans des filtres.
+  if (!/^[A-Za-z0-9_.:-]{1,200}$/.test(ref)) return refus("référence invalide");
+  try {
+    let garderId;
+    let groupe = false;
+    if (genre === "message") {
+      if (!/^[A-Za-z0-9_-]{1,100}$/.test(msgId)) return refus("message invalide");
+      const msg = await unSeul(admin, "conv_messages", [["id", msgId], ["conv_id", ref], ["from_id", fromUid]]);
+      if (msg.erreur) return refus("lecture conv_messages");
+      if (!msg.ligne || !recent(msg.ligne, "created_at", maintenant, FENETRE_EVENEMENT_MS)) return refus("aucun message récent de l'appelant");
+      const moi = await unSeul(admin, "conv_members", [["conv_id", ref], ["user_id", fromUid]]);
+      if (moi.erreur) return refus("lecture conv_members");
+      if (!moi.ligne) return refus("l'appelant n'est pas membre");
+      const conv = await unSeul(admin, "conversations", [["id", ref]]);
+      groupe = !conv.erreur && !!conv.ligne && conv.ligne.is_group === true;
+      const prefixe = "n_" + msgId + "_";
+      garderId = (id) => id.startsWith(prefixe);
+    } else {
+      const org = await organisateurDe(admin, ref);
+      if (!estOrganisateur(org, fromUid)) return refus("l'appelant n'organise pas cette activité");
+      if (genre === "event_cancelled" && org.status !== "cancelled") return refus("l'activité n'est pas annulée");
+      garderId = (id) => ID_DIFFUSION_ACTIVITE.test(id);
+    }
+    const depuis = new Date(maintenant - FENETRE_NOTIF_MS).toISOString();
+    const r = await admin.from("notifications").select("id, user_id, created_at")
+      .eq("from_id", fromUid).eq("kind", genre).eq("ref_id", ref).eq("origine", "serveur").is("push_le", null)
+      .gte("created_at", depuis).order("created_at", { ascending: true }).limit(MAX_LIGNES_DIFFUSION * 2);
+    if (!r || r.error) return refus("lecture notifications");
+    const vues = new Set();
+    let lignes = (r.data || []).filter((l) => l && typeof l.id === "string" && garderId(l.id)
+      && typeof l.user_id === "string" && l.user_id && l.user_id !== fromUid && !vues.has(l.id) && vues.add(l.id));
+    const reste = lignes.length > MAX_LIGNES_DIFFUSION;
+    lignes = lignes.slice(0, MAX_LIGNES_DIFFUSION);
+    if (lignes.length) {
+      const ids = lignes.map((l) => l.user_id);
+      const [b1, b2] = await Promise.all([
+        admin.from("blocks").select("blocker_id, blocked_id").eq("blocker_id", fromUid).in("blocked_id", ids),
+        admin.from("blocks").select("blocker_id, blocked_id").eq("blocked_id", fromUid).in("blocker_id", ids),
+      ]);
+      if (!b1 || b1.error || !b2 || b2.error) return refus("lecture blocks");
+      const bloques = new Set([...(b1.data || []).map((x) => x.blocked_id), ...(b2.data || []).map((x) => x.blocker_id)]);
+      let sourdine = new Set();
+      if (genre === "message") {
+        // Une PRÉFÉRENCE, comme `membreEnSourdine` : lecture en erreur → la push part.
+        const s = await admin.from("conv_members").select("user_id, muted").eq("conv_id", ref).in("user_id", ids).eq("muted", true);
+        if (s && !s.error) sourdine = new Set((s.data || []).map((x) => x.user_id));
+      }
+      lignes = lignes.filter((l) => !bloques.has(l.user_id) && !sourdine.has(l.user_id));
+    }
+    const idn = await identiteAppelant(admin, fromUid);
+    const texte = textePush(genre === "message" && groupe ? "message_groupe" : genre, idn.name);
+    return { ok: true, raison: "", lignes: lignes.map((l) => ({ id: l.id, user_id: l.user_id })), reste, texte, kind: genre };
+  } catch (_e) { return refus("exception"); }
 }

@@ -3055,7 +3055,7 @@ test("connectés du jour : le NOM seul (jamais l'e-mail ni l'identifiant), pages
 });
 
 // ─── Les ouvertures du jour (2026-11-27) ────────────────────────────────────
-import { ouverturesDuJour, resumerOuvertures, nommerOuvertures } from "../../supabase/functions/_shared/pilotage.js";
+import { ouverturesDuJour, resumerOuvertures, nommerOuvertures, lieuLisible } from "../../supabase/functions/_shared/pilotage.js";
 
 test("ouvertures du jour : appareils du public depuis minuit, avec ou sans compte ; tests, éditeur et hors-public écartés", () => {
   const depuis = Date.parse("2026-11-26T23:00:00Z");
@@ -3083,7 +3083,7 @@ test("ouvertures du jour : appareils du public depuis minuit, avec ou sans compt
   const l = ouverturesDuJour(lignes, depuis, comptes);
   assert.deepEqual(l.map((x) => x.id), ["d2", "d1", "d10", "d3", "d11"], "le dernier venu d'abord");
   assert.equal(l[4].uid, null, "un compte anonyme est un visiteur sans compte, jamais écarté");
-  assert.deepEqual(l[0], { id: "d2", uid: "a", ouvertures: 2, premier: "2026-11-27T07:00:00.000Z", vu: "2026-11-27T10:00:00.000Z", plateforme: "android", source: "direct" });
+  assert.deepEqual(l[0], { id: "d2", uid: "a", ouvertures: 2, premier: "2026-11-27T07:00:00.000Z", vu: "2026-11-27T10:00:00.000Z", plateforme: "android", source: "direct", lieu: null });
   assert.equal(l[1].ouvertures, 2, "le battement ne compte pas comme une ouverture");
   assert.equal(l[1].source, "instagram");
   assert.equal(l[2].uid, null, "compte disparu : sans compte");
@@ -3099,7 +3099,7 @@ test("ouvertures du jour : le NOM du compte seul, jamais l'appareil ni l'identif
     { id: "d1", uid: null, ouvertures: 1, premier: "2026-11-27T08:00:00Z", vu: "2026-11-27T08:00:00Z", plateforme: "playstation", source: null },
   ];
   const n = nommerOuvertures(liste, [{ id: "a", username: "Lou" }]);
-  assert.deepEqual(n[0], { compte: true, nom: "Lou", nomLu: true, ouvertures: 2, premier: "2026-11-27T07:00:00.000Z", vu: "2026-11-27T10:00:00.000Z", plateforme: "Android", source: "direct" });
+  assert.deepEqual(n[0], { compte: true, nom: "Lou", nomLu: true, ouvertures: 2, premier: "2026-11-27T07:00:00.000Z", vu: "2026-11-27T10:00:00.000Z", plateforme: "Android", source: "direct", lieu: null });
   assert.equal(n[1].compte, false);
   assert.equal(n[1].nom, null);
   assert.equal(n[1].plateforme, "autre");
@@ -3107,4 +3107,40 @@ test("ouvertures du jour : le NOM du compte seul, jamais l'appareil ni l'identif
   const nl = nommerOuvertures(liste, [], { nomsLus: false });
   assert.equal(nl[0].nomLu, false);
   assert.equal(nl[1].nomLu, true, "sans compte : rien à lire");
+});
+
+// ─── Ouvertures : le compte lu sur TOUT événement, et la ville (2026-12-01) ──
+test("ouvertures : un appareil dont SEULE une ligne hors ouverture porte le compte est un compte, pas « sans compte »", () => {
+  const depuis = Date.parse("2026-11-30T23:00:00Z");
+  const comptes = [{ id: "m", email: "m@x.fr", created_at: "2026-11-23T00:00:00Z", app_metadata: { provider: "email" } }];
+  const lignes = [
+    { device_id: "pwa", received_at: "2026-12-01T11:21:06Z", type: "session", action: "start" },          // premier lot : jeton expiré
+    { device_id: "pwa", received_at: "2026-12-01T11:21:06Z", type: "lifecycle", action: "heartbeat" },
+    { device_id: "pwa", received_at: "2026-12-01T11:21:08Z", type: "identite", action: null, auth_uid: "m" }, // relu sur une ligne api/perf
+  ];
+  const [a] = ouverturesDuJour(lignes, depuis, comptes);
+  assert.equal(a.uid, "m");
+  assert.equal(a.ouvertures, 1, "la ligne d'identité n'est pas une ouverture");
+});
+
+test("ouvertures : la ville du DERNIER `context/lieu` du jour, bornée, hostile écartée", () => {
+  const depuis = Date.parse("2026-11-30T23:00:00Z");
+  const L = (at, extra) => ({ device_id: "d", received_at: at, type: "context", action: "lieu", ...extra });
+  const lignes = [
+    { device_id: "d", received_at: "2026-12-01T08:00:00Z", type: "session", action: "start" },
+    L("2026-12-01T08:00:01Z", { lieu: "Paris", region: "Île-de-France", pays: "FR" }),
+    L("2026-12-01T12:00:00Z", { lieu: "Lyon<script>", region: "Auvergne-Rhône-Alpes", pays: "FR" }),
+    L("2026-12-01T13:00:00Z", {}),                                       // vide : ne remplace rien
+    { device_id: "d", received_at: "2026-12-01T14:00:00Z", type: "lifecycle", action: "visible", lieu: "Faux" }, // seul context/lieu compte
+  ];
+  const [a] = ouverturesDuJour(lignes, depuis, []);
+  assert.deepEqual(a.lieu, { ville: "Lyonscript", region: "Auvergne-Rhône-Alpes", pays: "FR" });
+  const [n] = nommerOuvertures([a], []);
+  assert.equal(n.lieu, "Lyonscript");
+  assert.equal(lieuLisible({ ville: "Bruxelles", pays: "BE" }), "Bruxelles, BE");
+  assert.equal(lieuLisible({ region: "Bretagne", pays: "FR" }), "Bretagne");
+  assert.equal(lieuLisible({ pays: "CH" }), "CH");
+  assert.equal(lieuLisible({ pays: "FR" }), null);
+  assert.equal(lieuLisible({ ville: "x".repeat(200), pays: "fr" }), "x".repeat(60));
+  assert.equal(lieuLisible(null), null);
 });

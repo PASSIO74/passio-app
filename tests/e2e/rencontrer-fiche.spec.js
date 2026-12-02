@@ -180,7 +180,13 @@ test.describe("Rencontrer — carte et fiche d'activité", () => {
       await v.page.evaluate(() => openEventDetails("evt_fic_3"));
       const contenu = v.page.locator("#eventDetailContent");
       await expect(contenu.locator(".v4b-rdv-places")).not.toContainText("0 participant");
-      await expect(contenu).not.toContainText("sois le premier");
+      // ⚠️ La phrase des PARTICIPANTS (défaut ③), pas « sois le premier » seul :
+      // l'album vide, peint APRÈS une lecture réseau (`_loadEventAlbum`), dit
+      // légitimement « sois le premier à partager ton expérience » — l'assertion
+      // large échouait selon que l'album arrivait avant ou après elle (2/10 sur
+      // 333e32d, et le déploiement de 6ec2a00 sauté).
+      await expect(contenu).not.toContainText("Aucun inscrit pour l'instant");
+      await expect(contenu).not.toContainText("sois le premier !");
       await expect(contenu).not.toContainText("places disponibles");
       // Témoin : un compte connecté sans lien lit le nombre public.
       await charger(t.page);
@@ -204,10 +210,21 @@ test.describe("Rencontrer — carte et fiche d'activité", () => {
       await page.evaluate(() => openEventDetails("evt_fic_4a"));
       await expect(pied).toHaveText("Demande envoyée");
       await expect(page.locator("#eventDetailCta .v4b-rsvp-detail")).toContainText("validation");
+      // 2026-11-30 : une demande en attente n'est PAS une participation — ni dans
+      // le nombre, ni en visage ; la place, elle, reste tenue (5 sur 6).
+      const contenu = page.locator("#eventDetailContent");
+      const titre = contenu.locator(".event-detail-section-title", { hasText: "Participants" });
+      await expect(titre).toHaveText("Participants (1 / 6 max)");
+      await expect(contenu.locator(".event-detail-demandes")).toContainText("Ta demande est en attente de validation");
+      await expect(contenu.locator('.event-detail-participants [data-presence-membre="' + B + '"]')).toHaveCount(0);
+      await expect(contenu.locator(".v4b-rdv-places")).toContainText("1 participant");
+      await expect(contenu).toContainText("4 places disponibles");
       // L'organisation valide : la relecture des accès le fait savoir.
       srv.accords.add("evt_fic_4a|" + B);
       await page.evaluate(() => _majAdresseActivite(_findCanonicalEvent("evt_fic_4a")));
       await expect(pied).toHaveText("Participation confirmée");
+      await expect(titre).toHaveText("Participants (2 / 6 max)");
+      await expect(contenu.locator(".event-detail-demandes")).toHaveCount(0);
       await page.evaluate(() => closeEventDetail());
       await expect(rep("evt_fic_4a")).toHaveText("Participation confirmée");
       // Liste d'attente : les mêmes mots des deux côtés.
@@ -516,5 +533,50 @@ test.describe("Rencontrer — carte et fiche d'activité", () => {
     await bootOnboarded(neuf, undefined, 1, { query: "#event-e1" });
     await expect(neuf.locator("#eventDetailPage")).toBeVisible({ timeout: 20000 });
     expect(await neuf.evaluate(() => window._openEventDetailId)).toBe("e1");
+  });
+
+  // ⑲ 2026-11-30 — base migrée (`migration_participants_confirmes_2026-11-30.sql`) :
+  // `participants_compte` rend `confirmes` (validés + organisation) et la policy
+  // ne montre plus une demande en attente aux participants validés. La fiche
+  // dit le nombre CONFIRMÉ à tous ; les places restent celles tenues.
+  test("⑲ base migrée : un participant validé ne compte ni ne voit une demande en attente ; l'organisation la voit « en attente »", async ({ browser }) => {
+    const srv = avecAdresses(new FauxServeur().migrerParticipants());
+    srv.compte(ORGA, "orga_fic"); srv.compte(B, "bob_fic"); srv.compte(C, "cleo_fic");
+    activite(srv, "evt_fic_19", { title: "Confirmés", max_attendees: 6 });
+    srv.t.event_attendees.push(ligne("evt_fic_19", ORGA, "going"), ligne("evt_fic_19", C, "going"), ligne("evt_fic_19", B, "going"));
+    srv.accords.add("evt_fic_19|" + C);
+    const valide = (evId, u) => srv.accords.has(evId + "|" + u) || srv.organiseActivite(evId, u);
+    // Miroir de la policy migrée : la branche des co-participants exige une ligne validée.
+    const selectOk = srv.selectOk.bind(srv);
+    srv.selectOk = (table, r, me, role) => {
+      if (table !== "event_attendees" || role !== "authenticated" || r.user_id === me || srv.organiseActivite(r.event_id, me)) return selectOk(table, r, me, role);
+      return r.rsvp === "going" && valide(r.event_id, me) && valide(r.event_id, r.user_id);
+    };
+    // Miroir du compteur migré : `confirmes` à côté de `going`.
+    const traiter = srv.traiter;
+    srv.traiter = async (req) => {
+      const rep = await traiter(req);
+      if (!/\/rest\/v1\/rpc\/participants_compte$/.test(new URL(req.url()).pathname) || !rep || rep.status !== 200) return rep;
+      const lignes = JSON.parse(rep.body || "[]").map((c) => Object.assign(c, {
+        confirmes: srv.t.event_attendees.filter((a) => a.event_id === c.event_id && a.rsvp === "going" && valide(a.event_id, a.user_id)).length }));
+      return Object.assign({}, rep, { body: JSON.stringify(lignes) });
+    };
+    for (const [uid, nom, demandes] of [[C, "cleo_fic", false], [ORGA, "orga_fic", true]]) {
+      const { ctx, page } = await ouvrir(browser, srv, uid, nom);
+      try {
+        await charger(page);
+        await page.evaluate(() => openEventDetails("evt_fic_19"));
+        const contenu = page.locator("#eventDetailContent");
+        await expect(contenu.locator(".event-detail-section-title", { hasText: "Participants" })).toHaveText("Participants (2 / 6 max)");
+        await expect(contenu).toContainText("Plus que 3 places");
+        if (demandes) {
+          await expect(contenu.locator(".event-detail-demandes")).toHaveText("dont 1 demande en attente de validation");
+        } else {
+          await expect(contenu.locator(".event-detail-demandes")).toHaveCount(0);
+          await expect(contenu.locator('.event-detail-participants [data-presence-membre="' + B + '"]')).toHaveCount(0);
+          await expect(contenu.locator(".v4b-rdv-places")).toContainText("2 participants");
+        }
+      } finally { await ctx.close(); }
+    }
   });
 });

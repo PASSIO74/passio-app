@@ -806,7 +806,7 @@
   // la participation à une activité fictive.
   function evenementDemo(ev) {
     if (!ev) return false;
-    // Une activité venue du serveur porte un uuid ; les 36 activités livrées
+    // Une activité venue du serveur porte un identifiant long (jamais « e<N> ») ; les 36 activités livrées
     // dans `app-01-diag-seed.js` portent toutes un identifiant court posé par
     // `buildSeed` (« e1 », « e2 »…). C'est le SEUL discriminant sûr.
     //
@@ -929,6 +929,11 @@
     var carte = hote.firstChild;
     premierBloc.parentNode.insertBefore(carte, premierBloc);
     if (p.bienvenue !== "vue") { p.bienvenue = "vue"; sauverPrefs(); }
+    // Entonnoir d'inscription (2026-12-01) : la carte est la première marche
+    // entre l'arrivée et le compte. Agrégée par appareil et par jour
+    // (`bienvenue_vue`, migration_croissance_entonnoir) : un second envoi le
+    // même jour ne compte pas double.
+    tel("welcome_shown", { known: p.passions.length ? 1 : 0 });
     // Les populaires vivantes, lues AVANT que le panneau ne s'ouvre : les tuiles
     // ne doivent pas se réordonner sous le doigt (2026-10-06). Différé, jamais
     // attendu — le démarrage ne dépend d'aucune requête.

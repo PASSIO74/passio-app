@@ -59,6 +59,12 @@ _poser("from", function (table) {
   return q;
 });
 _poser("functions", { invoke: function (n, o) { window.__push.push(o && o.body); return Promise.resolve({ data: null }); } });
+// 2026-11-28 (sujet 154) : \`_notifierMessage\` demande d'abord à la BASE de diffuser
+// (\`notifier_message_conversation\`) ; la boucle que mesurent les cas ci-dessous n'est
+// plus que le repli d'une base pas encore migrée. Le faux client répond donc
+// « fonction absente » (PGRST202) — le chemin de la diffusion par la base a sa suite,
+// rencontrer-diffusion.spec.js.
+_poser("rpc", function () { return Promise.resolve({ data: null, error: { code: "PGRST202", message: "Could not find the function public.notifier_message_conversation" } }); });
 `;
 
 test.describe("Notification d'un message privé", () => {

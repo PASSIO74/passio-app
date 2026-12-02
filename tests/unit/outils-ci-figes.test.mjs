@@ -84,9 +84,19 @@ const PORTEE_OVERRIDES = {
   "@netlify/zip-it-and-ship-it@16.6.0": {"nom":"@netlify/zip-it-and-ship-it","version":"16.6.0","dep":"minimatch","cible":"11.0.1","saine":"11.0.5"},
   "@typescript-eslint/typescript-estree@8.72.1": {"nom":"@typescript-eslint/typescript-estree","version":"8.72.1","dep":"minimatch","cible":"11.0.1","saine":"11.0.5"},
   "readdir-glob@3.0.0": {"nom":"readdir-glob","version":"3.0.0","dep":"minimatch","cible":"11.0.1","saine":"11.0.5"},
-  "@vercel/nft@1.3.1": {"nom":"@vercel/nft","version":"1.3.1","dep":"glob","cible":"14.0.2","saine":"14.0.4"},
+  // 2026-12-01 : GHSA-qxr8-q827-836c (glob >=13.0.5 <=14.0.5) — les deux parents de glob passent à 14.0.7.
+  "@vercel/nft@1.3.1": {"nom":"@vercel/nft","version":"1.3.1","dep":"glob","cible":"14.0.7","saine":"14.0.7"},
+  "@fastify/static@10.1.10": {"nom":"@fastify/static","version":"10.1.10","dep":"glob","cible":"14.0.7","saine":"14.0.7"},
 };
-const OVERRIDES_NETLIFY = Object.fromEntries(Object.entries(PORTEE_OVERRIDES).map(([parent, p]) => [parent, { [p.dep]: p.cible }]));
+// Overrides GLOBAUX, sans condition de version (une condition « x@a.b.c » échoue sous npm10, voir plus haut) :
+// réservés à un paquet que trop de parents tirent pour une substitution ciblée. Chaque copie installée doit
+// porter exactement la version forcée (`auditerLockfile`, branche des chaînes).
+// 2026-12-01 : GHSA-ghv9-86vm-4v8m (cross-spawn >=7.0.0 <7.1.0, critique) — tiré par execa@5 et execa@8, partout.
+const OVERRIDES_GLOBAUX = { "cross-spawn": "7.1.2" };
+const OVERRIDES_NETLIFY = {
+  ...Object.fromEntries(Object.entries(PORTEE_OVERRIDES).map(([parent, p]) => [parent, { [p.dep]: p.cible }])),
+  ...OVERRIDES_GLOBAUX,
+};
 // Les binaires que le runner (Linux x64) exécute : sans eux dans le lockfile, `npm ci` n'installerait rien
 // pour cette plateforme, et l'outil irait chercher son binaire ailleurs (le repli d'esbuild télécharge).
 const BINAIRES_LINUX = ["@esbuild/linux-x64", "@img/sharp-linux-x64", "@img/sharp-libvips-linux-x64", "@netlify/local-functions-proxy-linux-x64"];
@@ -364,7 +374,7 @@ test("① les trois lockfiles que la CI installe : archives canoniques du regist
   // La CLI et les parents restent éprouvés ; deux substitutions ciblées sont
   // couvertes par le banc réel tests/integration/outils-netlify-compat.test.mjs.
   assert.equal(lock.packages["node_modules/@netlify/build"].version, "37.7.6", "l'arbre régénéré le 2026-11-15");
-  assert.deepEqual(JSON.parse(reel().netlifyPkg).overrides, OVERRIDES_NETLIFY, "seules les substitutions des six parents exacts eprouves sont permises");
+  assert.deepEqual(JSON.parse(reel().netlifyPkg).overrides, OVERRIDES_NETLIFY, "seules les substitutions des parents exacts eprouves, et les overrides globaux listés, sont permises");
   // Le seul paquet du contrôle Realtime pris dans node_modules est celui que la racine épingle.
   assert.match(lire("scripts/controle-realtime.mjs"), /from "@supabase\/supabase-js"/);
 });
@@ -766,7 +776,8 @@ const MUTATIONS = [
     attendu: /sort de la substitution eprouvee/,
   },
   { nom: "retour du minimatch vulnérable malgré la substitution ciblée", muter: (f) => avecLock(f, (l) => (l.packages["node_modules/minimatch"].version = "10.2.6")), attendu: /force minimatch@11\.0\.1/ },
-  { nom: "retour du glob vulnérable sous nft malgré la substitution ciblée", muter: (f) => avecLock(f, (l) => (l.packages["node_modules/@vercel/nft/node_modules/glob"].version = "13.0.7")), attendu: /force glob@14\.0\.2/ },
+  { nom: "retour du glob vulnérable malgré les substitutions ciblées", muter: (f) => avecLock(f, (l) => (l.packages["node_modules/glob"].version = "14.0.4")), attendu: /force glob@14\.0\.7/ },
+  { nom: "retour du cross-spawn vulnérable malgré l'override global", muter: (f) => avecLock(f, (l) => (l.packages["node_modules/cross-spawn"].version = "7.0.6")), attendu: /force cross-spawn@7\.1\.2, le lockfile installe node_modules\/cross-spawn@7\.0\.6/ },
   {
     nom: "une archive servie hors du registre npm",
     muter: (f) => avecLock(f, (l) => (l.packages[premiereCle(l)].resolved = "https://registre.example.com/paquet-1.0.0.tgz")),

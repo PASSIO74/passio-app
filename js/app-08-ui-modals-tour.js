@@ -6796,8 +6796,21 @@ function mergeSupaNotifs(ns) {
   // été persisté (ou pas encore propagé), une notif vue ici ne doit JAMAIS
   // revenir en non-lue → on force `unread=false`. (Bug « les mêmes notifs
   // réapparaissent à chaque ouverture ».)
+  // ⚠️ SAUF UNE LIGNE RAFRAÎCHIE (2026-11-27, sujet 142) : la base réécrit le MÊME
+  // identifiant pour une seconde annulation (`n_pi_…`, après réactivation) ou une
+  // seconde promotion (`n_pa_…`), avec `seen = false` et une date neuve. La mémoire
+  // la forçait « lue » : ni pastille, ni surlignage — on venait à une activité
+  // réannulée. La date VUE est mémorisée avec l'identifiant (`seenNotifAt`) : une
+  // ligne non lue PLUS RÉCENTE que ce qu'on a vu est une nouvelle. Un identifiant
+  // de l'ancienne mémoire (sans date) reste lu, comme avant.
   const _seenSet = new Set((state.user && state.user.seenNotifIds) || []);
-  ns.forEach(n => { if (n && _seenSet.has(n.id)) n.unread = false; });
+  const _seenAt = (state.user && state.user.seenNotifAt) || {};
+  ns.forEach(n => {
+    if (!n || !_seenSet.has(n.id)) return;
+    const vuA = _seenAt[n.id];
+    if (n.unread && typeof vuA === "number" && typeof n.createdAt === "number" && n.createdAt > vuA) { _oublierNotifVue(n.id); return; }
+    n.unread = false;
+  });
   const localOnly = (state.notifications || []).filter(n => !n.fromSupabase);
   const byId = new Map();
   [...ns, ...localOnly].forEach(n => { if (n && n.id && !byId.has(n.id)) byId.set(n.id, n); });
@@ -6864,7 +6877,7 @@ function _resetNotifBadge() {
   (state.notifications || []).forEach(n => {
     if (n.unread) {
       n.unread = false; changed = true;
-      _rememberSeenNotif(n.id);
+      _rememberSeenNotif(n.id, n.createdAt);
       if (n.fromSupabase) supaIds.push(n.id);
     }
   });
@@ -6875,20 +6888,35 @@ function _resetNotifBadge() {
 
 // Mémorise localement qu'une notif a été vue (anti-réapparition). Borné à 300
 // ids pour ne pas gonfler indéfiniment le localStorage.
-function _rememberSeenNotif(id) {
+// `vueA` : la date de la notification VUE (sujet 142) — une réécriture plus récente
+// du même identifiant redevient une nouvelle.
+function _rememberSeenNotif(id, vueA) {
   if (!id || !state.user) return;
   if (!Array.isArray(state.user.seenNotifIds)) state.user.seenNotifIds = [];
   if (state.user.seenNotifIds.indexOf(id) === -1) {
     state.user.seenNotifIds.push(id);
     if (state.user.seenNotifIds.length > 300) state.user.seenNotifIds = state.user.seenNotifIds.slice(-300);
   }
+  if (typeof vueA === "number") {
+    if (!state.user.seenNotifAt || typeof state.user.seenNotifAt !== "object") state.user.seenNotifAt = {};
+    if (!(state.user.seenNotifAt[id] >= vueA)) state.user.seenNotifAt[id] = vueA;
+    // Bornée comme la liste : rien ne survit à son identifiant.
+    var garder = new Set(state.user.seenNotifIds);
+    Object.keys(state.user.seenNotifAt).forEach(function (k) { if (!garder.has(k)) delete state.user.seenNotifAt[k]; });
+  }
+}
+// Une ligne rafraîchie par la base n'est plus « vue » : elle sort des deux mémoires.
+function _oublierNotifVue(id) {
+  if (!id || !state.user) return;
+  if (Array.isArray(state.user.seenNotifIds)) state.user.seenNotifIds = state.user.seenNotifIds.filter(function (x) { return x !== id; });
+  if (state.user.seenNotifAt && typeof state.user.seenNotifAt === "object") delete state.user.seenNotifAt[id];
 }
 
 function markNotifRead(id) {
   const n = state.notifications.find(x => x.id === id);
   if (n) {
     n.unread = false;
-    _rememberSeenNotif(id);
+    _rememberSeenNotif(id, n.createdAt);
     saveState();
     renderBell();
     // Re-render en place (pas de réouverture → évite un re-fetch Supabase).
@@ -7043,7 +7071,7 @@ function markAllNotifsRead() {
   const supaIds = [];
   state.notifications.forEach(n => {
     n.unread = false;
-    _rememberSeenNotif(n.id);
+    _rememberSeenNotif(n.id, n.createdAt);
     if (n.fromSupabase) supaIds.push(n.id);
   });
   // ⚠️ Bug historique : « Tout marquer lu » ne synchronisait PAS le `seen` côté
@@ -11148,6 +11176,11 @@ async function supaLireParticipants(evIds, origine) {
             going: Number(c.going) || 0, maybe: Number(c.maybe) || 0,
             waitlist: Number(c.waitlist) || 0, checked_in: Number(c.checked_in) || 0,
           };
+          // `confirmes` (migration_participants_confirmes_2026-11-30) : les « going »
+          // validés par l'organisation, l'organisation comprise. Absent d'une base
+          // pas encore migrée : le client garde alors l'ancien calcul.
+          if (c.confirmes !== undefined && c.confirmes !== null && isFinite(Number(c.confirmes)))
+            lu.countsByEvent[c.event_id].confirmes = Number(c.confirmes);
         });
         lu.comptesLus = true;
       }
@@ -11365,7 +11398,7 @@ function _evenementsSig(evs) {
   return (evs || []).map(function (e) {
     return e ? [e.id, e.title, e.date, e.status, e.updatedAt, e._accesPrive,
       (e.attendees || []).length, (e.maybes || []).length, (e.waitlist || []).length,
-      e.counts ? [e.counts.going, e.counts.maybe, e.counts.waitlist, e.counts.checked_in].join(",") : ""].join("|") : "";
+      e.counts ? [e.counts.going, e.counts.maybe, e.counts.waitlist, e.counts.checked_in, e.counts.confirmes].join(",") : ""].join("|") : "";
   }).sort().join("~");
 }
 function fusionnerEvenementsServeur(evs) {
@@ -11949,6 +11982,21 @@ async function supaCreateGroup(groupName, memberIds, passionId, rapport) {
 // rechargement en réautorise une, jamais un silence durable.
 window._msgNotifDerniere = window._msgNotifDerniere || {};
 var MSG_NOTIF_FENETRE_MS = 5 * 60 * 1000;
+// ⚠️ LES PLAFONDS DU SERVEUR, PAS UNE BOUCLE SANS FIN (2026-11-27, sujet 154). Une
+// ligne par membre et une push par ligne, en moins d'une seconde : la base refuse
+// au-delà de 60 lignes par minute et par émetteur (`notifications_limiter_debit`,
+// P0001), `notify-call` au-delà de 20 invocations (et le refus vaut aussi pour les
+// autres pushes de l'expéditeur dans la minute — j'aime, commentaire, appel). Dans
+// un groupe de 100, 39 requêtes partaient pour rien, 40 pushes en 429. Correctif
+// CLIENT minimal, en attendant la diffusion par la base (fonction
+// `notifier_message_conversation` sur le modèle de `prevenir_inscrits_activite`,
+// une seule invocation de push « conversation » côté service_role) :
+//   · lecture ORDONNÉE des membres (`user_id`) — un ordre stable, pas celui du tas ;
+//   · au plus MSG_NOTIF_LIGNES_MAX lignes (marge sous 60 pour les autres
+//     notifications de la minute) et MSG_NOTIF_PUSH_MAX pushes ;
+//   · arrêt au premier refus de DÉBIT : les suivantes seraient refusées aussi.
+var MSG_NOTIF_LIGNES_MAX = 50;
+var MSG_NOTIF_PUSH_MAX = 15;
 
 async function _notifierMessage(convId, msgId) {
   try {
@@ -11958,10 +12006,24 @@ async function _notifierMessage(convId, msgId) {
     if (maintenant - derniere < MSG_NOTIF_FENETRE_MS) return;
     window._msgNotifDerniere[convId] = maintenant;
 
+    // ⚠️ LA BASE DIFFUSE (2026-11-28, sujet 154) : `notifier_message_conversation`
+    // écrit TOUTES les lignes (membre et auteur vérifiés, hors sourdine, blocage et
+    // compte en suppression, origine serveur hors du plafond par ligne), puis UNE
+    // invocation de `notify-call` pousse tous les destinataires. La boucle
+    // ci-dessous n'est plus que le REPLI d'une base pas encore migrée (fonction
+    // ABSENTE). Un refus, une fenêtre de 5 min encore ouverte côté serveur ou une
+    // panne n'y retombe PAS : elle tronquerait à 50 en se croyant utile.
+    var diffusion = await supaNotifierMessageConversation(convId, msgId);
+    if (diffusion.ok) {
+      if (diffusion.prevenus > 0) _pousserDiffusionMessage(convId, msgId);
+      return;
+    }
+    if (!diffusion.absente) return;
+
     // Destinataires = les AUTRES membres. On les demande à la base plutôt qu'à
     // l'état local : une conversation reçue à l'instant peut n'avoir aucun
     // `userIds` en mémoire, et on notifierait alors personne.
-    var { data: membres } = await supa.from("conv_members").select("user_id").eq("conv_id", convId);
+    var { data: membres } = await supa.from("conv_members").select("user_id").eq("conv_id", convId).order("user_id", { ascending: true });
     var cibles = (membres || []).map(function (m) { return m.user_id; })
       .filter(function (u) { return u && u !== MY_UID; });
     if (!cibles.length) return;
@@ -11978,18 +12040,31 @@ async function _notifierMessage(convId, msgId) {
       ? safeNom + " a écrit dans " + ((typeof escapeHtml === "function") ? escapeHtml(conv.groupName || "un groupe") : (conv.groupName || "un groupe"))
       : safeNom + " t'a envoyé un message";
 
-    for (var i = 0; i < cibles.length; i++) {
+    var pushes = 0;
+    // Deux membres dont l'identifiant partage ses 8 premiers caractères avaient le
+    // MÊME identifiant de notification : le second tombait en 23505, jamais prévenu.
+    // Comme la base : le deuxième prend `_2`, le troisième `_3` (2026-11-28).
+    var vusPrefixe = {};
+    for (var i = 0; i < cibles.length && i < MSG_NOTIF_LIGNES_MAX; i++) {
       var cible = cibles[i];
+      var prefixe = String(cible).slice(0, 8);
+      vusPrefixe[prefixe] = (vusPrefixe[prefixe] || 0) + 1;
       var res = await supa.from("notifications").insert({
-        id: _idNotifMessage(msgId, cible), user_id: cible,
+        id: _idNotifMessage(msgId, cible) + (vusPrefixe[prefixe] > 1 ? "_" + vusPrefixe[prefixe] : ""), user_id: cible,
         kind: "message", from_id: MY_UID, ref_id: convId,
         content: texte, seen: false, created_at: new Date().toISOString(),
       });
       // Clé dupliquée : la notification existe déjà (renvoi d'un message en
       // file d'attente) — l'état voulu est atteint, on ne repousse pas.
       var dup = res && res.error && String(res.error.code) === "23505";
-      if (res && res.error && !dup) { console.warn("notif message :", res.error.message); continue; }
+      if (res && res.error && !dup) {
+        console.warn("notif message :", res.error.message);
+        if (String(res.error.code) === "P0001" && /rate limit/i.test(String(res.error.message || ""))) break;
+        continue;
+      }
       if (dup) continue;
+      if (pushes >= MSG_NOTIF_PUSH_MAX) continue;
+      pushes++;
       try {
         supa.functions.invoke("notify-call", {
           body: { toUserId: cible, type: "notif", kind: "message", text: texte, emoji: "✉️" }
@@ -12006,6 +12081,87 @@ function _idNotifMessage(msgId, destinataireId) {
   return "n_" + String(msgId) + "_" + String(destinataireId || "").slice(0, 8);
 }
 window._idNotifMessage = _idNotifMessage;
+
+// ── LA BASE DIFFUSE LA NOTIFICATION D'UN MESSAGE (2026-11-28, sujet 154) ──────
+// `notifier_message_conversation` (migration_rencontrer_diffusion_2026-11-28.sql).
+// Rend `{ ok: true, prevenus }`, `{ ok: false, absente: true }` — fonction pas encore
+// en base : PGRST202, ou 42883 qui la NOMME (un 42883 venu de l'intérieur du corps
+// serait un refus) — ou `{ ok: false, motif }`. Un seul réessai, sur une panne de
+// RÉSEAU prouvée (`estEchecReseau`) : la base dérive les identifiants du message, un
+// rejeu ne double rien.
+async function supaNotifierMessageConversation(convId, msgId) {
+  if (typeof supa === "undefined" || !supa || typeof supa.rpc !== "function") return { ok: false, motif: "sans_backend" };
+  var reseau = function (e) { return typeof estEchecReseau === "function" && estEchecReseau(e); };
+  for (var essai = 0; essai < 2; essai++) {
+    try {
+      var res = await supa.rpc("notifier_message_conversation", { p_conv_id: convId, p_msg_id: msgId });
+      if (res && res.error) {
+        var code = String(res.error.code || "");
+        if (code === "PGRST202" || (code === "42883" && /notifier_message_conversation/.test(String(res.error.message || "")))) {
+          return { ok: false, absente: true };
+        }
+        if (essai === 0 && reseau(res.error)) continue;
+        try { if (typeof diagLog === "function") diagLog("notifier_message refus " + code + " " + String(res.error.message || "").slice(0, 80)); } catch (e) {}
+        return { ok: false, motif: "refus_" + code };
+      }
+      var d = res && res.data;
+      if (d && d.ok === true) return { ok: true, prevenus: Number(d.prevenus) || 0 };
+      return { ok: false, motif: String((d && d.motif) || "reponse_vide") };
+    } catch (e) {
+      if (essai === 0 && reseau(e)) continue;
+      return { ok: false, motif: "exception" };
+    }
+  }
+  return { ok: false, motif: "reseau" };
+}
+
+// UNE invocation de `notify-call` pour TOUTE une diffusion écrite par la base
+// (sujets 140 et 154) : la fonction relit elle-même les lignes d'origine serveur de
+// l'appelant pour cette référence, et une invocation ne compte qu'UNE fois dans son
+// plafond (20 par minute) — la salve d'une push par destinataire le vidait, et les
+// pushes suivantes de l'appelant (j'aime, commentaire) tombaient en 429. Rend
+// « servie », « plafond » (429 : rien de plus ne passerait cette minute) ou
+// « ancienne » : un déploiement d'AVANT lit ce corps comme un appel sans destinataire
+// (400 « toUserId requis ») — l'appelant retombe alors sur une push par personne.
+// `reste` : plus d'une page de lignes, la fonction est rappelée (5 pages au plus).
+// `genre` : "message" (avec `msgId`), "event_update" ou "event_cancelled" (activité).
+async function supaPousserDiffusion(genre, refId, msgId) {
+  if (typeof supa === "undefined" || !supa || !supa.functions || typeof supa.functions.invoke !== "function") return "ancienne";
+  for (var page = 0; page < 5; page++) {
+    var r = null;
+    try {
+      r = await supa.functions.invoke("notify-call", {
+        body: { type: "diffusion", genre: genre, refId: refId, msgId: msgId || undefined, emoji: (typeof _notifEmoji === "function") ? _notifEmoji(genre) : undefined },
+      });
+    } catch (e) { return page === 0 ? "ancienne" : "servie"; }
+    var statut = r && r.error && r.error.context && r.error.context.status;
+    if (statut === 429) return "plafond";
+    var d = r && r.data;
+    if (!d || d.diffusion !== true) return page === 0 ? "ancienne" : "servie";
+    if (d.reste !== true) return "servie";
+  }
+  return "servie";
+}
+
+// La push d'un message diffusé par la base. Fonction d'avant (déploiement en retard) :
+// une push par membre, bornée comme la boucle (MSG_NOTIF_PUSH_MAX) — chacune relit
+// SA ligne en base (`autoriserPushNotif`), la sourdine et le blocage y sont tranchés.
+async function _pousserDiffusionMessage(convId, msgId) {
+  try {
+    var v = await supaPousserDiffusion("message", convId, msgId);
+    if (v !== "ancienne") return;
+    var { data: membres } = await supa.from("conv_members").select("user_id").eq("conv_id", convId)
+      .order("user_id", { ascending: true }).limit(MSG_NOTIF_PUSH_MAX + 1);
+    (membres || []).map(function (m) { return m && m.user_id; })
+      .filter(function (u) { return u && u !== MY_UID; })
+      .slice(0, MSG_NOTIF_PUSH_MAX)
+      .forEach(function (u) {
+        try {
+          supa.functions.invoke("notify-call", { body: { toUserId: u, type: "notif", kind: "message", text: "", emoji: "✉️" } }).catch(function () {});
+        } catch (e) {}
+      });
+  } catch (e) { try { if (typeof diagLog === "function") diagLog("diffusion message : " + (e && e.message)); } catch (_) {} }
+}
 
 // Lecture d'une conversation : par pages de `MSG_PAGE_LECTURE` lignes, du plus
 // récent au plus ancien, jusqu'à `MSG_LECTURE_MAX` lignes.
@@ -12460,6 +12616,15 @@ async function _rafraichirConversationsServeur(opts) {
     // MES bulles de pièce jointe pas encore envoyées (même objet, rien n'est copié).
     supaConvs.forEach(function (sc) {
       const lc = localConvs.find(function (x) { return x && x.id === sc.id; });
+      // Une conversation NOUVELLE pas encore ouverte garde sa pastille : le
+      // serveur la compte 0 tant qu'elle n'a aucun message (signalerNouvelleConversation).
+      // Lue depuis un AUTRE appareil (accusé `conv_reads` postérieur à la marque,
+      // une minute de marge d'horloge) : la marque tombe, le compte serveur fait foi.
+      if (lc && lc._nouvelle && sc._convLuA && sc._convLuA >= (lc._nouvelleAt || 0) - 60000) {
+        delete lc._nouvelle; delete lc._nouvelleAt; delete sc._nouvelle; delete sc._nouvelleAt;
+      } else if (lc && lc._nouvelle && window._openedConvId !== sc.id) {
+        sc._nouvelle = true; sc._nouvelleAt = lc._nouvelleAt; sc.unread = Math.max(1, sc.unread || 0);
+      }
       if (!lc || !Array.isArray(lc.messages)) return;
       // ⚠️ ET MES BULLES TEXTE AUSSI, ET LE BROUILLON (ETAT-07, 2026-11-10). Le filtre
       // portait `m.pj` : une bulle texte « envoi… » ou « réessayer » (refus, session
@@ -12514,7 +12679,7 @@ function _fusionnerConvsServeurDansLocal(supaConvs) {
     (sc.messages || []).forEach(function (m) { if (m && m.id && !connus.has(m.id)) { lc.messages = lc.messages || []; lc.messages.push(m); } });
     if (lc.messages) lc.messages.sort(function (a, b) { return (a.at || 0) - (b.at || 0); });
     Object.keys(sc).forEach(function (k) {
-      if (k === "messages" || k === "draft" || k === "_otherReadAt" || k === "_otherRead" || k === "_convPage") return;
+      if (k === "messages" || k === "draft" || k === "_otherReadAt" || k === "_otherRead" || k === "_convPage" || k === "_nouvelle" || k === "_nouvelleAt") return;
       lc[k] = sc[k];
     });
     if (window._openedConvId === lc.id) lc.unread = 0;
@@ -12660,6 +12825,7 @@ async function supaLoadMyConversations() {
         userIds: members.map(m => m.user_id),
         lastAt: last ? supaTs(last.created_at) : supaTs(c.created_at),
         unread: nonLusParConv[c.id] || 0,
+        _convLuA: luJusquA[c.id] || 0, // ma dernière lecture (tous appareils) : éteint une marque « nouvelle »
         messages: lastMsg ? [lastMsg] : [],
         fromSupabase: true,
       };
@@ -13037,7 +13203,7 @@ async function _handleIncomingConvMessage(r, opts) {
     } catch(e) {}
     try { renderMessages(); } catch(e) {}
   } else {
-    conv.unread = (conv.unread || 0) + 1;
+    if (typeof compterMessageNonLu === "function") compterMessageNonLu(conv); else conv.unread = (conv.unread || 0) + 1;
     conversationsState = convs;
     saveConversations();
     // LOT-7 (MSG-C02) : en sourdine, le message est rangé (point non lu sur la
@@ -13126,7 +13292,7 @@ function _signalerMessageNonRelu(r) {
     if (_msgSignalesSansContenu.size > 500) _msgSignalesSansContenu.delete(_msgSignalesSansContenu.values().next().value);
     var at = supaTs(r.created_at) || Date.now();
     if (!(conv.lastAt >= at)) conv.lastAt = at;
-    if (window._openedConvId !== conv.id) conv.unread = (conv.unread || 0) + 1;
+    if (window._openedConvId !== conv.id) { if (typeof compterMessageNonLu === "function") compterMessageNonLu(conv); else conv.unread = (conv.unread || 0) + 1; }
     conversationsState = convs;
     saveConversations();
     try { renderMessages(); } catch (e) {}
@@ -13294,6 +13460,20 @@ async function _rtAjoutConversationRecu(r) {
       messages: [],
       fromSupabase: true,
     };
+    // Nouvelle discussion ouverte PAR QUELQU'UN D'AUTRE (DM, groupe, discussion
+    // d'activité après acceptation) : pastille sur l'onglet Messages. Pas pour
+    // une conversation que j'ai créée moi-même depuis un autre appareil.
+    // Ni la discussion d'une activité que je GÈRE (un co-organisateur peut l'avoir créée).
+    let _jeGere = false;
+    try {
+      if (String(convId).indexOf("evgrp_") === 0 && typeof _findCanonicalEvent === "function" && typeof _canManageEvent === "function") {
+        const _ev = _findCanonicalEvent(String(convId).slice(6));
+        _jeGere = !!(_ev && _canManageEvent(_ev));
+      }
+    } catch (e) {}
+    if (!_jeGere && !(convData && convData.created_by === MY_UID) && typeof signalerNouvelleConversation === "function") {
+      signalerNouvelleConversation(newConv);
+    }
     conversationsState = deduplicateConversations([newConv, ...getConversations()]);
     saveConversations();
     if (window.PASSIO_REALTIME_V2 && window._subscribePrivateConv) window._subscribePrivateConv(convId);
@@ -13309,7 +13489,7 @@ async function _rtAjoutConversationRecu(r) {
           if (cc) {
             cc.messages = msgs;
             cc.lastAt = (msgs[msgs.length - 1] && msgs[msgs.length - 1].at) || cc.lastAt;
-            if (window._openedConvId !== convId) cc.unread = msgs.filter(m => m.from !== "me").length;
+            if (window._openedConvId !== convId) cc.unread = Math.max(cc._nouvelle ? 1 : 0, msgs.filter(m => m.from !== "me").length);
             conversationsState = deduplicateConversations(getConversations());
             saveConversations();
           }
@@ -13317,6 +13497,7 @@ async function _rtAjoutConversationRecu(r) {
       } catch(e) {}
     }
     try { renderMessages(); } catch(e) {}
+    try { if (typeof renderMsgBadge === "function") renderMsgBadge(); } catch(e) {}
   } catch(e) {
     // Jamais muet : un `catch` vide masquait aussi une ReferenceError.
     try { diagLog("rt_ajout_conversation : " + (e && e.message)); } catch (_e) {}
@@ -13351,10 +13532,11 @@ function _rtNotificationRecue(r) {
     // Une validation fait aussi ENTRER dans la discussion du groupe (sujet 134).
     activiteNotifiee(notif.refId, { entrerDiscussion: notif.kind === "event_accepted" });
   }
-  if ((state.notifications || []).some(n => n.id === notif.id)) return;
-  // Notif déjà vue (mémoire locale) : ne pas la re-toaster ni la repasser
-  // en non-lue (cas d'une notif purgée du cache local mais déjà consultée).
-  const _seen = ((state.user && state.user.seenNotifIds) || []).indexOf(notif.id) > -1;
+  // Une copie déjà là ne repasse pas — SAUF une ligne réécrite par la base (même
+  // identifiant, non lue, plus récente : seconde annulation, seconde promotion,
+  // sujet 142), qui est une nouvelle et remplace l'ancienne.
+  const _copie = (state.notifications || []).find(n => n.id === notif.id);
+  if (_copie && !(notif.unread && notif.createdAt > (_copie.createdAt || 0))) return;
   // ⚠️ `mergeSupaNotifs` attend la liste COMPLÈTE du serveur : elle REMPLACE les
   // notifications distantes par celles qu'on lui passe. Lui passer la seule
   // nouvelle vidait la cloche de toutes les autres jusqu'à la relecture
@@ -13363,10 +13545,11 @@ function _rtNotificationRecue(r) {
   const _dejaLa = (state.notifications || []).filter(n => n && n.fromSupabase && n.id !== notif.id);
   const _texteToast = _texteBrutNotif(_texteNotifListeAttente(notif));
   mergeSupaNotifs([notif].concat(_dejaLa));
-  if (_seen) return;
-  // Le toast ne montre que ce que la cloche a GARDÉ : `mergeSupaNotifs` écarte un
-  // émetteur bloqué, et le toast partait quand même (défaut préexistant).
-  if (!(state.notifications || []).some(n => n.id === notif.id)) return;
+  // Le toast ne montre que ce que la cloche a GARDÉ, et NON LU : `mergeSupaNotifs`
+  // écarte un émetteur bloqué et repasse « lue » une notification déjà vue (mémoire
+  // locale, cas d'une notif purgée du cache mais déjà consultée) — sauf rafraîchie.
+  const _gardee = (state.notifications || []).find(n => n.id === notif.id);
+  if (!_gardee || !_gardee.unread) return;
   if ((notif.kind === "event_update" || notif.kind === "event_cancelled" || notif.kind === "event_accepted") &&
       typeof signalerChangementSortie === "function") signalerChangementSortie();
   // Demande de participation : le texte serveur ne nomme personne — le toast
@@ -14713,6 +14896,11 @@ function _motifRefusRsvp(error) {
   const x = /activite_(complete|annulee|passee|introuvable)/.exec(m);
   if (x) return x[1];
   if (/inscriptions_jour_limite/.test(m)) return "limite";
+  // n° 212 (2026-11-28, `inscription_gardee`) : une seule redemande après un refus
+  // de l'organisation, 24 h après ; aucune après deux. Motifs propres à l'écran —
+  // le parcours les compte sous le code fermé « limite » (`_setEventRsvpUn`).
+  const r = /redemande_(trop_tot|epuisee)/.exec(m);
+  if (r) return "redemande_" + r[1];
   if (/organisateur_bloque/.test(m)) return "bloque";
   if (String((error && error.code) || "") === "23503") return "introuvable";
   return null;

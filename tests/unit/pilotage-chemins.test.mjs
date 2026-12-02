@@ -1013,13 +1013,22 @@ test("ouvertures aujourd'hui (2026-11-27) : le 3ᵉ nombre compte TOUT appareil 
   const compte = (id, email) => ({ id, email, email_confirmed_at: "2026-11-01T00:00:00Z", created_at: "2026-11-01T00:00:00Z", app_metadata: { provider: "email" } });
   const zoe = compte("44444444-4444-4444-8444-444444444444", "zoe@exemple.fr");
   const e2e = compte("55555555-5555-4555-8555-555555555555", "robot@passio-e2e.test");
+  const marc = compte("66666666-6666-4666-8666-666666666666", "marc@exemple.fr");
   const ligne = (device_id, ms, extra = {}) => ({ env: "production", type: "session", action: "start", device_id, received_at: iso(ms), meta: {}, ...extra });
   await monter({
-    utilisateurs: [PILOTE, zoe, e2e],
+    utilisateurs: [PILOTE, zoe, e2e, marc],
     tables: {
-      profiles: [{ id: zoe.id, username: "Zoé d'Annecy" }],
+      profiles: [{ id: zoe.id, username: "Zoé d'Annecy" }, { id: marc.id, username: "Marc R" }],
       telemetry_events: [
         ligne("app-anonyme", maintenant - 1000, { platform: "ios", meta: { src: "instagram" } }),
+        ligne("app-anonyme", maintenant - 900, { type: "context", action: "lieu", meta: { lieu: "Annecy", region: "Auvergne-Rhône-Alpes", pays: "FR" } }),
+        // 2026-12-01 : PWA rouverte, jeton expiré — l'ouverture part SANS compte, une ligne api le porte.
+        ligne("app-marc", maintenant - 5000),
+        ligne("app-marc", maintenant - 4000, { type: "api", action: "GET posts", auth_uid: marc.id }),
+        // Contre-revue 2026-12-01 : plus de 100 visiteurs PLUS récents que Marc (la recherche ne s'arrête
+        // pas au premier lot vide), et un identifiant d'appareil forgé qui ne repart jamais dans un filtre.
+        ...Array.from({ length: 120 }, (_, i) => ligne("anon-" + i, maintenant - 1500 - i)),
+        ligne('x",y(z)', maintenant - 1200),
         ligne("app-zoe", maintenant - 3000, { auth_uid: zoe.id, platform: "android" }),
         ligne("app-zoe", maintenant - 2000, { type: "lifecycle", action: "visible", auth_uid: zoe.id }),
         ligne("app-hier", minuit - 60e3),
@@ -1032,14 +1041,18 @@ test("ouvertures aujourd'hui (2026-11-27) : le 3ᵉ nombre compte TOUT appareil 
   });
   const e = await action({ action: "etat" });
   assert.equal(e.status, 200);
-  assert.equal(e.corps.ouvertures.total, 2);
-  assert.equal(e.corps.ouvertures.avecCompte, 1);
-  assert.equal(e.corps.ouvertures.ouvertures, 3);
+  assert.equal(e.corps.ouvertures.total, 124);
+  assert.equal(e.corps.ouvertures.avecCompte, 2, "Marc, dont seule une ligne api porte le compte, est un compte — même derrière 120 visiteurs");
+  assert.equal(e.corps.ouvertures.ouvertures, 125);
   assert.ok(!("liste" in e.corps.ouvertures), "l'accueil ne porte que le nombre");
   const r = await action({ action: "ouvertures", page: 1 });
   assert.equal(r.status, 200);
-  assert.equal(r.corps.total, 2);
-  assert.deepEqual(r.corps.appareils.map((a) => [a.compte, a.nom, a.source]), [[false, null, "instagram"], [true, "Zoé d'Annecy", null]]);
+  assert.equal(r.corps.total, 124);
+  const vus = [];
+  for (let p = 1; p <= (r.corps.pages || 1); p++) vus.push(...(p === 1 ? r.corps : (await action({ action: "ouvertures", page: p })).corps).appareils);
+  assert.deepEqual(vus[0], { ...vus[0], compte: false, source: "instagram", lieu: "Annecy" });
+  assert.ok(vus.some((a) => a.compte && a.nom === "Zoé d'Annecy"));
+  assert.ok(vus.some((a) => a.compte && a.nom === "Marc R"), "Marc est retrouvé au-delà des 100 premiers appareils");
   const texte = JSON.stringify(r.corps);
   assert.ok(!texte.includes("@") && !texte.includes(zoe.id) && !texte.includes("app-"), "ni e-mail, ni identifiant, ni appareil");
   assert.deepEqual(ecrituresHorsMarque(), [], "lire n'écrit rien");

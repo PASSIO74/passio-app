@@ -1052,6 +1052,57 @@ function _suivreCorpsCarteProfil() {
   }
 }
 
+// ── La hauteur RÉELLE du rail des passions, pour la même répartition
+// (2026-12-01). Le titre d'une passion s'écrit désormais EN ENTIER, sur autant de
+// lignes qu'il lui faut (Benjamin : « affiche les titres des passions en entier
+// sur les bulles de passion, que l'on puisse tout lire ») : le rail n'a plus la
+// hauteur fixe de 65 px que `--espace-profil` supposait — 101 px mesurés avec un
+// titre de quatre lignes, et la rangée de formats repassait sous la barre du
+// bas. On le MESURE donc, exactement comme le corps de la carte, et on pose
+// `--rail-profil` sur l'écran (styles.css, bloc `#screen-profiles`).
+// ⚠️ Le rail est un nœud qui peut être RECRÉÉ (retiré par la coupure d'UI-8,
+// refait par `renderProfilePassionRail`) : on suit le nœud COURANT, jamais le
+// premier vu — un observateur resté sur un nœud détaché ne mesure plus rien.
+// ⚠️ La variable ne règle que des MARGES autour du rail et la hauteur de la photo
+// au-dessus : la boîte du rail n'en dépend pas, aucune boucle. Écran masqué =
+// hauteur 0 : on garde la dernière mesure. Rail retiré (`rail` nul) : la variable
+// part avec lui, et la formule retombe sur ses 65 px d'avant.
+var _railProfilObs = null;
+var _railProfilNoeud = null;
+var _railProfilPx = 0;
+function _suivreRailProfil(rail) {
+  var ecran = document.getElementById("screen-profiles");
+  if (!ecran) return;
+  if (!rail) {
+    if (_railProfilObs && _railProfilNoeud) { try { _railProfilObs.unobserve(_railProfilNoeud); } catch (e) {} }
+    _railProfilNoeud = null;
+    _railProfilPx = 0;
+    ecran.style.removeProperty("--rail-profil");
+    return;
+  }
+  if (rail === _railProfilNoeud || typeof ResizeObserver !== "function") return;
+  try {
+    if (!_railProfilObs) {
+      _railProfilObs = new ResizeObserver(function () {
+        var r = _railProfilNoeud;
+        if (!r) return;
+        var h = Math.round(r.getBoundingClientRect().height);
+        if (!(h > 0) || h === _railProfilPx) return;
+        _railProfilPx = h;
+        ecran.style.setProperty("--rail-profil", h + "px");
+      });
+    } else if (_railProfilNoeud) {
+      _railProfilObs.unobserve(_railProfilNoeud);
+    }
+    _railProfilNoeud = rail;
+    _railProfilObs.observe(rail);
+  } catch (e) {
+    // Repli : la formule garde son rail supposé de 65 px. Journalisé, jamais muet.
+    _railProfilNoeud = null;
+    try { if (typeof diagLog === "function") diagLog("profil_rail_mesure " + (e && e.message)); } catch (x) {}
+  }
+}
+
 function renderMainProfile() {
   _suivreCorpsCarteProfil();
   var g = state.user.general || {};
@@ -1214,8 +1265,11 @@ function openMyPostsTab() {
 // est un vrai bouton (rôle, clavier) ; le profil ouvert depuis une LISTE sait
 // y revenir (« ← Abonnés »), au lieu de ramener à mon profil.
 // 2026-11-13 (Benjamin) : plus de ligne de passions sous le pseudo, ici non plus.
-function _personRowHTML(id, u, liste) {
-  return '<div class="personne-ligne" role="button" tabindex="0" onclick="closeModal();openUserProfile(\'' + escapeJsArg(id) + '\',\'' + escapeJsArg(liste ? "liste-" + liste : "") + '\')" style="display:flex;align-items:center;gap:10px;padding:8px;border:1px solid var(--border);border-radius:12px;cursor:pointer;">'
+function _personRowHTML(id, u, liste, proprio) {
+  // 2026-12-01 : la liste d'un AUTRE compte porte son propriétaire dans la
+  // source (« liste-abonnes|<uid> »), pour que « ← Abonnés » ramène à SA liste.
+  var src = liste ? "liste-" + liste + (proprio ? "|" + proprio : "") : "";
+  return '<div class="personne-ligne" role="button" tabindex="0" onclick="closeModal();openUserProfile(\'' + escapeJsArg(id) + '\',\'' + escapeJsArg(src) + '\')" style="display:flex;align-items:center;gap:10px;padding:8px;border:1px solid var(--border);border-radius:12px;cursor:pointer;">'
     + '<div style="width:40px;height:40px;border-radius:50%;background:' + avatarBg(u) + ';display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0;">' + avatarInner(u) + '</div>'
     + '<div style="min-width:0;"><div style="font-weight:700;font-size:14px;color:var(--text);">' + escapeHtml(u.name || 'Utilisateur') + '</div>'
     + '</div></div>';
@@ -1223,14 +1277,70 @@ function _personRowHTML(id, u, liste) {
 function _peopleEmpty(msg) {
   return '<div style="text-align:center;padding:24px;color:var(--muted);font-size:13px;">' + escapeHtml(msg) + '</div>';
 }
-function _peopleModal(title, bodyHTML) {
+function _peopleModal(title, bodyHTML, proprio) {
   // LOT-16 (PRO-C09) : une seule croix — celle d'`openModal`.
-  openModal('<div class="modal-title">' + title + '</div>'
+  // Liste d'un autre compte : un retour vers SON profil (openModal remplace le profil).
+  var retour = proprio
+    ? '<button type="button" class="profil-retour-liste personnes-retour-profil" onclick="openUserProfile(\'' + escapeJsArg(proprio) + '\')">← Profil</button>'
+    : '';
+  openModal(retour + '<div class="modal-title">' + escapeHtml(title) + '</div>'
     + '<div id="peopleListBody" style="display:flex;flex-direction:column;gap:8px;margin-top:8px;max-height:60vh;overflow-y:auto;">' + bodyHTML + '</div>');
 }
+function _estMaListe(uid) {
+  return !uid || (typeof MY_UID !== "undefined" && MY_UID && uid === MY_UID);
+}
+// Lignes de personnes à partir d'identifiants, profils lus en base.
+async function _rangeesPersonnes(ids, liste, proprio) {
+  const { data: profs, error } = await supa.from("profiles").select("id,username,emoji,color,passions,avatar_url").in("id", ids);
+  if (error) throw error;
+  var map = {}; (profs || []).forEach(function(p){ map[p.id] = p; });
+  return ids.map(function(id){
+    var p = map[id] || {};
+    var connu = userById(id) || {};
+    var u = { name: p.username || connu.name || "Utilisateur", profileEmoji: p.emoji || "👤", avatar: p.color || "#64748b",
+      photoUrl: p.avatar_url || connu.photoUrl || null, passions: Array.isArray(p.passions) ? p.passions : (connu.passions || []) };
+    return _personRowHTML(id, u, liste, proprio);
+  }).join("");
+}
+// Liste d'un AUTRE compte (abonnés ou abonnements), lue en base. La RLS de
+// `follows` (follows_lecture : seulement `accepted`, et `graphe_visible` des
+// deux bouts) décide de ce qui sort ; un compte privé que je ne suis pas
+// n'ouvre pas sa liste ici non plus.
+async function _openListeAutreCompte(uid, sens) {
+  var titre = sens === "abonnes" ? "Abonnés" : "Abonnements";
+  _peopleModal(titre, '<div style="text-align:center;padding:20px;color:var(--muted);font-size:12px;">Chargement…</div>', uid);
+  var body = document.getElementById("peopleListBody");
+  var v = window._visited;
+  if (v && v.authorId === uid && v.locked) {
+    if (body) body.innerHTML = _peopleEmpty("Ce compte est privé : abonne-toi pour voir sa liste.");
+    return;
+  }
+  if (typeof supa === "undefined" || !supa) {
+    if (body) body.innerHTML = _peopleEmpty("Liste indisponible pour l'instant.");
+    return;
+  }
+  try {
+    var col = sens === "abonnes" ? "following_id" : "follower_id";
+    var autre = sens === "abonnes" ? "follower_id" : "following_id";
+    const { data: rels, error } = await seulementAbonnementsAcceptes(supa.from("follows").select(autre).eq(col, uid)).limit(500);
+    if (error) throw error;
+    var ids = (rels || []).map(function(r){ return r[autre]; }).filter(Boolean);
+    var vide = sens === "abonnes" ? "Personne ne suit ce compte pour l'instant." : "Ce compte ne suit personne pour l'instant.";
+    if (!ids.length) { if (body) body.innerHTML = _peopleEmpty(vide); return; }
+    var rows = await _rangeesPersonnes(ids, sens, uid);
+    body = document.getElementById("peopleListBody");
+    if (body) body.innerHTML = rows || _peopleEmpty(vide);
+  } catch (e) {
+    console.warn("[_openListeAutreCompte]", e);
+    body = document.getElementById("peopleListBody");
+    if (body) body.innerHTML = _peopleEmpty("Impossible de charger la liste.");
+  }
+}
 
-// Clic « abonnements » : liste des gens que je suis (vraie donnée locale)
-function openFollowingList() {
+// Clic « abonnements » : liste des gens que je suis (vraie donnée locale),
+// ou — avec un identifiant — la liste d'un autre compte (2026-12-01).
+function openFollowingList(uid) {
+  if (!_estMaListe(uid)) return _openListeAutreCompte(uid, "abonnements");
   var ids = state.user.following || [];
   var rows = ids.map(function(id){
     var u = userById(id) || { name: "Utilisateur", profileEmoji: "👤", avatar: "#64748b" };
@@ -1240,7 +1350,8 @@ function openFollowingList() {
 }
 
 // Clic « abonnés » : liste réelle depuis Supabase (follows + profiles)
-async function openFollowersList() {
+async function openFollowersList(uid) {
+  if (!_estMaListe(uid)) return _openListeAutreCompte(uid, "abonnes");
   _peopleModal("Abonnés", '<div style="text-align:center;padding:20px;color:var(--muted);font-size:12px;">Chargement…</div>');
   var body = document.getElementById("peopleListBody");
   if (typeof supa === "undefined" || !supa || typeof MY_UID === "undefined" || !MY_UID) {
@@ -1252,15 +1363,7 @@ async function openFollowersList() {
     var ids = (rels || []).map(function(r){ return r.follower_id; }).filter(Boolean);
     if (!ids.length) { if (body) body.innerHTML = _peopleEmpty("Personne ne te suit encore."); return; }
     // LOT-16 (PRO-C09) : la photo et les passions, comme dans « Abonnements ».
-    const { data: profs } = await supa.from("profiles").select("id,username,emoji,color,passions,avatar_url").in("id", ids);
-    var map = {}; (profs || []).forEach(function(p){ map[p.id] = p; });
-    var rows = ids.map(function(id){
-      var p = map[id] || {};
-      var connu = userById(id) || {};
-      var u = { name: p.username || connu.name || "Utilisateur", profileEmoji: p.emoji || "👤", avatar: p.color || "#64748b",
-        photoUrl: p.avatar_url || connu.photoUrl || null, passions: Array.isArray(p.passions) ? p.passions : (connu.passions || []) };
-      return _personRowHTML(id, u, "abonnes");
-    }).join("");
+    var rows = await _rangeesPersonnes(ids, "abonnes");
     if (body) body.innerHTML = rows || _peopleEmpty("Personne ne te suit encore.");
   } catch (e) {
     if (body) body.innerHTML = _peopleEmpty("Impossible de charger les abonnés.");
@@ -2639,6 +2742,7 @@ function _profilePassionSelected() {
 // `null` remet le neutre (rien de coché = tout), ce qui garde un chemin
 // programmatique vers l'état « toutes » maintenant que la bulle a disparu.
 function setProfilePassion(profileId) {
+  if (_tapFocusProfil(profileId)) { try { toast("Sélection rétablie"); } catch (e) {} return; }
   _migrerFiltresPassion();
   var ids = (state.user.profilePassionIds || []).slice();
   if (!profileId) {
@@ -2647,6 +2751,13 @@ function setProfilePassion(profileId) {
     var i = ids.indexOf(profileId);
     if (i > -1) ids.splice(i, 1); else ids.push(profileId);
   }
+  _appliquerPassionsProfil(ids);
+}
+
+// Pose une sélection ENTIÈRE et repeint UNE fois — partagé par la bascule et
+// par le retour d'un focus (qui, par bascules successives, aurait repeint le
+// profil une fois par passion).
+function _appliquerPassionsProfil(ids) {
   state.user.profilePassionIds = ids;
   // Miroir de compatibilité : une seule cochée se relit par un ancien client,
   // plusieurs ou aucune valent « toutes » pour lui.
@@ -2708,6 +2819,7 @@ function renderProfilePassionRail() {
   // passions », ce rail n'a pas de sens — l'écran historique revient entier.
   if (!passionsUnifieesActives()) {
     if (rail && rail.parentNode) rail.parentNode.removeChild(rail);
+    _suivreRailProfil(null);
     return null;
   }
 
@@ -2720,6 +2832,9 @@ function renderProfilePassionRail() {
   }
   // Sa place : juste avant l'ancre (le `scrollLeft` y est préservé).
   ancrerRailPassions(rail);
+  // Sa hauteur, que les titres écrits en entier font varier (2026-12-01) :
+  // mesurée pour que « tout tienne sur une page » (`--rail-profil`).
+  _suivreRailProfil(rail);
 
   var vivantes = passionsVivantes();
   var selIds = {};
@@ -4066,7 +4181,10 @@ function renderProfileStrip() {
       // Profil) applique déjà cet ordre — le Fil en était le seul survivant.
       emoji: passion.emoji || p.emoji,
       label: passion.label,
-      photoUrl: passionPhotoUrl(passion),
+      // La photo que l'utilisateur a posée sur SA passion (Profil → 📷) passe
+      // AVANT l'illustration du catalogue — même ordre que le rail du Profil
+      // (Benjamin, 2026-12-01 : « elle apparaît dans le profil mais pas dans le fil »).
+      photoUrl: p.photoUrl || p.photo || passionPhotoUrl(passion),
       fallbackUrl: passionPhotoFallback(p.passion),
       selected: isSelected,
       dimmed: isDimmed,
@@ -4767,6 +4885,8 @@ function ouvrirRecherchePassionStudio() {
 // passe désormais par `setFeedView("suivis")`, qui persiste.
 
 function toggleProfileFilter(passionId) {
+  // Toucher la passion « focus » défait le focus (sélection d'avant rétablie).
+  if (_tapFocusFil(passionId)) { try { toast("Sélection rétablie"); } catch (e) {} return; }
   // ⚠️ NE TOUCHE PLUS À « SUIVIS ». La version d'ADR-010 forçait le retour en
   // vue « accueil » ici, parce que le moteur ignorait les passions tant que
   // « Suivis » était allumé — un tap sur une passion n'aurait rien fait sinon.
@@ -4794,6 +4914,248 @@ function toggleProfileFilter(passionId) {
   var appMain = document.getElementById("appMain");
   if (appMain) setTimeout(function() { appMain.scrollTop = 0; }, 60);
 }
+
+// ══════════════════════════════════════════════════════════════════════════
+// APPUI LONG SUR UNE BULLE DE PASSION = « SEULEMENT CELLE-CI » (2026-11-29)
+// ──────────────────────────────────────────────────────────────────────────
+// Demande de Benjamin : « si j'ai 25 passions c'est trop long pour décocher
+// toutes les autres et en garder une seule ; si je reste appuyé longtemps sur
+// une bulle, ça désélectionne toutes les autres » — puis « pareil sur les
+// profils ». Le tap reste une BASCULE ; l'appui long pose une sélection SOLO,
+// sur les TROIS rails multi-sélection qui partagent `passionTileHTML` :
+//   · Fil (`#profileStrip`) : cette passion seule, « Suivis » ÉTEINT — sinon le
+//     fil resterait nourri par les comptes suivis et le geste mentirait.
+//     Appui long sur « Suivis » = Suivis seul, aucune passion.
+//   · Mon profil (`#v9ProfilePassions`) : `profilePassionIds = [id]`.
+//   · Profil visité (`#visitedPassions`) : `_visited.passionSel = {id}`.
+// Les deux profils passent par leurs propres fonctions (remise à zéro puis
+// bascule) : leur miroir de compatibilité et leurs repeints restent les leurs.
+//
+// ⚠️ Écouteurs DÉLÉGUÉS sur `document` : les rails sont réécrits à chaque
+// rendu, un écouteur posé sur une bulle mourrait avec elle.
+// ⚠️ Le clic de synthèse qui suit le relâchement est AVALÉ (phase de capture) :
+// sans cela il rebasculerait aussitôt la bulle qu'on vient de poser en solo.
+// ⚠️ Un glissé annule : les rails défilent au doigt, un défilement n'est pas un appui.
+// ── LE FOCUS SE DÉFAIT (2026-11-29, retour de Benjamin après essai : « il faut
+// tout recocher après pour remettre toutes les passions ; on pourrait pas juste
+// désélectionner la passion focus et revenir à la normale ? »).
+// L'appui long MÉMORISE la sélection d'avant (`avant`). Tant que la sélection
+// est exactement le focus, toucher la bulle focus — ou y rester appuyé de
+// nouveau — RÉTABLIT cette sélection. Un appui long sur une AUTRE bulle déplace
+// le focus et garde la même mémoire. Tout autre changement (tap sur une autre
+// bulle, passion retirée…) fait sortir du focus : la mémoire n'est valable que
+// si la sélection courante est encore celle que le focus a posée (`_focus*Valide`),
+// jamais sur sa seule présence — une mémoire périmée rétablirait autre chose.
+// Fil et mon profil : persistée (le focus survit au rechargement) ; profil
+// visité : le temps de la visite (`_visited`).
+function _memesIds(a, b) {
+  if (!a || !b || a.length !== b.length) return false;
+  var x = a.slice().sort(), y = b.slice().sort();
+  for (var i = 0; i < x.length; i++) if (x[i] !== y[i]) return false;
+  return true;
+}
+
+function _focusFilValide() {
+  try {
+    var f = state.feedFocus;
+    if (!f || !f.id || !f.avant) return null;
+    var sel = Array.from(_activeFeedPassions), suivis = feedFollowingSelected();
+    var ok = (f.id === "__suivis__") ? (sel.length === 0 && suivis) : (!suivis && _memesIds(sel, [f.id]));
+    if (!ok) { state.feedFocus = null; return null; }
+    return f;
+  } catch (e) { return null; }
+}
+
+function _restaurerFocusFil() {
+  var f = _focusFilValide(); if (!f) return false;
+  state.feedFocus = null;
+  // Une passion retirée depuis le focus (du compte ou du référentiel) ne revient
+  // pas : `setFeedPassions` ne borne qu'un COMPTE, d'où ce filtre en plus.
+  var possedees = [];
+  try { possedees = passionsPossedeesIds(); } catch (e) {}
+  var avant = (f.avant.passions || []).filter(function (id) {
+    if (possedees.indexOf(id) >= 0) return true;
+    try { return typeof estPassionCanonique !== "function" || estPassionCanonique(id); } catch (e) { return false; }
+  });
+  try { setFeedPassions(avant, { save: false }); } catch (e) {}
+  try { state.feedFollowingOn = f.avant.suivis !== false; state.feedView = "accueil"; } catch (e) {}
+  saveState();
+  _feedSelectionChanged();
+  return true;
+}
+
+// Appelée par le TAP (`toggleProfileFilter`, `toggleFeedFollowing`) : rend vrai
+// si le tap a défait le focus — le geste est alors consommé.
+function _tapFocusFil(cle) {
+  var f = _focusFilValide();
+  if (!f) return false;
+  if (f.id !== cle) { state.feedFocus = null; return false; }
+  return _restaurerFocusFil();
+}
+
+function _poserFocusFil(cle) {
+  var f = _focusFilValide();
+  var avant = f ? f.avant : { passions: Array.from(_activeFeedPassions), suivis: feedFollowingSelected() };
+  state.feedFocus = { id: cle, avant: avant };
+}
+
+// Rend "retour" quand l'appui long a défait le focus, "solo" sinon.
+function soloFeedPassion(passionId) {
+  if (!passionId) return;
+  var f = _focusFilValide();
+  if (f && f.id === passionId) { _restaurerFocusFil(); return "retour"; }
+  _poserFocusFil(passionId);
+  try { setFeedPassions([passionId], { save: false }); } catch (e) { _activeFeedPassions = new Set([passionId]); }
+  try { state.feedFollowingOn = false; state.feedView = "accueil"; } catch (e) {}
+  try { state.currentMood = "all"; } catch (e) {}
+  saveState();
+  _feedSelectionChanged();
+  return "solo";
+}
+
+function soloFeedFollowing() {
+  var f = _focusFilValide();
+  if (f && f.id === "__suivis__") { _restaurerFocusFil(); return "retour"; }
+  _poserFocusFil("__suivis__");
+  try { setFeedPassions([], { save: false }); } catch (e) { _activeFeedPassions = new Set(); }
+  try { state.feedFollowingOn = true; state.feedView = "accueil"; } catch (e) {}
+  saveState();
+  _feedSelectionChanged();
+  return "solo";
+}
+
+// ── Mon profil ──
+function _focusProfilValide() {
+  try {
+    var f = state.user.profilePassionFocus;
+    if (!f || !f.id || !Array.isArray(f.avant)) return null;
+    if (!_memesIds(state.user.profilePassionIds || [], [f.id])) { state.user.profilePassionFocus = null; return null; }
+    return f;
+  } catch (e) { return null; }
+}
+var _focusProfilEnCours = false;
+function _restaurerFocusProfil() {
+  var f = _focusProfilValide(); if (!f) return false;
+  state.user.profilePassionFocus = null;
+  var existants = {};
+  (state.user.profiles || []).forEach(function (p) { if (p && p.id) existants[p.id] = 1; });
+  _migrerFiltresPassion();
+  _appliquerPassionsProfil(f.avant.filter(function (id) { return existants[id]; }));
+  return true;
+}
+// Appelée en tête de `setProfilePassion` (le TAP) ; jamais pendant un solo ou
+// une restauration, qui passent eux-mêmes par `setProfilePassion`.
+function _tapFocusProfil(profileId) {
+  if (_focusProfilEnCours || !profileId) return false;
+  var f = _focusProfilValide();
+  if (!f) return false;
+  if (f.id !== profileId) { state.user.profilePassionFocus = null; return false; }
+  return _restaurerFocusProfil();
+}
+function soloProfilePassion(profileId) {
+  if (!profileId) return;
+  var f = _focusProfilValide();
+  if (f && f.id === profileId) { _restaurerFocusProfil(); return "retour"; }
+  var avant = f ? f.avant : (state.user.profilePassionIds || []).slice();
+  _focusProfilEnCours = true;
+  try { setProfilePassion(null); setProfilePassion(profileId); } finally { _focusProfilEnCours = false; }
+  state.user.profilePassionFocus = { id: profileId, avant: avant };
+  saveState();
+  return "solo";
+}
+
+// ── Profil visité ──
+function _focusVisiteValide() {
+  var v = window._visited;
+  if (!v || !v.focus) return null;
+  if (!_memesIds(Array.from(v.passionSel || []), [v.focus.id])) { v.focus = null; return null; }
+  return v.focus;
+}
+var _focusVisiteEnCours = false;
+function _restaurerFocusVisite() {
+  var f = _focusVisiteValide(); if (!f) return false;
+  window._visited.focus = null;
+  // Une seule passe de rendu, comme `setVisitedPassion` (app-04) : interface
+  // puis les DEUX sections.
+  window._visited.passionSel = new Set(f.avant);
+  try { _syncVisitedUI(); } catch (e) {}
+  try { _renderVisitedContent(); } catch (e) {}
+  try { _renderVisitedEvents(); } catch (e) {}
+  return true;
+}
+function _tapFocusVisite(pid) {
+  if (_focusVisiteEnCours || !pid) return false;
+  var f = _focusVisiteValide();
+  if (!f) return false;
+  if (f.id !== pid) { window._visited.focus = null; return false; }
+  return _restaurerFocusVisite();
+}
+function soloVisitedPassion(pid) {
+  if (!pid || !window._visited) return;
+  var f = _focusVisiteValide();
+  if (f && f.id === pid) { _restaurerFocusVisite(); return "retour"; }
+  var avant = f ? f.avant : Array.from(window._visited.passionSel || []);
+  _focusVisiteEnCours = true;
+  try { setVisitedPassion(null); setVisitedPassion(pid); } finally { _focusVisiteEnCours = false; }
+  window._visited.focus = { id: pid, avant: avant };
+  return "solo";
+}
+
+var APPUI_LONG_BULLE_MS = 500;
+(function () {
+  if (typeof document === "undefined") return;
+  var RAILS = "#profileStrip, #v9ProfilePassions, #visitedPassions";
+  // `arme` : l'appui long s'est déclenché, le doigt est encore posé.
+  // `faitA` : instant du RELÂCHEMENT qui a suivi — la fenêtre qui avale le clic
+  // de synthèse part de là, jamais du déclenchement (sinon un appui tenu plus
+  // de 1,3 s laissait passer le clic, qui rebasculait la bulle aussitôt posée).
+  var minuteur = null, depart = null, arme = false, faitA = 0;
+  function bulle(t) {
+    var b = t && t.closest ? t.closest(".profile-tile[data-passion-tile]") : null;
+    return (b && b.parentElement && b.parentElement.matches(RAILS)) ? b : null;
+  }
+  function annuler() { clearTimeout(minuteur); minuteur = null; depart = null; }
+  function solo(rail, cle) {
+    if (rail === "profileStrip") return (cle === "__suivis__") ? soloFeedFollowing() : soloFeedPassion(cle);
+    if (rail === "v9ProfilePassions") return soloProfilePassion(cle);
+    if (rail === "visitedPassions") return soloVisitedPassion(cle);
+  }
+  document.addEventListener("pointerdown", function (e) {
+    // Un nouveau geste commence : ce qui restait du précédent ne vaut plus.
+    arme = false; faitA = 0;
+    var b = bulle(e.target); if (!b) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    annuler();
+    depart = { x: e.clientX, y: e.clientY };
+    var rail = b.parentElement.id, cle = b.getAttribute("data-passion-tile");
+    var nom = b.getAttribute("title") || "";
+    minuteur = setTimeout(function () {
+      minuteur = null; depart = null; arme = true;
+      try { if (navigator.vibrate) navigator.vibrate(15); } catch (x) {}
+      var issue;
+      try { issue = solo(rail, cle); } catch (x) { if (typeof diagLog === "function") diagLog("appui_long_bulle " + (x && x.message)); return; }
+      try {
+        toast(issue === "retour" ? "Sélection rétablie"
+          : (cle === "__suivis__" ? "Seulement les comptes suivis" : ("Seulement " + (nom || "cette passion"))) + " · touche-la pour revenir");
+      } catch (x) {}
+    }, APPUI_LONG_BULLE_MS);
+  }, { passive: true });
+  document.addEventListener("pointermove", function (e) {
+    if (!depart) return;
+    if (Math.abs(e.clientX - depart.x) > 10 || Math.abs(e.clientY - depart.y) > 10) annuler();
+  }, { passive: true });
+  document.addEventListener("pointerup", function () {
+    annuler();
+    if (arme) { arme = false; faitA = Date.now(); }
+  }, { passive: true });
+  document.addEventListener("pointercancel", function () { annuler(); arme = false; }, { passive: true });
+  document.addEventListener("click", function (e) {
+    if (faitA && Date.now() - faitA < 600 && bulle(e.target)) { e.preventDefault(); e.stopPropagation(); }
+    faitA = 0;
+  }, true);
+  // Le menu contextuel (appui long Android, clic droit) ne s'ouvre pas sur une bulle.
+  document.addEventListener("contextmenu", function (e) { if (bulle(e.target)) e.preventDefault(); });
+})();
 
 function selectAllProfiles() {
   // ⚠️ Le nom trompe : aucune passion active ne veut PAS dire « tout le fil ».

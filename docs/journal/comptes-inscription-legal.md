@@ -11,6 +11,7 @@
 
 ## Sommaire
 
+- 📉 L'ENTONNOIR D'INSCRIPTION SURVIT À LA PURGE — chaque étape agrégée par appareil et par jour (2026-12-01)
 - 🪪 LA FEUILLE « AVANT DE CONTINUER » DIT VRAI À CHAQUE COMPTE (2026-11-22)
 - 🚧 CONNEXION — CHAQUE IMPASSE LAISSE UNE TRACE ET DIT VRAI (2026-11-21)
 - 🧭 PARCOURS DU NOUVEL INSCRIT — cinq frictions retirées avant les premiers testeurs (2026-11-20)
@@ -953,3 +954,26 @@ libellé de la case contient déjà « accepte les conditions générales » : l
 laisserait passer la disparition de l'intro).
 Hors périmètre, relevé : un compte dont l'accord date d'une version ANTÉRIEURE des CGU (régime
 13 ans) n'est jamais re-sollicité, car le critère ignore `cgu_version`.
+
+## 📉 L'ENTONNOIR D'INSCRIPTION SURVIT À LA PURGE — chaque étape agrégée par appareil et par jour (2026-12-01)
+
+Demande de Benjamin : « parcours d'inscription ». **Mesuré au canal ① le 01/12, avant toute modification.**
+- **Comptes (auth.users, hors e2e et éditeur).** 90 j : 13 créés (4 par Google), 12 confirmés, délai médian de confirmation **20 s**, 1 seul jamais confirmé. 30 j : 5 créés, 4 confirmés. **La confirmation n'est pas le maillon faible.**
+- **Haut de l'entonnoir.** `croissance_jour` : 130 visites (appareil-jour) et 4 inscriptions en 30 j. La télémétrie brute (3 j) ne contenait qu'**un** nouveau visiteur public : aucune étape entre l'arrivée et le compte ne pouvait être désignée comme le point de décrochage. Le correctif utile n'était donc pas une modification d'écran au jugé, mais la mesure.
+
+**Ce qui change**
+- `migration_croissance_entonnoir_2026-12-01.sql` ① : `telemetrie_protegee` protège les huit actions de l'entonnoir de la purge courte, comme `acq_signup`. ② `agreger_croissance(date)` ajoute huit mesures à `croissance_jour`, une clé par appareil et par jour (`premiere_visite`, `bienvenue_vue`, `passions_choisies`, `formulaire_inscription`, `inscription_envoyee`, `depart_google`, `inscription_refusee`, `inscription_attente`). Le reste de la fonction est recopié de la définition LUE EN PROD (`pg_get_functiondef`), pas des fichiers. Aucune table, aucun droit, aucune planification ne change.
+- Client : deux signaux manquaient. `welcome_shown { known }` à la pose de la carte de bienvenue (`poserBienvenue`) ; `auth_google_started { kind }` dans `onbGoogleAuth`, APRÈS le refus sans accord (le départ vers Google n'émet pas `auth_submitted` : un tiers des comptes naissaient hors mesure).
+- Pilotage : section « Parcours d'inscription » de l'onglet Croissance (`entonnoir()` de `_shared/croissance.js`) : quatre étapes OBLIGATOIRES (visite sans compte → carte vue → formulaire ouvert → inscription envoyée, e-mail + Google de création), le passage depuis l'étape d'avant, le plus faible nommé ; passions choisies (facultatif), comptes en attente et refus à côté.
+
+**Pièges**
+- ⚠️ **UN AGRÉGAT QUI SE RÉÉCRIT DOIT LIRE UNE SOURCE QUI VIT** (contre-revue, P0, trouvé AVANT la fusion) : `agreger_croissance` réécrit le jour ENTIER, et `purge_telemetrie_breve` (:52) le ré-agrège chaque heure en retirant les `action` de plus de 26 h. Sans protection, chaque jour de l'entonnoir retombait à zéro en ~50 h. Toute nouvelle mesure de `croissance_jour` passe par `telemetrie_protegee` (banc ⑦).
+- ⚠️ **Un entonnoir n'a que des étapes OBLIGATOIRES** : « passions choisies » est facultatif (« Créer un compte » y mène sans), et le départ Google n'émet pas `auth_submitted`. Les mettre dans la chaîne désignait un faux maillon faible ; un passage > 100 % n'est jamais le maillon faible.
+- ⚠️ **Des appareils-jours, pas des personnes** : un appareil revenu deux jours compte deux fois à chaque étape. Le RAPPORT entre étapes se lit, l'absolu non.
+- ⚠️ `auth_submitted` porte aussi la CONNEXION : seule `kind = 'signup'` entre dans `inscription_envoyee` (banc ③).
+- ⚠️ Une étape à 0 ne donne pas « 0 % » à la suivante : `passage = null` (« — »), même règle que la rétention.
+- ⚠️ Les jours déjà purgés ne gagnent rien : l'entonnoir commence à la date d'application (J-2 rejoués par la migration).
+
+**Verrous** : `tests/e2e/entonnoir-inscription.spec.js` (3, réinjection : retirer chaque signal rougit son cas, le témoin reste vert) · `tests/unit/croissance.test.mjs` ⑩ ⑪ · banc `tests/sql/migration-croissance-entonnoir.test.sh`.
+
+**Non fait, délibérément** : modifier l'écran d'inscription sans mesure. À relire dans 2 à 4 semaines dans le pilotage : l'étape au plus faible passage désigne le prochain lot.

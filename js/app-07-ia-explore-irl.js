@@ -930,6 +930,49 @@ function _nbInscrits(ev, kind) {
   const c = ev.counts ? Number(ev.counts[k]) : 0;
   return Math.max(n, c > 0 ? c : 0);
 }
+// ── UNE DEMANDE N'EST PAS UNE PARTICIPATION (2026-11-30) ─────────────────────
+// La base range une demande en attente en `rsvp = 'going'` (elle RÉSERVE une
+// place : `event_attendees_capacite_gardee` la compte), et `participants_compte`
+// la compte donc parmi les « going ». Signalé par Benjamin : demande envoyée,
+// pas encore acceptée, et la fiche le montrait déjà dans « Participants (2 / 10) ».
+// Les PLACES restent calculées sur `_nbInscrits` (la place est bien tenue) ; ce
+// qui s'affiche sous le mot « participants » retire ce qu'on SAIT être en
+// attente — et la seule chose sue avec certitude est MA propre demande
+// (`_etatParticipationAffiche`). L'organisation garde le total, avec la mention
+// « dont N en attente » (`demandesAValider`) : ce nombre est un cache d'une
+// minute, le soustraire pourrait retirer quelqu'un qui est déjà parti. Un tiers
+// ne peut pas savoir qui est validé (lecture réservée à l'organisation) : rien
+// n'est inventé.
+function _nbDemandesConnues(ev) {
+  if (!ev) return 0;
+  try {
+    if (_etatParticipationAffiche(ev) !== "demande") return 0;
+    // On ne retire que MA ligne, et seulement si elle est bien dans la liste :
+    // un état local périmé (demande supprimée côté organisation, pas encore
+    // relue) retirerait sinon un AUTRE participant (contre-revue du 2026-11-30).
+    const src = _sortiePourParticipation(ev) || ev;
+    return (src.attendees || []).some(a => a === MY_UID || a === "me") ? 1 : 0;
+  }
+  catch (e) { try { diagLog("participants : demande — " + (e && e.message)); } catch (_) {} }
+  return 0;
+}
+// Depuis `migration_participants_confirmes_2026-11-30.sql`, la base rend aussi
+// `counts.confirmes` (validés + organisation) : c'est LUI qui fait foi pour le
+// mot « participants ». Un geste optimiste ne le touche pas — une inscription
+// est une DEMANDE, elle ne confirme rien — sauf celui d'une participation déjà
+// confirmée qui se retire (`_ajusterCompteInscrits`). Base pas migrée ou
+// compteur illisible : l'ancien calcul (tous les « going », moins MA demande).
+function _confirmesServeur(ev) {
+  const src = ev ? (_sortiePourParticipation(ev) || ev) : null;
+  const c = src && src.counts ? src.counts.confirmes : undefined;
+  return typeof c === "number" && isFinite(c) && c >= 0 ? c : null;
+}
+function _nbParticipantsConfirmes(ev) {
+  const c = _confirmesServeur(ev);
+  if (c !== null) return Math.min(c, _nbInscrits(ev, "going"));
+  return Math.max(0, _nbInscrits(ev, "going") - _nbDemandesConnues(ev));
+}
+
 // Un geste optimiste (je viens / je quitte) déplace aussi le compteur serveur
 // mémorisé, sinon « quitter » laissait le nombre d'avant jusqu'au prochain
 // chargement (le max ci-dessus ne sait pas descendre tout seul).
@@ -1143,7 +1186,7 @@ async function _entrerDiscussionValidee(id) {
     if (typeof convTombLoad === "function" && typeof convTombHas === "function" && convTombHas(convTombLoad(), "conv", ev.convId)) return false;
   } catch (e) { return false; }
   _discussionsTentees.add(ev.convId);
-  const entre = await _joinEventConversation(ev);
+  const entre = await _joinEventConversation(ev, { signaler: true });
   if (entre) { try { if (typeof renderMessages === "function") renderMessages(); } catch (e) {} }
   return entre;
 }
@@ -1484,6 +1527,26 @@ const FRANCE_CITIES = {
   "amman":          [31.9454, 35.9284],
 };
 
+// ⚠️ UN QUARTIER N'EST PAS UNE VILLE (2026-11-27). Le dictionnaire sert aussi à
+// placer une activité dont la ville est « Alfama » ou « Mitte » (`cityToLatLng`,
+// où ces clés restent utiles) ; mais le SÉLECTEUR de ville les proposait comme
+// des villes de référence (« Côte De Granit Rose », « Souks »), et
+// `getClosestCity` nommait « Alfama » la position d'une personne à Lisbonne.
+// Ces clés-ci (quartiers, sites, monuments, régions) sont exclues des deux.
+const IRL_LIEUX_NON_COMMUNES = new Set([
+  "la défense", "la defense",
+  "alfama", "baixa", "bairro alto", "chiado", "belém", "belem", "lx factory",
+  "mitte", "kreuzberg", "friedrichshain", "prenzlauer", "prenzlauer berg",
+  "brandenburg", "brandenburger", "east side", "mauerpark",
+  "médina", "medina", "jemaa el-fna", "jemaa el fna", "majorelle", "jardin majorelle",
+  "souks", "atlas", "ourika", "vallée de l'ourika",
+  "shibuya", "shinjuku", "asakusa", "akihabara", "ginza", "harajuku", "ueno",
+  "fushimi", "fushimi inari", "arashiyama", "gion", "kinkaku-ji",
+  "cap fréhel", "cap frehel", "ploumanac'h", "ploumanach", "granit rose",
+  "côte de granit rose", "cote de granit rose", "pointe du raz",
+  "belle-île", "belle ile", "machu picchu",
+]);
+
 // ════════════════════════════════════════════════════════════════════════
 // GÉOCODAGE — 100 % GRATUIT, SANS CLÉ D'API (2026-07-21)
 // ════════════════════════════════════════════════════════════════════════
@@ -1594,10 +1657,16 @@ function _geoFromPhoton(f) {
 
 // Suggestions d'adresse/lieu. BAN d'abord (France, structuré, autorisé en
 // commercial), Photon en repli mondial.
-async function passioGeoSuggest(query, limit) {
+// `opts.communes` (2026-11-27) : le sélecteur de ville ne veut que des
+// COMMUNES. Sans `type=municipality`, la BAN renvoyait d'abord une rue dont le
+// nom contenait la saisie, et la « commune » proposée prenait les coordonnées
+// de cette rue. Clé de cache distincte : la même saisie, cherchée comme
+// adresse, garde ses réponses.
+async function passioGeoSuggest(query, limit, opts) {
   const q = String(query || "").trim();
   if (q.length < 3) return [];
-  const key = "s:" + q.toLowerCase() + ":" + (limit || 6);
+  const communes = !!(opts && opts.communes);
+  const key = "s:" + q.toLowerCase() + ":" + (limit || 6) + (communes ? ":c" : "");
   const hit = _geoCacheGet(key);
   if (hit !== undefined) return hit;
 
@@ -1609,7 +1678,7 @@ async function passioGeoSuggest(query, limit) {
   // géocodeur. Seule une vraie réponse (même vide) des fournisseurs se cache.
   let echec = false;
   const ban = await _geoThrottle(() => _geoFetchJson(
-    "https://api-adresse.data.gouv.fr/search/?limit=" + (limit || 6) + "&q=" + encodeURIComponent(q)));
+    "https://api-adresse.data.gouv.fr/search/?limit=" + (limit || 6) + (communes ? "&type=municipality" : "") + "&q=" + encodeURIComponent(q)));
   if (ban === null) echec = true;
   if (ban && ban.features && ban.features.length) out = ban.features.map(_geoFromBan);
 
@@ -1815,6 +1884,7 @@ function _irlCityList() {
   if (window._irlCityListCache) return window._irlCityListCache;
   const byCoord = {};
   Object.keys(FRANCE_CITIES).forEach(key => {
+    if (IRL_LIEUX_NON_COMMUNES.has(key)) return;
     const c = FRANCE_CITIES[key];
     const k = c[0].toFixed(3) + "," + c[1].toFixed(3);
     const prev = byCoord[k];
@@ -1847,6 +1917,7 @@ function getClosestCity(lat, lng) {
   let closestDistance = Infinity;
 
   for (const cityName in FRANCE_CITIES) {
+    if (IRL_LIEUX_NON_COMMUNES.has(cityName)) continue;
     const coords = FRANCE_CITIES[cityName];
     const dist = calculateDistance(lat, lng, coords[0], coords[1]);
     if (dist < closestDistance) {
@@ -1915,6 +1986,51 @@ function _memoriserIrlVille(name, lat, lng) {
     l.unshift({ name: String(name).slice(0, 80), lat: Number(lat), lng: Number(lng) });
     localStorage.setItem(IRL_VILLES_RECENTES_KEY, JSON.stringify(l.slice(0, IRL_VILLES_RECENTES_MAX)));
   } catch (e) { _diag("[IRL] villes récentes non mémorisées: " + (e && e.message)); }
+}
+
+// La VILLE DE RÉFÉRENCE choisie à la main survit à la session (2026-11-28,
+// sujet 123) : après un rechargement, « Où ? » revenait à « Choisir une
+// ville » et les distances disparaissaient. La position GPS, elle, n'est
+// JAMAIS écrite : elle se redemande. La clé est dans `ACCOUNT_SCOPED_KEYS`
+// (app-02, purgée à la déconnexion), et l'entrée porte son PROPRIÉTAIRE : un
+// changement de compte sans purge (retour OAuth, `onAuthStateChange`) ne fait
+// pas réapparaître la ville de l'autre compte.
+var IRL_VILLE_REF_KEY = "passio_irl_ville_reference_v1";
+
+function _irlVilleProprietaire() {
+  try { return (typeof _uidEstUnCompte === "function" && _uidEstUnCompte()) ? String(MY_UID) : "visiteur"; }
+  catch (e) { return "visiteur"; }
+}
+
+function _irlVilleEcrire(ville) {
+  try {
+    if (!ville) { localStorage.removeItem(IRL_VILLE_REF_KEY); return; }
+    var c = ville.coords;
+    if (!ville.name || !c || !isFinite(c[0]) || !isFinite(c[1])) return;
+    localStorage.setItem(IRL_VILLE_REF_KEY, JSON.stringify({
+      owner: _irlVilleProprietaire(), id: String(ville.id || "geo").slice(0, 40),
+      name: String(ville.name).slice(0, 80), lat: Number(c[0]), lng: Number(c[1]),
+    }));
+  } catch (e) { _diag("[IRL] ville de référence non mémorisée: " + (e && e.message)); }
+}
+
+// Rétablit la ville du compte COURANT, une fois par compte. Appelée en tête de
+// `renderIRL` et de `irlLieuReference` : le compte n'est pas encore connu au
+// chargement du script, il l'est au premier rendu (ou au suivant).
+function _irlVilleRestaurer() {
+  var moi = _irlVilleProprietaire();
+  if (window._irlVilleVuePour === moi) return;
+  var premier = window._irlVilleVuePour === undefined;
+  window._irlVilleVuePour = moi;
+  // Le compte a CHANGÉ dans la session : la ville de l'autre compte part.
+  if (!premier) irlSelectedCity = null;
+  if (irlSelectedCity) return;
+  try {
+    var v = JSON.parse(localStorage.getItem(IRL_VILLE_REF_KEY) || "null");
+    if (!v || v.owner !== moi || typeof v.name !== "string" || !v.name
+        || !isFinite(v.lat) || !isFinite(v.lng)) return;
+    irlSelectedCity = { id: String(v.id || "geo"), name: v.name, coords: [Number(v.lat), Number(v.lng)] };
+  } catch (e) { /* entrée illisible : on repart sans ville */ }
 }
 
 // Un tap sur une ville récente (sélecteur ou carte « Où ? » de la page Filtre).
@@ -2013,7 +2129,7 @@ function openIrlCitySelector() {
     const brut = searchInput.value.trim();
     remoteT = setTimeout(async () => {
       let res = [];
-      try { res = await passioGeoSuggest(brut, 6); } catch (e) { res = []; }
+      try { res = await passioGeoSuggest(brut, 6, { communes: true }); } catch (e) { res = []; }
       const box = document.getElementById("irlCityRemote");
       if (!box || searchInput.value.trim() !== brut) return;
       // On ne propose que des communes, et pas celles déjà listées localement.
@@ -2062,6 +2178,7 @@ function openIrlCitySelector() {
 function selectIrlGeoCity(name, lat, lng) {
   irlSelectedCity = { id: "geo", name: name, coords: [lat, lng] };
   _memoriserIrlVille(name, lat, lng);
+  _irlVilleEcrire(irlSelectedCity);
   _diag("[IRL] 🏙️ Ville géocodée: " + name);
   updateIrlCityTitle();
   closeModal();
@@ -2077,6 +2194,7 @@ function selectIrlCity(cityId, cityName) {
     coords: FRANCE_CITIES[cityId]
   };
   if (irlSelectedCity.coords) _memoriserIrlVille(cityName, irlSelectedCity.coords[0], irlSelectedCity.coords[1]);
+  _irlVilleEcrire(irlSelectedCity);
   _diag("[IRL] 🏙️ Ville sélectionnée: " + cityName);
   updateIrlCityTitle();
   closeModal();
@@ -2104,6 +2222,7 @@ function useMyPositionForIrl() {
 // Revenir à ta position
 function clearIrlCitySelection() {
   irlSelectedCity = null;
+  _irlVilleEcrire(null);   // effacer la ville l'efface aussi du stockage (sujet 123)
   _diag("[IRL] 🗺️ Retour à ta position");
   updateIrlCityTitle();
   closeModal();
@@ -2189,6 +2308,7 @@ function initIrlMap() {
 // Revenir à la position GPS actuelle de l'utilisateur
 function resetToUserLocation() {
   irlSelectedCity = null;
+  _irlVilleEcrire(null);
   _diag("[IRL] 🗺️ Retour à ta position actuelle");
   updateIrlCityTitle();
   if (irlMap) irlMap.closePopup();
@@ -2381,9 +2501,12 @@ function updateIrlMapMarkers() {
   // LOT-36 (audit UX/UI du 2026-11-10, IRL-C15) : six activités au même lieu
   // (une ville géocodée à sa mairie, un même local) donnaient six marqueurs
   // empilés, impossibles à toucher séparément — le micro-décalage ne les
-  // écartait que de quelques mètres. Les activités d'un même lieu (~100 m) sont
+  // écartait que de quelques mètres. Les activités d'un même point sont
   // regroupées en UNE pastille qui dit leur nombre ; sa bulle les liste toutes.
   // Zoomer n'aurait rien séparé : elles partagent le même point.
+  // ⚠️ « DANS CE SECTEUR », PAS « À CET ENDROIT » (2026-11-27) : la base arrondit
+  // les coordonnées à 0,01° (~1 km), deux lieux distants de 800 m y deviennent
+  // le même point — la pastille ne sait pas qu'ils sont au même endroit.
   const lieux = new Map();
   filtered.forEach(ev => {
     const ll = eventLatLng(ev);
@@ -2396,7 +2519,7 @@ function updateIrlMapMarkers() {
     if (evs.length > 1) {
       const icone = L.divIcon({
         className: "passio-marker-wrap",
-        html: `<div class="passio-marker passio-marker-groupe" aria-label="${evs.length} activités à cet endroit">${evs.length}</div>`,
+        html: `<div class="passio-marker passio-marker-groupe" aria-label="${evs.length} activités dans ce secteur">${evs.length}</div>`,
         iconSize: [40, 40],
         iconAnchor: [20, 20],
         popupAnchor: [0, -18],
@@ -2408,7 +2531,7 @@ function updateIrlMapMarkers() {
       const _exG = evs.map(ev => { try { return !!(window.PassioFirstRun && PassioFirstRun.masquerChiffresDemo(ev)); } catch (e) { return false; } });
       const _tousEx = _exG.every(Boolean);
       mg.bindPopup(`
-        <div class="irl-popup-title">${evs.length} ${_tousEx ? "exemples" : "activités"} à cet endroit</div>
+        <div class="irl-popup-title">${evs.length} ${_tousEx ? "exemples" : "activités"} dans ce secteur</div>
         <div class="irl-popup-liste">${evs.map((ev, i) => {
           const dd = fmtEventDate(ev.date);
           const pp = passionById(ev.passion) || { emoji: "📍", label: "" };
@@ -2422,7 +2545,8 @@ function updateIrlMapMarkers() {
       return;
     }
     const ev = evs[0];
-    // Micro-jitter DÉTERMINISTE basé sur l'id (minimal, évite le chevauchement sans décalage visible)
+    // Micro-jitter DÉTERMINISTE basé sur l'id (±0,001°, ~100 m) : bien en deçà de
+    // l'arrondi serveur à 0,01°, il ne fait qu'écarter deux marqueurs voisins.
     const h = String(ev.id || "").split("").reduce((s, c) => s + c.charCodeAt(0), 0);
     const lat = ll[0] + (((h * 13) % 100) / 50000 - 0.001);
     const lng = ll[1] + (((h * 23) % 100) / 50000 - 0.001);
@@ -2522,8 +2646,8 @@ function toggleIrlMapFullscreen() {
 // était l'icône d'entrée, sans libellé. Le bouton dit maintenant « Fermer la
 // carte » (texte visible, nom accessible) ; appelé par les chemins qui entrent
 // ou sortent du plein écran (bouton, retour, Échap — ces deux derniers passent
-// par `toggleIrlMapFullscreen`). Aucun changement d'écran ne sort du plein
-// écran (constat du 2026-11-27) : la carte y recouvre la navigation.
+// par `toggleIrlMapFullscreen`). Un changement d'écran par une porte extérieure
+// (notification, lien) sort du plein écran dans `goTo` (2026-11-27).
 function majBoutonPleinEcranCarte() {
   try {
     var wrap = document.getElementById("irlMapWrap");
@@ -2630,7 +2754,9 @@ function renderIrlPassionTiles() {
   irlPassionFilters = saved;
 
   const counts = {};
-  pool.forEach(e => { if (e.passion) counts[e.passion] = (counts[e.passion] || 0) + 1; });
+  // Le RÉEL seulement (2026-11-28, sujet 112) : une tuile ne promet pas des
+  // activités qui ne sont que des exemples.
+  pool.forEach(e => { if (e.passion && !_irlEstExemple(e)) counts[e.passion] = (counts[e.passion] || 0) + 1; });
 
   const mine = _irlMyPassions();
   const mineSet = new Set(mine);
@@ -2757,18 +2883,26 @@ function irlCalNavMonth(delta) {
 // Jours (timestamp minuit) portant au moins un événement à venir.
 function _irlEventDaySet() {
   var set = {};
-  var now = Date.now();
+  // Les AUTRES filtres s'appliquent (2026-11-28, sujet 124) : une pastille
+  // promet qu'un tap sur ce jour montre une activité. Le filtre de date est
+  // suspendu le temps du calcul (sinon seuls les jours déjà choisis seraient
+  // pointés), comme `renderIrlPassionTiles` suspend celui de passion.
+  var savedDates = irlDateFilters;
   try {
-    allEvents().forEach(function (e) {
+    irlDateFilters = new Set();
+    _filterIrlEvents(allEvents()).forEach(function (e) {
       var ts = e && e.date;              // même champ que le filtre de date
       if (!ts) return;
       // Seulement ce que la liste montrerait (2026-11-27) : un jour dont la
-      // seule activité est annulée, ou déjà finie, portait une pastille.
-      if (_eventIsCancelled(e) || !_irlDansPeriode(e, now)) return;
+      // seule activité est annulée, ou déjà finie, portait une pastille. Et
+      // seulement le RÉEL (2026-11-28, sujet 112) : 15 jours pointés pour
+      // 15 jours d'exemples.
+      if (_eventIsCancelled(e) || _irlEstExemple(e)) return;
       var d = new Date(ts);
       set[new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()] = 1;
     });
   } catch (err) { /* pas d'événements = pas de pastilles */ }
+  finally { irlDateFilters = savedDates; }
   return set;
 }
 
@@ -2829,6 +2963,19 @@ function _renderIrlInlineCal() {
 function irlCalPick(ts) {
   if (!irlDateFilters) irlDateFilters = new Set();
   var start = irlCustomDate ? _startOfDayTs(irlCustomDate.start) : null;
+  var fin = irlCustomDate ? _startOfDayTs(irlCustomDate.end) : null;
+  // Retoucher une borne de la période choisie la DÉSÉLECTIONNE (2026-11-28,
+  // sujet 124) — et elle seule : les cases « Aujourd'hui », « Cette semaine »…
+  // restent. Avant, retoucher le jour choisi le re-sélectionnait, et la seule
+  // sortie était le ✕, qui efface TOUTES les dates.
+  if (irlDateFilters.has("custom") && start != null && (ts === start || ts === fin)) {
+    irlDateFilters.delete("custom");
+    irlCustomDate = null;
+    window._irlCalPending = false;
+    renderIRL();
+    _renderIrlInlineCal();
+    return;
+  }
   if (window._irlCalPending && start != null && ts > start) {
     irlCustomDate = { start: start, end: _endOfDayTs(ts) };
     window._irlCalPending = false;
@@ -2996,6 +3143,7 @@ function setIrlPassionsMiennes() {
 // ⚠️ Aucun de ces libellés ne part en télémétrie : la position précise de
 // l'utilisateur n'est jamais mesurée (cf. `js/telemetry.js`).
 function irlLieuReference() {
+  _irlVilleRestaurer();
   if (irlSelectedCity) return { nom: irlSelectedCity.name, sub: "Ville choisie" };
   // LOT-25 (IRL-C04) : après un REFUS, le point est le repli Paris — jamais
   // « Position actuelle », que l'écran affichait pour un point qu'il n'a pas.
@@ -3032,13 +3180,23 @@ function irlDateResumeTexte() {
 function _syncIrlFiltersFooter(count) {
   var done = document.getElementById("irlFiltersDoneBtn");
   var reset = document.getElementById("irlFiltersResetBtn");
-  var n = (typeof count === "number") ? count : null;
-  // ⚠️ POINT UNIQUE DE COMPTAGE. Le pied « Afficher N résultats » de la page
+  // La LISTE filtrée (2026-11-28, sujet 112) : le nombre publié est celui des
+  // activités RÉELLES, les exemples sont comptés à part. Un nombre seul reste
+  // accepté (aucun exemple connu).
+  var ex = 0, n = null;
+  if (Array.isArray(count)) {
+    count.forEach(function (e) { if (_irlEstExemple(e)) ex++; });
+    n = count.length - ex;
+  } else if (typeof count === "number") n = count;
+  //⚠️ POINT UNIQUE DE COMPTAGE. Le pied « Afficher N résultats » de la page
   // Filtre (UI-4A5) LIT ce nombre au lieu de refiltrer de son côté : un second
   // comptage divergerait le jour où `_filterIrlEvents` changerait, et personne
   // ne le verrait — les deux nombres restant plausibles.
   window._irlResultCount = n;
-  if (done) {
+  window._irlResultExemples = ex;
+  var avecExemples = irlTexteCompteExemples("Voir");
+  if (done && avecExemples) done.textContent = avecExemples;
+  else if (done) {
     done.textContent = n === null ? "Voir les activités"
       : n === 0 ? "Aucun résultat"
       : n === 1 ? "Voir 1 activité"
@@ -3320,13 +3478,32 @@ function _filterIrlEvents(events) {
 // ailleurs en France, alors que 7 vraies activités attendaient à Lyon. Tri
 // STABLE : l'ordre choisi (imminent, proche, populaire) tient dans chaque groupe.
 function _reelsAvantExemples(list) {
-  var estExemple = function (e) {
-    try { return !!(window.PassioFirstRun && typeof PassioFirstRun.evenementDemo === "function" && PassioFirstRun.evenementDemo(e)); }
-    catch (x) { return false; }
-  };
   var reels = [], exemples = [];
-  (list || []).forEach(function (e) { (estExemple(e) ? exemples : reels).push(e); });
+  (list || []).forEach(function (e) { (_irlEstExemple(e) ? exemples : reels).push(e); });
   return reels.concat(exemples);
+}
+
+// Le discriminant d'une activité d'EXEMPLE, en un seul point (2026-11-28,
+// sujet 112) : `PassioFirstRun.evenementDemo` (identifiant court « e<N> » du
+// seed), le même que celui du tri ci-dessus. Les COMPTEURS de l'écran (pied
+// « Afficher N résultats », tuiles de passions, pastilles du calendrier) ne
+// comptent que le RÉEL : 35 « résultats » annoncés pour 35 exemples faisaient
+// croire à une ville animée qui n'existait pas.
+function _irlEstExemple(e) {
+  try { return !!(window.PassioFirstRun && typeof PassioFirstRun.evenementDemo === "function" && PassioFirstRun.evenementDemo(e)); }
+  catch (x) { return false; }
+}
+
+// Le libellé du compteur quand des EXEMPLES sont affichés (null sinon : chaque
+// pied garde alors son texte). Les exemples s'ajoutent À PART, jamais dans le
+// nombre : « 3 activités · 2 exemples », ou, sans aucune activité réelle,
+// « Aucune activité près de toi pour l'instant · 4 exemples ».
+function irlTexteCompteExemples(verbe) {
+  var n = window._irlResultCount, ex = window._irlResultExemples;
+  if (typeof n !== "number" || !(ex > 0)) return null;
+  var exTxt = ex + (ex === 1 ? " exemple" : " exemples");
+  if (n === 0) return "Aucune activité près de toi pour l'instant · " + exTxt;
+  return (verbe ? verbe + " " : "") + n + (n === 1 ? " activité" : " activités") + " · " + exTxt;
 }
 
 // Tri de la liste : imminent (défaut) / le plus proche / le plus populaire.
@@ -3367,9 +3544,14 @@ function _eventDistanceKm(ev, ref) {
   return calculateDistance(r.lat, r.lng, loc[0], loc[1]);
 }
 
-function _fmtDistance(km) {
+// ⚠️ PAS DE MÈTRES POUR UNE ACTIVITÉ (2026-11-27). Le serveur arrondit lat/lng
+// à 0,01° (`aa_events_coordonnees`, vie privée) : une maille d'environ 1 km.
+// « 411 m » s'affichait à qui se tenait SUR le lieu réel. Sous le kilomètre on
+// dit « moins d'1 km » ; seul un appelant qui mesure deux points exacts passe
+// `exact` (le toast de pointage, qui compare au rayon d'accueil).
+function _fmtDistance(km, exact) {
   if (km == null) return "";
-  if (km < 1) return Math.round(km * 1000) + " m";
+  if (km < 1) return exact ? Math.round(km * 1000) + " m" : "moins d'1 km";
   if (km < 10) return km.toFixed(1).replace(".", ",") + " km";
   return Math.round(km) + " km";
 }
@@ -3431,7 +3613,7 @@ function openIrlFiltersPanel() {
   _syncIrlDistanceUI();
   _syncIrlTimeUI();
   _renderIrlInlineCal();
-  _syncIrlFiltersFooter(_filterIrlEvents(allEvents()).length);
+  _syncIrlFiltersFooter(_filterIrlEvents(allEvents()));
 }
 
 function closeIrlFiltersPanel() {
@@ -3444,14 +3626,9 @@ function closeIrlFiltersPanel() {
 
 function _updateIrlFiltersBtn() {
   var n = _irlActiveFilterCount();
-  var badge = document.getElementById("irlFiltersBadge");
   var clearBtn = document.getElementById("irlFiltersClearBtn");
-  var mainBtn = document.getElementById("irlFiltersBtn");
-  if (badge) { badge.textContent = n > 0 ? n : ""; badge.style.display = n > 0 ? "inline-block" : "none"; }
-  if (mainBtn) {
-    mainBtn.style.borderColor = n > 0 ? "var(--accent)" : "var(--border)";
-    mainBtn.style.color = n > 0 ? "var(--accent)" : "var(--muted)";
-  }
+  // #irlFiltersBadge et #irlFiltersBtn n'existent plus dans le balisage
+  // (remplacés par #irlToolsBtn) : leurs lectures sont retirées (2026-11-27).
   // Pastille du déclencheur « Outils » (panneau contextuel). Même compteur que
   // l'ancien bouton Filtres : nb total de filtres actifs.
   var tBadge = document.getElementById("irlToolsBadge");
@@ -3654,6 +3831,8 @@ function renderIRL() {
   if (_prochaineSortieAccueil && (_prochaineSortieAccueil.compte !== MY_UID || _prochaineSortieAccueil.etat !== state)) {
     actualiserProchaineSortie();
   }
+  // La ville de référence mémorisée du compte courant (sujet 123).
+  _irlVilleRestaurer();
   // Mettre à jour le titre de la ville (sélectionnée ou détectée)
   updateIrlCityTitle();
 
@@ -3712,7 +3891,7 @@ function renderIRL() {
   _syncIrlFilterTabs();
   _syncIrlDistanceUI();
   _syncIrlTimeUI();
-  _syncIrlFiltersFooter(filtered.length);
+  _syncIrlFiltersFooter(filtered);
 
   // Sync filter buttons (Mes events / Inscrit) - multi-select
   document.querySelectorAll("[data-irlfilter]").forEach(function(btn) {
@@ -3890,6 +4069,7 @@ async function _loadEventReactions(ids) {
 function toggleEventLike(id, el) {
   // Mode invité : même porte que le « j'aime » d'une publication (PARC-01).
   if (window.requireAuthentication && !requireAuthentication("aimer")) return;
+  if (_interactionExempleRefusee(id)) return;   // sujet 199 : rien en base pour un exemple
   state.user.likedEvents = state.user.likedEvents || [];
   window._eventLikes = window._eventLikes || {};
   var cur = window._eventLikes[id] || { likes: 0, liked: false, emojiCounts: {} };
@@ -4081,34 +4261,84 @@ function applyEventGifReaction(eventId, gifUrl) {
 // agrégé window._eventLikes est ajusté en optimiste, l'état perso mémorisé dans
 // state.user.eventReactions (survit au reload) et Supabase resynchronisé (delete
 // de l'ancienne + insert de la nouvelle) pour rester cohérent cross-compte.
+// ⚠️ LA PORTE ET LE VERDICT (2026-11-27, sujet 148). Le correctif PARC-01 du cœur
+// (porte invité, état rétabli sur refus) n'avait pas été étendu aux emojis : un
+// visiteur « réagissait » en local, et une réaction REFUSÉE par la base (activité
+// privée fermée, blocage, débit, coupure) restait peinte et mémorisée, avec le
+// toast « Réaction envoyée » émis d'office par le panneau. Le retrait de
+// l'ancienne part AVANT la pose de la nouvelle (jamais en parallèle : l'ordre compte).
 function _setEventReaction(eventId, val) {
+  if (window.requireAuthentication && !requireAuthentication("aimer")) return;
+  if (_interactionExempleRefusee(eventId)) return;
   window._eventLikes = window._eventLikes || {};
   var d = window._eventLikes[eventId] || { likes: 0, liked: false, emojiCounts: {}, gifs: [] };
   d.emojiCounts = d.emojiCounts || {}; d.gifs = d.gifs || [];
   state.user.eventReactions = state.user.eventReactions || {};
   var prev = state.user.eventReactions[eventId];
   var isGif = function (x) { return /^https?:\/\//.test(x); };
-  // Retirer ma réaction précédente de l'agrégat + du serveur.
-  if (prev) {
-    if (isGif(prev)) d.gifs = d.gifs.filter(function (g) { return g !== prev; });
-    else { d.emojiCounts[prev] = Math.max(0, (d.emojiCounts[prev] || 1) - 1); if (!d.emojiCounts[prev]) delete d.emojiCounts[prev]; }
-    if (typeof supaRemoveEventReaction === "function") supaRemoveEventReaction(eventId, prev);
-  }
-  if (prev === val) { // re-tap de la même réaction → toggle off
-    delete state.user.eventReactions[eventId];
+  var retirer = function (x) {
+    if (isGif(x)) d.gifs = d.gifs.filter(function (g) { return g !== x; });
+    else { d.emojiCounts[x] = Math.max(0, (d.emojiCounts[x] || 1) - 1); if (!d.emojiCounts[x]) delete d.emojiCounts[x]; }
+  };
+  var poser = function (x) { if (isGif(x)) d.gifs.push(x); else d.emojiCounts[x] = (d.emojiCounts[x] || 0) + 1; };
+  var peindre = function () {
     window._eventLikes[eventId] = d;
     if (typeof saveState === "function") saveState();
     _patchEventReactChip(eventId);
+  };
+  var refusCompte = function () { return typeof _compteAuthReel === "function" && _compteAuthReel(); };
+  // Retirer ma réaction précédente de l'agrégat + du serveur.
+  var retrait = null;
+  if (prev) {
+    retirer(prev);
+    if (typeof supaRemoveEventReaction === "function") retrait = supaRemoveEventReaction(eventId, prev);
+  }
+  if (prev === val) { // re-tap de la même réaction → toggle off
+    delete state.user.eventReactions[eventId];
+    peindre();
+    Promise.resolve(retrait).then(function (ok) {
+      if (ok || !window._supaReal || !refusCompte()) return;
+      if (state.user.eventReactions[eventId]) return;   // un autre geste est passé depuis : il décide
+      state.user.eventReactions[eventId] = prev; poser(prev); peindre();
+      toast("Réaction non retirée — réessaie");
+    });
     return;
   }
   // Poser la nouvelle réaction.
-  if (isGif(val)) d.gifs.push(val); else d.emojiCounts[val] = (d.emojiCounts[val] || 0) + 1;
+  poser(val);
   state.user.eventReactions[eventId] = val;
-  window._eventLikes[eventId] = d;
-  if (typeof saveState === "function") saveState();
-  var ecriture = (typeof supaAddEventReaction === "function") ? supaAddEventReaction(eventId, val) : false;
-  _patchEventReactChip(eventId);
+  peindre();
+  var ecriture = Promise.resolve(retrait).then(function (retraitOk) {
+    var pose = (typeof supaAddEventReaction === "function") ? supaAddEventReaction(eventId, val) : false;
+    return Promise.resolve(pose).then(function (ok) {
+      if (ok) { toast("Réaction envoyée " + val); return true; }
+      if (!window._supaReal || !refusCompte()) { toast("Réaction envoyée " + val); return false; }   // local : la copie locale fait foi
+      if (state.user.eventReactions[eventId] !== val) return false;   // un autre geste est passé depuis
+      retirer(val);
+      // L'ancienne n'a pas pu partir non plus : elle est toujours en base, on la remontre.
+      if (prev && retrait && retraitOk === false) { state.user.eventReactions[eventId] = prev; poser(prev); }
+      else delete state.user.eventReactions[eventId];
+      peindre();
+      toast("Réaction non enregistrée — réessaie");
+      return false;
+    });
+  });
   _notifyEventOrganizerReaction(eventId, ecriture);
+}
+// ⚠️ UNE ACTIVITÉ D'EXEMPLE N'EXISTE PAS EN BASE (2026-11-27, sujet 199) : pour un
+// compte connecté, le j'aime, la réaction et le commentaire partaient vers
+// `event_reactions` / `event_comments` avec `event_id = 'e3'` — refusés par la clé
+// étrangère, puis « non enregistré — réessaie » (réessayer échouait toujours) ou,
+// pour la réaction, une pastille fantôme sans un mot. Même règle que la
+// participation (`PassioFirstRun.participationPossible`) : on le dit, rien ne part.
+// Hors compte réel (mode local, visiteur), la copie locale reste le comportement.
+function _interactionExempleRefusee(eventId) {
+  // `_supaReal` dit seulement que le SDK est chargé (visiteur compris) : il faut un
+  // COMPTE réel (uuid), seul cas où l'écriture part vraiment et se fait refuser.
+  if (!window._supaReal || typeof _compteAuthReel !== "function" || !_compteAuthReel()) return false;
+  if (!_estActiviteExemple({ id: eventId })) return false;
+  try { toast("Cette activité est un exemple : les j'aime, réactions et commentaires n'y sont pas enregistrés."); } catch (e) {}
+  return true;
 }
 // Au verdict de l'insertion de la réaction (SRV-02 : la base exige la réaction réelle).
 function _notifyEventOrganizerReaction(eventId, ecriture) {
@@ -4410,7 +4640,10 @@ async function _setEventRsvpUn(id, rsvp) {
     // Un refus sans motif fermé, pour un compte qui s'est DÉCLARÉ mineur, est la
     // règle IRL (`irl_adult_only`) : « majorite », jamais une panne du parcours.
     const _mineur = (() => { try { return typeof irlProposerEstMineur === "function" && irlProposerEstMineur() === true; } catch (e) { return false; } })();
-    _rsvpRegle(false, (rsvp && window._irlRefusMotif) || (rsvp && _mineur ? "majorite" : "refus"));
+    // Une redemande bornée par la base (n° 212) est un refus LÉGITIME du limiteur :
+    // le code fermé commun « limite », jamais une panne du parcours.
+    const _motifRc = window._irlRefusMotif && /^redemande_/.test(window._irlRefusMotif) ? "limite" : window._irlRefusMotif;
+    _rsvpRegle(false, (rsvp && _motifRc) || (rsvp && _mineur ? "majorite" : "refus"));
   };
   const strip = (arr) => (arr || []).filter(x => x !== meId && x !== "me");
   _rsvpPosees.add(id);   // à partir d'ici l'état local a changé : voir `_rsvpLocalFaitFoi`
@@ -4421,6 +4654,13 @@ async function _setEventRsvpUn(id, rsvp) {
   else if (rsvp === "maybe") ev.maybes.push(meId);
   else if (rsvp === "waitlist") ev.waitlist.push(meId);
   // Le compteur serveur mémorisé suit le geste (C-04) : −1 sur l'état quitté, +1 sur l'état pris.
+  // `confirmes` ne bouge qu'au départ d'une participation DÉJÀ confirmée (une
+  // inscription neuve est une demande : elle ne confirme rien). `myRsvp` lit
+  // encore l'état d'avant le geste ici.
+  if (prev === "going" && rsvp !== "going" && _etatParticipationAffiche(ev) === "confirmee") _ajusterCompteInscrits(ev, "confirmes", -1);
+  // L'organisation qui se dit « je viens » est confirmée d'office (la base la
+  // compte dans `confirmes` sans accord) : +1 tout de suite, comme `going`.
+  if (rsvp === "going" && prev !== "going" && ev.fromSupabase && typeof _canManageEvent === "function" && _canManageEvent(ev)) _ajusterCompteInscrits(ev, "confirmes", +1);
   if (prev === "going" || prev === "maybe" || prev === "waitlist") _ajusterCompteInscrits(ev, prev, -1);
   if (rsvp === "going" || rsvp === "maybe" || rsvp === "waitlist") _ajusterCompteInscrits(ev, rsvp, +1);
 
@@ -4479,7 +4719,14 @@ async function _setEventRsvpUn(id, rsvp) {
       fermee = (await _activiteEncoreLisible(ev)) === false;
       if (fermee && !motif) window._irlRefusMotif = "introuvable";   // le code fermé du contrat `event_join`
     }
+    // n° 212 : la base a fermé la redemande — le pied le dit dès maintenant (la
+    // relecture qui suit le verdict précisera « à partir de quand »).
+    if ((motif === "redemande_trop_tot" || motif === "redemande_epuisee") && _vueRefusSortie && _vueRefusSortie.id === id) {
+      _vueRefusSortie.redemande = { motif, possibleLe: (_vueRefusSortie.redemande && _vueRefusSortie.redemande.motif === motif && _vueRefusSortie.redemande.possibleLe) || null };
+    }
     annuler(motif === "complete" ? "Activité complète : la dernière place vient d'être prise — tu peux rejoindre la liste d'attente"
+      : motif === "redemande_trop_tot" ? "L'organisation a refusé ta demande il y a moins de 24 h : tu pourras redemander une fois, plus tard"
+      : motif === "redemande_epuisee" ? "L'organisation a déjà refusé ta demande deux fois : tu ne peux plus demander à participer à cette activité"
       : motif === "annulee" ? "Cette activité a été annulée"
       : motif === "passee" ? "Cette activité est déjà passée"
       : fermee ? "Cette activité n'est plus disponible"
@@ -4515,7 +4762,12 @@ async function _setEventRsvpUn(id, rsvp) {
   // appareil y soit abonné. On le propose ICI — inscription CONFIRMÉE — et
   // nulle part avant (rappels.js côté serveur, `proposerRappelsActivite` ci-dessous).
   if (rsvpOk === true && (rsvp === "going" || rsvp === "maybe")) {
-    try { proposerRappelsActivite(ev); } catch (e) { try { diagLog("rappels : proposition — " + (e && e.message)); } catch (_) {} }
+    let _verdictRappels = null;
+    try { _verdictRappels = proposerRappelsActivite(ev); } catch (e) { try { diagLog("rappels : proposition — " + (e && e.message)); } catch (_) {} }
+    // Un seul bandeau à la fois : les rappels d'abord, l'invitation sinon.
+    if (rsvp === "going" && prev !== "going" && _verdictRappels !== "proposer") {
+      try { proposerInviterAmi(sortie || ev); } catch (e) { try { diagLog("inviter un ami : proposition — " + (e && e.message)); } catch (_) {} }
+    }
   }
 
   if (rsvp === "going" && prev !== "going") {
@@ -4541,7 +4793,7 @@ async function _setEventRsvpUn(id, rsvp) {
   // serveur le refuse aussi (`can_join_event_conversation`, migration
   // participants_visibilite) ; le client ne le demande plus, et sort de la
   // discussion en quittant « je viens ».
-  if (rsvp === "going") _joinEventConversation(ev);
+  if (rsvp === "going") _joinEventConversation(ev, { signaler: true });
   else _leaveEventConversation(ev);
 }
 
@@ -4789,7 +5041,9 @@ function _relirePromotionPlusTard(id) {
 // n'admettait pas avant la migration du même jour) laissait le miroir local
 // se créer quand même — une conversation à l'écran où rien ne peut s'écrire.
 // Rend true si la personne est bien membre ; false sinon, sans miroir local.
-async function _joinEventConversation(ev) {
+// `opts.signaler` : la discussion s'OUVRE pour un participant (inscription
+// admise, ou acceptation par l'organisation) → pastille sur l'onglet Messages.
+async function _joinEventConversation(ev, opts) {
   if (!ev || !window._supaReal) return false;
   try {
     if (!ev.convId) {
@@ -4806,7 +5060,7 @@ async function _joinEventConversation(ev) {
         return false;
       }
     }
-    _ensureLocalEventConv(ev);
+    _ensureLocalEventConv(ev, opts);
     return true;
   } catch (e) { return false; }
 }
@@ -4831,7 +5085,7 @@ async function _leaveEventConversation(ev) {
 }
 
 // Miroir local de la conversation de groupe (la messagerie lit conversationsState).
-function _ensureLocalEventConv(ev) {
+function _ensureLocalEventConv(ev, opts) {
   if (!ev || !ev.convId || typeof getConversations !== "function") return;
   // ⚠️ REVENU = PIERRE LEVÉE (2026-11-27, sujet 136). On n'arrive ici qu'après un
   // verdict serveur positif (`_joinEventConversation`) ou en mode local : la
@@ -4855,6 +5109,11 @@ function _ensureLocalEventConv(ev) {
       lastAt: Date.now(),
       messages: [],
     });
+    // Acceptée dans l'activité : sa discussion vient de s'ouvrir → l'onglet
+    // Messages le dit (jamais pour qui gère l'activité : c'est SA discussion).
+    if (opts && opts.signaler && !_canManageEvent(ev) && typeof signalerNouvelleConversation === "function") {
+      signalerNouvelleConversation(convs[0]);
+    }
     conversationsState = convs;
     saveConversations();
   } catch (e) {}
@@ -4864,6 +5123,9 @@ function _ensureLocalEventConv(ev) {
 async function openEventChat(id) {
   const ev = _findCanonicalEvent(id) || allEvents().find(e => e.id === id);
   if (!ev) return;
+  // Sujet 146 (2026-11-27) : une activité annulée ferme sa discussion en base,
+  // organisation comprise — dire POURQUOI, pas « nécessite la validation ».
+  if (_eventIsCancelled(ev)) { toast("Activité annulée — la discussion est fermée", "warning"); return; }
   if (myRsvp(id) !== "going" && !_canManageEvent(ev)) {
     toast(myRsvp(id) ? "La discussion est réservée à celles et ceux qui viennent : passe en « Je participe »" : "Rejoins l'activité pour accéder à la discussion");
     return;
@@ -4946,7 +5208,7 @@ function checkInEvent(id) {
     (pos) => {
       const dKm = calculateDistance(pos.coords.latitude, pos.coords.longitude, loc[0], loc[1]);
       if (dKm * 1000 > CHECKIN_RADIUS_M) {
-        toast("Tu sembles à " + _fmtDistance(dKm) + " du lieu — rapproche-toi pour pointer");
+        toast("Tu sembles à " + _fmtDistance(dKm, true) + " du lieu — rapproche-toi pour pointer");
         return;
       }
       done();
@@ -5278,6 +5540,43 @@ function _lienContactEvenement(contact) {
 let _vueRefusSortie = null;
 const _ecrituresRsvp = new Map();
 
+// ⚠️ UNE DEMANDE REFUSÉE NE SE RENVOIE PLUS SANS FIN (2026-11-28, sujet 212). La
+// base (`inscription_gardee`) admet UNE redemande, 24 h après le refus, et plus
+// aucune après un second refus (`redemande_trop_tot`, `redemande_epuisee`).
+// `etat_redemande_sortie` dit à l'APPELANT seul ce qui lui reste : { motif,
+// possibleLe } quand redemander est fermé, `null` quand c'est permis,
+// `undefined` quand on ne sait pas (base pas migrée, panne) — l'écran garde alors
+// la porte, et la base tranche à l'appui.
+let _etatRedemandeAbsente = false;
+async function _lireEtatRedemande(id) {
+  if (_etatRedemandeAbsente) return undefined;
+  try {
+    const { data, error } = await supa.rpc("etat_redemande_sortie", { p_event_id: id });
+    if (error) {
+      const code = String(error.code || "");
+      if (code === "PGRST202" || code === "42883") _etatRedemandeAbsente = true;
+      return undefined;
+    }
+    if (!data || typeof data !== "object") return null;
+    const motif = data.motif === "redemande_trop_tot" || data.motif === "redemande_epuisee" ? data.motif : null;
+    if (!motif) return null;
+    return { motif, possibleLe: motif === "redemande_trop_tot" && data.possible_le ? supaTs(data.possible_le) : null };
+  } catch (e) { return undefined; }
+}
+
+// La phrase qui dit ce qui reste possible — « » quand redemander est permis.
+function _phraseRedemande(redemande, enSuite) {
+  if (!redemande || !redemande.motif) return "";
+  const debut = enSuite ? " " : "";
+  if (redemande.motif === "redemande_epuisee") {
+    return debut + "L'organisation a déjà refusé deux fois : tu ne peux plus demander à participer à cette activité.";
+  }
+  const quand = redemande.possibleLe
+    ? new Date(redemande.possibleLe).toLocaleString("fr-FR", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })
+    : "";
+  return debut + (quand ? "Tu pourras redemander une fois à partir du " + quand + "." : "Tu pourras redemander une fois, 24 h après le refus.");
+}
+
 function _suspendreLectureRefus(id, uid) {
   const cle = JSON.stringify([uid, id]);
   _ecrituresRsvp.set(cle, (_ecrituresRsvp.get(cle) || 0) + 1);
@@ -5305,8 +5604,18 @@ async function _relireRefusFiche(id) {
   try {
     const {data, error} = await supa.rpc("mon_refus_demande_sortie", {p_event_id: id});
     if (error || typeof data !== "boolean" || !actuelle()) return;
+    // n° 212 (2026-11-28) : la base borne la redemande (une seule, 24 h après le
+    // refus ; aucune après deux). Ce qui reste possible se lit ICI, pour que le pied
+    // le dise AVANT l'appui — `undefined` = inconnu (RPC absente, panne) : on garde.
+    const redemandeAvant = JSON.stringify(vue.redemande || null);
+    if (data || vue.redemande) {
+      const r = await _lireEtatRedemande(id);
+      if (!actuelle()) return;
+      if (r !== undefined) vue.redemande = r;
+    }
+    const redemandeChange = JSON.stringify(vue.redemande || null) !== redemandeAvant;
     const perime = data && !!myRsvp(id);
-    const changement = vue.refuse !== data || perime;
+    const changement = vue.refuse !== data || perime || redemandeChange;
     if (!changement && (!data || vue.participantsRelus)) return;
     if (changement) vue.participantsRelus = false;
     vue.refuse = data;
@@ -5497,7 +5806,26 @@ function openEventDetails(id, remplaceModale = false) {
     const caches = Math.max(0, Math.max(total || 0, vus) - Math.min(vus, lim));
     return caches ? html + _pastilleReste(caches, "Autres inscrits") : html;
   };
-  const participantsHtml = (_inconnus || _exemple) ? "" : _facesEtReste(atts, 12, nbVenants);
+  // Ma demande en attente n'a ni visage ni place dans le nombre des participants.
+  const _maDemande = _nbDemandesConnues(ev) === 1;
+  const nbConfirmes = _nbParticipantsConfirmes(ev);
+  const _nbDemandes = _maDemande ? 1 : (() => {
+    try {
+      if (!_canManageEvent(ev)) return 0;
+      // Le compteur serveur le dit exactement (`confirmes`) ; sinon le cache
+      // d'une minute de `participants_validation`.
+      if (_confirmesServeur(ev) !== null) return Math.max(0, nbVenants - nbConfirmes);
+      const n = typeof demandesAValider === "function" ? demandesAValider(ev.id) : null;
+      return typeof n === "number" && n > 0 ? n : 0;
+    }
+    catch (e) { try { diagLog("participants : demandes à valider — " + (e && e.message)); } catch (_) {} return 0; }
+  })();
+  const _attsAffiches = _maDemande ? atts.filter(a => a !== MY_UID && a !== "me") : atts;
+  const participantsHtml = (_inconnus || _exemple) ? "" : _facesEtReste(_attsAffiches, 12, nbConfirmes);
+  const demandesHtml = (_inconnus || _exemple || !_nbDemandes || _eventIsCancelled(ev) || _eventIsOver(ev)) ? ""
+    : `<div class="event-detail-demandes" style="font-size:12px;color:var(--muted);margin:-2px 0 8px;">${_maDemande
+      ? "Ta demande est en attente de validation par l'organisation."
+      : `dont ${_nbDemandes} demande${_nbDemandes > 1 ? "s" : ""} en attente de validation`}</div>`;
   const participantsVide = _inconnus
     ? (_compteAuthReel() ? "Participants indisponibles pour l'instant." : "Crée un compte pour voir qui vient.")
     : _exemple ? "Activité d'exemple · pas d'inscription."
@@ -5558,7 +5886,7 @@ function openEventDetails(id, remplaceModale = false) {
   // garde la position, le brouillon et le focus, et l'on ne relit pas ce que la
   // fiche tient déjà (commentaires, album).
   document.getElementById("eventDetailContent").innerHTML = `
-    ${_vueRefusSortie.refuse ? '<div class="event-detail-urgency" role="status" data-refus-demande>Ta demande n’a pas été acceptée.</div>' : ''}
+    ${_vueRefusSortie.refuse ? '<div class="event-detail-urgency" role="status" data-refus-demande>Ta demande n’a pas été acceptée.' + escapeHtml(_phraseRedemande(_vueRefusSortie.redemande, true)) + '</div>' : ''}
     ${cancelled ? '<div class="event-detail-urgency cancelled" role="alert"><b>Activité annulée par l\'organisation.</b>'
         + (["going", "maybe", "waitlist"].indexOf(myRsvp(ev.id)) > -1 ? ' Ta participation est annulée, rien d\'autre à faire.' : '') + '</div>'
       : live ? '<div class="event-detail-urgency live">C\'est maintenant — bon moment !</div>'
@@ -5572,7 +5900,7 @@ function openEventDetails(id, remplaceModale = false) {
       ${over || cancelled || (activiteEstPrivee(ev) && !_canManageEvent(ev)) ? "" : `<button class="btn ghost block" onclick="openEventInvite('${escapeJsArg(ev.id)}')" style="font-size:12px;">${activiteEstPrivee(ev) ? "Invités" : "Inviter"}</button>`}
       ${mine ? `<button class="btn ghost block" onclick="openEventManage('${escapeJsArg(ev.id)}')" style="font-size:12px;">Gérer</button>` : ""}
     </div>
-    ${_eventSocialProofHtml(ev)}
+    ${_eventSocialProofHtml(ev, true)}
 
     <!-- Discussion de groupe : le vrai moteur de participation (Meetup / FB Events). -->
     ${cancelled ? "" : `
@@ -5627,8 +5955,9 @@ function openEventDetails(id, remplaceModale = false) {
       <div style="font-size:14px;font-weight:700;">${escapeHtml(organizer.name || "?")}</div>
     </div>
 
-    <div class="event-detail-section-title">Participants${_inconnus || _exemple ? "" : ` (${nbVenants}${maxStr})`}</div>
+    <div class="event-detail-section-title">Participants${_inconnus || _exemple ? "" : ` (${nbConfirmes}${maxStr})`}</div>
     ${spotsHtml ? `<div style="margin-bottom:8px;">${spotsHtml}</div>` : ""}
+    ${demandesHtml}
     <div class="event-detail-participants">${participantsHtml || "<span style='font-size:13px;color:var(--muted);'>" + participantsVide + "</span>"}</div>
 
     ${!_exemple && _nbInscrits(ev, "maybe") ? `
@@ -5676,6 +6005,12 @@ function openEventDetails(id, remplaceModale = false) {
 
   if (_memoRerendu && _memoRerendu.commentairesLus) _renderEventComments(ev.id);
   else _loadEventComments(ev.id);
+  // Sujet 150 (2026-11-27) : les j'aime et réactions n'étaient lus que par le
+  // rendu de la LISTE — une fiche ouverte d'une notification, d'un lien ou d'un
+  // profil affichait 0, et le premier j'aime « 1 » quel que soit le total. Une
+  // activité du serveur seulement (les exemples gardent leurs chiffres de démo) ;
+  // un re-rendu (après un geste) ne relit pas.
+  if (ev.fromSupabase && !_isRerender) _loadEventReactions([ev.id]);
   const _album = document.getElementById("eventAlbum");
   if (_memoRerendu && _memoRerendu.album !== null && _album) _album.innerHTML = _memoRerendu.album;
   else _loadEventAlbum(ev.id);
@@ -5920,7 +6255,7 @@ function toggleJoinEventDetail(id) {
   const joined = (state.user.joinedEvents || []).includes(id);
   _refreshEventDetailCta(ev, joined);
   // Refresh spots count
-  const nbVenants = _nbInscrits(ev, "going");
+  const nbVenants = _nbParticipantsConfirmes(ev);
   const maxStr = ev.maxAttendees ? ` / ${ev.maxAttendees} max` : "";
   const titles = document.querySelectorAll(".event-detail-section-title");
   titles.forEach(t => { if (t.textContent.startsWith("Participants")) t.textContent = `Participants (${nbVenants}${maxStr})`; });
@@ -6137,8 +6472,21 @@ function _checkEventReminders() {
       }
       if (!tier) return;
 
-      var mark = e.id + ":" + tier.key;
+      // ⚠️ LA MARQUE PORTE LA DATE (2026-11-28, sujet 137) : `<id>:<palier>` seule
+      // était testée AVANT la garde « reportée » — une activité déplacée gardait
+      // dans la cloche le rappel de l'ANCIENNE heure, et le palier ne se rejouait
+      // pas. L'ancienne marque sans date reste valable tant qu'aucun rappel de la
+      // cloche ne prouve un report (sinon chaque compte en recevrait un de plus).
+      var ancienne = e.id + ":" + tier.key;
+      var mark = ancienne + ":" + e.date;
       if (reminded.indexOf(mark) > -1) return;
+      if (reminded.indexOf(ancienne) > -1) {
+        var reportee = (state.notifications || []).some(function (n) {
+          return n && n.kind === "event_reminder" && n.refId === e.id
+            && n.dateActivite != null && n.dateActivite !== e.date;
+        });
+        if (!reportee) return;
+      }
       // Seconde ceinture : la cloche elle-même. Un rappel de ce palier (ou d'un
       // palier plus proche) déjà présent pour cette activité vaut marque.
       var rang = _rangPalierRappel(tier.key);
@@ -6147,7 +6495,7 @@ function _checkEventReminders() {
           && (n.palier
             // Une activité REPORTÉE n'est pas la même échéance : l'ancien rappel ne la tait pas.
             ? _rangPalierRappel(n.palier) >= rang && (n.dateActivite == null || n.dateActivite === e.date)
-            : String(n.id) === "rappel_" + mark);
+            : String(n.id) === "rappel_" + ancienne);
       });
       if (dejaLa) { reminded.push(mark); return; }
 
@@ -6168,9 +6516,9 @@ function _checkEventReminders() {
       if (typeof pushNotification === "function") {
         pushNotification("Rappel : <b>" + escapeHtml(e.title) + "</b> " + when
           + " à " + _eventTimeLabel(e)
-          + (e.city ? " · " + escapeHtml(e.city) : ""), "⏰", "me", { kind: "event_reminder", refId: e.id, id: "rappel_" + mark });
+          + (e.city ? " · " + escapeHtml(e.city) : ""), "⏰", "me", { kind: "event_reminder", refId: e.id, id: "rappel_" + ancienne });
         var posee = (state.notifications || [])[0];
-        if (posee && posee.id === "rappel_" + mark) { posee.palier = tier.key; posee.dateActivite = e.date; }
+        if (posee && posee.id === "rappel_" + ancienne) { posee.palier = tier.key; posee.dateActivite = e.date; }
       }
       change = true;
       reminded.push(mark);
@@ -6194,7 +6542,30 @@ function _checkEventReminders() {
       try { if (typeof renderBell === "function") renderBell(); } catch (_) {}
     }
   } catch (e) { try { diagLog("rappels : " + (e && e.message)); } catch (_) {} }
+  // Le passage est daté : il ARME la relance ci-dessous (jamais avant le premier
+  // passage de supaInit, qui juge sur `joinedEvents` hydraté).
+  window._rappelsPasseA = Date.now();
 }
+// ⚠️ LE RAPPEL ÉTAIT CALCULÉ AU DÉMARRAGE SEULEMENT (2026-11-27, sujet 138) : une
+// PWA laissée ouverte (ou mise en arrière-plan, jamais rechargée) ne voyait
+// jamais s'ouvrir le palier J-7 — supaInit n'est pas rappelé pour un compte déjà
+// connecté au lancement. Une relance bornée : au retour au premier plan et toutes
+// les 15 min, pas plus d'une fois par 10 min. `_checkEventReminders` est
+// idempotente (marques + identifiant déterministe `rappel_<id>:<palier>`).
+var RAPPELS_RELANCE_MIN_MS = 10 * 60 * 1000;
+function _rappelsRelancer() {
+  try {
+    if (!window._rappelsPasseA) return;                       // pas encore armé
+    if (typeof document !== "undefined" && document.hidden) return;
+    if (Date.now() - window._rappelsPasseA < RAPPELS_RELANCE_MIN_MS) return;
+    _checkEventReminders();
+  } catch (e) { try { diagLog("rappels : relance — " + (e && e.message)); } catch (_) {} }
+}
+try {
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) _rappelsRelancer(); });
+  window.addEventListener("pageshow", _rappelsRelancer);
+  setInterval(_rappelsRelancer, 15 * 60 * 1000);
+} catch (e) {}
 // ⚠️ Ce rappel-ci ne vit que DANS LA PAGE : appli fermée, il ne part pas. Les
 // paliers J-1 et H-2 partent AUSSI du serveur, en push (veille de pilotage,
 // supabase/functions/_shared/rappels.js, 2026-10-05) ; la cloche garde J-7.
@@ -6225,7 +6596,13 @@ function _irlWeeklyDigest() {
     if (localStorage.getItem(IRL_DIGEST_KEY) === wk) return;
 
     const now = Date.now();
-    const ref = _irlReferenceLoc();
+    // ⚠️ « PRÈS DE TOI » SANS POSITION (2026-11-27, sujet 158) : `_irlReferenceLoc()`
+    // rend Paris par défaut — un compte de Marseille sans ville choisie recevait
+    // « près de toi » compté à 60 km de Paris, et une activité sans lieu calculable
+    // comptait « proche » de n'importe quelle ville. Sans référence RÉELLE, le
+    // résumé ne prétend à aucune proximité ; avec, seule une distance mesurée compte.
+    const refReelle = _irlAReferenceReelle();
+    const ref = refReelle ? _irlReferenceLoc() : null;
     const myPassions = new Set((state.user.profiles || []).map(p => p.passion).filter(Boolean));
     // ⚠️ LE RÉEL SEULEMENT (2026-11-09). `allEvents()` mêle les activités
     // d'exemple du seed : 12 comptes réels sur 13 avaient reçu « 11 événements
@@ -6239,8 +6616,9 @@ function _irlWeeklyDigest() {
       if (estExemple(e)) return false;
       if (_eventIsCancelled(e) || _eventEndAt(e) <= now || e.date > now + 7 * 86400000) return false;
       if ((state.user.joinedEvents || []).includes(e.id)) return false; // déjà inscrit
+      if (!refReelle) return true;
       const d = _eventDistanceKm(e, ref);
-      return d == null || d <= IRL_DIGEST_RADIUS_KM;
+      return d != null && d <= IRL_DIGEST_RADIUS_KM;
     });
     if (!soon.length) return;
 
@@ -6255,7 +6633,8 @@ function _irlWeeklyDigest() {
     const top = soon[0];
     const city = irlSelectedCity ? irlSelectedCity.name
       : (irlUserLocation ? getClosestCity(irlUserLocation.lat, irlUserLocation.lng) : "près de toi");
-    const text = `<b>${soon.length} activité${soon.length > 1 ? "s" : ""}</b> cette semaine ${escapeHtml(city === "près de toi" ? city : "à " + city)} — à commencer par <b>${escapeHtml(top.title || "")}</b>`;
+    const lieu = !refReelle ? "sur PASSIO" : (city === "près de toi" ? city : "à " + city);
+    const text = `<b>${soon.length} activité${soon.length > 1 ? "s" : ""}</b> cette semaine ${escapeHtml(lieu)} — à commencer par <b>${escapeHtml(top.title || "")}</b>`;
     // Identifiant par semaine : il distingue ce résumé, compté sur le réel, de
     // ceux d'avant le 2026-11-09 que `stripLegacyEconomy` retire (app-02).
     if (typeof pushNotification === "function") pushNotification(text, "📍", "me", { id: NOTIF_DIGEST_IRL_PREFIXE + wk });
@@ -6264,7 +6643,7 @@ function _irlWeeklyDigest() {
     if (typeof Notification !== "undefined" && Notification.permission === "granted"
         && navigator.serviceWorker && navigator.serviceWorker.ready) {
       navigator.serviceWorker.ready.then(reg => {
-        reg.showNotification("PASSIO — ça bouge près de toi", {
+        reg.showNotification(refReelle ? "PASSIO — ça bouge près de toi" : "PASSIO — cette semaine", {
           body: `${soon.length} activité${soon.length > 1 ? "s" : ""} cette semaine · ${top.title || ""}`,
           icon: "./icons/icon-192.png", tag: "irl-digest", data: { url: "./#irl-event-" + top.id },
         });
@@ -6286,7 +6665,9 @@ function downloadEventIcs(id) {
   const end = new Date(_eventEndAt(ev));
   const fmt = (d) => d.toISOString().replace(/[-:]/g, "").split(".")[0] + "Z";
   const loc = [ev.venue, ev.address, ev.postalCode, ev.city].filter(Boolean).join(", ");
-  const esc = (s) => String(s || "").replace(/([,;\\])/g, "\\$1").replace(/\n/g, "\\n");
+  // Un retour chariot NU (\r) coupait aussi la ligne : un titre ou un lieu
+  // pouvait ajouter des propriétés au calendrier importé (2026-11-28).
+  const esc = (s) => String(s || "").replace(/([,;\\])/g, "\\$1").replace(/\r\n|\r|\n/g, "\\n");
   const ics = [
     "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//PASSIO//IRL//FR", "CALSCALE:GREGORIAN",
     "BEGIN:VEVENT",
@@ -6506,6 +6887,88 @@ function _rappelsVerdict(ev, maintenant) {
 
 var RAPPELS_BANDEAU_MS = 30000;
 var _bandeauRappelsMinuteur = null;
+// ═══════════════════════════════════════════════════════════════════════════
+// « VIENS AVEC UN AMI » APRÈS S'ÊTRE INSCRIT (2026-11-30)
+//
+// Mesuré en production le jour même : 4 comptes actifs sur 7 jours, 3 activités
+// créées en 30. L'organisateur se voit proposer d'inviter (`proposerInvitation-
+// Activite`), le PARTICIPANT jamais — or c'est lui, à l'instant où il vient de
+// dire « je viens », qui a le plus envie de ne pas y aller seul. Même bandeau
+// non bloquant que les rappels (on ne recouvre pas la fiche), le même lien
+// (`inviterActivite` → `lienPartageDe`, SEULE source), parti du CLIC.
+// ⚠️ UN SEUL BANDEAU À LA FOIS : si les rappels sont proposés, on se tait.
+// ⚠️ SEULEMENT une activité PUBLIQUE, connue du serveur, dont je ne suis pas
+// l'organisateur : une activité privée ou locale mènerait l'ami à une porte
+// fermée. Une DEMANDE en attente de validation, elle, compte : l'activité reste
+// publique, l'ami pourra demander à son tour.
+// ⚠️ UNE FOIS PAR ACTIVITÉ (mémoire bornée) : jamais une relance.
+// Coupures : `localStorage.passio_invite_apres_inscription_v1 = "0"` ou
+// `window.PASSIO_INVITE_APRES_INSCRIPTION = false`.
+// ═══════════════════════════════════════════════════════════════════════════
+var INVITER_AMI_KEY = "passio_inviter_ami_vus_v1";
+function _inviterAmiActif() {
+  try {
+    if (window.PASSIO_INVITE_APRES_INSCRIPTION === false) return false;
+    if (localStorage.getItem("passio_invite_apres_inscription_v1") === "0") return false;
+  } catch (e) {}
+  return true;
+}
+function _inviterAmiDejaVus() {
+  try { var l = JSON.parse(localStorage.getItem(INVITER_AMI_KEY) || "[]"); return Array.isArray(l) ? l : []; }
+  catch (e) { return []; }
+}
+function _fermerBandeauInviterAmi() {
+  var b = document.getElementById("bandeauInviterAmi");
+  if (b) { if (b._minuteur) clearTimeout(b._minuteur); b.remove(); }
+}
+function proposerInviterAmi(ev) {
+  if (!ev || !ev.id || !_inviterAmiActif()) return false;
+  if (!ev.fromSupabase || activiteEstPrivee(ev) || _eventIsCancelled(ev)) return false;
+  var meId = (typeof MY_UID !== "undefined" && MY_UID) ? MY_UID : "me";
+  if (ev.organizerId && ev.organizerId === meId) return false;
+  if (document.getElementById("bandeauRappels")) return false;
+  // Une fenêtre ouverte : on ne pose rien (même règle que `_rappelsVerdict`) —
+  // et `inviterActivite` finit par `closeModal()`, qui la fermerait.
+  var fond = document.getElementById("modalBackdrop");
+  if (fond && fond.classList.contains("active")) return false;
+  var vus = _inviterAmiDejaVus();
+  if (vus.indexOf(String(ev.id)) >= 0) return false;
+
+  _fermerBandeauInviterAmi();
+  var d = fmtEventDate(ev.date);
+  var quand = [d.day, d.month].filter(Boolean).join(" ") + (d.time ? ", " + d.time : "");
+  var b = document.createElement("div");
+  b.id = "bandeauInviterAmi";
+  b.className = "bandeau-rappels";
+  b.setAttribute("role", "region");
+  b.setAttribute("aria-label", "Inviter un ami");
+  b.innerHTML = '<div class="bandeau-rappels-texte"><div class="bandeau-rappels-titre">Tu y vas avec quelqu\'un ?</div>'
+    + '<div class="bandeau-rappels-sous">Envoie <b>' + escapeHtml(ev.title || "l'activité")
+    + '</b> à un ami : le lien l\'amène directement dessus.</div></div>'
+    + '<div class="bandeau-rappels-actions"><button type="button" class="btn primary" id="_inviterAmiBtn">' + shareIconSvg(16) + ' Inviter un ami</button>'
+    + '<button type="button" class="btn ghost" id="_inviterAmiTard">Plus tard</button></div>';
+  var page = document.getElementById("eventDetailPage");
+  var ficheOuverte = !!(page && page.style.display && page.style.display !== "none");
+  if (ficheOuverte) { b.classList.add("bandeau-rappels-fiche"); page.appendChild(b); }
+  else document.body.appendChild(b);
+  // Écouteurs posés en code : le titre vient d'un tiers, jamais dans un onclick.
+  b.querySelector("#_inviterAmiBtn").addEventListener("click", function () {
+    _fermerBandeauInviterAmi();
+    inviterActivite(ev, quand);
+  });
+  b.querySelector("#_inviterAmiTard").addEventListener("click", function () {
+    _fermerBandeauInviterAmi();
+    try { if (window.tel && tel.action) tel.action("inviter_ami_plus_tard", { v: 1 }); } catch (e) {}
+  });
+  b._minuteur = setTimeout(_fermerBandeauInviterAmi, RAPPELS_BANDEAU_MS);
+  // Marqué « vu » une fois le bandeau RÉELLEMENT posé : une exception plus haut
+  // ne doit pas l'éteindre pour toujours sur cette activité.
+  vus.push(String(ev.id));
+  try { localStorage.setItem(INVITER_AMI_KEY, JSON.stringify(vus.slice(-50))); } catch (e) {}
+  try { if (window.tel && tel.action) tel.action("inviter_ami_propose", { v: 1 }); } catch (e) {}
+  return true;
+}
+
 function _fermerBandeauRappels() {
   if (_bandeauRappelsMinuteur) { clearTimeout(_bandeauRappelsMinuteur); _bandeauRappelsMinuteur = null; }
   var b = document.getElementById("bandeauRappels");
@@ -7164,6 +7627,8 @@ async function addEventComment(eventId) {
   if (!inp) return;
   var text = inp.value.trim();
   if (!text) return;
+  // Sujet 199 : un exemple n'a pas de discussion en base — le texte RESTE dans le champ.
+  if (_interactionExempleRefusee(eventId)) return;
   inp.value = "";
   return _envoyerCommentaireActivite(eventId, text, inp);
 }
@@ -7220,6 +7685,7 @@ async function _envoyerCommentaireActivite(eventId, text, inp, opts) {
 function _gifCommentaireActivite(eventId, gifUrl) {
   if (window.requireAuthentication && !requireAuthentication("commenter")) return false;
   if (!gifUrl) return false;
+  if (_interactionExempleRefusee(eventId)) return false;   // sujet 199
   _envoyerCommentaireActivite(eventId, String(gifUrl), null, { gif: true });
   return false;
 }
@@ -9674,6 +10140,7 @@ async function deleteEventConfirm(id) {
       return;
     }
     _prevenirSuppressionActivite(ev);
+    _retirerCouvertureActiviteSupprimee(ev);
   }
   state.userEvents = (state.userEvents || []).filter(e => e.id !== id);
   state.seed.events = (state.seed.events || []).filter(e => e.id !== id);
@@ -9687,6 +10154,11 @@ async function deleteEventConfirm(id) {
   _setMyRsvpLocal(id, null);
   try { retirerCarteActiviteDuFil(id); }
   catch (e) { try { if (typeof diagLog === "function") diagLog("suppression activité : carte du fil " + (e && e.message)); } catch (_) {} }
+  // …et sa DISCUSSION (2026-11-28, sujet 227). La base la purge avec l'activité ;
+  // le miroir local restait dans ma messagerie — au redémarrage aussi, la fusion
+  // gardant les conversations locales absentes du serveur — pour une activité qui
+  // n'existe plus. Pierre tombale : l'identifiant ne servira plus jamais.
+  _retirerDiscussionActiviteSupprimee(ev);
   saveState();
   closeModal();
   closeEventDetail();
@@ -9703,6 +10175,40 @@ async function deleteEventConfirm(id) {
 function _prevenirSuppressionActivite(ev) {
   if (!ev) return 0;
   return _destinatairesActivite(ev).length;
+}
+
+// La couverture d'une activité SUPPRIMÉE quitte le stockage (2026-11-28) — APRÈS la
+// suppression confirmée par la base, jamais avant (une activité encore en base
+// garderait une image morte). Seulement mes propres fichiers (`passio_media_delete` :
+// owner = moi) et seulement si aucune AUTRE activité connue ne porte la même image :
+// les dates d'une série partagent leur couverture. Au pire, un fichier orphelin.
+function _retirerCouvertureActiviteSupprimee(ev) {
+  try {
+    const url = ev && typeof ev.coverUrl === "string" ? ev.coverUrl : "";
+    if (!url || typeof _cheminsMediaPost !== "function" || typeof supa === "undefined" || !supa || !supa.storage) return;
+    const partagee = (typeof allEvents === "function" ? allEvents() : [])
+      .some(function (x) { return x && x.id !== ev.id && x.coverUrl === url; });
+    if (partagee) return;
+    const chemins = _cheminsMediaPost({ cover: url });
+    if (!chemins.length) return;
+    Promise.resolve(supa.storage.from("content").remove(chemins)).catch(function (e) {
+      try { if (typeof diagLog === "function") diagLog("suppression activité : couverture " + (e && e.message)); } catch (_) {}
+    });
+  } catch (e) { try { if (typeof diagLog === "function") diagLog("suppression activité : couverture " + (e && e.message)); } catch (_) {} }
+}
+
+// Le miroir local de la discussion d'une activité SUPPRIMÉE (voir `deleteEventConfirm`).
+function _retirerDiscussionActiviteSupprimee(ev) {
+  if (!ev || !ev.id || typeof getConversations !== "function") return;
+  try {
+    const ids = [ev.convId, "evgrp_" + ev.id].filter(Boolean);
+    ids.forEach(function (c) { if (typeof convTombAdd === "function") convTombAdd("conv", c); });
+    if (!getConversations().some(c => c && ids.includes(c.id))) return;
+    conversationsState = getConversations().filter(c => !(c && ids.includes(c.id)));
+    if (typeof saveConversationsNow === "function") saveConversationsNow(); else saveConversations();
+    if (ids.includes(window._openedConvId) && typeof closeConversation === "function") { try { closeConversation(); } catch (e) {} }
+    try { if (typeof renderMessages === "function") renderMessages(); } catch (e) {}
+  } catch (e) { try { if (typeof diagLog === "function") diagLog("suppression activité : discussion " + (e && e.message)); } catch (_) {} }
 }
 
 // Message groupé aux inscrits (annonce de dernière minute, changement de lieu…).
@@ -10643,8 +11149,20 @@ async function _prevenirInscrits(ev, genre, message, cle) {
       // sert 20 pushes par minute à un compte — les venants d'abord ; il relit la
       // ligne écrite par la base et tranche (origine serveur, organisation,
       // annulée, inscrit) : une ligne client `event_cancelled` ne pousse jamais.
-      if (typeof _pousserPushNotif === "function") {
-        cibles.slice(0, 20).forEach(function (uidTo) { _pousserPushNotif(uidTo, genre, ""); });
+      // Sujet 140 (2026-11-27) : la base a prévenu TOUS les inscrits, mais la push
+      // partait des 20 premiers de la liste LOCALE — rien du tout depuis un appareil
+      // qui ne les connaît pas encore, et les dates suivantes d'une série tombaient
+      // en 429. Liste locale vide → on relit les inscrits ; au-delà du plafond, la
+      // file reprend à la minute suivante (`_pousserPushInscrits`).
+      // 2026-11-28 : `notify-call` sert d'abord la DIFFUSION (une invocation, une unité
+      // de plafond, destinataires relus par le serveur). La file client ne reste que
+      // pour une fonction pas encore redéployée (« ancienne ») ou un plafond atteint.
+      const servie = typeof supaPousserDiffusion === "function"
+        ? await supaPousserDiffusion(genre, ev.id).catch(function () { return "ancienne"; }) : "ancienne";
+      if (servie !== "servie") {
+        let aPousser = cibles;
+        if (!aPousser.length && v.destinataires > 0) aPousser = await _lireInscritsAPrevenir(ev.id);
+        _pousserPushInscrits(aPousser, genre);
       }
       return { total: v.destinataires, prevenues: v.prevenues };
     }
@@ -10668,6 +11186,42 @@ async function _prevenirInscrits(ev, genre, message, cle) {
     catch (e) { return Promise.resolve(false); }
   }));
   return { total: cibles.length, prevenues: verdicts.filter(function (x) { return x === true; }).length };
+}
+// Les inscrits à réveiller, relus de la base quand l'appareil ne les connaît pas
+// (l'organisation lit toutes les lignes de son activité). Venants d'abord : l'ordre
+// alphabétique de `rsvp` est going < maybe < waitlist. Sans lecture : personne.
+async function _lireInscritsAPrevenir(eventId) {
+  try {
+    if (typeof supa === "undefined" || !supa || !eventId) return [];
+    const meId = (typeof MY_UID !== "undefined" && MY_UID) ? MY_UID : "me";
+    const r = await supa.from("event_attendees").select("user_id,rsvp").eq("event_id", eventId)
+      .in("rsvp", ["going", "maybe", "waitlist"]).order("rsvp", { ascending: true }).limit(500);
+    if (!r || r.error) { try { diagLog("prévenir : relecture des inscrits — " + ((r && r.error && r.error.message) || "?")); } catch (e) {} return []; }
+    const vus = {};
+    return (r.data || []).map(function (x) { return x && x.user_id; })
+      .filter(function (u) { if (!u || u === meId || vus[u]) return false; vus[u] = true; return true; });
+  } catch (e) { try { diagLog("prévenir : relecture des inscrits — " + (e && e.message)); } catch (_) {} return []; }
+}
+// La push des inscrits, par lots sous le plafond de `notify-call` (20 invocations
+// par minute ET par appelant, toutes pushes confondues) : PUSH_INSCRITS_PAR_MINUTE
+// tout de suite, le reste à la minute suivante, tant que la page vit. La base a
+// déjà écrit chaque ligne de cloche : la push ne fait que réveiller. Une même
+// personne n'est pas réveillée deux fois pour le même genre dans la file.
+// ⚠️ PALLIATIF : la bonne réponse est UNE invocation « diffusion d'activité » que
+// la fonction sert elle-même depuis les lignes d'origine serveur (à préparer).
+var PUSH_INSCRITS_PAR_MINUTE = 20;
+var _filePushInscrits = [];
+function _pousserPushInscrits(uids, genre) {
+  (uids || []).forEach(function (u) {
+    if (!u || _filePushInscrits.some(function (x) { return x.uid === u && x.genre === genre; })) return;
+    _filePushInscrits.push({ uid: u, genre: genre });
+  });
+  _viderFilePushInscrits();
+}
+function _viderFilePushInscrits() {
+  if (window._filePushInscritsT || !_filePushInscrits.length || typeof _pousserPushNotif !== "function") return;
+  _filePushInscrits.splice(0, PUSH_INSCRITS_PAR_MINUTE).forEach(function (x) { _pousserPushNotif(x.uid, x.genre, ""); });
+  window._filePushInscritsT = setTimeout(function () { window._filePushInscritsT = null; _viderFilePushInscrits(); }, 61000);
 }
 // Nom historique, gardé pour les appelants : le texte est désormais DÉRIVÉ par la base.
 function _notifyEventAttendees(ev, text, kind) {
@@ -10716,33 +11270,172 @@ function eventLatLng(ev) {
       route vers openEventDetails) — aucune table, aucune migration.
    ========================================================================== */
 
-// Les personnes que JE suis et qui participent (ou hesitent). Renvoie des uids.
+// ⚠️ LA PREUVE SOCIALE ÉTAIT ÉTEINTE (2026-11-28, sujet 198). Elle croisait
+// `ev.attendees` avec mes abonnements ; or, depuis le 16/11, la base ne rend les
+// lignes d'autrui qu'aux participants VALIDÉS et à l'organisation : un membre non
+// inscrit — celui que le bandeau devait aider à décider — ne voyait jamais ses
+// amis. La base répond désormais elle-même (`amis_qui_y_vont`, migration du
+// 2026-11-28) : au plus trois personnes en SUIVI MUTUEL, à la participation
+// validée, et leur nombre — jamais la liste fermée. Lecture PARESSEUSE (à
+// l'affichage), en cache deux minutes, deux à la fois ; RPC absente (base pas
+// migrée : PGRST202 / 42883) → le calcul local d'avant, et plus aucun appel de
+// la session.
+const _amisYVontCache = new Map();   // id d'activité → { uid, t, total, ids, noms, echec }
+const _amisYVontEnVol = new Set();
+let _amisYVontFile = [];
+let _amisYVontActifs = 0;
+let _amisYVontAbsente = false;
+const AMIS_Y_VONT_TTL_MS = 120000;
+
+function _amisYVontInterrogeable(ev) {
+  try {
+    if (!ev || !ev.id || _amisYVontAbsente) return false;
+    if (!window._supaReal || typeof supa === "undefined" || !supa || typeof supa.rpc !== "function") return false;
+    if (typeof _compteAuthReel !== "function" || !_compteAuthReel()) return false;
+    // Une activité de la base (lue, ou la mienne) — jamais un exemple local.
+    if (!(ev.fromSupabase === true || (state.userEvents || []).some(function (e) { return e && e.id === ev.id; }))) return false;
+    if (typeof _eventIsCancelled === "function" && _eventIsCancelled(ev)) return false;
+    // Un suivi MUTUEL commence par un suivi de ma part : sans abonnement, rien à demander.
+    return ((state.user && state.user.following) || []).length > 0;
+  } catch (e) { return false; }
+}
+
+function _amisYVontLu(ev) {
+  var e = ev && ev.id ? _amisYVontCache.get(ev.id) : null;
+  if (!e || e.uid !== MY_UID) return null;
+  return e;
+}
+
+function _amisYVontDemander(ev, prioritaire) {
+  if (!_amisYVontInterrogeable(ev)) return;
+  var id = ev.id;
+  var e = _amisYVontCache.get(id);
+  if (e && e.uid === MY_UID && Date.now() - e.t < AMIS_Y_VONT_TTL_MS) return;
+  if (_amisYVontEnVol.has(id)) return;
+  var i = _amisYVontFile.indexOf(id);
+  if (i > -1) {
+    if (!prioritaire) return;
+    _amisYVontFile.splice(i, 1);
+  }
+  if (prioritaire) _amisYVontFile.unshift(id); else _amisYVontFile.push(id);
+  // Une longue liste ne lance pas des dizaines de lectures : le reste sera demandé
+  // au prochain affichage.
+  if (_amisYVontFile.length > 40) _amisYVontFile.length = 40;
+  setTimeout(_amisYVontPomper, 0);
+}
+
+function _amisYVontPomper() {
+  while (_amisYVontActifs < 2 && _amisYVontFile.length && !_amisYVontAbsente) {
+    var id = _amisYVontFile.shift();
+    _amisYVontActifs++;
+    _amisYVontLire(id).then(function () {}, function () {}).then(function () {
+      _amisYVontActifs--;
+      _amisYVontPomper();
+    });
+  }
+}
+
+async function _amisYVontLire(id) {
+  const uid = MY_UID;
+  _amisYVontEnVol.add(id);
+  try {
+    const { data, error } = await supa.rpc("amis_qui_y_vont", { p_event_id: id });
+    if (MY_UID !== uid) return;
+    if (error) {
+      const code = String(error.code || "");
+      if (code === "PGRST202" || code === "42883") { _amisYVontAbsente = true; _amisYVontFile = []; return; }
+      // Un autre refus : pas de martèlement — nouvel essai après la durée de vie,
+      // et le calcul local d'ici là.
+      _amisYVontCache.set(id, { uid, t: Date.now(), total: 0, ids: [], noms: [], echec: true });
+      return;
+    }
+    const amis = (data && Array.isArray(data.amis)) ? data.amis.filter(function (a) { return a && typeof a.id === "string" && a.id; }) : [];
+    amis.forEach(function (a) { try { if (typeof cacheRemoteProfile === "function") cacheRemoteProfile(a); } catch (e) {} });
+    const ids = amis.map(function (a) { return a.id; });
+    const total = Math.max(ids.length, Math.floor(Number(data && data.total) || 0));
+    const avant = _amisYVontCache.get(id);
+    _amisYVontCache.set(id, { uid, t: Date.now(), total, ids, noms: amis.map(function (a) { return String(a.username || ""); }), echec: false });
+    if (!avant || avant.echec || avant.uid !== uid || avant.total !== total || avant.ids.join("|") !== ids.join("|")) _amisYVontPeindre(id);
+  } catch (e) {
+    /* Hors ligne : garder le dernier état connu. */
+  } finally {
+    _amisYVontEnVol.delete(id);
+  }
+}
+
+// La réponse arrive APRÈS le rendu : on repeint le bandeau en place sur les cartes
+// (avant le pied, là où le gabarit le pose), et la fiche ouverte.
+function _amisYVontPeindre(id) {
+  try {
+    const ev = (typeof _findCanonicalEvent === "function" && _findCanonicalEvent(id)) || allEvents().find(function (e) { return e.id === id; });
+    if (!ev) return;
+    const html = _amisYVontHtml(ev);
+    const sel = '.event-card[data-evid="' + (window.CSS && CSS.escape ? CSS.escape(id) : id) + '"]';
+    document.querySelectorAll(sel).forEach(function (card) {
+      const enfants = Array.prototype.slice.call(card.children);
+      const ancien = enfants.find(function (c) { return c.classList && c.classList.contains("event-social-proof"); });
+      if (ancien) { if (html) ancien.outerHTML = html; else ancien.remove(); return; }
+      if (!html) return;
+      const pied = enfants.find(function (c) { return c.classList && c.classList.contains("event-footer"); });
+      if (pied) pied.insertAdjacentHTML("beforebegin", html);
+    });
+    const page = document.getElementById("eventDetailPage");
+    if (window._openEventDetailId === id && page && page.style.display !== "none") {
+      const dans = document.querySelector("#eventDetailContent .event-social-proof");
+      if (dans && html) dans.outerHTML = html;
+      else if (dans || html) _refreshEventDetailIfOpen(id);
+    }
+  } catch (e) {
+    try { if (typeof diagLog === "function") diagLog("amis qui y vont : peinture — " + (e && e.message)); } catch (_) {}
+  }
+}
+
+// Les personnes que JE connais et qui participent (ou hesitent). Renvoie des uids.
 // `maybes` est inclus a part : « 2 y vont, 1 hesite » est une info differente.
+// La réponse de la base fait foi dès qu'elle existe ; tant qu'elle est attendue,
+// rien (le calcul local nommerait des suivis à sens unique que la base écarte).
 function _eventFriendsGoing(ev) {
-  if (!ev) return { going: [], maybe: [] };
+  if (!ev) return { going: [], maybe: [], total: 0 };
+  var srv = _amisYVontLu(ev);
+  if (srv && !srv.echec) return { going: srv.ids.slice(), maybe: [], total: srv.total, serveur: srv };
+  if (!srv && _amisYVontInterrogeable(ev)) return { going: [], maybe: [], total: 0 };
   var me = (typeof MY_UID !== "undefined" && MY_UID) ? MY_UID : "me";
   var follows = (state.user && state.user.following) || [];
-  if (!follows.length) return { going: [], maybe: [] };
+  if (!follows.length) return { going: [], maybe: [], total: 0 };
   var pick = function (list) {
     return (list || []).filter(function (id) {
       return id && id !== me && id !== "me" && follows.indexOf(id) > -1;
     });
   };
-  return { going: pick(ev.attendees), maybe: pick(ev.maybes) };
+  var going = pick(ev.attendees);
+  return { going: going, maybe: pick(ev.maybes), total: going.length };
 }
 
 // Bandeau « X et Y y vont » — avatars empiles + phrase. Rien si je ne connais
 // personne (ne JAMAIS afficher une phrase vide ou « 0 de tes abonnements »).
-function _eventSocialProofHtml(ev) {
+// `prioritaire` : la fiche passe devant les cartes de la liste.
+function _eventSocialProofHtml(ev, prioritaire) {
+  _amisYVontDemander(ev, !!prioritaire);
+  return _amisYVontHtml(ev);
+}
+
+function _amisYVontHtml(ev) {
   var f = _eventFriendsGoing(ev);
   var all = f.going.concat(f.maybe);
   if (!all.length) return "";
 
-  var names = f.going.slice(0, 2).map(function (id) {
-    return ((typeof userById === "function" && userById(id)) || {}).name || "Quelqu'un";
+  var names = f.going.slice(0, 2).map(function (id, i) {
+    var nomSrv = f.serveur && f.serveur.noms ? f.serveur.noms[i] : "";
+    return nomSrv || ((typeof userById === "function" && userById(id)) || {}).name || "Quelqu'un";
   });
   var phrase;
-  if (f.going.length === 0) {
+  var n = Math.max(f.total || 0, f.going.length);
+  if (f.serveur) {
+    // « Léa y va » · « Léa et Tom y vont » · « Léa et 2 ami·es y vont »
+    if (n === 1) phrase = names[0] + " y va";
+    else if (n === 2 && names.length === 2) phrase = names[0] + " et " + names[1] + " y vont";
+    else phrase = names[0] + " et " + (n - 1) + (n - 1 > 1 ? " ami·es" : " ami·e") + " y vont";
+  } else if (f.going.length === 0) {
     phrase = f.maybe.length + " personne" + (f.maybe.length > 1 ? "s" : "") + " que tu suis hésite" + (f.maybe.length > 1 ? "nt" : "");
   } else if (f.going.length <= 2) {
     phrase = names.join(" et ") + (f.going.length > 1 ? " y vont" : " y va");
@@ -12104,8 +12797,26 @@ async function validerEventParticipant(id, uid, accepter, rouvrir) {
     // rouvre pas par-dessus ce que la personne fait maintenant.
     if (rouvrir !== false || _validationOuverte(id)) await openEventParticipantValidation(id, uid);
     else rafraichirDemandesAValider(id, true);
+    // Les compteurs (`confirmes`) viennent de changer en base : on les relit,
+    // sinon la fiche gardait la personne validée « en attente » jusqu'au
+    // prochain chargement (contre-revue du 2026-12-01, P2).
+    if (typeof _relireComptesSortie === "function") _relireComptesSortie(id);
     return true;
   } catch (e) { toast("Modification non confirmée — réessaie"); return false; }
+}
+async function _relireComptesSortie(id) {
+  if (!window._supaReal || typeof supaLireParticipants !== "function") return;
+  const compte = MY_UID, etat = state;
+  try {
+    const lu = await supaLireParticipants([id], "validation participants");
+    if (MY_UID !== compte || state !== etat || !lu || !lu.comptesLus) return;
+    const c = lu.countsByEvent ? lu.countsByEvent[id] : null;
+    if (!c) return;
+    for (const copie of _copiesSortieOrganisation(id)) copie.counts = Object.assign({}, copie.counts || {}, c);
+    saveState();
+    _patchEventCardJoin(id);
+    _refreshEventDetailIfOpen(id);
+  } catch (e) { try { diagLog("validation : relecture des compteurs — " + (e && e.message)); } catch (_) {} }
 }
 
 // ── RETIRER / REFUSER : 5 S POUR ANNULER (2026-11-27, ergonomie c) ──────────

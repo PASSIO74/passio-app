@@ -298,6 +298,24 @@ test("⑨ quater activité REPORTÉE d'une semaine : son rappel repart — la ma
   assert.equal(r.dejaPris, 0);
 });
 
+test("⑨ quinquies activité REPORTÉE de 24 h dans la fenêtre de 3 jours : son rappel repart (sujet 137), et un même départ reste à UNE push", async () => {
+  // Réinjection éprouvée : sans le départ dans la marque, la seconde push ne part
+  // pas — la marque de la veille est encore lue (fenêtre de 3 jours).
+  let maintenant = T0;
+  const ev = activite(T0 + H, { author_id: null });
+  const subs = [{ endpoint: "https://fcm.googleapis.com/fcm/send/a", user_id: A, subscription: { endpoint: "https://fcm.googleapis.com/fcm/send/a" } }];
+  const admin = fauxAdmin({ events: [ev], attendees: [inscrit(A, "going", T0 - 10 * 864e5)], subs, horloge: () => new Date(maintenant).toISOString() });
+  const envois = [];
+  const envoyer = async (s) => { envois.push(s.endpoint); };
+  assert.equal((await envoyerRappels(admin, envoyer, maintenant, S)).envoyes, 1, "le rappel de la date d'origine");
+  assert.equal((await envoyerRappels(admin, envoyer, maintenant + 60e3, S)).envoyes, 0, "même départ, second tour : rien de plus");
+  ev.date_at = naif(T0 + 864e5 + H);
+  maintenant = T0 + 864e5;
+  const r = await envoyerRappels(admin, envoyer, maintenant, S);
+  assert.equal(envois.length, 2, "la date reportée a son propre rappel");
+  assert.equal(r.envoyes, 1);
+});
+
 test("⑩ quinquies un compte qui organise 121 activités à la même heure ne coupe PLUS les rappels de tout le monde (trg_rate_limit : 120 lignes par minute et par user_id)", async () => {
   // Réinjection éprouvée : sans MAX_PAR_COMPTE, le lot de marques lève sur la
   // limite et AUCUN rappel ne part — pour personne, à chaque tour.
@@ -705,4 +723,18 @@ test("audit 2026-11-06 : un abonnement hors des services push connus n'est pas c
 test("audit 2026-11-06 : le préfixe des marques est le même des deux côtés, sinon la purge ne les trouve plus", async () => {
   const { MARQUE_RAPPELS } = await import("../../supabase/functions/_shared/purge-compte.js");
   assert.equal(marqueUid("abc"), MARQUE_RAPPELS + "abc");
+});
+
+test("⑭ service worker : une push d'ACTIVITÉ (type notif) ouvre l'activité ; sans identifiant valide, ou hors activité, l'accueil (2026-11-28)", async () => {
+  const sw = chargerSw();
+  await sw.push({ type: "notif", kind: "event_cancelled", eventId: "ev_9", text: "Annulée" });
+  assert.equal(sw.notifs[0].opts.data.url, "./#irl-event-ev_9");
+  await sw.push({ type: "notif", kind: "event_update", eventId: "x\"><i", text: "Modifiée" });
+  assert.equal(sw.notifs[1].opts.data.url, "./", "un identifiant hors forme n'entre jamais dans l'URL");
+  await sw.push({ type: "notif", kind: "message", eventId: "ev_9", text: "Message" });
+  assert.equal(sw.notifs[2].opts.data.url, "./", "un message n'ouvre pas une activité");
+  await sw.push({ type: "notif", kind: "event_update", text: "Modifiée" });
+  assert.equal(sw.notifs[3].opts.data.url, "./");
+  await sw.clic(sw.notifs[0].opts);
+  assert.deepEqual(sw.ouverts, ["./#irl-event-ev_9"]);
 });

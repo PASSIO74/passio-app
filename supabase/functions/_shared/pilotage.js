@@ -2077,6 +2077,24 @@ const PLATEFORMES = Object.freeze({ ios: "iPhone", android: "Android", windows: 
 const OUVERTURE = (r) => (r.type === "session" && r.action === "start") || (r.type === "lifecycle" && r.action === "visible");
 /** Une source d'arrivée d'une liste fermée côté client, relue ici comme une entrée hostile. */
 const sourceSure = (s) => (typeof s === "string" && /^[a-z0-9_-]{1,24}$/.test(s) ? s : null);
+/** Un fragment de lieu (ville, région) venu du client : texte borné, sans balise ni contrôle, ou null. */
+const lieuSur = (s, max = 60) => {
+  if (typeof s !== "string") return null;
+  const v = s.replace(/[\u0000-\u001f\u007f<>]/g, "").trim().slice(0, max);
+  return v || null;
+};
+/**
+ * Le lieu lisible d'un appareil (2026-12-01) : « Ville », la région à défaut, et
+ * le pays s'il n'est pas la France (« Bruxelles, BE »). Null quand rien n'est connu.
+ * Ville approximative, déduite par Netlify de la connexion (netlify/edge-functions/geo.js).
+ */
+export function lieuLisible(l) {
+  if (!l || typeof l !== "object") return null;
+  const base = lieuSur(l.ville) || lieuSur(l.region);
+  const pays = typeof l.pays === "string" && /^[A-Z]{2}$/.test(l.pays) ? l.pays : null;
+  if (!base) return pays && pays !== "FR" ? pays : null;
+  return pays && pays !== "FR" ? base + ", " + pays : base;
+}
 /**
  * Les appareils du public venus depuis `depuis` (ms), le dernier venu d'abord :
  * `{ id, uid, ouvertures, premier, vu, plateforme, source }` (`id` = appareil,
@@ -2093,7 +2111,7 @@ export function ouverturesDuJour(lignes, depuis, comptes = [], extra = "") {
     const id = String(r.device_id), t = dateUtc(r.received_at);
     if (horsPublic.has(id) || !Number.isFinite(t) || t < depuis) continue;
     let a = app.get(id);
-    if (!a) app.set(id, a = { id, uid: null, tUid: -Infinity, ouvertures: 0, premier: t, vu: t, plateforme: null, tPf: -Infinity, source: null, tSrc: Infinity });
+    if (!a) app.set(id, a = { id, uid: null, tUid: -Infinity, ouvertures: 0, premier: t, vu: t, plateforme: null, tPf: -Infinity, source: null, tSrc: Infinity, lieu: null, tLieu: -Infinity });
     if (OUVERTURE(r)) a.ouvertures++;
     if (t < a.premier) a.premier = t;
     if (t > a.vu) a.vu = t;
@@ -2102,6 +2120,11 @@ export function ouverturesDuJour(lignes, depuis, comptes = [], extra = "") {
     // La source de la PREMIÈRE ouverture du jour : d'où la personne est arrivée.
     const src = r.type === "session" && r.action === "start" ? sourceSure(r.src) : null;
     if (src && t < a.tSrc) { a.source = src; a.tSrc = t; }
+    // Le lieu le plus RÉCENT du jour (`context/lieu`, posé par telemetry.js) : on a pu changer de ville.
+    if (r.type === "context" && r.action === "lieu" && t >= a.tLieu) {
+      const l = { ville: lieuSur(r.lieu), region: lieuSur(r.region), pays: typeof r.pays === "string" && /^[A-Z]{2}$/.test(r.pays) ? r.pays : null };
+      if (l.ville || l.region || l.pays) { a.lieu = l; a.tLieu = t; }
+    }
   }
   const out = [];
   for (const a of app.values()) {
@@ -2113,7 +2136,7 @@ export function ouverturesDuJour(lignes, depuis, comptes = [], extra = "") {
       else if (!compteCree(u, extra)) continue;   // test e2e, éditeur : pas le public
     }
     out.push({ id: a.id, uid, ouvertures: a.ouvertures, premier: new Date(a.premier).toISOString(), vu: new Date(a.vu).toISOString(),
-      plateforme: a.plateforme, source: a.source });
+      plateforme: a.plateforme, source: a.source, lieu: a.lieu });
   }
   return out.sort((x, y) => dateUtc(y.vu) - dateUtc(x.vu));
 }
@@ -2134,6 +2157,7 @@ export function nommerOuvertures(liste, profils, { nomsLus = true } = {}) {
     vu: new Date(dateUtc(a.vu)).toISOString(),
     plateforme: a.plateforme ? (Object.hasOwn(PLATEFORMES, a.plateforme) ? PLATEFORMES[a.plateforme] : "autre") : null,
     source: sourceSure(a.source),
+    lieu: lieuLisible(a.lieu),
   }));
 }
 

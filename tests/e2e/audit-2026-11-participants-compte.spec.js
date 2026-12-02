@@ -197,12 +197,17 @@ test.describe("Audit 2026-11 — C-04 : nombre public, liste par lien (client co
       }, id);
 
       const carte = '#eventList .event-card[data-evid="' + id + '"]';
-      async function verifierCompteur(n) {
-        const nombre = n + " participant" + (n > 1 ? "s" : "");
+      // `vuParVisiteur` : 2026-11-30 — la demande du visiteur, pas encore validée
+      // par l'organisation, n'est pas comptée parmi les participants CHEZ LUI
+      // (`_nbParticipantsConfirmes`) ; l'organisation garde le total des « going ».
+      const libelle = (k) => k + " participant" + (k > 1 ? "s" : "");
+      async function verifierCompteur(n, vuParVisiteur) {
+        const nombre = libelle(n);
         expect(srv.t.event_attendees.filter(a => a.event_id === id && a.rsvp === "going")).toHaveLength(n);
         for (const page of [orga, visiteur]) {
-          await expect(page.locator(carte + " .v4a2-monde")).toHaveText(nombre);
-          await expect(page.locator("#eventDetailPage .v4b-rdv-places")).toHaveText(nombre);
+          const attendu = page === visiteur && vuParVisiteur !== undefined ? libelle(vuParVisiteur) : nombre;
+          await expect(page.locator(carte + " .v4a2-monde")).toHaveText(attendu);
+          await expect(page.locator("#eventDetailPage .v4b-rdv-places")).toHaveText(attendu);
         }
         await expect(orga.locator("#eventDetailCta .v4b-rsvp-etat")).toHaveText("Tu organises · " + nombre);
         expect(await orga.evaluate(id => {
@@ -217,7 +222,7 @@ test.describe("Audit 2026-11 — C-04 : nombre public, liste par lien (client co
       // La carte de l'organisateur est encore à 1. Ouvrir sa fiche déclenche
       // la lecture ciblée, sans changer d'écran ni rafraîchir toute la liste.
       await orga.locator(carte + " .v4a2-titre").click();
-      await verifierCompteur(2);
+      await verifierCompteur(2, 1);
       await visiteur.evaluate(id => setEventRsvp(id, null), id);
       // La fiche reste ouverte pendant la relecture de la liste.
       await orga.evaluate(() => rafraichirEvenements(true));
@@ -412,7 +417,9 @@ test.describe("Audit 2026-11 — C-04 : nombre public, liste par lien (client co
       expect(srv.t.event_attendees.find((a) => a.event_id === E1 && a.user_id === V).rsvp).toBe("going");
       let vu = await ecran();
       expect(vu.pill).toBe("6 inscrits · 2 peut-être");
-      expect(vu.titres).toContain("Participants (6 / 6 max)");
+      // 2026-11-30 : la place est tenue (6 inscrits, complet), mais MA demande
+      // n'est pas encore validée : elle ne compte pas parmi les participants.
+      expect(vu.titres).toContain("Participants (5 / 6 max)");
 
       // ── Je pars : −1 (le max(liste, compteur) ne sait pas descendre seul) ──
       const part = await geste(null);

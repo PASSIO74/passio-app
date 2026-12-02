@@ -37,6 +37,14 @@ function contenuLikePost(liked, n) {
   if (rouge) ico = ico.replace('class="pa-ico"', 'class="pa-ico pa-coeur-rouge"');
   return ico + '<span class="pa-n">' + escapeHtml(String(Number(n) || 0)) + '</span>';
 }
+// 2026-11-30 (retour de Benjamin, capture d'une activité IRL : « 🤍 1 » sous un
+// commentaire aimé par un AUTRE compte) : même règle que `contenuLikePost` pour
+// les commentaires, réponses et commentaires de bobine — dès qu'il y a au moins
+// un j'aime, le cœur est ROUGE. « Aimé par moi » garde la classe `liked`.
+// SEULE source de l'emoji du cœur d'un commentaire.
+function coeurCommentaire(liked, n) {
+  return (!!liked || (Number(n) || 0) > 0) ? "❤️" : "🤍";
+}
 function attrsLikePost(liked, n) {
   return ' role="button" tabindex="0" aria-pressed="' + (liked ? "true" : "false") + '" aria-label="' + escapeHtml(libelleLikePost(liked, n)) + '" data-n="' + escapeHtml(String(Number(n) || 0)) + '"';
 }
@@ -494,6 +502,11 @@ function _syncableState() {
     return (p && typeof p === "object") ? Object.assign({}, p) : p;
   });
   stripLegacyEconomy(s);
+  // Le « focus » d'un rail de passions (appui long, app-06) est une mémoire de
+  // CET appareil : synchronisée, elle survivrait sur un autre appareil à une
+  // sélection qu'il n'a jamais vue (l'hydratation n'efface pas une clé absente).
+  delete s.feedFocus;
+  if (s.user && typeof s.user === "object") delete s.user.profilePassionFocus;
   // Strip base64 photos from passion profiles : les images base64 peuvent dépasser
   // la limite de payload Supabase (~1 Mo) et bloquer TOUS les appels supaSaveUserState.
   // La photo reste dans localStorage (s.user n'est pas modifié en mémoire) ; seule
@@ -3964,11 +3977,10 @@ function identitePassionsHTML(u, cls) {
 // inbox, notifications. Elles sont toujours vivantes, et ADR-011 §3 avec elles.
 //
 // ⚠️ `openPassionExplorer(pid, retourUserId)` (app-07) garde son second argument
-// et son lien « ← Retour au profil » alors qu'AUCUN appelant ne le passe plus.
-// C'est délibéré : le jour où une porte vers la page d'une passion réapparaît
-// dans une modale, l'oublier rendrait la personne introuvable (`openModal`
-// n'empile pas). Le chemin est couvert par un test qui l'appelle directement,
-// et il ne peut rien peindre tant que personne ne passe l'argument.
+// et son lien « ← Retour au profil ». Ce jour est venu le 2026-11-30 : la
+// passion d'un post est cliquable, et dans le profil visité elle passe l'auteur
+// en retour (`_ouvrirPassionDepuisPost`) — sans lui, la personne devenait
+// introuvable (`openModal` n'empile pas).
 // ══════════════════════════════════════════════════════════════════════════
 
 function userById(id) {
@@ -4748,6 +4760,21 @@ function goTo(screen) {
   // c'est sans danger pour `ouvrirGestionPassions`, qui fait `goTo` PUIS
   // `openPassionManager` — dans cet ordre.
   try { if (typeof closePassionManager === "function") closePassionManager(); } catch (e) {}
+  // ⚠️ LA CARTE PLEIN ÉCRAN DE « RENCONTRER » AUSSI (2026-11-27). Une porte
+  // extérieure (notification, lien) changeait d'écran carte agrandie : la classe
+  // restait posée, et au retour sur Rencontrer la carte recouvrait tout sans
+  // entrée d'historique — le geste de retour quittait l'écran au lieu de la
+  // fermer. Pas de `history.back()` ici : l'entrée d'écran qu'on vient de poser
+  // est au sommet, l'entrée « #carte » est derrière nous.
+  if (screen !== "irl") {
+    try {
+      var _carteIrl = document.getElementById("irlMapWrap");
+      if (_carteIrl && _carteIrl.classList.contains("fullscreen")) {
+        _carteIrl.classList.remove("fullscreen");
+        if (typeof majBoutonPleinEcranCarte === "function") majBoutonPleinEcranCarte();
+      }
+    } catch (e) {}
+  }
   // ⚠️ LES DEUX PAGES DE DÉTAIL AUSSI, ET POUR LA MÊME RAISON (2026-09-18).
   // Vidéo d'une testeuse iPhone : la page détail d'une publication ouverte,
   // elle tape « Messages », « Rencontrer », « Découvrir » — l'onglet s'allume,
@@ -4817,6 +4844,13 @@ function goTo(screen) {
   // ce défaut en armant le même marqueur dans son enveloppe de `renderIRL` ;
   // couper ce lot l'aurait rouvert, sans le moindre symptôme visible.
   try { if (window.PassioFirstRun) PassioFirstRun.surNavigation(screen); } catch(_) {}
+
+  // Un toucher de navigation peut précéder la fin de `boot()` : `state` vaut
+  // encore `null` (app-01) et tout rendu levait — « reading 'currentMood' »,
+  // Android, production 2026-11-30. `boot()` repeint ensuite le fil, les
+  // messages et Rencontrer (`renderEverything`) ; Profil, Explorer et Studio,
+  // eux, se peignent au toucher suivant — avant, ils ne l'étaient pas non plus.
+  if (!state) return;
 
   // Re-render dynamic screens on navigate
   if (screen === "feed") {
@@ -5843,6 +5877,9 @@ var ACCOUNT_SCOPED_KEYS = [
   // Ajoutée le 2026-10-23 : les dernières villes choisies dans « Rencontrer »
   // (app-07, `irlVillesRecentes`). Une donnée de LIEU de la personne.
   "passio_irl_villes_recentes_v1",
+  // Ajoutée le 2026-11-28 (sujet 123) : la ville de référence choisie à la main
+  // (app-07, `_irlVilleEcrire`). Elle porte aussi son propriétaire.
+  "passio_irl_ville_reference_v1",
   // Ajoutées le 2026-11-06 (audit) : encore des lieux cherchés et des choix de la
   // personne, restés lisibles sur l'appareil après la déconnexion.
   "passio_geo_cache_v1",        // adresses géocodées (app-07)
@@ -7246,6 +7283,11 @@ async function onbGoogleAuth() {
   // valeur, sinon la trace serveur et la trace locale se contrediraient.
   const _cguAccepteA = new Date().toISOString();
   if (authHorsLigne()) return;
+  // Entonnoir d'inscription (2026-12-01) : le départ vers Google quitte la page
+  // et n'émet pas `auth_submitted` ; sans ce signal, un tiers des comptes
+  // naissaient hors de toute mesure. Envoi IMMÉDIAT en keepalive, comme `signin_ok` :
+  // iOS coupe les requêtes en vol avant le `pagehide` (contre-revue P3).
+  try { if (window.tel) { tel.action("auth_google_started", { kind: _authMode === "signup" ? "signup" : "signin" }); if (tel.flush) tel.flush({ keepalive: true }); } } catch (e) {}
   try {
     try { localStorage.setItem("passio_oauth_pending", "1"); } catch (e) {}
     // ⚠️ `signInWithOAuth` QUITTE LA PAGE : il n'y a pas d'`options.data` sur ce
@@ -8713,7 +8755,7 @@ function passionTileHTML(o) {
   // image en échec (hors ligne, relais d'images en panne, bloqueur de contenu)
   // laissait l'icône « image cassée » du navigateur et le texte alternatif
   // tronqué dans chaque bulle — la première rangée du fil et l'en-tête du
-  // profil. Effacée, la bulle garde son fond et sa pastille d'emoji. Avec
+  // profil. Effacée, la bulle garde son fond. Avec
   // `fallbackUrl`, on l'essaie d'abord, UNE fois (`data-repli`) : une image de
   // repli elle-même en échec ne boucle pas.
   // ⚠️ `visibility`, JAMAIS `display` : `display` reste l'autorité de la MISE EN
@@ -8731,9 +8773,13 @@ function passionTileHTML(o) {
   var avatarContent = o.photoUrl
     ? '<img loading="lazy" decoding="async" class="profile-tile-photo" ' + passioMediaProteges.attributImage(passioThumb(o.photoUrl, 192)) + '="' + safeUrlAttr(passioThumb(o.photoUrl, 192)) + '" alt="' + escapeHtml(label) + '"'
       + surErreur
-      + '/><span class="profile-tile-emoji-badge">' + escapeHtml(emoji) + '</span>'
+      + '/>'
       + '<span class="profile-tile-glyph" aria-hidden="true">' + escapeHtml(emoji) + '</span>'
     : escapeHtml(emoji) + '<span class="profile-tile-glyph" aria-hidden="true">' + escapeHtml(emoji) + '</span>';
+  // ⚠️ PLUS DE PASTILLE D'EMOJI SUR LA PHOTO (Benjamin, 2026-12-01 : « supprime
+  // les petites icônes dans les onglets de passion »). La bulle à photo ne porte
+  // plus le rond blanc `.profile-tile-emoji-badge` en bas à droite, ni au Fil ni
+  // au Profil ; la classe est partie avec ses trois règles CSS.
   // ⚠️ PLUS DE PASTILLE CHIFFRÉE (Benjamin, 2026-11-13 : « supprime les chiffres
   // sur les onglets de passion »). La bulle n'annonce plus de nombre de
   // publications, ni au Fil ni au Profil : `o.count` est ignoré, et la classe
@@ -8748,7 +8794,14 @@ function passionTileHTML(o) {
     + ' style="opacity:' + (dimmed ? "0.3" : "1") + ';transform:' + (selected ? "scale(1.07)" : "scale(1)") + ';transition:all 0.2s;">'
     + '<div class="profile-tile-avatar" style="position:relative;' + (o.photoUrl ? "overflow:hidden;" : "") + (o.avatarStyle || "") + '">'
     + avatarContent + '</div>'
-    + '<div class="profile-tile-label" style="font-weight:' + (selected ? "800" : "600") + ';color:' + (selected ? "var(--accent)" : "") + ';">'
+    // ⚠️ GRAISSE CONSTANTE, cochée ou non (2026-12-01). Le titre revient à la
+    // ligne en entier (styles.css, `.profile-tile-label`) : passer de 600 à 800
+    // au toucher élargissait le texte et REDÉCOUPAIT 3 à 4 % des titres —
+    // « Gymnastique » tenait sur sa ligne du Fil et devenait « Gymnas-tique »,
+    // et le rail sautait d'une ligne sous le doigt. L'accent de la bulle cochée
+    // vient de la classe `active` (couleur + trait `-webkit-text-stroke`, qui
+    // épaissit le dessin sans toucher aux métriques), de l'anneau et du scale.
+    + '<div class="profile-tile-label" style="font-weight:600;color:' + (selected ? "var(--accent)" : "") + ';">'
     + escapeHtml(label) + '</div>'
     + '</div>';
 }
@@ -8837,6 +8890,8 @@ function setFeedFollowing(on) {
 }
 
 function toggleFeedFollowing() {
+  // Toucher « Suivis » quand il est le focus (appui long, app-06) rétablit la sélection d'avant.
+  if (typeof _tapFocusFil === "function" && _tapFocusFil("__suivis__")) { try { toast("Sélection rétablie"); } catch (e) {} return feedFollowingSelected(); }
   return setFeedFollowing(!feedFollowingSelected());
 }
 
@@ -10626,7 +10681,38 @@ var HINTS = {
   // pas de second essai pour se faire comprendre.
   second_profil: "Ajoute une autre passion depuis « Gérer mes passions »",
   conversation_irl: "Quand vous êtes prêts, propose un moment IRL autour de votre passion",
+  // Appui long sur une bulle = seulement cette passion (2026-11-29). Montrée
+  // APRÈS `feed_auteur` (jamais deux à la fois), et seulement quand le rail
+  // porte au moins DEUX passions : avec une seule, « ne garder que celle-ci »
+  // ne veut rien dire. Voir `montrerAideBullesAppuiLong`.
+  bulles_appui_long: "Reste appuyé sur une bulle pour ne garder que cette passion — touche-la de nouveau pour revenir à ta sélection",
 };
+
+// L'aide de l'appui long, ancrée sur la première bulle de passion du Fil.
+// Refuse en silence (comme `montrerHint`) si le Fil n'est pas à l'écran ou si
+// le rail compte moins de deux passions.
+var _SEL_BULLES_PASSION_FIL = '#profileStrip .profile-tile[data-passion-tile]:not([data-passion-tile="__suivis__"])';
+function montrerAideBullesAppuiLong() {
+  try {
+    if (hintDejaVu("bulles_appui_long")) return false;
+    var ecran = document.getElementById("screen-feed");
+    if (!ecran || !ecran.classList.contains("active")) return false;
+    // Jamais par-dessus une modale ou une feuille (« Créer », Passio) : c'est
+    // précisément pour les dégager qu'elles appellent `fermerHint`.
+    if (document.querySelector("#modalBackdrop.active, .v2-sheet-backdrop.open")) return false;
+    var bulles = document.querySelectorAll(_SEL_BULLES_PASSION_FIL);
+    if (bulles.length < 2) return false;
+    // La première bulle VISIBLE du rail (il coulisse, sa position est conservée).
+    var rail = document.getElementById("profileStrip");
+    var rr = rail ? rail.getBoundingClientRect() : null;
+    var cible = null;
+    for (var i = 0; i < bulles.length && !cible; i++) {
+      var r = bulles[i].getBoundingClientRect();
+      if (!rr || (r.left >= rr.left - 1 && r.right <= rr.right + 1)) cible = bulles[i];
+    }
+    return cible ? montrerHint("bulles_appui_long", cible) : false;
+  } catch (e) { return false; }
+}
 
 function hintDejaVu(id) {
   try { return !!(state.hintsVus && state.hintsVus[id]); } catch (e) { return true; }
@@ -10638,9 +10724,14 @@ function hintVisible() {
 
 // Retire l'aide à l'écran, s'il y en a une. Appelé aussi à chaque navigation :
 // une bulle ancrée sur un élément d'un autre écran n'a plus de sens.
-function fermerHint() {
+function fermerHint(compris) {
   var el = document.querySelector(".passio-hint");
+  var id = el ? el.getAttribute("data-hint") : null;
   if (el && el.parentNode) el.parentNode.removeChild(el);
+  // L'aide du Fil vient d'être COMPRISE (bouton, jamais une fermeture faite
+  // pour dégager une feuille ou une navigation) : celle de l'appui long prend
+  // la suite — une seule à l'écran, l'une après l'autre.
+  if (compris === true && id === "feed_auteur") setTimeout(montrerAideBullesAppuiLong, 600);
 }
 
 // Affiche l'aide `id` ancrée sous `cible`. Ne fait rien si l'aide a déjà été
@@ -10679,7 +10770,7 @@ function montrerHint(id, cible) {
     bulle.setAttribute("data-hint", id);
     // Texte statique venu de HINTS — aucune donnée utilisateur n'entre ici.
     bulle.innerHTML = '<span class="passio-hint-texte">' + escapeHtml(texte) + '</span>'
-      + '<button type="button" class="passio-hint-ok" onclick="fermerHint()">Compris</button>';
+      + '<button type="button" class="passio-hint-ok" onclick="fermerHint(true)">Compris</button>';
 
     // Ancrage sous la cible, borné à la fenêtre pour ne jamais sortir à droite.
     var largeur = Math.min(300, window.innerWidth - 24);
@@ -11701,6 +11792,8 @@ function renderFeed() {
         if (!ecran || !ecran.classList.contains("active")) return;
         montrerHint("feed_auteur", "#feedList .post .post-author");
       }, 400);
+    } else if (!hintDejaVu("bulles_appui_long")) {
+      setTimeout(montrerAideBullesAppuiLong, 400);
     }
   } catch (e) {}
 
@@ -12071,6 +12164,53 @@ function texteActivitePartagee(p) {
   return t;
 }
 
+// La passion d'une publication, CLIQUABLE (2026-11-30, demande de Benjamin :
+// « pouvoir cliquer et ouvrir la page de la passion sur un post »). Un seul
+// émetteur pour les deux en-têtes (carte du fil et `openPost`).
+// ⚠️ `event.stopPropagation()` (dans `_ouvrirPassionDepuisPost`) : la mention vit
+// DANS `.post-author`, dont le clic ouvre le profil de l'auteur.
+// ⚠️ Le `textContent` reste celui d'avant à l'octet près (deux suites l'assertent).
+// Sans identifiant de passion, la mention reste un simple texte. Idem pour un
+// identifiant INCONNU (passion perso d'un autre compte, référentiel pas encore
+// chargé) : `passionById` rend alors son générique « ✨ Passion », le seul
+// retour SANS `id` — rien de vrai à ouvrir.
+// Activation clavier : le gestionnaire générique des `[role="button"]` (app-08).
+// ⚠️ Toute fonction appelée ici l'est aussi par `openPost`, que la fixture
+// `tests/e2e/medias-proteges-local.cjs` extrait avec ses dépendances NOMMÉES.
+function _lienPassionPost(pid, passion) { return !!(pid && passion && passion.id); }
+function _passionTagPostHTML(pid, passion, authorId) {
+  const txt = escapeHtml(passion.emoji) + " " + escapeHtml(passion.label);
+  if (!_lienPassionPost(pid, passion)) return '<span class="post-passion-tag">' + txt + '</span>';
+  return '<span class="post-passion-tag" role="button" tabindex="0" data-passion-id="' + escapeHtml(pid) + '"'
+    + ' aria-label="Voir la passion ' + escapeHtml(passion.label) + '"'
+    + ' onclick="_ouvrirPassionDepuisPost(event,\'' + escapeJsArg(pid) + '\',\'' + escapeJsArg(passion.label) + '\',\'' + escapeJsArg(authorId || "") + '\')">' + txt + '</span>';
+}
+// ⚠️ UN BOUTON NE CONTIENT PAS DE BOUTON (ARIA). Quand la mention est cliquable,
+// `.post-author` devient un conteneur tabulable (`data-clavier`, la convention
+// DEV-02 d'app-08) au lieu d'un `role="button"` : Entrée l'active toujours, et
+// la photo garde son nom accessible « Profil de X ».
+function _roleAuteurPost(pid, passion) {
+  return _lienPassionPost(pid, passion) ? 'data-clavier="1"' : 'role="button"';
+}
+// Le CHEMIN DE RETOUR (2026-11-30). `openModal` N'EMPILE PAS : ouvrir la page
+// d'une passion depuis un post affiché dans le profil visité REMPLAÇAIT ce
+// profil, et la fermeture rendait le fil. Les posts de `#visitedContent` sont
+// ceux du compte visité : leur auteur EST le profil à restituer, et
+// `openPassionExplorer` sait peindre « ← Retour au profil » (son 2ᵉ argument,
+// gardé exprès pour ce jour — voir la note sur `openPassionExplorer` plus haut).
+function _ouvrirPassionDepuisPost(ev, pid, label, authorId) {
+  try { if (ev && ev.stopPropagation) ev.stopPropagation(); } catch (e) {}
+  let retour = "";
+  try {
+    // L'ENDROIT CLIQUÉ, pas le document : seule une carte peinte DANS le profil
+    // visité (modale active) restitue son auteur — une surface future peinte
+    // par `renderPostHTML` ailleurs au-dessus de la modale n'en hérite pas.
+    const ici = ev && ev.target && ev.target.closest ? ev.target.closest("#visitedContent") : null;
+    if (authorId && ici && ici.closest("#modalBackdrop.active")) retour = authorId;
+  } catch (e) { retour = ""; }
+  openPassionExplorer(pid, retour, label);
+}
+
 function renderPostHTML(p) {
   p = passioMediaProteges.contextualiser(p,{type:"posts",id:p.id});
   // ✅ AFFICHER TOUJOURS LE VRAI NOM DU PROFIL!
@@ -12198,7 +12338,7 @@ function renderPostHTML(p) {
         <div class="comment-meta">${fmtTime(c.createdAt)}</div>
         <div class="comment-actions">
           <span class="comment-action ${cLiked ? "liked" : ""}" role="button" aria-label="J'aime ce commentaire${cLikes > 0 ? " — " + cLikes : ""}" data-cmtlike="${escapeHtml(c.id)}" onclick="return likeComment('${escapeJsArg(p.id)}','${escapeJsArg(c.id)}', event);">
-            ${cLiked ? "❤️" : "🤍"}${cLikes > 0 ? " " + cLikes : ""}
+            ${coeurCommentaire(cLiked, cLikes)}${cLikes > 0 ? " " + cLikes : ""}
           </span>${/* LOT-30 (audit UX/UI du 2026-11-10, FIL-C26) : l'aperçu est servi
             SANS interactions (`fil_compteurs`) — un commentaire aimé y lisait
             « 🤍 0 ». Zéro ne s'écrit plus : un nombre n'apparaît que s'il vient
@@ -12265,10 +12405,10 @@ function renderPostHTML(p) {
   return `<article class="post" data-postid="${escapeHtml(p.id)}">
     <div class="post-header">
       <div class="avatar" role="button" tabindex="0" aria-label="Profil de ${escapeHtml(author.name || "Moi")}" style="background:${avatarBg(author)};cursor:pointer;" onclick="_contexteDepuisPublication('${escapeJsArg(p.id)}');openUserProfile('${escapeJsArg(p.authorId)}','${escapeJsArg(p._source)}')">${avatarInner(author)}</div>
-      <div class="post-author" role="button" tabindex="0" style="cursor:pointer;" onclick="_contexteDepuisPublication('${escapeJsArg(p.id)}');openUserProfile('${escapeJsArg(p.authorId)}','${escapeJsArg(p._source)}')">
+      <div class="post-author" ${_roleAuteurPost(p.passion, passion)} tabindex="0" style="cursor:pointer;" onclick="_contexteDepuisPublication('${escapeJsArg(p.id)}');openUserProfile('${escapeJsArg(p.authorId)}','${escapeJsArg(p._source)}')">
         <div class="post-author-name">${escapeHtml(author.name || "Moi")}</div>
         <div class="post-author-meta">
-          <span class="post-passion-tag">${escapeHtml(passion.emoji)} ${escapeHtml(passion.label)}</span> · ${fmtTime(p.createdAt)}${p.editedAt ? ' · <span class="post-modifie">modifié</span>' : ""}
+          ${_passionTagPostHTML(p.passion, passion, p.authorId)} · ${fmtTime(p.createdAt)}${p.editedAt ? ' · <span class="post-modifie">modifié</span>' : ""}
           ${p._source === "me" && p.syncStatus ? `
             ${/* LOT-1 (CRE-C04) : 12 px et couleurs AA sur blanc (#0f5c3d 7,8:1, #7a4c05 7,3:1, #8f1d18 8,9:1) — l'ancien vert #22c55e en 10 px tombait à 2,3:1. */ ""}
             ${p.syncStatus === "syncing" ? '<span class="post-sync" style="margin-left:8px;font-size:12px;color:var(--muted);">Envoi…</span>' : ""}
@@ -12365,9 +12505,9 @@ async function openPost(id) {
     <div class="post" data-postid="${escapeHtml(id)}" style="cursor:default;">
       <div class="post-header">
         <div class="avatar" role="button" tabindex="0" aria-label="Profil de ${escapeHtml(author.name || "Utilisateur")}" style="background:${avatarBg(author)};cursor:pointer;" onclick="openUserProfile('${escapeJsArg(post.authorId)}','${escapeJsArg(post._source || "seed")}')">${avatarInner(author)}</div>
-        <div class="post-author" role="button" tabindex="0" style="cursor:pointer;" onclick="openUserProfile('${escapeJsArg(post.authorId)}','${escapeJsArg(post._source || "seed")}')">
+        <div class="post-author" ${_roleAuteurPost(post.passion, passion)} tabindex="0" style="cursor:pointer;" onclick="openUserProfile('${escapeJsArg(post.authorId)}','${escapeJsArg(post._source || "seed")}')">
           <div class="post-author-name">${escapeHtml(author.name || "Utilisateur")}</div>
-          <div class="post-author-meta"><span class="post-passion-tag">${escapeHtml(passion.emoji)} ${escapeHtml(passion.label)}</span> · ${fmtTime(post.createdAt)}${post.editedAt ? ' · <span class="post-modifie">modifié</span>' : ""}</div>
+          <div class="post-author-meta">${_passionTagPostHTML(post.passion, passion, post.authorId)} · ${fmtTime(post.createdAt)}${post.editedAt ? ' · <span class="post-modifie">modifié</span>' : ""}</div>
         </div>
         ${_boutonOptionsPost(post)}
         ${_moodTagHTML(post.mood)}

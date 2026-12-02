@@ -235,6 +235,8 @@
     return equipe ? "equipe" : null;
   }
   var TRAFIC = detecterTrafic();
+  // Ville approximative de la connexion, posée par `lieuConnexion` seulement (voir track).
+  var LIEU = null;
 
   // ─── Masquage PII ─────────────────────────────────────────────────────────
   // ⚠️ C'est une liste NOIRE, pas une liste blanche — la documentation du projet
@@ -1498,6 +1500,19 @@
     // c'est lui qui fait sortir un appareil des chiffres d'audience du pilotage.
     if (TRAFIC) { if (!ev.meta || typeof ev.meta !== "object") ev.meta = {}; ev.meta.trafic = TRAFIC; }
     else if (ev.meta && typeof ev.meta === "object" && Object.prototype.hasOwnProperty.call(ev.meta, "trafic")) delete ev.meta.trafic;
+    // LIEU (2026-12-01) : la ville approximative de la connexion, que seul
+    // `lieuConnexion` (plus bas) lit chez notre Edge Function `/geo`. DENY_KEY
+    // écarte `ville`/`city`/`location` de TOUT appelant, délibérément : une ville
+    // tapée par quelqu'un est une donnée libre. Celle-ci n'est posée qu'APRÈS le
+    // filtre, sur le seul événement `context/lieu`, depuis la variable de ce
+    // fichier — un appelant ne peut ni l'écrire ni la falsifier.
+    if (ev.meta && typeof ev.meta === "object") { delete ev.meta.lieu; delete ev.meta.region; delete ev.meta.pays; }
+    if (type === "context" && action === "lieu" && LIEU) {
+      if (!ev.meta || typeof ev.meta !== "object") ev.meta = {};
+      if (LIEU.ville) ev.meta.lieu = LIEU.ville;
+      if (LIEU.region) ev.meta.region = LIEU.region;
+      if (LIEU.pays) ev.meta.pays = LIEU.pays;
+    }
     enqueue(ev);
     return ev.correlation_id || ev.event_id;
   }
@@ -1755,6 +1770,8 @@
       // AUTH-04 : l'opposition emporte l'identifiant d'appareil ; la reprise en pose un NEUF.
       if (!on) {
         _oublierDeviceId(); DEVICE_ID = "dev_opposition";
+        // La ville gardée pour la session part avec l'opposition (contre-revue 2026-12-01).
+        LIEU = null; try { sessionStorage.removeItem("passio_lieu_v1"); } catch (e) {}
         // Le refus vaut aussi pour ce qui attend d'être envoyé (audit 2026-11-06).
         queue = [];
         if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
@@ -1781,6 +1798,35 @@
 
   // 1) Cycle de vie / session
   track("session", "start", { meta: { referrer: document.referrer ? "external" : "direct", online: navigator.onLine, src: VISITE.src, camp: VISITE.camp } });
+
+  // 1bis) LIEU DE CONNEXION (2026-12-01) : la ville approximative, déduite par
+  // Netlify de la connexion (netlify/edge-functions/geo.js). L'adresse IP n'est ni
+  // lue ni écrite. Une fois par session d'onglet, en production seulement, jamais
+  // pour nos robots / émulations / appareils d'équipe. POST : ni le service
+  // worker, ni aucun cache ne le gardent. Le pilotage l'affiche à côté de chaque
+  // appareil des « Ouvertures aujourd'hui ».
+  (function lieuConnexion() {
+    if (ENV !== "production" || TRAFIC || typeof fetch !== "function") return;
+    var CLE = "passio_lieu_v1";
+    function emettre(l) {
+      if (!l || typeof l !== "object") return;
+      var b = function (v, max) { return typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null; };
+      var lieu = { ville: b(l.ville, 60), region: b(l.region, 60), pays: b(l.pays, 2) };
+      if (!lieu.ville && !lieu.region && !lieu.pays) return;
+      LIEU = lieu;
+      track("context", "lieu");
+    }
+    try { var deja = sessionStorage.getItem(CLE); if (deja) { emettre(JSON.parse(deja)); return; } } catch (e) {}
+    try {
+      fetch("/geo", { method: "POST", credentials: "omit", cache: "no-store" })
+        .then(function (r) { return r && r.ok ? r.json() : null; })
+        .then(function (l) {
+          if (!l || !(l.ville || l.region || l.pays)) return;   // rien de connu : ne pas figer l'échec pour la session
+          try { sessionStorage.setItem(CLE, JSON.stringify(l)); } catch (e) {}
+          emettre(l);
+        }, function () {});
+    } catch (e) {}
+  })();
 
   // 1quater) OUVERTURE DE LIEN CONFIRMÉE. Si l'URL porte le marqueur ?plk=<id>,
   // c'est que la page a RÉELLEMENT chargé sur l'appareil cible et que ce code

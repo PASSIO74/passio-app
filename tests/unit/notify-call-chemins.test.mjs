@@ -66,7 +66,11 @@ const MODULES_DE = (appelsActifs) => ({
     identiteAppelant: async () => ({ name: "Moi", emoji: "🙂" }),
     lienAppel: async (...args) => { banc.appels.push({ table: "lienAppel", args }); return banc.lien; },
     autoriserPushNotif: async (...args) => { banc.appels.push({ table: "autoriserPushNotif", args }); return banc.decision; },
-    reserverPush: async (...args) => { banc.appels.push({ table: "reserverPush", args }); return banc.reserve; },
+    reserverPush: async (...args) => { banc.appels.push({ table: "reserverPush", args }); return typeof banc.reserve === "function" ? banc.reserve(...args) : banc.reserve; },
+    // 2026-11-28 (sujets 140, 154) : la sélection des lignes d'une diffusion a sa suite (lien-metier.test.mjs, D1 à D7).
+    lignesDiffusion: async (...args) => { banc.appels.push({ table: "lignesDiffusion", args }); return banc.diffusion; },
+    // 2026-11-28 : même règle que la vraie (éprouvée dans lien-metier.test.mjs).
+    activiteDePush: (k, r) => (/^event_/.test(String(k || "")) && /^[\w-]{1,100}$/.test(String(r == null ? "" : r)) ? String(r) : null),
   },
   "../_shared/reception.js": { adresseAccuse: () => ({ accuse: null }), TTL_NOTIFS_MS: 3600 * 1000 },
   "../_shared/appels.js": {
@@ -381,4 +385,69 @@ test("TURN : plafond propre avant le fournisseur ; appel lié seulement quand ac
   assert.equal(banc.appels.find(a=>a.table==="rpc").nom,"call_partie_prenante");
   remettre({tables:{call_invites:{data:[{created_at:new Date(Date.now()-3601000).toISOString()}],error:null}}});
   assert.equal((await appeler({type:"ice",callId:"c_banc"},{appels:true})).corps.code,"contexte_refuse");
+});
+
+// ── DIFFUSION (2026-11-28, sujets 140 et 154) ───────────────────────────────
+// Une diffusion de N lignes écrites par la base part en UNE invocation : le plafond
+// par appelant est lu UNE fois, chaque ligne est réservée puis poussée à SES appareils.
+const DIFFUSION = (n) => ({
+  ok: true, raison: "", reste: false, texte: "Moi a écrit dans un groupe", kind: "message",
+  lignes: Array.from({ length: n }, (_, i) => ({ id: "n_msg_d_" + String(i).padStart(8, "0"), user_id: "cccccccc-0000-4000-8000-" + String(i).padStart(12, "0") })),
+});
+
+test("D ① diffusion de 25 lignes : UNE unité de plafond, 25 réservations, 25 envois au gabarit du serveur", async () => {
+  remettre();
+  banc.diffusion = DIFFUSION(25);
+  const r = await appeler({ type: "diffusion", genre: "message", refId: "grp_d", msgId: "msg_d", text: "texte du corps ignoré" });
+  assert.equal(r.status, 200, JSON.stringify(r.corps));
+  assert.deepEqual(r.corps, { ok: true, diffusion: true, sent: 25, reste: false });
+  assert.equal(banc.appels.filter((a) => a.table === "plafond").length, 1, "une invocation = une unité de plafond");
+  const sel = banc.appels.find((a) => a.table === "lignesDiffusion");
+  assert.equal(sel.args[1], MOI, "les lignes sont celles de l'appelant authentifié");
+  assert.equal(sel.args[2].refId, "grp_d");
+  const res = banc.appels.filter((a) => a.table === "reserverPush");
+  assert.equal(res.length, 25);
+  assert.deepEqual(res.map((a) => a.args[1]).sort(), banc.diffusion.lignes.map((l) => l.id).sort());
+  assert.ok(res.every((a) => a.args[5] === MOI), "le budget par couple se compte sur l'appelant");
+  const envois = pousse();
+  assert.equal(envois.length, 25);
+  assert.ok(envois.every((e) => e.args[0].text === "Moi a écrit dans un groupe" && e.args[0].kind === "message"), "le texte vient du serveur");
+  // Les abonnements lus sont ceux de CHAQUE destinataire.
+  const lus = banc.appels.filter((a) => a.table === "push_subscriptions" && a.m === "eq" && a.args[0] === "user_id").map((a) => a.args[1]);
+  assert.deepEqual(lus.sort(), banc.diffusion.lignes.map((l) => l.user_id).sort());
+});
+
+test("D ② une ligne déjà réservée (ou au-delà de 30 par heure) n'est pas poussée ; les autres le sont", async () => {
+  remettre();
+  banc.diffusion = DIFFUSION(4);
+  banc.reserve = (_admin, id) => id !== "n_msg_d_00000001";
+  const r = await appeler({ type: "diffusion", genre: "message", refId: "grp_d", msgId: "msg_d" });
+  assert.equal(r.corps.sent, 3);
+  assert.equal(pousse().length, 3);
+});
+
+test("D ③ diffusion refusée (lien absent) : la réponse d'un envoi vide, rien n'est réservé ni poussé", async () => {
+  remettre();
+  banc.diffusion = { ok: false, raison: "l'appelant n'est pas membre", lignes: [], reste: false };
+  const r = await appeler({ type: "diffusion", genre: "message", refId: "grp_d", msgId: "msg_d" });
+  assert.deepEqual(r.corps, { ok: true, diffusion: true, sent: 0 });
+  assert.equal(banc.appels.filter((a) => a.table === "reserverPush").length, 0);
+  assert.equal(pousse().length, 0);
+});
+
+test("D ④ plafond atteint : 429 AVANT toute lecture de lignes", async () => {
+  remettre();
+  banc.plafond = { ok: false };
+  banc.diffusion = DIFFUSION(3);
+  const r = await appeler({ type: "diffusion", genre: "event_cancelled", refId: "ev_d" });
+  assert.equal(r.status, 429);
+  assert.equal(banc.appels.filter((a) => a.table === "lignesDiffusion").length, 0);
+});
+
+test("D ⑤ `reste` remonte au client ; un destinataire sans appareil ne compte pas", async () => {
+  remettre({ tables: { blocks: PERSONNE, push_subscriptions: PERSONNE } });
+  banc.diffusion = { ...DIFFUSION(2), reste: true };
+  const r = await appeler({ type: "diffusion", genre: "event_update", refId: "ev_d" });
+  assert.deepEqual(r.corps, { ok: true, diffusion: true, sent: 0, reste: true });
+  assert.equal(pousse().length, 0);
 });

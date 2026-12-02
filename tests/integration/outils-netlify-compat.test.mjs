@@ -50,8 +50,12 @@ async function fixture(fichiers, action) {
 
 test('résolutions corrigées exactes, sans abaisser les copies déjà saines', () => {
   for (const nom of parentsMinimatch) assert.equal(version(depuis(nom), 'minimatch'), '11.0.1', nom);
-  assert.equal(version(depuis('@vercel/nft'), 'glob'), '14.0.2');
-  assert.equal(version(req, 'glob'), '14.0.4');
+  // 2026-12-01 : GHSA-qxr8-q827-836c (glob <=14.0.5) et GHSA-ghv9-86vm-4v8m (cross-spawn <7.1.0).
+  assert.equal(version(depuis('@vercel/nft'), 'glob'), '14.0.7');
+  assert.equal(version(depuis('@fastify/static'), 'glob'), '14.0.7');
+  assert.equal(version(req, 'glob'), '14.0.7');
+  assert.equal(version(req, 'cross-spawn'), '7.1.2');
+  assert.equal(version(depuis('execa'), 'cross-spawn'), '7.1.2');
   assert.equal(version(depuis('glob'), 'minimatch'), '11.0.5');
   assert.equal(version(req, 'netlify-cli'), '27.16.2');
 });
