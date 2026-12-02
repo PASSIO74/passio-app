@@ -854,6 +854,11 @@
 "fichier": "Men triple jump French Athletics Championships 2013 t160700.jpg",
 "rang": 0
 },
+"auto": {
+"fichier": "Mechanic repairing car engine.jpg",
+"note": "passion générale sans image de référence : choisie à la main dans Commons",
+"source": "manuel"
+},
 "auto-antirouille": {
 "article": "Corrosion",
 "fichier": "Rust Bolt.JPG",
@@ -1133,6 +1138,11 @@
 "article": "Voltige aérienne",
 "fichier": "Staudacher S-300 stunt airplane.JPG",
 "rang": 0
+},
+"bricolage": {
+"fichier": "Workbench cluttered with tools, screws, and materials during a DIY project in a bright workshop.jpg",
+"note": "passion générale sans image de référence : choisie à la main dans Commons",
+"source": "manuel"
 },
 "bricolage-allee": {
 "article": "Allée",
@@ -1778,6 +1788,11 @@
 "article": "Water-polo",
 "fichier": "DFC Sete v FNC Douai Coupe de la Ligue 2014 t144334.jpg",
 "rang": 0
+},
+"collections": {
+"fichier": "Album & stamp gospel.jpg",
+"note": "passion générale sans image de référence : choisie à la main dans Commons",
+"source": "manuel"
 },
 "collections-affiches": {
 "article": "Affiche",
@@ -3084,6 +3099,11 @@
 "fichier": "The layout of the pAQ monitor.webp",
 "rang": 2
 },
+"dev": {
+"fichier": "CSS code on a screen (Unsplash).jpg",
+"note": "passion générale sans image de référence : choisie à la main dans Commons",
+"source": "manuel"
+},
 "dev-assembleur": {
 "article": "Assembleur",
 "fichier": "Motorola 6800 Assembly Language.png",
@@ -3584,6 +3604,11 @@
 "fichier": "Eglise de Villes.jpg",
 "rang": 2
 },
+"glisse": {
+"fichier": "Snowboarder jumping.jpg",
+"note": "passion générale sans image de référence : choisie à la main dans Commons",
+"source": "manuel"
+},
 "glisse-bobsleigh": {
 "article": "Bobsleigh",
 "fichier": "US Navy 020219-N-3995K-304 Gold Medal Women BobSledders 1.jpg",
@@ -4048,6 +4073,11 @@
 "article": "Ski joëring",
 "fichier": "Leadville Ski Joring.jpg",
 "rang": 0
+},
+"ia": {
+"fichier": "Ameca Generation 1.jpg",
+"note": "passion générale sans image de référence : choisie à la main dans Commons",
+"source": "manuel"
 },
 "ia-assistant-perso": {
 "article": "Assistant personnel",
@@ -7884,6 +7914,11 @@
 "fichier": "San Pietro d'Orba.png",
 "rang": 1
 },
+"podcast": {
+"fichier": "Podcasting-wcwc.jpg",
+"note": "passion générale sans image de référence : choisie à la main dans Commons",
+"source": "manuel"
+},
 "podcast-culture-podcast": {
 "article": "Culture",
 "fichier": "Fastnachtsumzug, Rottweil, Süddeutschland.jpg",
@@ -8028,6 +8063,11 @@
 "article": "Semi-marathon",
 "fichier": "Nychalfmarathon.jpg",
 "rang": 0
+},
+"sante": {
+"fichier": "Healthy meal planning with fresh fruits and vegetables in a bright kitchen setting.jpg",
+"note": "passion générale sans image de référence : choisie à la main dans Commons",
+"source": "manuel"
 },
 "sante-acne": {
 "article": "Acné",
@@ -8253,6 +8293,11 @@
 "article": "Vue",
 "fichier": "Eye iris.jpg",
 "rang": 0
+},
+"sciences": {
+"fichier": "A group of scientists working in a laboratory Esculab.jpg",
+"note": "passion générale sans image de référence : choisie à la main dans Commons",
+"source": "manuel"
 },
 "sciences-acoustique": {
 "article": "Acoustique",
@@ -9368,6 +9413,11 @@
 "article": "Short",
 "fichier": "Kit shorts cove2223a.png",
 "rang": 5
+},
+"voyage": {
+"fichier": "Himalaya Beauty (228755377).jpg",
+"note": "passion générale sans image de référence : choisie à la main dans Commons",
+"source": "manuel"
 },
 "voyage-afrique": {
 "article": "Afrique",

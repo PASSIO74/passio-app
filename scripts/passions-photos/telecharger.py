@@ -27,7 +27,10 @@
 # Dépendance : Pillow.
 # ═══════════════════════════════════════════════════════════════════════════
 import json, os, re, io, sys, time, hashlib, urllib.parse, urllib.request, urllib.error, ssl
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, PngImagePlugin
+# Certains PNG de Commons portent d'énormes blocs de texte (métadonnées) : on
+# relève le plafond de Pillow plutôt que de perdre l'image.
+PngImagePlugin.MAX_TEXT_CHUNK = 64 * 1024 * 1024
 
 ICI = os.path.dirname(os.path.abspath(__file__))
 RACINE = os.path.abspath(os.path.join(ICI, "..", ".."))
@@ -141,11 +144,29 @@ def licences():
         json.dump(lic, open(LICENCES, "w", encoding="utf-8"), ensure_ascii=False)
         print("licences", min(i + 50, len(noms)), "/", len(noms), flush=True)
 
+# Un SCHÉMA, un gribouillis, un dessin au trait n'est pas une photo
+# représentative (mesuré sur la planche contact du 2026-12-02 : « Troubles dys »
+# était un tracé noir sur blanc, « Gestion cynégétique » un diagramme) : presque
+# tout blanc, sans couleur, très peu de teintes distinctes. La passion reçoit
+# alors la photo de sa passion plus générale.
+def est_graphique(im):
+    petit = im.resize((96, 96))
+    px = list(petit.getdata()) if not hasattr(petit, "get_flattened_data") else list(petit.get_flattened_data())
+    if px and not isinstance(px[0], tuple):
+        px = [tuple(px[i:i + 3]) for i in range(0, len(px), 3)]
+    n = len(px) or 1
+    blanc = sum(1 for r, g, b in px if r > 225 and g > 225 and b > 225) / n
+    sat = sum(max(c) - min(c) for c in px) / n
+    teintes = len({(r >> 4, g >> 4, b >> 4) for r, g, b in px})
+    return blanc > 0.8 and sat < 12 and teintes < 60
+
 def produire_image(octets, cible):
     im = Image.open(io.BytesIO(octets))
     im = ImageOps.exif_transpose(im).convert("RGB")
     im = ImageOps.fit(im, (COTE, COTE), Image.LANCZOS, centering=(0.5, 0.45))
+    if est_graphique(im): return False
     im.save(cible, "WEBP", quality=68, method=6)
+    return True
 
 def produire():
     passions = referentiel()
@@ -155,14 +176,15 @@ def produire():
     os.makedirs(SORTIE_IMG, exist_ok=True)
     for f in os.listdir(SORTIE_IMG):
         if f.endswith(".webp"): os.remove(os.path.join(SORTIE_IMG, f))
-    propres, credits = {}, {}
+    propres, credits, graphiques = {}, {}, []
     for pid, c in sorted(choix.items()):
         nom = c.get("fichier")
         if not nom or (lic.get(nom) or {}).get("nonlibre"): continue
         brut = os.path.join(CACHE, cle(nom))
         if not os.path.exists(brut): continue
         try:
-            produire_image(open(brut, "rb").read(), os.path.join(SORTIE_IMG, pid + ".webp"))
+            if not produire_image(open(brut, "rb").read(), os.path.join(SORTIE_IMG, pid + ".webp")):
+                graphiques.append(pid); continue
         except Exception as e:
             print("image illisible", pid, nom, e); continue
         propres[pid] = nom
@@ -182,7 +204,8 @@ def produire():
             sans.append(pid)
     json.dump({"v": 1, "source": "Wikimedia Commons", "photos": credits, "herite": herite},
               open(CREDITS, "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"), sort_keys=True)
-    print("photos propres :", len(propres), "· héritées :", len(herite), "· sans photo :", len(sans))
+    print("photos propres :", len(propres), "· héritées :", len(herite), "· sans photo :", len(sans),
+          "· schémas écartés :", len(graphiques))
     if sans: print("sans photo (", len(sans), ") :", ", ".join(sans[:80]))
 
 if __name__ == "__main__":
