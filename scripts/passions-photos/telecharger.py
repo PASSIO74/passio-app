@@ -65,8 +65,12 @@ def urls_miniature(nom):
     q = urllib.parse.quote(n)
     suffixe = ".jpg" if n.lower().endswith((".tif", ".tiff")) else ""
     base = "https://upload.wikimedia.org/wikipedia/commons/"
-    return [base + "thumb/%s/%s/%s/250px-%s%s" % (h[0], h[:2], q, q, suffixe),
-            base + "thumb/%s/%s/%s/120px-%s%s" % (h[0], h[:2], q, q, suffixe)]
+    # ⚠️ `thumb.php` D'ABORD (mesuré le 2026-12-02) : upload.wikimedia.org
+    # rendait 429 à une requête sur deux (~20 s / image en respectant
+    # Retry-After) ; le même rendu servi par commons.wikimedia.org/w/thumb.php
+    # passait 15 fichiers sur 15 en 11 s.
+    return ["https://commons.wikimedia.org/w/thumb.php?" + urllib.parse.urlencode({"f": n, "w": "250"}),
+            base + "thumb/%s/%s/%s/250px-%s%s" % (h[0], h[:2], q, q, suffixe)]
 
 def referentiel():
     ref = json.load(open(os.path.join(RACINE, "data", "passions-v1.json"), encoding="utf-8"))
@@ -106,7 +110,7 @@ def telecharger(budget):
             echecs += 1
         if i % 50 == 0:
             print("téléchargées", faits, "· déjà là", deja, "· échecs", echecs, "·", i, "/", len(ordre), flush=True)
-        time.sleep(1.0)
+        time.sleep(0.4)
     print("fin : téléchargées", faits, "· déjà là", deja, "· échecs", echecs, flush=True)
 
 def nettoyer(s):
