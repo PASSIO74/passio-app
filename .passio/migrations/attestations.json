@@ -3190,5 +3190,26 @@
       "fournisseur": "github",
       "auto_revue_mainteneur_unique": true
     }
+  },
+  {
+    "fichier": "migrations/migration_passion_photo_partagee_2026-12-02.sql",
+    "empreinte": "00676a3a2a75fe4b6d9b4b474d8f9c5e4c196384c76d3fb18fc625d75b6c9d85",
+    "cibles": [
+      "njkiyoklssvefstljemx"
+    ],
+    "pr": "#1186",
+    "commit": "400d89148ecc1400d72c74674f13ccb6c954d053",
+    "revue_id": 6152633673,
+    "relecteur": "PASSIO74",
+    "revue_le": "2026-12-02",
+    "consigne_le": "2026-12-02",
+    "source": "https://github.com/PASSIO74/passio-app/pull/1186#pullrequestreview-6152633673",
+    "revue": {
+      "etat": "COMMENTED",
+      "soumise_le": "2026-12-02T14:21:34Z",
+      "auteur_pr": "PASSIO74",
+      "fournisseur": "github",
+      "auto_revue_mainteneur_unique": true
+    }
   }
 ]
