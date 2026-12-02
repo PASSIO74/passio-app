@@ -49,14 +49,19 @@ async function fixture(fichiers, action) {
 }
 
 test('résolutions corrigées exactes, sans abaisser les copies déjà saines', () => {
-  for (const nom of parentsMinimatch) assert.equal(version(depuis(nom), 'minimatch'), '11.0.1', nom);
+  // 2026-12-02 : minimatch GLOBAL 11.0.9 (GHSA-c859-jr93-m5j4, GHSA-hqmv-qgp3-jx75, GHSA-cf2h-pxjq-68xw), tar 8.0.2,
+  // ws 8.23.0 (GHSA-37g9-w4hg-h9qr), http-proxy-middleware 3.0.11 (GHSA-hvp5-3mrg-q5hg).
+  for (const nom of parentsMinimatch) assert.equal(version(depuis(nom), 'minimatch'), '11.0.9', nom);
   // 2026-12-01 : GHSA-qxr8-q827-836c (glob <=14.0.5) et GHSA-ghv9-86vm-4v8m (cross-spawn <7.1.0).
   assert.equal(version(depuis('@vercel/nft'), 'glob'), '14.0.7');
   assert.equal(version(depuis('@fastify/static'), 'glob'), '14.0.7');
   assert.equal(version(req, 'glob'), '14.0.7');
   assert.equal(version(req, 'cross-spawn'), '7.1.2');
   assert.equal(version(depuis('execa'), 'cross-spawn'), '7.1.2');
-  assert.equal(version(depuis('glob'), 'minimatch'), '11.0.5');
+  assert.equal(version(depuis('glob'), 'minimatch'), '11.0.9');
+  assert.equal(version(depuis('@netlify/edge-bundler'), 'tar'), '8.0.2');
+  assert.equal(version(depuis('netlify-cli'), 'ws'), '8.23.0');
+  assert.equal(version(depuis('netlify-cli'), 'http-proxy-middleware'), '3.0.11');
   assert.equal(version(req, 'netlify-cli'), '27.16.2');
 });
 
@@ -219,6 +224,40 @@ test('vrai zip-it-and-ship-it : fichiers tracés et archive avec config/exclusio
     assert.ok(noms.some(n => n.endsWith('assets/b.txt')));
     assert.ok(noms.every(n => !n.endsWith('extra/omit.txt') && !n.includes('../')));
   });
+});
+
+// 2026-12-02 : tar 8.0.2 (réécriture) sous edge-bundler, qui demande ^7. `formats/tarball.js` n'appelle
+// tar.create que si Netlify active `edge_bundler_generate_tarball` (drapeaux lus dans la réponse de l'API du
+// site, `getFeatureFlagsFromSiteInfo`) : un chemin que NOUS ne déclenchons pas. On l'éprouve donc ici, avec
+// exactement ses options, en ESM (comme edge-bundler l'importe) et en CommonJS (node-pre-gyp).
+test('vrai tar 8 sous edge-bundler : create avec les options de tarball.js, archive relue', async () => {
+  await charger('@netlify/edge-bundler/dist/node/formats/tarball.js');
+  const r = depuis('@netlify/edge-bundler');
+  assert.equal(version(r, 'tar'), '8.0.2');
+  const cjs = r('tar');
+  const esm = await import(pathToFileURL(r.resolve('tar').replace(/commonjs([\\/])/, 'esm$1')).href);
+  for (const [mode, tar] of [['esm', esm], ['cjs', cjs]]) {
+    assert.equal(typeof tar.create, 'function', mode); assert.equal(typeof tar.list, 'function', mode);
+    await fixture({ 'bundle/a.js': 'export const a = 1;\n', 'bundle/b/@scope/x.js': 'export default 2;\n' }, async (dossier) => {
+      const fichier = path.join(dossier, 'bundle.tar.gz');
+      const fichiers = ['a.js', path.join('b', '@scope', 'x.js')];
+      const vus = [];
+      const rendu = tar.create({
+        cwd: path.join(dossier, 'bundle'), file: fichier, gzip: true, noDirRecurse: true, portable: true, noMtime: true,
+        onWriteEntry(entry) { vus.push(entry.path); entry.path = entry.path.split(path.sep).join('/'); },
+      }, fichiers);
+      assert.equal(typeof rendu?.then, 'function', mode + ' : create({ file }) rend une promesse');
+      await rendu;
+      assert.equal(vus.length, 2, mode + ' : onWriteEntry appelé pour chaque fichier');
+      const entrees = [];
+      await tar.list({ file: fichier, onEntry: (e) => { entrees.push({ chemin: e.path.replace(/^\.\//, ''), mtime: e.mtime, uid: e.uid }); } });
+      assert.deepEqual(entrees.map(e => e.chemin).sort(), ['a.js', 'b/@scope/x.js'], mode);
+      for (const e of entrees) {
+        assert.ok(!e.mtime || +e.mtime === 0, mode + ' : noMtime');
+        assert.ok(!e.uid, mode + ' : portable (uid omis)');
+      }
+    });
+  }
 });
 
 test('Deno inchangé : plage vérifiée seulement, aucun bundling Edge revendiqué', async () => {

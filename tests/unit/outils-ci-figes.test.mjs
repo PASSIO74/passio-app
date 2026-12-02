@@ -79,11 +79,6 @@ const SHA512 = /^sha512-[A-Za-z0-9+/]+={0,2}$/;
 // Exceptions limitees aux parents et versions reellement eprouves. Les overrides
 // globaux conditionnes par version ont echoue sous npm10 (EUSAGE), contrairement a npm11.
 const PORTEE_OVERRIDES = {
-  "@netlify/build@37.7.6": {"nom":"@netlify/build","version":"37.7.6","dep":"minimatch","cible":"11.0.1","saine":"11.0.5"},
-  "@netlify/build-info@11.3.1": {"nom":"@netlify/build-info","version":"11.3.1","dep":"minimatch","cible":"11.0.1","saine":"11.0.5"},
-  "@netlify/zip-it-and-ship-it@16.6.0": {"nom":"@netlify/zip-it-and-ship-it","version":"16.6.0","dep":"minimatch","cible":"11.0.1","saine":"11.0.5"},
-  "@typescript-eslint/typescript-estree@8.72.1": {"nom":"@typescript-eslint/typescript-estree","version":"8.72.1","dep":"minimatch","cible":"11.0.1","saine":"11.0.5"},
-  "readdir-glob@3.0.0": {"nom":"readdir-glob","version":"3.0.0","dep":"minimatch","cible":"11.0.1","saine":"11.0.5"},
   // 2026-12-01 : GHSA-qxr8-q827-836c (glob >=13.0.5 <=14.0.5) — les deux parents de glob passent à 14.0.7.
   "@vercel/nft@1.3.1": {"nom":"@vercel/nft","version":"1.3.1","dep":"glob","cible":"14.0.7","saine":"14.0.7"},
   "@fastify/static@10.1.10": {"nom":"@fastify/static","version":"10.1.10","dep":"glob","cible":"14.0.7","saine":"14.0.7"},
@@ -92,7 +87,11 @@ const PORTEE_OVERRIDES = {
 // réservés à un paquet que trop de parents tirent pour une substitution ciblée. Chaque copie installée doit
 // porter exactement la version forcée (`auditerLockfile`, branche des chaînes).
 // 2026-12-01 : GHSA-ghv9-86vm-4v8m (cross-spawn >=7.0.0 <7.1.0, critique) — tiré par execa@5 et execa@8, partout.
-const OVERRIDES_GLOBAUX = { "cross-spawn": "7.1.2" };
+// 2026-12-02 : minimatch passe du ciblé (11.0.1 sous cinq parents) au GLOBAL 11.0.9 — GHSA-c859-jr93-m5j4
+// (<=11.0.7), GHSA-hqmv-qgp3-jx75 (11.0.3–11.0.7), GHSA-cf2h-pxjq-68xw (11.0.0–11.0.6) visaient aussi la
+// copie 11.0.5 sous glob, que les substitutions par parent ne touchaient pas. tar 8.0.2 : dix-sept avis tar
+// (GHSA-7c32-79xj-j3jp <8.0.2, les autres <8.0.0), sans correctif en 7.x — 8 est une réécriture (voir README).
+const OVERRIDES_GLOBAUX = { "cross-spawn": "7.1.2", "minimatch": "11.0.9", "tar": "8.0.2" };
 const OVERRIDES_NETLIFY = {
   ...Object.fromEntries(Object.entries(PORTEE_OVERRIDES).map(([parent, p]) => [parent, { [p.dep]: p.cible }])),
   ...OVERRIDES_GLOBAUX,
@@ -767,15 +766,17 @@ const MUTATIONS = [
   },
   {
     nom: "parent exact modifie : override devenu inapplicable",
-    muter: (f) => avecLock(f, (l) => (l.packages["node_modules/@netlify/build-info"].version = "11.3.2")),
-    attendu: /parent @netlify\/build-info@11\.3\.1 absent ou version differente/,
+    muter: (f) => avecLock(f, (l) => (l.packages["node_modules/@vercel/nft"].version = "1.3.2")),
+    attendu: /parent @vercel\/nft@1\.3\.1 absent ou version differente/,
   },
   {
     nom: "substitution imbriquee hors de la version eprouvee",
-    muter: (f) => { const pkg = JSON.parse(f.netlifyPkg); pkg.overrides["@netlify/build@37.7.6"].minimatch = "11.0.0"; return { ...f, netlifyPkg: JSON.stringify(pkg) }; },
+    muter: (f) => { const pkg = JSON.parse(f.netlifyPkg); pkg.overrides["@vercel/nft@1.3.1"].glob = "14.0.6"; return { ...f, netlifyPkg: JSON.stringify(pkg) }; },
     attendu: /sort de la substitution eprouvee/,
   },
-  { nom: "retour du minimatch vulnérable malgré la substitution ciblée", muter: (f) => avecLock(f, (l) => (l.packages["node_modules/minimatch"].version = "10.2.6")), attendu: /force minimatch@11\.0\.1/ },
+  { nom: "retour du minimatch vulnérable malgré l'override global", muter: (f) => avecLock(f, (l) => (l.packages["node_modules/minimatch"].version = "11.0.5")), attendu: /force minimatch@11\.0\.9, le lockfile installe node_modules\/minimatch@11\.0\.5/ },
+  { nom: "retour d'une copie imbriquée de minimatch (sous glob)", muter: (f) => avecLock(f, (l) => (l.packages["node_modules/glob/node_modules/minimatch"] = { ...l.packages["node_modules/minimatch"], version: "11.0.5", resolved: "https://registry.npmjs.org/minimatch/-/minimatch-11.0.5.tgz" })), attendu: /force minimatch@11\.0\.9, le lockfile installe node_modules\/glob\/node_modules\/minimatch@11\.0\.5/ },
+  { nom: "retour du tar vulnérable malgré l'override global", muter: (f) => avecLock(f, (l) => (l.packages["node_modules/tar"].version = "7.5.22")), attendu: /force tar@8\.0\.2, le lockfile installe node_modules\/tar@7\.5\.22/ },
   { nom: "retour du glob vulnérable malgré les substitutions ciblées", muter: (f) => avecLock(f, (l) => (l.packages["node_modules/glob"].version = "14.0.4")), attendu: /force glob@14\.0\.7/ },
   { nom: "retour du cross-spawn vulnérable malgré l'override global", muter: (f) => avecLock(f, (l) => (l.packages["node_modules/cross-spawn"].version = "7.0.6")), attendu: /force cross-spawn@7\.1\.2, le lockfile installe node_modules\/cross-spawn@7\.0\.6/ },
   {
