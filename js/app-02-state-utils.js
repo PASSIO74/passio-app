@@ -12456,7 +12456,8 @@ function deplierTextePost(ev, id, el) {
   if (ev) { ev.stopPropagation(); ev.preventDefault(); }
   const p = findPostAnywhere(id);
   const corps = el && el.closest(".post-body");
-  if (!p || !corps) return false;
+  // Introuvable (tampon de rafraîchissement…) : jamais un bouton mort — on ouvre.
+  if (!p || !corps) { try { openPost(id); } catch (e) {} return false; }
   (window._postsDeplies = window._postsDeplies || new Set()).add(id);
   const texte = texteActivitePartagee(p);
   // textContent : aucun HTML injecté (le texte est celui d'un autre compte).
@@ -12464,6 +12465,8 @@ function deplierTextePost(ev, id, el) {
   document.querySelectorAll('.post[data-postid="' + CSS.escape(id) + '"] .post-body').forEach(function (b) {
     if (b.querySelector(".post-lire-suite")) b.textContent = texte;
   });
+  // Le span focalisé vient de partir : le clavier garde sa place sur la carte.
+  try { corps.setAttribute("tabindex", "-1"); corps.focus({ preventScroll: true }); } catch (e) {}
   return false;
 }
 
