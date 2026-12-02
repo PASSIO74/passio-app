@@ -5,29 +5,52 @@
 // visité ouvrait la page DERRIÈRE la modale — rien ne bougeait à l'écran
 // (capture de Benjamin, publication de Mag ouverte depuis Explorer → « Voir »).
 // openPost ferme désormais la modale, et closePost ramène au profil.
+// Puis (Benjamin, même jour) : « Lire la suite » DÉPLIE le texte sur place,
+// sans ouvrir la page — c'est toucher le reste de la carte qui l'ouvre.
 // Compte de démonstration local (`bootOnboarded`) : aucune écriture réseau.
 // ═══════════════════════════════════════════════════════════════════════════
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
 
-test("« Lire la suite » sur le profil visité ouvre la publication AU PREMIER PLAN, et le retour ramène au profil", async ({ page }) => {
-  await bootOnboarded(page);
-  const auteur = await page.evaluate(() => {
+async function poserPostLong(page) {
+  return page.evaluate(() => {
     const p = (state.seed.posts || []).find((x) => x && x.authorId && !x.isReel);
-    const id = "p_long_visite";
     state.seed.posts.unshift(Object.assign({}, p, {
-      id, type: "text", image: null, video: null, audio: null, cover: null,
-      text: "Bientôt une année !!! Je n'en reviens pas comme le temps passe vite. ".repeat(6),
+      id: "p_long_visite", type: "text", image: null, video: null, audio: null, cover: null,
+      text: "Bientôt une année !!! Je n'en reviens pas comme le temps passe vite. ".repeat(5) + "FIN-DU-TEXTE",
       createdAt: Date.now(), comments: [],
     }));
     return p.authorId;
   });
-  await page.evaluate((a) => openUserProfile(a, "seed"), auteur);
-  const suite = page.locator('#visitedContent [data-postid="p_long_visite"] .post-body span', { hasText: "Lire la suite" });
-  await expect(suite).toBeVisible();
-  await suite.click();
+}
+const CORPS = '#visitedContent [data-postid="p_long_visite"] .post-body';
 
-  // La page est À L'ÉCRAN : c'est elle qui reçoit un point du milieu, pas la modale.
+test("« Lire la suite » DÉPLIE le texte sur place : ni page ouverte, ni profil fermé, et le dépli survit au re-rendu", async ({ page }) => {
+  await bootOnboarded(page);
+  const auteur = await poserPostLong(page);
+  await page.evaluate((a) => openUserProfile(a, "seed"), auteur);
+  const corps = page.locator(CORPS);
+  await expect(corps).not.toContainText("FIN-DU-TEXTE");
+  const hAvant = (await corps.boundingBox()).height;
+  await corps.locator(".post-lire-suite").click();
+
+  await expect(corps).toContainText("FIN-DU-TEXTE");
+  await expect(corps.locator(".post-lire-suite")).toHaveCount(0);
+  expect((await corps.boundingBox()).height, "la carte s'est agrandie").toBeGreaterThan(hAvant);
+  await expect(page.locator("#postDetailPage")).toBeHidden();
+  await expect(page.locator("#modalBackdrop.active #visitedContent")).toBeVisible();
+
+  // Un re-rendu du contenu ne replie pas.
+  await page.evaluate(() => _renderVisitedContent());
+  await expect(page.locator(CORPS)).toContainText("FIN-DU-TEXTE");
+});
+
+test("toucher le TEXTE (hors « Lire la suite ») ouvre la publication AU PREMIER PLAN, et ← ramène au profil", async ({ page }) => {
+  await bootOnboarded(page);
+  const auteur = await poserPostLong(page);
+  await page.evaluate((a) => openUserProfile(a, "seed"), auteur);
+  await page.locator(CORPS).click({ position: { x: 10, y: 10 } });
+
   await expect(page.locator("#postDetailPage")).toBeVisible();
   const auPremierPlan = await page.evaluate(() => {
     const e = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
@@ -35,9 +58,8 @@ test("« Lire la suite » sur le profil visité ouvre la publication AU PREMIER 
   });
   expect(auPremierPlan, "la publication n'est plus cachée derrière la modale").toBe(true);
   await expect(page.locator("#modalBackdrop")).not.toHaveClass(/active/);
-  await expect(page.locator("#postDetailContent .post-body")).toContainText("Je n'en reviens pas");
+  await expect(page.locator("#postDetailContent .post-body")).toContainText("FIN-DU-TEXTE");
 
-  // ← ramène au profil d'où l'on venait.
   await page.locator('#postDetailPage button[aria-label="Fermer la publication"]').click();
   await expect(page.locator("#postDetailPage")).toBeHidden();
   await expect(page.locator("#modalBackdrop.active #visitedContent")).toBeVisible();
