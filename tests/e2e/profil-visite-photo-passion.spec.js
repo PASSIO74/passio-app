@@ -15,6 +15,11 @@
 //
 // Mutation vérifiée : sans le test `^https://` dans app-04, ② est ROUGE
 // (`http://` et `data:image/svg+xml` atteignent le HTML).
+//
+// ⚠️ PHOTO PARTAGÉE (2026-12-02) : par défaut, une bulle ne lit plus la photo
+// PERSONNELLE de l'autre compte (`passionPhotoPartagee`, app-02) — le jsonb n'y
+// atteint plus le HTML du tout (③). Le filtre `^https://` ne vit plus que sous la
+// coupure `passio_photo_passion_partagee_v1 = "0"` : ① et ② l'éprouvent là.
 // ══════════════════════════════════════════════════════════════════════════
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
@@ -63,7 +68,7 @@ test.describe("profil visité : photo de passion d'un autre compte", () => {
   test.beforeEach(async ({ page }) => {
     await bootOnboarded(page);
     await fauxProfil(page);
-    await page.evaluate((id) => openUserProfile(id), UUID);
+    await page.evaluate((id) => { localStorage.setItem("passio_photo_passion_partagee_v1", "0"); openUserProfile(id); }, UUID);
     await expect(page.locator('#visitedPassions [data-passion-tile="perso_photo"]')).toHaveCount(1);
   });
 
@@ -95,4 +100,27 @@ test.describe("profil visité : photo de passion d'un autre compte", () => {
     expect(res.html).not.toContain("data:image/svg");
     expect(res.html).not.toContain("pistage.example");
   });
+});
+
+test("③ photo partagée : la photo personnelle de l'autre compte n'atteint jamais le HTML", async ({ page }) => {
+  await bootOnboarded(page);
+  const ligne = {
+    id: UUID, username: "Voisine", emoji: "✨", color: "#8b5cf6", passion_id: null,
+    passions: [{ id: "musique", label: "Musique", emoji: "🎸", photoUrl: PHOTO }],
+    bio: "", avatar_url: null, cover_url: null, is_private: false, rs_links: [],
+  };
+  await page.route("**/rest/v1/profiles*", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const unSeul = /vnd\.pgrst\.object/.test(String(route.request().headers()["accept"] || ""));
+    await route.fulfill({ status: 200, contentType: "application/json; charset=utf-8", headers: ENTETES, body: JSON.stringify(unSeul ? ligne : [ligne]) });
+  });
+  await page.evaluate((id) => openUserProfile(id), UUID);
+  await expect(page.locator('#visitedPassions [data-passion-tile="musique"]')).toHaveCount(1);
+  const r = await page.evaluate(() => {
+    const rail = document.getElementById("visitedPassions");
+    const img = rail.querySelector('[data-passion-tile="musique"] img.profile-tile-photo');
+    return { html: rail.innerHTML, src: img ? img.getAttribute("src") : null };
+  });
+  expect(r.src).toMatch(/\/img\/passions\/musique\.webp$/);
+  expect(r.html).not.toContain("passion_photos/x");
 });
