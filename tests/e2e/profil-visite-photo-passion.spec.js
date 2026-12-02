@@ -49,7 +49,8 @@ async function fauxProfil(page) {
     if (req.method() !== "GET") return route.fallback();
     const q = new URL(req.url()).searchParams;
     const corps = String(q.get("id") || "").indexOf(UUID) !== -1 ? [ligne] : [];
-    // `.maybeSingle()` demande un objet : le SDK l'annonce par cet en-tête.
+    // supabase-js 2.116 : `.maybeSingle()` reçoit un TABLEAU et prend `data[0]`
+    // côté client. La branche objet ne sert qu'à `.single()` / un SDK plus ancien.
     const unSeul = /vnd\.pgrst\.object/.test(String(req.headers()["accept"] || ""));
     await route.fulfill({
       status: 200, contentType: "application/json; charset=utf-8", headers: ENTETES,
