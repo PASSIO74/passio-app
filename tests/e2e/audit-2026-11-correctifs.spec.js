@@ -122,7 +122,9 @@ test.describe("AUDIT D — correctifs D-02 à D-05", () => {
   test("D-02 ④ · D-04 pastille 📷 d'une passion : 44 px tapables, un nom, tabulable", async ({ page }) => {
     await bootOnboarded(page);
     await page.evaluate(SONDE);
-    await page.evaluate(() => { goTo("profiles"); openPassionManager(); });
+    // Photo partagée (2026-12-02) : la pastille n'est rendue qu'au créateur ou à
+    // un éditeur ; sa zone tactile se mesure par la coupure, qui la montre à tous.
+    await page.evaluate(() => { localStorage.setItem("passio_photo_passion_partagee_v1", "0"); goTo("profiles"); openPassionManager(); });
     await page.waitForTimeout(400);
     const r = await page.evaluate(() => { const b = document.querySelector("#passionManager .passion-photo-badge"); return b ? Object.assign(window.__zoneTap(b), { label: b.getAttribute("aria-label"), role: b.getAttribute("role"), tab: b.getAttribute("tabindex") }) : null; });
     expect(r, "la pastille est rendue dans « Mes passions »").not.toBeNull();

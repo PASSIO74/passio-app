@@ -98,3 +98,6 @@ livrables_investisseurs/
 # Village à 100 (scripts/village100.mjs) : manifeste et verrou de séance — adresses
 # des comptes jetables du staging, à garder HORS de test-results/ (vidé par Playwright).
 .passio/tmp/village100/
+
+# Atelier des photos de passions : miniatures brutes (reprise), hors dépôt
+scripts/passions-photos/.cache/

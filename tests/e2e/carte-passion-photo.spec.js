@@ -24,8 +24,14 @@
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
 
+// ⚠️ PHOTO PARTAGÉE (2026-12-02) : la pastille n'est plus rendue qu'au créateur
+// d'une passion ou à un éditeur (`badgePhotoPassionVisible`, app-02). Ce banc
+// mesure la MÉCANIQUE de la pastille (propagation du clic), identique dans les
+// deux régimes : il la rend par la coupure, qui la montre à tout le monde. Le
+// régime partagé est verrouillé par `photo-passion-partagee.spec.js`.
 async function poserDeuxPassions(page) {
   await page.evaluate(() => {
+    localStorage.setItem("passio_photo_passion_partagee_v1", "0");
     state.user.profiles = [
       { id: "p_a", passion: "musique", name: "Ben", bio: "" },
       { id: "p_b", passion: "cuisine", name: "Ben", bio: "" },

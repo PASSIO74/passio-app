@@ -534,6 +534,22 @@ if (fs.existsSync(fontsDir)) {
   }
   console.log("  + fonts/ :", nFonts, "fichier(s) copié(s)");
 }
+// 8 ter. Les PHOTOS DES PASSIONS (img/passions/*.webp, 2026-12-02) — une image
+//    représentative par passion du référentiel, servie par PASSIO (jamais par
+//    Wikimedia : l'IP du visiteur ne part chez personne). Lues à l'affichage d'une
+//    bulle par `passionPhotoPartagee` (app-02). Même règle que data/ : copiées ICI.
+const photosPassionsDir = path.join(root, "img", "passions");
+if (fs.existsSync(photosPassionsDir)) {
+  const cible = path.join(path.dirname(outPath), "img", "passions");
+  fs.mkdirSync(cible, { recursive: true });
+  let nPhotos = 0;
+  for (const f of fs.readdirSync(photosPassionsDir)) {
+    if (!/^[a-z0-9-]{1,80}\.webp$/.test(f)) continue;
+    fs.copyFileSync(path.join(photosPassionsDir, f), path.join(cible, f));
+    nPhotos++;
+  }
+  console.log("  + img/passions/ :", nPhotos, "photo(s) de passion copiée(s)");
+}
 // 9. Le PILOTAGE NUAGE (pilotage/) — page téléphone autonome, hors du monolithe
 //    (ses scripts ne doivent jamais être inlinés dans l'app). Copié avec la cible publique de l’application,
 //    même règle que data/ et js/vendor/ : un asset qui n'existe qu'en CI est un

@@ -1,13 +1,16 @@
 // ══════════════════════════════════════════════════════════════════════════
-// LA BULLE DU FIL PORTE LA PHOTO DE LA PASSION (2026-12-01)
+// LA BULLE DU FIL PORTE LA PHOTO DE LA PASSION (2026-12-01, revu 2026-12-02)
 // ──────────────────────────────────────────────────────────────────────────
-// Rapport de Benjamin, capture du Fil : « Affiche la photo que j'ai mis dans
-// test 3 sur la bulle de passion, elle apparaît dans le profil mais pas dans le
-// fil, fait pareil pour toutes. » Le rail du Profil lisait
-// `pr.photoUrl || pr.photo || catalogue` ; celui du Fil ne lisait que le
-// catalogue — une passion personnalisée (sans photo de catalogue) restait « ✨ ».
-// Règle verrouillée : la photo posée par l'utilisateur gagne, au Fil comme au
-// Profil ; sans photo perso, l'illustration du catalogue reste.
+// 2026-12-01 — Benjamin : « Affiche la photo que j'ai mis dans test 3 sur la
+// bulle de passion, elle apparaît dans le profil mais pas dans le fil. » Le
+// rail du Fil ne lisait que le catalogue ; règle d'alors : la photo posée par
+// l'utilisateur gagne, au Fil comme au Profil.
+//
+// 2026-12-02 — Benjamin : « associer une photo à une bulle et que tout le monde
+// voie la même ». La photo d'une bulle est désormais PARTAGÉE
+// (`passionPhotoPartagee`, app-02) : la photo personnelle n'est plus lue, et le
+// Fil comme le Profil montrent la même image. La règle du 12-01 survit SOUS LA
+// COUPURE (`passio_photo_passion_partagee_v1 = "0"`), verrouillée ici aussi.
 // ══════════════════════════════════════════════════════════════════════════
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
@@ -34,9 +37,9 @@ function etat() {
   };
 }
 
-test("la photo posée sur une passion s'affiche sur sa bulle du Fil", async ({ page }) => {
-  await bootOnboarded(page, null, 3, { state: etat() });
-  const res = await page.evaluate(() => {
+async function lireBulles(page, coupure) {
+  return page.evaluate((coupure) => {
+    if (coupure) localStorage.setItem("passio_photo_passion_partagee_v1", "0");
     window.supaLoadPosts = async () => [];
     window.supaSaveUserState = async () => {};
     window.supaSavePassionState = async () => {};
@@ -51,7 +54,21 @@ test("la photo posée sur une passion s'affiche sur sa bulle du Fil", async ({ p
       return img ? (img.getAttribute("src") || img.getAttribute("data-pmp-src") || "") : null;
     };
     return { cuisine: lire("cuisine"), musique: lire("musique") };
-  });
+  }, coupure);
+}
+
+test("la bulle du Fil porte la photo PARTAGÉE de la passion, pas la photo personnelle", async ({ page }) => {
+  await bootOnboarded(page, null, 3, { state: etat() });
+  const res = await lireBulles(page, false);
+  expect(res.cuisine, "la bulle « cuisine » du Fil porte une image").not.toBeNull();
+  expect(res.cuisine).toMatch(/\/img\/passions\/cuisine\.webp$/);
+  expect(res.cuisine).not.toContain("passion_photos/pp_2");
+  expect(res.musique).toMatch(/\/img\/passions\/musique\.webp$/);
+});
+
+test("sous la coupure : la photo posée sur une passion s'affiche sur sa bulle du Fil", async ({ page }) => {
+  await bootOnboarded(page, null, 3, { state: etat() });
+  const res = await lireBulles(page, true);
   expect(res.cuisine, "la bulle « cuisine » du Fil porte une image").not.toBeNull();
   expect(res.cuisine).toContain("passion_photos/pp_2");
   // Sans photo perso, l'illustration du catalogue reste (ordre des replis).

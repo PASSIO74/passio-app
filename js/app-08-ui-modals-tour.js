@@ -16054,6 +16054,8 @@ async function supaInit() {
       }
       // Lives vidéo actifs → bulles 🔴 de la barre des stories.
       if (typeof supaRefreshVideoLives === "function") supaRefreshVideoLives();
+      // Photos PARTAGÉES des passions posées en base (créateurs, éditeurs) — app-02.
+      if (typeof chargerPhotosPassions === "function") chargerPhotosPassions().catch(function () {});
       // Rappels in-app des événements rejoints : cadence J-7 / J-1 / H-2.
       if (typeof _checkEventReminders === "function") _checkEventReminders();
       // Badges déjà acquis marqués « vus » SANS notification au premier boot :

@@ -6584,7 +6584,46 @@ function openTermsOfService() {
 // ---------------------------------------------------------------------------
 function openLegalNotice() {
   _legalModale("Mentions légales", passioTexteMentionsLegales(),
-    '<button class="btn primary block" onclick="closeModal()" style="margin-top:14px;">Fermer</button>');
+    '<div style="display:flex;gap:8px;margin-top:14px;">' +
+      '<button class="btn block" onclick="openCreditsPhotosPassions()" style="flex:1;">Crédits photos</button>' +
+      '<button class="btn primary block" onclick="closeModal()" style="flex:1;">Fermer</button>' +
+    '</div>');
+}
+
+// ---------------------------------------------------------------------------
+// Crédits des photos des passions (2026-12-02) — data/passions-photos-credits.json,
+// produit par scripts/passions-photos/telecharger.py. Chargé À LA DEMANDE (jamais
+// au démarrage). Auteur et licence viennent de Wikimedia : texte d'un tiers,
+// toujours échappé ; le lien est RECONSTRUIT ici depuis le nom de fichier.
+// ---------------------------------------------------------------------------
+function openCreditsPhotosPassions() {
+  openModal('<div class="modal-handle"></div><div class="modal-title">Crédits photos</div>' +
+    '<div id="creditsPhotosPassions" style="font-size:12.5px;color:var(--muted);">Chargement…</div>' +
+    '<button class="btn primary block" onclick="openLegalNotice()" style="margin-top:14px;">Retour</button>');
+  fetch("data/passions-photos-credits.json", { cache: "force-cache" })
+    .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+    .then(function (d) {
+      var cible = document.getElementById("creditsPhotosPassions");
+      if (!cible) return;
+      var photos = (d && d.photos) || {};
+      var lignes = Object.keys(photos).map(function (id) {
+        var c = photos[id] || [];
+        var nom = String(c[0] || ""), libelle = id;
+        try { var m = passionById(id); if (m && m.label && m.label !== "Passion") libelle = m.label; } catch (e) {}
+        return { libelle: libelle, nom: nom, auteur: String(c[1] || "auteur inconnu"), licence: String(c[2] || "") };
+      }).sort(function (a, b) { return a.libelle.localeCompare(b.libelle, "fr"); });
+      cible.innerHTML = '<p style="margin:0 0 10px;">Photos de Wikimedia Commons, sous licences libres. Une passion sans photo propre reprend celle de la passion plus générale.</p>' +
+        lignes.map(function (l) {
+          var lien = "https://commons.wikimedia.org/wiki/File:" + encodeURIComponent(l.nom.replace(/ /g, "_"));
+          return '<div style="padding:6px 0;border-bottom:1px solid var(--border);"><strong style="color:var(--text);">' + escapeHtml(l.libelle) + '</strong> — ' +
+            escapeHtml(l.auteur) + (l.licence ? ' · ' + escapeHtml(l.licence) : '') +
+            ' · <a href="' + safeUrlAttr(lien) + '" target="_blank" rel="noopener noreferrer">source</a></div>';
+        }).join("");
+    })
+    .catch(function () {
+      var cible = document.getElementById("creditsPhotosPassions");
+      if (cible) cible.textContent = "Les crédits n'ont pas pu être chargés. Réessaie plus tard.";
+    });
 }
 
 document.addEventListener("click", (e) => {
@@ -8841,11 +8880,165 @@ function ecrireRailCoulissant(rail, html) {
   if (x > 0) { try { rail.scrollLeft = x; } catch (e) {} }
 }
 
-// L'URL de la photo d'illustration d'une passion du catalogue (identifiant
-// Unsplash), et son repli. Le Fil et le Profil en avaient deux copies.
-function passionPhotoUrl(passionMeta) {
+// ══════════════════════════════════════════════════════════════════════════
+// LA PHOTO D'UNE PASSION EST PARTAGÉE (2026-12-02)
+// ──────────────────────────────────────────────────────────────────────────
+// Demande de Benjamin : « associer une photo à une bulle et que tout le monde
+// voie la même » ; « toutes les passions ont une photo représentative ».
+// Avant : la bulle montrait la photo PERSONNELLE de chacun (`prof.photoUrl`) —
+// la même passion changeait de visage d'un profil à l'autre.
+//
+// UNE SEULE AUTORITÉ, `passionPhotoPartagee(id)`, dans cet ordre :
+//   ① la photo posée EN BASE (`passions.photo_url`) : par le CRÉATEUR d'une
+//      passion créée dans l'app, ou par un ÉDITEUR (remplacement) ;
+//   ② l'image du CATALOGUE, servie par PASSIO : img/passions/<id>.webp
+//      (5 001 passions, Wikimedia Commons sous licence libre — crédits dans
+//      data/passions-photos-credits.json). Jamais une adresse tierce : l'IP du
+//      visiteur ne part chez personne (même règle que /demo/, G-03) ;
+//   ③ rien (null) pour une passion CRÉÉE sans photo : la bulle garde son emoji.
+//
+// La photo PERSONNELLE n'est plus lue par une bulle ; la personnalisation de
+// chacun passe par la photo de FOND de sa carte passion, qui reste à lui.
+//
+// ⚠️ ÉCRITURE : jamais directe (`passions` n'a qu'une policy SELECT) — la RPC
+// `definir_photo_passion` vérifie le droit ET la forme de l'URL côté serveur.
+// `peutChangerPhotoPassion` ne fait que décider d'AFFICHER le 📷.
+//
+// Coupure : localStorage.passio_photo_passion_partagee_v1 = "0" (ou
+// window.PASSIO_PHOTO_PASSION_PARTAGEE = false) — la bulle retrouve la photo
+// personnelle puis l'illustration du socle, comme avant.
+// ══════════════════════════════════════════════════════════════════════════
+var CLE_PHOTOS_PASSIONS = "passio_passion_photos_v1";
+var _photosPassionsServeur = (function () {
+  try {
+    var d = JSON.parse(localStorage.getItem(CLE_PHOTOS_PASSIONS) || "null");
+    return (d && typeof d === "object" && d.p && typeof d.p === "object") ? d.p : {};
+  } catch (e) { return {}; }
+})();
+var _editeurPhotosPassions = false;
+
+function photoPassionPartageeActive() {
+  try { if (window.PASSIO_PHOTO_PASSION_PARTAGEE === false) return false; } catch (e) {}
+  try { if (localStorage.getItem("passio_photo_passion_partagee_v1") === "0") return false; } catch (e) {}
+  return true;
+}
+
+// Une URL de photo partagée n'est acceptée QUE sous ces deux formes — la même
+// règle que la RPC, relue ici parce que le cache local peut avoir été écrit
+// par n'importe quel script de la page.
+function _photoPassionUrlValide(u) {
+  if (typeof u !== "string" || !u) return false;
+  if (/^data:image\/[a-z0-9.+-]+;base64,/i.test(u)) return true;   // aperçu optimiste, jamais envoyé
+  if (/^\/img\/passions\/[a-z0-9-]{1,80}\.webp$/.test(u)) return true;
+  return /^https:\/\/[a-z0-9]+\.supabase\.co\/storage\/v1\/object\/public\/content\/passion_photos\/[0-9a-f-]{36}\/[A-Za-z0-9._-]{1,120}$/.test(u);
+}
+function _photoPassionAbsolue(u) {
+  if (u.charAt(0) !== "/") return u;
+  var origine = (typeof location !== "undefined" && /^https?:/.test(String(location.origin))) ? location.origin : "";
+  return origine ? origine + u : null;
+}
+
+function passionPhotoPartagee(passionId) {
+  if (typeof passionId !== "string" || !/^[a-z0-9-]{1,80}$/.test(passionId)) return null;
+  var s = _photosPassionsServeur[passionId];
+  if (s && typeof s === "object") {
+    if (_photoPassionUrlValide(s.u)) return _photoPassionAbsolue(s.u);
+    if (s.c) return null;   // ③ passion créée dans l'app, sans photo : l'emoji
+  }
+  return _photoPassionAbsolue("/img/passions/" + passionId + ".webp");   // ②
+}
+
+// La photo d'une BULLE : la photo partagée, ou — coupure posée — l'ancien ordre
+// (photo personnelle, puis illustration du socle).
+function photoBullePassion(passionId, profil, meta) {
+  if (photoPassionPartageeActive()) return passionPhotoPartagee(passionId);
+  return (profil && (profil.photoUrl || profil.photo)) || passionPhotoUrlSocle(meta);
+}
+
+// Qui voit le 📷 : le créateur d'une passion créée dans l'app, ou un éditeur.
+function peutChangerPhotoPassion(passionId) {
+  if (!photoPassionPartageeActive() || !passionId) return false;
+  try { if (typeof _compteAuthReel === "function" && !_compteAuthReel()) return false; } catch (e) { return false; }
+  if (_editeurPhotosPassions) return true;
+  var s = _photosPassionsServeur[passionId];
+  if (s && s.c && s.c === MY_UID) return true;
+  try { if (_passionsCreees.has(passionId)) return true; } catch (e) {}
+  return false;
+}
+
+// Le 📷 d'une carte passion : sous la photo partagée, à qui peut la changer ;
+// sous la coupure, à tout le monde (c'est alors sa photo personnelle).
+function badgePhotoPassionVisible(passionId) {
+  return !photoPassionPartageeActive() || peutChangerPhotoPassion(passionId);
+}
+
+function _enregistrerPhotosPassions() {
+  try { localStorage.setItem(CLE_PHOTOS_PASSIONS, JSON.stringify({ t: Date.now(), p: _photosPassionsServeur })); } catch (e) {}
+}
+
+// Pose (ou retire) localement la photo partagée d'une passion et repeint les
+// bulles. Appelée par le changement de photo (aperçu, puis URL confirmée).
+function poserPhotoPassionLocale(passionId, url) {
+  if (!passionId) return;
+  var s = _photosPassionsServeur[passionId] || {};
+  _photosPassionsServeur[passionId] = { u: url || null, c: s.c || null };
+  _enregistrerPhotosPassions();
+  repeindreBullesPassions();
+}
+
+function repeindreBullesPassions() {
+  try { window._feedDomSig = null; } catch (e) {}
+  try { if (typeof renderProfileStrip === "function") renderProfileStrip(); } catch (e) {}
+  try { if (typeof renderProfilePassionRail === "function") renderProfilePassionRail(); } catch (e) {}
+  try {
+    var ecran = document.getElementById("screen-profiles");
+    if (ecran && ecran.classList.contains("active") && typeof renderProfilesScreen === "function") renderProfilesScreen();
+  } catch (e) {}
+}
+
+// Lit les photos posées en base (peu de lignes : passions créées dans l'app,
+// et passions du catalogue dont un éditeur a remplacé l'image). Publique, donc
+// lue aussi pour un visiteur — mais APRÈS le fil (bloc différé de `supaInit`).
+// Le droit d'éditeur ne se lit que pour un COMPTE réel.
+async function chargerPhotosPassions() {
+  if (!photoPassionPartageeActive()) return false;
+  if (typeof supa === "undefined" || !supa || !window._supaReal) return false;
+  var r = await supa.from("passions").select("id,photo_url,created_by")
+    .or("photo_url.not.is.null,source.eq.user_suggested").limit(1000);
+  if (r && r.error) { try { diagLog("photos passions : " + (r.error.code || r.error.message)); } catch (e) {} return false; }
+  var neuf = {};
+  (r && r.data || []).forEach(function (l) {
+    if (!l || typeof l.id !== "string") return;
+    neuf[l.id] = { u: _photoPassionUrlValide(l.photo_url) ? l.photo_url : null, c: l.created_by || null };
+  });
+  var change = JSON.stringify(neuf) !== JSON.stringify(_photosPassionsServeur);
+  _photosPassionsServeur = neuf;
+  _enregistrerPhotosPassions();
+  try {
+    if (typeof _compteAuthReel === "function" && _compteAuthReel()) {
+      var e = await supa.from("passion_photo_editeurs").select("user_id").eq("user_id", MY_UID).limit(1);
+      var avant = _editeurPhotosPassions;
+      _editeurPhotosPassions = !!(e && !e.error && e.data && e.data.length);
+      if (avant !== _editeurPhotosPassions) change = true;
+    }
+  } catch (e) {}
+  if (change) repeindreBullesPassions();
+  return true;
+}
+
+// L'URL de la photo d'illustration d'une passion du SOCLE (identifiant
+// Unsplash) — ne sert plus qu'à la coupure de la photo partagée.
+function passionPhotoUrlSocle(passionMeta) {
   var id = passionMeta && passionMeta.photo;
   return id ? imageDemo(id, "avatar") : null;
+}
+// L'illustration d'une passion, telle que toute surface doit l'afficher.
+function passionPhotoUrl(passionMeta) {
+  if (photoPassionPartageeActive() && passionMeta && passionMeta.id) {
+    var u = passionPhotoPartagee(passionMeta.id);
+    if (u) return u;
+  }
+  return passionPhotoUrlSocle(passionMeta);
 }
 // Plus de photo de repli chez un tiers (picsum) : une photo qui ne charge pas laisse l'emoji de la tuile.
 function passionPhotoFallback(passionId) {

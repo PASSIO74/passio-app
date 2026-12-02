@@ -143,6 +143,8 @@ test("⑥ aucune règle de _headers ne vise une route morte", () => {
     "/pilotage/*": () => existe("pilotage/index.html"),
     "/pilotage/manifest.webmanifest": () => existe("pilotage/manifest.webmanifest"),
         "/data/passions-v1.json": () => existe("data/passions-v1.json"),
+    // Photos des passions (2026-12-02) : copiées par scripts/build.js (étape 8 ter).
+    "/img/passions/*": () => /img", "passions"/.test(build),
     "/*": () => true,
   };
   for (const chemin of Object.keys(regles)) {

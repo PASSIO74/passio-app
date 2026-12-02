@@ -28,6 +28,7 @@
 - 🧷 « MA PASSION ET MON POST ONT DISPARU À LA RÉOUVERTURE » — L'APPAREIL PERDAIT CE QUE LA BASE GARDAIT (2026-11-14)
 - 📍 UNE ACTIVITÉ PARTAGÉE SE MET EN AVANT : PHOTO + BLOC DATE CORAIL, PAREIL AU FIL ET AU PROFIL (2026-11-14)
 - 🎯 « CRÉER UNE ACTIVITÉ » NE PROPOSE QUE LES PASSIONS DU PROFIL (2026-11-15)
+- 🖼️ UNE PHOTO PAR PASSION, LA MÊME POUR TOUT LE MONDE (2026-12-02) — migration à appliquer AVANT le client
 
 ---
 
@@ -1184,3 +1185,18 @@ reconstruction approximative ni réécriture de données de production.
 - Banc : `tests/sql/migration-securite-p1-passions-membres-2026-11-22.test.sh`. Il mesure le défaut, joue la migration deux fois, puis éprouve les deux écritures du client, le refus du visiteur, la fonction DEFINER et la garde.
 
 ⚠️ **UNE RÈGLE DE LECTURE `true` SE JUSTIFIE PAR UN LECTEUR.** Quand aucun écran ne lit une table, sa lecture ouverte ne sert qu'à qui veut la parcourir ou l'imbriquer. Avant d'ouvrir une table en lecture, nommer l'écran qui la lit ; et si cet écran disparaît, refermer la table avec lui.
+
+---
+
+## 🖼️ UNE PHOTO PAR PASSION, LA MÊME POUR TOUT LE MONDE (2026-12-02) — migration à appliquer AVANT le client
+
+Demande de Benjamin : « associer une photo à une bulle et que tout le monde voie la même » ; « si je crée une passion, je peux personnaliser la photo, visible par tous » ; « toutes les passions enregistrées dans l'app ont une photo représentative ». Avant : la bulle montrait la photo PERSONNELLE de chacun (`prof.photoUrl`), et seules les 19 passions du socle avaient une illustration.
+
+**Une seule autorité : `passionPhotoPartagee(id)` (app-02)** — ① `passions.photo_url` si posée en base (créateur d'une passion créée dans l'app, ou éditeur) ; ② sinon l'image du catalogue servie par PASSIO, `img/passions/<id>.webp` ; ③ `null` pour une passion créée sans photo (l'emoji). Toutes les bulles (Fil `renderProfileStrip`, rail du Profil, cartes « Passions actives », profil visité, modale « Modifier ») passent par `photoBullePassion`. La photo personnelle n'est plus lue par une bulle ; chacun garde la photo de FOND de sa carte.
+⚠️ **Écriture : jamais directe.** `passions` n'a qu'une policy SELECT ; `definir_photo_passion(p_id, p_url)` (SECURITY DEFINER, `migrations/migration_passion_photo_partagee_2026-12-02.sql`) vérifie le DROIT (`created_by = auth.uid()` ou ligne dans `passion_photo_editeurs`) et la FORME de l'URL : une image du seau `content` sous `passion_photos/<l'appelant>/` (`storage_chemin_autorise` impose déjà ce dossier : l'URL prouve que l'appelant a déposé le fichier), ou `/img/passions/<slug>.webp`, ou NULL. Jamais une adresse tierce : l'image s'affiche chez tout le monde. Le client relit la même règle (`_photoPassionUrlValide`) sur son cache, que n'importe quel script peut écrire. `peutChangerPhotoPassion` ne décide QUE d'afficher le 📷.
+⚠️ **Un refus serveur annule l'aperçu** (`changerPhotoPartageePassion`, app-06) : le SDK ne lève pas, `{ error }` est lu.
+⚠️ **Les images ne viennent jamais de Wikimedia au moment de l'affichage** (même règle que `/demo/`, G-03) : `scripts/passions-photos/` les choisit (Wikidata P18 de l'article FR du libellé, puis Commons), vérifie la licence, les produit en WebP 192 px, et une passion sans image propre COPIE celle de sa passion plus générale (`broader`). Crédits : `data/passions-photos-credits.json`, écran « Crédits photos » des mentions légales (les licences BY l'exigent).
+⚠️ **Wikimedia bride l'IP partagée du conteneur** (429 + Retry-After, ~1 image / 5 s) : l'API de recherche passion par passion est inutilisable à cette échelle ; une requête SPARQL résout 250 libellés d'un coup.
+⚠️ **Ordre de livraison** : la migration AVANT le client — sans la colonne `photo_url`, `chargerPhotosPassions` reçoit un 400, le journalise et garde le catalogue (rien ne casse, mais rien ne se pose).
+Coupure : `localStorage.passio_photo_passion_partagee_v1 = "0"` (ou `window.PASSIO_PHOTO_PASSION_PARTAGEE = false`) — retour à la photo personnelle. Verrou : `tests/e2e/photo-passion-partagee.spec.js` (6), `fil-bulle-photo-passion.spec.js` (2, dont la règle du 12-01 sous la coupure).
+
