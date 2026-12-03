@@ -7,11 +7,21 @@
 // ensuite et le shell reste trop haut pour TOUTE la session. La correction
 // impose une hauteur mesurée en JS (`--app-vh`, app-09) et porte l'inset de
 // safe-area sur `.app-nav` (min-height + padding-bottom).
+//
+// ⚠️ 2026-12-03 — NAV-PILULE (demande de Benjamin, « comme Instagram ») : sous
+// 1024 px la barre n'est plus une bande collée au bas mais une PILULE qui flotte
+// à `MARGE` px au-dessus de la barre d'accueil, et le contenu (`#appMain`) descend
+// jusqu'au bas de l'écran, sous elle. Ce banc garde le même objet — la barre
+// jamais sous la barre système, jamais rognée, rattrapée quand le viewport
+// rétrécit — mesuré sur la nouvelle forme.
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded, serviceWorkersHorsWebkit } = require("./app-helper");
 
 // WebKit : le service worker soustrait la page aux routes (voir app-helper.js).
 test.use({ serviceWorkers: serviceWorkersHorsWebkit });
+
+// Écart entre le bas de la pilule et le bas de l'écran (`--nav-pilule-marge`).
+const MARGE = 10;
 
 const VIEWPORTS = [
   { name: "iPhone SE", width: 375, height: 667 },
@@ -35,6 +45,7 @@ for (const vp of VIEWPORTS) {
         navBas: Math.round(r.bottom),
         navHaut: Math.round(r.top),
         shellBas: Math.round(shell.getBoundingClientRect().bottom),
+        contenuBas: Math.round(document.getElementById("appMain").getBoundingClientRect().bottom),
       };
     });
 
@@ -42,8 +53,10 @@ for (const vp of VIEWPORTS) {
     expect(m.appVh).toBe(m.viewport + "px");
     // Le bas de la barre d'onglets ne dépasse JAMAIS le bas du viewport.
     expect(m.navBas).toBeLessThanOrEqual(m.viewport);
-    // ...et elle reste collée en bas (pas de bande vide sous elle).
-    expect(m.viewport - m.navBas).toBeLessThanOrEqual(1);
+    // ...et elle flotte à sa marge exacte au-dessus du bas.
+    expect(m.viewport - m.navBas).toBe(MARGE);
+    // Plein écran : le contenu va jusqu'au bas, sous la pilule (pas de bande).
+    expect(m.contenuBas).toBe(m.viewport);
     // La barre est entièrement visible, pas rognée par le haut.
     expect(m.navHaut).toBeGreaterThan(0);
     expect(m.shellBas).toBeLessThanOrEqual(m.viewport);
@@ -74,41 +87,41 @@ test("un viewport qui rétrécit après le chargement est rattrapé", async ({ p
   const m = await mesure();
   expect(m.viewport).toBe(640);
   expect(m.navBas).toBeLessThanOrEqual(m.viewport);
-  expect(m.viewport - m.navBas, "un shell qui rétrécit trop laisse une bande vide sous la barre").toBeLessThanOrEqual(1);
+  expect(m.viewport - m.navBas, "un shell qui rétrécit trop éloigne la pilule du bas").toBe(MARGE);
 });
 
-test("la safe-area du bas s'AJOUTE à la barre au lieu de rogner les icônes", async ({ page }) => {
+test("la safe-area du bas SOULÈVE la pilule et le bas du contenu, sans rogner les icônes", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await bootOnboarded(page);
 
-  // env(safe-area-inset-bottom) n'est pas injectable en test : on reproduit à
-  // l'identique ce que la règle CSS applique avec un inset de 48px.
-  const m = await page.evaluate(() => {
-    const nav = Array.from(document.querySelectorAll(".app-nav"))
-      .find((el) => !el.hidden && getComputedStyle(el).display !== "none");
-    const sansInset = Math.round(nav.getBoundingClientRect().height);
-    nav.style.setProperty("padding-bottom", "48px", "important");
-    nav.style.setProperty("min-height", `calc(${sansInset}px + 48px)`, "important");
+  // env(safe-area-inset-bottom) n'est pas injectable en test : la feuille le
+  // fait passer par `--nav-pilule-inset`, qu'on force ici à 48 px (barre
+  // d'accueil d'un iPhone, large).
+  const mesurer = () => page.evaluate(() => {
+    const nav = document.getElementById("appNavV2");
     const r = nav.getBoundingClientRect();
-    const cta = nav.querySelector('[data-v2-action="create"], .nav-cta').getBoundingClientRect();
-    const res = {
-      sansInset,
-      hauteurAvecInset: Math.round(r.height),
-      zoneUtile: Math.round(r.height - 48),
-      fondJusquEnBas: Math.round(r.bottom) >= window.innerHeight,
+    const cta = nav.querySelector('[data-v2-action="create"]').getBoundingClientRect();
+    const main = document.getElementById("appMain");
+    return {
+      hauteur: Math.round(r.height),
+      navBas: Math.round(r.bottom),
       basBoutonCentral: Math.round(cta.bottom),
-      limiteBarreSysteme: window.innerHeight - 48,
+      reserveFin: Math.round(parseFloat(getComputedStyle(main, "::after").height)),
+      viewport: window.innerHeight,
     };
-    nav.style.removeProperty("padding-bottom");
-    nav.style.removeProperty("min-height");
-    return res;
   });
+  const sans = await mesurer();
+  await page.evaluate(() => document.documentElement.style.setProperty("--nav-pilule-inset", "48px"));
+  const avec = await mesurer();
+  await page.evaluate(() => document.documentElement.style.removeProperty("--nav-pilule-inset"));
 
-  expect(m.sansInset).toBe(66); // hauteur utile validée de la barre UI-1
-  // L'inset s'ajoute : la zone utile des onglets reste entière.
-  expect(m.zoneUtile).toBeGreaterThanOrEqual(m.sansInset);
-  // Le fond de la barre descend sous la barre système (pas de bande vide)...
-  expect(m.fondJusquEnBas).toBe(true);
-  // ...mais les boutons restent au-dessus d'elle.
-  expect(m.basBoutonCentral).toBeLessThanOrEqual(m.limiteBarreSysteme);
+  expect(sans.hauteur).toBe(62); // hauteur de la pilule (`--nav-pilule-h`)
+  // L'inset ne rogne rien : la pilule garde sa hauteur entière…
+  expect(avec.hauteur).toBe(sans.hauteur);
+  // …et monte d'autant, ses boutons au-dessus de la barre d'accueil.
+  expect(avec.navBas).toBe(sans.navBas - 48);
+  expect(avec.basBoutonCentral).toBeLessThanOrEqual(avec.viewport - 48);
+  // La fin du contenu reste lisible au-dessus d'elle : la réserve suit l'inset.
+  expect(sans.reserveFin).toBe(62 + MARGE);
+  expect(avec.reserveFin).toBe(62 + MARGE + 48);
 });

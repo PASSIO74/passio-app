@@ -5,7 +5,7 @@
 //   ② l'URL normale expose cinq destinations, libellées et atteignables ;
 //   ③ Bobines quitte la barre principale mais reste routable (CDV est retiré) ;
 //   ④ la V2 n'écrit AUCUN réglage durable et ne change pas le profil actif ;
-//   ⑤ en 390 × 844 aucun libellé n'est tronqué et aucune cible n'est trop petite.
+//   ⑤ en 390 × 844 chaque icône est nommée (aria-label) et aucune cible n'est trop petite.
 //
 // Chaque test démarre sur un état onboardé injecté (CI-safe : aucun compte
 // Supabase créé) et neutralise les écritures réseau, comme le helper partagé.
@@ -118,10 +118,12 @@ test("URL normale : cinq entrées libellées, chacune menant à sa route existan
     const entry = V2_NAV[i];
     const el = items.nth(i);
     await expect(el, `entrée ${i + 1}`).toHaveAttribute("data-v2-key", entry.key);
-    // Libellé VISIBLE — c'est l'objet du lot, pas seulement présent dans le DOM.
+    // Barre en pilule façon Instagram (NAV-PILULE, 2026-12-03, demande de
+    // Benjamin) : ICÔNES SEULES au téléphone. Le libellé reste dans le DOM et
+    // c'est l'aria-label qui nomme l'entrée aux lecteurs d'écran.
     const label = el.locator(".nav-label");
-    await expect(label).toBeVisible();
     await expect(label).toHaveText(entry.label);
+    await expect(el).toHaveAttribute("aria-label", entry.label);
   }
 
   // Les quatre destinations d'écran mènent réellement à leur écran.
@@ -459,7 +461,7 @@ test("aperçu : ancien navOrder normalisé sans effacer les autres réglages", a
 });
 
 // ── ⑤ Cadrage mobile 390 × 844 ──────────────────────────────────────────────
-test("aperçu 390 × 844 : libellés entiers, cibles tactiles suffisantes", async ({ page }) => {
+test("aperçu 390 × 844 : pilule à icônes nommées, cibles tactiles suffisantes", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await boot(page, { preview: true });
 
@@ -473,15 +475,16 @@ test("aperçu 390 × 844 : libellés entiers, cibles tactiles suffisantes", asyn
         w: r.width, h: r.height,
         texte: label.textContent,
         // Troncature réelle : le texte déborde-t-il de sa boîte ?
-        tronque: label.scrollWidth > Math.ceil(lr.width) + 1,
+        nom: el.getAttribute("aria-label"),
         labelVisible: getComputedStyle(label).display !== "none" && lr.height > 0,
       };
     }));
 
   expect(mesures).toHaveLength(5);
   for (const m of mesures) {
-    expect(m.labelVisible, `libellé visible pour « ${m.texte} »`).toBe(true);
-    expect(m.tronque, `libellé « ${m.texte} » tronqué`).toBe(false);
+    // Icônes seules (NAV-PILULE) : le nom passe par l'aria-label, entier.
+    expect(m.labelVisible, `libellé masqué pour « ${m.texte} »`).toBe(false);
+    expect(m.nom, `aria-label de « ${m.texte} »`).toBe(m.texte);
     // Seuil tactile : 44 px de haut minimum (référence mobile du projet).
     expect(m.h, `hauteur tactile de « ${m.texte} »`).toBeGreaterThanOrEqual(44);
     expect(m.w, `largeur tactile de « ${m.texte} »`).toBeGreaterThanOrEqual(44);

@@ -84,15 +84,20 @@ test("② le seuil : pleine page à 1024 px, colonne de téléphone en dessous",
   await bootOnboarded(page);
   const tel = await mesure(page);
   expect(tel.coque.l).toBeLessThanOrEqual(540);
-  expect(tel.nav.b).toBe(tel.fenetre.h);          // la barre reste en bas
-  expect(tel.nav.l).toBe(tel.coque.l);            // et sur toute la largeur de la colonne
+  // Pilule flottante façon Instagram (NAV-PILULE, 2026-12-03) : la barre flotte
+  // à 10 px du bas et à 14 px des bords de la colonne, et le contenu descend
+  // jusqu'au bas de l'écran, SOUS elle — l'app prend tout l'écran.
+  expect(tel.nav.b).toBe(tel.fenetre.h - 10);
+  expect(tel.nav.g).toBe(tel.coque.g + 14);
+  expect(tel.nav.d).toBe(tel.coque.d - 14);
+  expect(tel.contenu.b).toBe(tel.fenetre.h);
   expect(tel.nav.h).toBeGreaterThan(tel.contenu.h);
 
   await page.setViewportSize({ width: 1000, height: 768 });
   await page.waitForTimeout(200);
   const tablette = await mesure(page);
   expect(tablette.coque.l).toBe(440);
-  expect(tablette.nav.l).toBe(440);
+  expect(tablette.nav.l).toBe(440 - 28);
 
   await page.setViewportSize({ width: 1024, height: 768 });
   await page.waitForTimeout(200);
