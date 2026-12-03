@@ -2290,10 +2290,18 @@ function pwaDismiss() {
 //      (× le range 3 jours — sa règle à lui).
 // Le geste d'installation est celui du bandeau (`PassioInstaller.installer`) :
 // guide iPhone, ouverture dans Safari/Chrome depuis une appli, prompt natif.
+// Téléphone/tablette au sens du bandeau : un iPad sous iPadOS se présente avec
+// une signature de Mac (`Macintosh` + écran tactile) — `_isIOS` ne le voit pas.
+function _installationSurMobile() {
+  try {
+    var ipad = /Macintosh/.test(navigator.userAgent || "") && navigator.maxTouchPoints > 1;
+    return !!(_isIOS || _isAndroid || ipad);
+  } catch (e) { return false; }
+}
 function _installationProposableIci() {
   try {
     if (_isStandalone || _pwaInstalled) return false;
-    return !!(_isIOS || _isAndroid || window._pwaPrompt);
+    return !!(_installationSurMobile() || window._pwaPrompt);
   } catch (e) { return false; }
 }
 
@@ -2310,7 +2318,7 @@ function proposerInstallationInscription() {
 // natif (`pwaInstall`) ailleurs.
 function installerDepuisInscription() {
   try {
-    if ((_isIOS || _isAndroid) && window.PassioInstaller && typeof PassioInstaller.installer === "function") {
+    if (_installationSurMobile() && window.PassioInstaller && typeof PassioInstaller.installer === "function") {
       return PassioInstaller.installer();
     }
   } catch (e) {}
@@ -2322,7 +2330,13 @@ function installerDepuisInscription() {
 function proposerInstallationCompte(session) {
   try {
     if (!session || !session.user || session.user.is_anonymous) return false;
-    if (!window.PassioInstaller || typeof PassioInstaller.proposer !== "function") return false;
+    // En dev, app-09 s'exécute AVANT installer-bandeau.js (script séparé, plus
+    // bas dans index.html) et `boot()` peut arriver ici avant lui : la demande
+    // est alors posée, et le bandeau la lit à son initialisation.
+    if (!window.PassioInstaller || typeof PassioInstaller.proposer !== "function") {
+      window._passioInstallerDemande = true;
+      return true;
+    }
     PassioInstaller.proposer();
     return true;
   } catch (e) { return false; }

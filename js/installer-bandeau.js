@@ -326,10 +326,13 @@
   // part plus que par `proposer()`, appelé quand un VRAI compte est connecté
   // (`proposerInstallationCompte`, app-09 ← boot / onAuthStateChange, app-08).
   // Un visiteur sans compte ne voit donc aucune proposition d'installation.
-  var _minuteur = null;
+  // `_enAttente` : une seule demande en vol (boot et chaque événement auth
+  // peuvent appeler `proposer()` ; sans lui, un écouteur `load` par appel).
+  var _enAttente = false;
   function proposer() {
-    if (_minuteur) return;
-    var go = function () { _minuteur = setTimeout(function () { _minuteur = null; montrerBandeau(); }, 1200); };
+    if (_enAttente) return;
+    _enAttente = true;
+    var go = function () { setTimeout(function () { _enAttente = false; montrerBandeau(); }, 1200); };
     if (document.readyState === "complete") go();
     else window.addEventListener("load", go, { once: true });
   }
@@ -341,4 +344,6 @@
     _intentChrome: intentChrome,
     _lienSafari: lienSafari,
   });
+  // Demande arrivée avant ce script (dev : `boot()` peut précéder ce fichier).
+  try { if (window._passioInstallerDemande) { window._passioInstallerDemande = false; proposer(); } } catch (e) {}
 })();
