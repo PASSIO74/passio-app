@@ -62,7 +62,7 @@ test("② dashboard et téléphone classent chaque ligne de la même façon", ()
 // s'arrête juste après avoir exposé `window.tel`, sans hook ni réseau — et le
 // classement, lui, a lieu avant, quel que soit le consentement.
 const SOURCE = fs.readFileSync("js/telemetry.js", "utf8");
-function classerClient({ ua, webdriver = false, connection, userAgentData, search = "", stocke = null }) {
+function classerClient({ ua, webdriver = false, connection, userAgentData, search = "", stocke = null, ecran = { width: 390, height: 844 } }) {
   const memoire = new Map([["passio_telemetry", "0"]]);
   if (stocke) memoire.set("passio_trafic", stocke);
   const stockage = {
@@ -77,7 +77,7 @@ function classerClient({ ua, webdriver = false, connection, userAgentData, searc
     localStorage: stockage, sessionStorage: stockage,
     history: { state: null, replaceState: (_s, _t, url) => remplacements.push(url) },
     document: { referrer: "", hidden: false, addEventListener() {} },
-    screen: { width: 390, height: 844 },
+    screen: ecran,
     matchMedia: () => ({ matches: false }),
     addEventListener() {},
     URL, URLSearchParams, setTimeout, clearTimeout, setInterval, clearInterval, console,
@@ -126,6 +126,11 @@ test("③ ce que le client produit : vrais téléphones publics, robots, émulat
   assert.equal(classerClient({ ua: UA.headless }).trafic, "robot");
   assert.equal(classerClient({ ua: UA.googlebot, connection: c4g }).trafic, "robot");
   assert.equal(classerClient({ ua: UA.applebot }).trafic, "robot");
+  // Écran carré sous un agent mobile : fenêtre d'automate déguisé (2026-12-03, « US » 400 × 400).
+  assert.equal(classerClient({ ua: UA.android, connection: c4g, userAgentData: {}, ecran: { width: 400, height: 400 } }).trafic, "robot");
+  assert.equal(classerClient({ ua: UA.iphoneSafari, ecran: { width: 400, height: 400 } }).trafic, "robot");
+  assert.equal(classerClient({ ua: UA.bureau, ecran: { width: 1024, height: 1024 } }).trafic, null, "moniteur carré : un humain");
+  assert.equal(classerClient({ ua: UA.android, ecran: { width: 0, height: 0 } }).trafic, null, "écran inconnu : pas de verdict");
   // Équipe : posé par ?equipe=1, mémorisé, retiré par ?equipe=0 — et l'URL nettoyée.
   const pose = classerClient({ ua: UA.bureau, search: "?equipe=1&plk=lk_1" });
   assert.equal(pose.trafic, "equipe");
