@@ -399,8 +399,17 @@ test("⑬ le filet du fil est le seul chemin de QUICONQUE regarde le fil — com
 });
 
 test("⑭ le filet des lives relit tout de suite au retour, et un tour EN VOL ne double jamais sa chaîne", async ({ page }) => {
+  // L'horloge AVANT le démarrage (comme ㉓) : le minuteur du filet est armé au
+  // chargement d'app-05. Installée après, elle le laisse NATIF — le
+  // `clearTimeout` simulé de `vliveFiletReveiller` ne l'annule pas, et il part
+  // en temps réel au milieu de `runFor` : une seconde chaîne, `__vlive` à 2
+  // avant 90 s (déploiement du 2026-12-03, run 47128583617).
+  await page.clock.install();
   await preparer(page);
   await figer(page);
+  // supaInit programme une lecture des lives différée de 2 s : la laisser
+  // passer avant de compter (même précaution que ㉓).
+  await page.clock.runFor(2001);
   await page.evaluate(() => {
     window.__vlive = 0; window.__vliveEnVol = null;
     window._videoLives = [];
