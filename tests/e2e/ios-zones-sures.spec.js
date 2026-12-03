@@ -129,8 +129,13 @@ test.describe("iPhone — zones sûres des panneaux plein écran", () => {
     expect(panneaux.length,
       "un panneau plein écran a été ajouté ou retiré : vérifie que ses commandes " +
       "de bord d'écran portent env(safe-area-inset-*), puis ajuste ce nombre.\n" +
-      panneaux.join("\n")).toBe(16);
+      panneaux.join("\n")).toBe(17);
   });
+
+  // 🌐 17ᵉ panneau (2026-12-03), arbitré : `.langue-feuille-fond`, le fond du
+  // sélecteur de langue quand l'application n'est pas encore là (js/i18n.js).
+  // Aucune commande en haut ; la feuille, collée en bas, porte déjà
+  // `env(safe-area-inset-bottom)`.
 
   // LOT-13 (audit UX/UI du 2026-11-10, ENT-C06) : 16ᵉ panneau, arbitré — le fond
   // assombri du panneau Paramètres (`.dev-panel-fond`). Il ne porte AUCUNE
