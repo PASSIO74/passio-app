@@ -40,7 +40,7 @@ Réseau social des passions. PWA vanilla JS (pas de framework, pas de bundler) +
 
 ## Commandes
 
-- Serveur local : `npm run serve` → http://localhost:8080 (sans code d'accès, http-server)
+- Serveur local : `npm run serve` → http://localhost:8080 (plus de code d'accès depuis le 2026-09-11 ; http-server, plus besoin de Python)
 - **Vérification rapide : `npm run verif` (~2 s)** — les SEPT gates statiques que la CI exige. À lancer AVANT tout : un rouge s'y trouve en 2 s au lieu d'un cycle CI de ~30 min.
 - Tests : `npx playwright install chromium` puis `npm test`. Ciblé : `npm run test:local` (897 suites navigateur, aucune écriture en base) · `npm run test:prod` (les 7 suites à comptes réels) · `npm run test:local -- tests/e2e/x.spec.js`. Le helper `tests/e2e/gate-helper.js` déverrouille le gate.
 - **WebKit (le moteur de TOUS les navigateurs de l'iPhone)** : `PASSIO_WEBKIT=1 npx playwright test --project=webkit-iphone` après `npx playwright install webkit` — socle `SUITES_WEBKIT` de `playwright.config.js` (sans la variable, les projets restent `prod` et `local`) ; en CI, job BLOQUANT « Suites WebKit (iPhone) » (2026-10-06, `tests/unit/webkit-ci.test.mjs`).
@@ -203,4 +203,4 @@ Chaque fichier porte un sommaire daté. Une ligne ci-dessous = une règle qu'on 
 - Le lecteur de bobines est en `z-index: 9999` : le FERMER avant toute sortie.
 - Un nouveau point d'upload passe par `cdnUrl()` (médias en direct du CDN Supabase, `docs/CDN_MEDIAS.md`).
 
-Autres références : langue `docs/journal/langue.md` · `.passio/adr/ADR-011-refonte-multi-passion.md` (refonte multi-passion) · `docs/PASSIONS_REFERENTIEL_PLAT_2026-09-01.md` · première visite : `js/first-run.js`, actif par défaut (coupure `passio_first_run_experience_v1="0"`), fiche dans `docs/journal/comptes-inscription-legal.md` · `docs/PIEGES_CONNUS.md` (59 fiches) · `docs/HISTORIQUE_PROJET.md` · `docs/ARCHITECTURE.md`, `docs/CONTROLE_16_MISSIONS.md`, `docs/CHECKLIST_COMMERCIALISATION.md`. Skills projet : `/ship`, `/migration`, `/e2e-multi` ; subagents : `audit-passio`, `migration-checker`.
+Autres références : `.passio/adr/ADR-011-refonte-multi-passion.md` (refonte multi-passion) · `docs/PASSIONS_REFERENTIEL_PLAT_2026-09-01.md` · première visite : `js/first-run.js`, actif par défaut (coupure `passio_first_run_experience_v1="0"`), fiche dans `docs/journal/comptes-inscription-legal.md` · `docs/PIEGES_CONNUS.md` (59 fiches) · `docs/HISTORIQUE_PROJET.md` · `docs/ARCHITECTURE.md`, `docs/CONTROLE_16_MISSIONS.md`, `docs/CHECKLIST_COMMERCIALISATION.md`. Skills projet : `/ship`, `/migration`, `/e2e-multi` ; subagents : `audit-passio`, `migration-checker`.
