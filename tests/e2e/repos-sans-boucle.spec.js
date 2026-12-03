@@ -86,6 +86,21 @@ test.describe("Repos : aucune boucle setTimeout(0) / MutationObserver sans geste
     expect(r.rappelsMO, "rappels de MutationObserver en " + REPOS_MS + " ms de repos : " + JSON.stringify(r.observateurs)).toBeLessThan(SEUIL);
   });
 
+  // 🌐 (2026-12-03) La même mesure EN ANGLAIS. js/i18n.js traduit le DOM ; un
+  // code qui réécrit son texte « s'il diffère du français » le retraduirait à
+  // l'infini (syncResume du composer : la clé « Publier dans : — » existe).
+  // Les autres cas tournent en français : ils ne pouvaient pas la voir.
+  test("①bis compte embarqué EN ANGLAIS : au repos, aucune boucle entre la traduction et le rendu", async ({ page }) => {
+    await page.addInitScript(COMPTEURS_REPOS);
+    await page.addInitScript(() => { try { localStorage.setItem("passio_langue", "en"); } catch (e) {} });
+    await bootOnboarded(page);
+    await expect(page.locator("[data-v6-passio]")).toHaveCount(1);
+    await expect.poll(() => page.evaluate(() => document.documentElement.lang)).toBe("en");
+    const r = await mesurerRepos(page);
+    expect(r.timeouts0, "setTimeout(≤4 ms) en " + REPOS_MS + " ms de repos : " + JSON.stringify(r.sources)).toBeLessThan(SEUIL);
+    expect(r.rappelsMO, "rappels de MutationObserver en " + REPOS_MS + " ms de repos : " + JSON.stringify(r.observateurs)).toBeLessThan(SEUIL);
+  });
+
   test("③ le résumé « Publier dans » suit toujours la passion choisie (la comparaison n'a rien figé)", async ({ page }) => {
     // Deux profils : il faut une SECONDE passion dans le sélecteur pour changer.
     await bootOnboarded(page, undefined, 2);

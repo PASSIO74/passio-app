@@ -55,6 +55,23 @@ test("③ le contenu d'un membre n'est pas traduit (bulle exclue, correspondance
   expect(r).toEqual(["Paramètres", "Paramètres de ma vie, rien à voir"]);
 });
 
+test("③bis anglais : le placeholder d'un champ se traduit, une publication « Demain » reste « Demain »", async ({ page }) => {
+  await poserLangue(page, "en");
+  await bootOnboarded(page);
+  const r = await page.evaluate(async () => {
+    const champ = document.createElement("input");
+    champ.setAttribute("placeholder", "Écris un commentaire…");
+    const post = document.createElement("div");
+    post.className = "post-body";
+    post.textContent = "Demain";
+    document.body.appendChild(champ); document.body.appendChild(post);
+    await new Promise((res) => setTimeout(res, 100));
+    return [champ.getAttribute("placeholder"), post.textContent];
+  });
+  expect(r[0]).not.toBe("Écris un commentaire…");
+  expect(r[1]).toBe("Demain");
+});
+
 test("④ le sélecteur enregistre la langue et recharge", async ({ page }) => {
   await bootOnboarded(page);
   await page.evaluate(() => ouvrirChoixLangue());

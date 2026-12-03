@@ -54,7 +54,13 @@
   var CLE_CHOIX = "passio_langue";
   var CLE_DICO = "passio_langue_dico_v1_";
   var ATTRS = ["placeholder", "title", "aria-label", "alt"];
-  var EXCLUS = "script,style,textarea,input,select,code,pre,[contenteditable=''],[contenteditable='true'],[data-no-i18n],.conv-bubble,.conv-reply-text,.legal-texte";
+  // Contenu d'autrui et textes juridiques : jamais traduits, même si un mot
+  // coïncide avec un libellé (« Demain », « Cuisine »…).
+  var CONTENU = "[data-no-i18n],.conv-bubble,.conv-reply-text,.post-body,.comment-text,.main-profile-bio,.post-author-name,.comment-author,.event-title,.legal-corps";
+  // Nœuds de TEXTE : on exclut aussi les champs (leur valeur est une saisie).
+  var EXCLUS = "script,style,textarea,input,select,code,pre,[contenteditable=''],[contenteditable='true']," + CONTENU;
+  // ATTRIBUTS : le `placeholder` d'un champ est un libellé, lui se traduit.
+  var EXCLUS_ATTR = "script,style,code,pre,[contenteditable=''],[contenteditable='true']," + CONTENU;
 
   function connue(code) {
     for (var i = 0; i < LANGUES.length; i++) if (LANGUES[i].code === code) return true;
@@ -115,13 +121,17 @@
       var trad = dico[gabaritsTexte[g].cle];
       var nom = m[m.length - 1];
       var n2 = 1;
-      return trad.replace(/\{(\d+)\}/g, function (x) { return m[n2++] || x; }).replace("{t}", nom);
+      // Fonction de remplacement : un nom qui contient « $& » reste tel quel.
+      return trad.replace(/\{(\d+)\}/g, function (x) { return m[n2++] || x; }).replace("{t}", function () { return nom; });
     }
     return null;
   }
 
   function exclu(el) {
     try { return !!(el && el.closest && el.closest(EXCLUS)); } catch (e) { return false; }
+  }
+  function excluAttr(el) {
+    try { return !!(el && el.closest && el.closest(EXCLUS_ATTR)); } catch (e) { return false; }
   }
 
   function traduireTexte(n) {
@@ -156,11 +166,11 @@
     if (racine.nodeType === 3) { traduireTexte(racine); return; }
     if (racine.nodeType !== 1 && racine.nodeType !== 9 && racine.nodeType !== 11) return;
     if (racine.nodeType === 1) {
-      if (exclu(racine)) return;
+      if (excluAttr(racine)) return; // contenu d'autrui : ni texte ni attribut
       traduireAttributs(racine);
       if (racine.querySelectorAll) {
         var avecAttr = racine.querySelectorAll("[placeholder],[title],[aria-label],[alt]");
-        for (var j = 0; j < avecAttr.length; j++) if (!exclu(avecAttr[j])) traduireAttributs(avecAttr[j]);
+        for (var j = 0; j < avecAttr.length; j++) if (!excluAttr(avecAttr[j])) traduireAttributs(avecAttr[j]);
       }
     }
     var w = document.createTreeWalker(racine, NodeFilter.SHOW_TEXT);
@@ -185,7 +195,7 @@
           for (var k = 0; k < m.addedNodes.length; k++) traduireArbre(m.addedNodes[k]);
         } else if (m.type === "characterData") {
           traduireTexte(m.target);
-        } else if (m.type === "attributes" && m.target.nodeType === 1 && !exclu(m.target)) {
+        } else if (m.type === "attributes" && m.target.nodeType === 1 && !excluAttr(m.target)) {
           traduireAttributs(m.target);
         }
       }
@@ -202,7 +212,11 @@
     // des libellés neufs. Le cache ne sert qu'à peindre sans attendre.
     try {
       fetch("data/i18n/" + code + ".json", { cache: "no-cache" })
-        .then(function (r) { return r.ok ? r.text() : null; })
+        .then(function (r) {
+          if (r.ok) return r.text();
+          try { console.warn("[i18n] dictionnaire « " + code + " » : HTTP " + r.status); } catch (x) {}
+          return null;
+        })
         .then(function (txt) {
           if (!txt) return;
           var d = JSON.parse(txt);
@@ -210,7 +224,10 @@
           ecrire(CLE_DICO + code, txt);
           if (neuf || !dico) { preparer(d); demarrer(); }
         })
-        .catch(function () {});
+        .catch(function (e) {
+          // Dictionnaire absent ou illisible : l'app reste en français, mais on le dit.
+          try { console.warn("[i18n] dictionnaire « " + code + " » indisponible :", e && e.message); } catch (x) {}
+        });
     } catch (e) {}
   }
 
@@ -246,8 +263,11 @@
   function choisir(code) {
     if (!connue(code)) return;
     ecrire(CLE_CHOIX, code);
-    try { if (window.tel && typeof window.tel.track === "function") window.tel.track("langue_choisie", { langue: code }); } catch (e) {}
-    if (code === langue) { try { if (typeof closeModal === "function") closeModal(); } catch (e) {} return; }
+    if (code === langue) {
+      try { var f = document.querySelector(".langue-feuille-fond"); if (f) f.remove(); } catch (e) {}
+      try { if (typeof closeModal === "function") closeModal(); } catch (e) {}
+      return;
+    }
     // Recharger est le seul retour fiable au texte d'origine : les gabarits
     // déjà peints portent la langue précédente.
     try { location.reload(); } catch (e) {}
