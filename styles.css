@@ -1482,7 +1482,9 @@
          90 px suffisait sur Android (inset nul) et laissait le toast SOUS la
          barre sur un iPhone à barre d'accueil : toute confirmation d'action
          (« Lien copié », « Publié », « Message envoyé ») devenait invisible, et
-         l'utilisateur ne savait pas si son geste avait abouti. */
+         l'utilisateur ne savait pas si son geste avait abouti.
+         Depuis le 2026-12-03 (NAV-PILULE, téléphone) la barre est une pilule qui
+         occupe `--nav-pilule-place` (72 px + inset) : 90 px la laissent dessous. */
       bottom: calc(90px + env(safe-area-inset-bottom, 0px));
       display: flex;
       flex-direction: column;
@@ -12349,7 +12351,8 @@ button, a, label, select, summary,
      · en `position: fixed`, il s'étalerait sur toute la fenêtre au lieu de
        rester dans la colonne de 440 px du grand écran.
    ⚠️ SA DISTANCE AU BAS EST CELLE DE LA BARRE D'ONGLETS, safe-area COMPRISE
-   (`62px + env(safe-area-inset-bottom)`, cf. `.app-nav`). Une constante nue
+   (`62px + env(safe-area-inset-bottom)`, cf. `.app-nav`) ; sous 1024 px, depuis
+   le 2026-12-03, `--nav-pilule-place` (bloc NAV-PILULE). Une constante nue
    suffirait sur Android (inset nul) et glisserait le bouton SOUS la barre
    d'accueil d'un iPhone — le même défaut que celui corrigé sur les toasts.
    ═══════════════════════════════════════════════════════════════════════════ */

@@ -78,12 +78,22 @@ test("un viewport qui rétrécit après le chargement est rattrapé", async ({ p
     const nav = Array.from(document.querySelectorAll(".app-nav"))
       .find((el) => !el.hidden && getComputedStyle(el).display !== "none");
     const r = nav.getBoundingClientRect();
-    return { viewport: window.innerHeight, navBas: Math.round(r.bottom) };
+    const vv = window.visualViewport;
+    return {
+      viewport: window.innerHeight, navBas: Math.round(r.bottom),
+      // Diagnostic seul (imprimé si l'attente échoue) : quelle hauteur n'a pas suivi.
+      appVh: document.documentElement.style.getPropertyValue("--app-vh").trim(),
+      coqueBas: Math.round(document.querySelector(".app-shell").getBoundingClientRect().bottom),
+      vvH: vv ? Math.round(vv.height) : null, vvEchelle: vv ? vv.scale : null,
+      largeur: window.innerWidth, largeurDoc: document.documentElement.scrollWidth,
+    };
   });
   // La condition porte AUSSI sur le viewport : l'état d'AVANT (812, barre à
   // 812) la satisfaisait déjà, et l'attente devenait nulle (contre-revue du
   // 2026-10-16). Et la barre doit rester COLLÉE en bas, pas seulement au-dessus.
-  await expect.poll(async () => { const m = await mesure(); return m.viewport === 640 && m.navBas <= m.viewport; }, { timeout: 3000 }).toBe(true);
+  // L'attente rend les MESURES tant qu'elle n'est pas satisfaite : un échec dit
+  // quelle hauteur n'a pas suivi au lieu d'un « false » muet.
+  await expect.poll(async () => { const m = await mesure(); return m.viewport === 640 && m.navBas <= m.viewport ? "rattrapé" : JSON.stringify(m); }, { timeout: 3000 }).toBe("rattrapé");
   const m = await mesure();
   expect(m.viewport).toBe(640);
   expect(m.navBas).toBeLessThanOrEqual(m.viewport);

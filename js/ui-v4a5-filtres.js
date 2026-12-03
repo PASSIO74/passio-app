@@ -509,6 +509,7 @@
   // fixed` s'étalerait sur toute la fenêtre. La hauteur de la barre d'onglets
   // (`62px + env(safe-area-inset-bottom)`) est reprise telle quelle en CSS :
   // le bouton ne peut donc jamais passer sous la barre système du téléphone.
+  // Sous 1024 px (NAV-PILULE, 2026-12-03), c'est `--nav-pilule-place` qui compte.
   // ══════════════════════════════════════════════════════════════════════════
   function pied() { return el(PIED_ID); }
 
