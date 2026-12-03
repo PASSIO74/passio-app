@@ -93,21 +93,20 @@ test.describe("Créer un compte depuis la première page", () => {
     }
   }
 
-  // Le nom et la puce Beta tiennent de nouveau dans la barre du visiteur : ils
-  // ne cédaient leur place, sous 440 px, qu'à la pastille retirée.
+  // L'app est sortie de beta (2026-12-03) : la puce « Beta » a quitté la barre.
+  // Le nom tient seul, sans déborder sur les boutons de droite.
   for (const largeur of [320, 360, 390, 430]) {
-    test(`② à ${largeur} px, le nom et la puce Beta se voient sans se chevaucher`, async ({ page }) => {
+    test(`② à ${largeur} px, le nom se voit et aucune puce Beta ne reste`, async ({ page }) => {
       await page.setViewportSize({ width: largeur, height: 760 });
       await bootVisiteur(page);
       const nom = page.locator(".app-topbar .brand-name");
-      const puce = page.locator(".app-topbar .beta-chip");
       await expect(nom).toBeVisible({ timeout: 15000 });
-      await expect(puce).toBeVisible();
+      await expect(page.locator(".app-topbar .beta-chip")).toHaveCount(0);
+      await expect(page.locator(".app-topbar")).not.toContainText(/beta/i);
       const a = await nom.boundingBox();
-      const b = await puce.boundingBox();
-      expect(a.x + a.width).toBeLessThanOrEqual(b.x + 1);
-      const droite = await page.locator(".app-topbar .topbar-right").evaluate((el) => el.getBoundingClientRect().right);
-      expect(droite).toBeLessThanOrEqual(largeur);
+      const gauche = await page.locator(".app-topbar .topbar-right").evaluate((el) => el.getBoundingClientRect());
+      expect(a.x + a.width).toBeLessThanOrEqual(gauche.left + 1);
+      expect(gauche.right).toBeLessThanOrEqual(largeur);
     });
   }
 

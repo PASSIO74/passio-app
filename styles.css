@@ -4747,19 +4747,6 @@
     /* Demo ribbon, discreet badge bottom-left, hidden by default, only shown on landing */
     /* Badge beta : chip discret dans la topbar (remplace l'ancien watermark
        .demo-ribbon flottant qui chevauchait les cartes — refonte 2026-07-20) */
-    .beta-chip {
-      font-size: 8.5px;
-      font-weight: 800;
-      letter-spacing: 0.1em;
-      color: var(--accent);
-      background: var(--accent-wash);
-      padding: 3px 8px;
-      border-radius: 999px;
-      flex-shrink: 0;
-      text-transform: uppercase;
-      align-self: center;
-    }
-
     /* ============ BOBINES (REELS), MINI FAB ============ */
     .bobines-fab {
       position: fixed;
