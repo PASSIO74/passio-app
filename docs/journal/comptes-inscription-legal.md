@@ -11,6 +11,7 @@
 
 ## Sommaire
 
+- 📲 L'INSTALLATION SE PROPOSE À LA CRÉATION DU COMPTE, PLUS À LA PREMIÈRE OUVERTURE (2026-12-03)
 - 📉 L'ENTONNOIR D'INSCRIPTION SURVIT À LA PURGE — chaque étape agrégée par appareil et par jour (2026-12-01)
 - 🪪 LA FEUILLE « AVANT DE CONTINUER » DIT VRAI À CHAQUE COMPTE (2026-11-22)
 - 🚧 CONNEXION — CHAQUE IMPASSE LAISSE UNE TRACE ET DIT VRAI (2026-11-21)
@@ -977,3 +978,18 @@ Demande de Benjamin : « parcours d'inscription ». **Mesuré au canal ① le 01
 **Verrous** : `tests/e2e/entonnoir-inscription.spec.js` (3, réinjection : retirer chaque signal rougit son cas, le témoin reste vert) · `tests/unit/croissance.test.mjs` ⑩ ⑪ · banc `tests/sql/migration-croissance-entonnoir.test.sh`.
 
 **Non fait, délibérément** : modifier l'écran d'inscription sans mesure. À relire dans 2 à 4 semaines dans le pilotage : l'étape au plus faible passage désigne le prochain lot.
+
+## 📲 L'INSTALLATION SE PROPOSE À LA CRÉATION DU COMPTE, PLUS À LA PREMIÈRE OUVERTURE (2026-12-03)
+
+**Demande** (Benjamin) : ne plus proposer l'installation de l'app à la première ouverture — « trop d'info d'un coup » — mais à la création du compte.
+
+**Ce que voyait vraiment un nouveau venu** : pas la landing (plus montrée à un visiteur depuis la première visite directe, `first-run.js`), mais le **bandeau INSTALLER** de `js/installer-bandeau.js` (#1171, 2026-12-01), posé sur le fil 1,2 s après le chargement. ⚠️ Un premier jet ne visait que la landing : des captures prises avec `passio_first_run_experience_v1="0"` montrent un écran qu'aucun visiteur ne voit — vérifier le parcours RÉEL avant de corriger.
+
+**Fait** :
+- `installer-bandeau.js` ne part plus au chargement : seulement par `PassioInstaller.proposer()`, appelé par `proposerInstallationCompte(session)` (app-09) quand un VRAI compte est connecté (boot + onAuthStateChange, app-08, à côté de `signalerInscriptionViaLien` ; un compte anonyme n'en est pas un). Ses autres règles ne changent pas (fil seulement, × = 3 jours, téléphone seulement).
+- ① Sous « ✅ Compte créé ! » (inscription par e-mail) : bloc secondaire `#authInstallTop` (`proposerInstallationInscription`, app-09), retiré à chaque `switchAuthTab` ; son bouton prend le geste du bandeau sur téléphone (`installerDepuisInscription` → `PassioInstaller.installer`), `pwaInstall` ailleurs.
+- Le lien « Installer l'application » de la landing (`#btn-install-app`) est retiré aussi, avec tout ce qui le visait : `js/pwa-landing.js` (supprimé), ses deux affichages dans `platform.js`, son masquage dans `pwaInstall`, la classe CSS `.landing-cta-lien`.
+
+**Piège trouvé** : dans `platform.js`, les redirections « iOS autre navigateur → adresse canonique » et « Firefox Android → Chrome » étaient accrochées par un `else` au `if (btn)` du bouton — toujours présent, donc **jamais exécutées**. Retirer le bouton les aurait réveillées en silence ; elles restent inertes, explicitement (`_redirectionsNavigateurInertes`).
+
+**Verrous** : `tests/e2e/installation-a-l-inscription.spec.js` (4 : landing muet, bloc sous « Compte créé ! » + prompt, rien sans moyen d'installer, bandeau absent sans compte puis présent avec) · `tests/e2e/installer-bandeau.spec.js` ⑥ (visiteur, compte anonyme : aucun bandeau) ; ses autres cas simulent un compte connecté (`bootCompte`).

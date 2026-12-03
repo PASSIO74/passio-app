@@ -7526,6 +7526,8 @@ async function boot() {
       // LOT E : première session vue après une inscription faite sur cet appareil.
       try { signalerInscriptionConfirmee(session); } catch (e) {}
       try { signalerInscriptionViaLien(session); } catch (e) {}
+      // Un vrai compte : le bandeau INSTALLER se propose ici, plus à la première ouverture (2026-12-03, app-09).
+      try { if (typeof proposerInstallationCompte === "function") proposerInstallationCompte(session); } catch (e) {}
       // ⚠️ PENDANT UNE RÉCUPÉRATION, ON N'ÉCRIT PAS `passio_uid` (constat majeur
       // de la seconde passe). L'adoption est différée ; écrire la clé ferait
       // croire au démarrage SUIVANT que cet appareil possède déjà l'état du
@@ -7768,6 +7770,8 @@ async function boot() {
         // LOT E : même signal que dans `boot` (garde par retrait du marqueur).
         try { signalerInscriptionConfirmee(session); } catch (e) {}
         try { signalerInscriptionViaLien(session); } catch (e) {}
+        // Un vrai compte : le bandeau INSTALLER se propose ici, plus à la première ouverture (2026-12-03, app-09).
+        try { if (typeof proposerInstallationCompte === "function") proposerInstallationCompte(session); } catch (e) {}
         // Retour OAuth (Google) arrivé après le boot : finaliser + recharger dans l'app.
         if (event === "SIGNED_IN" && _oauthEnAttente) {
           localStorage.removeItem("passio_oauth_pending");

@@ -7138,6 +7138,10 @@ function switchAuthTab(mode) {
   // "Mot de passe oublié ?" pertinent uniquement en connexion
   const forgot = document.getElementById("authForgotLink");
   if (forgot) forgot.style.display = mode === "signin" ? "" : "none";
+  // La proposition d'installation n'appartient qu'au message « Compte créé ! »
+  // (`proposerInstallationInscription`, app-09) : toute bascule la retire.
+  const installTop = document.getElementById("authInstallTop");
+  if (installTop) installTop.style.display = "none";
   const msg = document.getElementById("authMsg");
   msg.className = "onb-auth-msg";
   msg.textContent = "";
@@ -8206,6 +8210,9 @@ async function onbDoAuth() {
         switchAuthTab("signin");
         _showAuthMsg("✅ Compte créé ! Vérifie tes e-mails (et les spams) pour confirmer, puis reviens te connecter.", "success");
         _showResendConfirmation(email);
+        // C'est ICI, et plus sur la page d'accueil, que l'installation se propose
+        // (2026-12-03). APRÈS `switchAuthTab`, qui la retire à chaque bascule.
+        if (typeof proposerInstallationInscription === "function") proposerInstallationInscription();
         if (btn) { btn.disabled = false; btn.textContent = "Se connecter"; }
         return;
       }

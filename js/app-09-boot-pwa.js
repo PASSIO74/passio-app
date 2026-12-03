@@ -167,7 +167,7 @@ async function pwaInstall() {
       window._pwaPrompt = null;
       if (r.outcome === 'accepted') {
         if (typeof toast === 'function') toast('PASSIO installée ! 🎉', 'success');
-        var b = document.getElementById('btn-install-app');
+        var b = document.getElementById('authInstallTop');
         if (b) b.style.display = 'none';
       }
     } catch(e) {}
@@ -2276,6 +2276,70 @@ function pwaDismiss() {
   // 🔧 FIX AUDIT 2026-06-10 : mémorise le refus pour ne pas re-proposer
   // l'installation à chaque navigation dans la même session.
   try { sessionStorage.setItem("passio_pwa_dismissed", "1"); } catch (e) {}
+}
+
+// ══ L'INSTALLATION SE PROPOSE À LA CRÉATION DU COMPTE (2026-12-03) ══
+// Benjamin : « ne mets pas directement la possibilité d'installer l'app à la
+// première ouverture pour les nouveaux, il faut le proposer à la création de
+// compte — il y a trop d'info d'un coup à la première ouverture ».
+// Le bandeau INSTALLER (js/installer-bandeau.js) ne part plus au chargement :
+// un visiteur sans compte ne voit plus aucune proposition d'installation.
+//   ① sous « ✅ Compte créé ! » (inscription par e-mail) : #authInstallTop ;
+//   ② dès qu'un VRAI compte est connecté (Google compris, qui ne passe jamais
+//      par « Compte créé ! ») : le bandeau INSTALLER, sur le fil, comme avant
+//      (× le range 3 jours — sa règle à lui).
+// Le geste d'installation est celui du bandeau (`PassioInstaller.installer`) :
+// guide iPhone, ouverture dans Safari/Chrome depuis une appli, prompt natif.
+// Téléphone/tablette au sens du bandeau : un iPad sous iPadOS se présente avec
+// une signature de Mac (`Macintosh` + écran tactile) — `_isIOS` ne le voit pas.
+function _installationSurMobile() {
+  try {
+    var ipad = /Macintosh/.test(navigator.userAgent || "") && navigator.maxTouchPoints > 1;
+    return !!(_isIOS || _isAndroid || ipad);
+  } catch (e) { return false; }
+}
+function _installationProposableIci() {
+  try {
+    if (_isStandalone || _pwaInstalled) return false;
+    return !!(_installationSurMobile() || window._pwaPrompt);
+  } catch (e) { return false; }
+}
+
+// ① « Compte créé ! » (app-02, branche signUp sans session).
+function proposerInstallationInscription() {
+  var bloc = document.getElementById("authInstallTop");
+  if (!bloc) return false;
+  var oui = _installationProposableIci();
+  bloc.style.display = oui ? "block" : "none";
+  return oui;
+}
+
+// Bouton de #authInstallTop : le geste du bandeau sur téléphone, le prompt
+// natif (`pwaInstall`) ailleurs.
+function installerDepuisInscription() {
+  try {
+    if (_installationSurMobile() && window.PassioInstaller && typeof PassioInstaller.installer === "function") {
+      return PassioInstaller.installer();
+    }
+  } catch (e) {}
+  return pwaInstall();
+}
+
+// ② Session d'un vrai compte (appelé par boot et onAuthStateChange, app-08, à
+// côté de `signalerInscriptionViaLien`). Un compte anonyme n'est pas un compte.
+function proposerInstallationCompte(session) {
+  try {
+    if (!session || !session.user || session.user.is_anonymous) return false;
+    // En dev, app-09 s'exécute AVANT installer-bandeau.js (script séparé, plus
+    // bas dans index.html) et `boot()` peut arriver ici avant lui : la demande
+    // est alors posée, et le bandeau la lit à son initialisation.
+    if (!window.PassioInstaller || typeof PassioInstaller.proposer !== "function") {
+      window._passioInstallerDemande = true;
+      return true;
+    }
+    PassioInstaller.proposer();
+    return true;
+  } catch (e) { return false; }
 }
 
 // ═══ Cadrage bas : hauteur RÉELLE du viewport (--app-vh, 2026-07-22) ═══

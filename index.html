@@ -172,11 +172,15 @@
     </div>
 
     <!-- ENT-C13 (audit UX/UI du 2026-11-10) : UNE action principale (« Créer un
-         compte »), la connexion en secondaire, l'installation en lien. -->
+         compte »), la connexion en secondaire.
+         ⚠️ PLUS D'« Installer l'application » ICI (2026-12-03 : trop d'info d'un
+         coup à la première ouverture). L'installation se propose à la CRÉATION
+         DU COMPTE : #authInstallTop sous « Compte créé ! », puis le bandeau
+         INSTALLER dès qu'un vrai compte est connecté, Google compris
+         (`proposerInstallationCompte`, app-09). -->
     <div class="landing-cta">
       <button onclick="exitLandingAsAuth('signup')" class="btn primary block" style="font-size:15px;padding:14px;font-weight:800;min-height:48px;">Créer un compte</button>
       <button onclick="exitLandingAsAuth('signin')" class="btn ghost block landing-cta-secondaire" style="margin-top:8px;font-size:15px;padding:12px;font-weight:700;min-height:44px;">Se connecter</button>
-      <button id="btn-install-app" onclick="pwaInstall()" class="landing-cta-lien" style="display:none;">Installer l'application</button>
     </div>
 
   </div>
@@ -419,6 +423,17 @@
                « existe déjà » sous « Compte créé » disait un doublon à qui venait de s'inscrire). -->
           <p style="margin:0 0 8px;font-size:12px;line-height:1.45;color:var(--muted);">Ton compte attend que tu ouvres le lien envoyé par e-mail. Regarde aussi dans les spams.</p>
           <button type="button" id="authResendTopBtn" onclick="onbResendConfirmation()" style="display:block;width:100%;min-height:44px;padding:11px 14px;font-size:14px;font-weight:800;color:#fff;background:var(--accent);border:none;border-radius:12px;cursor:pointer;">📧 Renvoyer l'e-mail de confirmation</button>
+        </div>
+
+        <!-- L'INSTALLATION SE PROPOSE À LA CRÉATION DU COMPTE (2026-12-03), plus à
+             la première ouverture : la page d'accueil en disait trop d'un coup.
+             Montré UNIQUEMENT sous « Compte créé ! » par
+             `proposerInstallationInscription` (app-09), caché à chaque bascule
+             d'onglet (`switchAuthTab`). Secondaire : la confirmation d'e-mail
+             reste l'action principale de cet écran. -->
+        <div id="authInstallTop" style="display:none;margin:-4px 0 14px;padding:12px;border:1px solid var(--border);border-radius:12px;">
+          <p style="margin:0 0 8px;font-size:12px;line-height:1.45;color:var(--muted);">En attendant le lien : ajoute PASSIO à ton écran d'accueil pour la retrouver en un geste.</p>
+          <button type="button" id="authInstallTopBtn" onclick="installerDepuisInscription()" style="display:block;width:100%;min-height:44px;padding:10px 14px;font-size:14px;font-weight:700;color:var(--accent);background:transparent;border:1px solid var(--accent);border-radius:12px;cursor:pointer;">📲 Installer PASSIO</button>
         </div>
 
         <!-- LA CASE DE CONSENTEMENT AVANT GOOGLE (2026-11-09) — mesuré sur iPhone : 3 inscriptions
@@ -1869,7 +1884,7 @@
   </div>
 </div>
 
-<script src="js/pwa-landing.js"></script>
+
 <!-- BANDEAU « INSTALLER » (2026-12-01) : un lien partagé, puis UN bouton — iPhone et Android. Coupé par localStorage.passio_ui_installer="0" ou window.PASSIO_INSTALLER=false. -->
 <script src="js/installer-bandeau.js"></script>
 

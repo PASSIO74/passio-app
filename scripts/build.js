@@ -98,8 +98,8 @@ const sri = (octets) => "sha384-" + crypto.createHash("sha384").update(octets).d
 //    passion-context.js (il observe la persona active, donc APRÈS la définition
 //    de state/currentProfile) ferment le 9ᵉ script, comme ils fermaient app.js :
 //    le `boot()` qu'app-09 lance en microtâche part ainsi après eux, exactement
-//    comme avant. pwa-landing.js reste inline : il ne dépend que de pwa-detect
-//    (head) et son listener `load` mourrait si différé.
+//    comme avant. (pwa-landing.js, qui montrait « Installer l'application » sur
+//    la page d'accueil, a été retiré le 2026-12-03.)
 //    Verrous : tests/e2e/app-scripts-par-fichier.spec.js (ordre, parallélisme,
 //    reprise, arrêt, application avant `load`), tests/e2e/version-skew.spec.js
 //    (empreinte = contenu).
