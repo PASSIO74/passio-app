@@ -48,6 +48,48 @@ function coeurCommentaire(liked, n) {
 function attrsLikePost(liked, n) {
   return ' role="button" tabindex="0" aria-pressed="' + (liked ? "true" : "false") + '" aria-label="' + escapeHtml(libelleLikePost(liked, n)) + '" data-n="' + escapeHtml(String(Number(n) || 0)) + '"';
 }
+
+// « AIMÉ PAR » (2026-12-03, demande de Benjamin : « voir qui a liké les posts,
+// comme Instagram »). Une ligne sous la barre d'actions d'une publication RÉELLE,
+// qui ouvre la liste de ceux qui l'aiment (`openPostLikers`, app-03). Le texte se
+// déduit SANS requête : le nombre et MON état sont déjà connus.
+// ⚠️ Jamais sur une publication d'exemple : son compteur est écrit dans le socle,
+// personne ne l'a aimée en base — la liste serait vide sous « Aimé par 42 ».
+// ⚠️ Le conteneur `[data-likers]` est TOUJOURS posé sur une publication réelle,
+// même à zéro j'aime : c'est lui que `peindreAimePar` remplit au premier like.
+function postAJaimeReels(p) {
+  if (!p || !p.id || p._source === "seed") return false;
+  var memeId = function (x) { return x && x.id === p.id; };
+  if ((state.supabasePosts || []).some(memeId) || (state.userPosts || []).some(memeId)) return true;
+  return !((state.seed && state.seed.posts) || []).some(memeId);
+}
+function texteAimePar(liked, n) {
+  n = Math.max(0, Number(n) || 0);
+  if (!n) return "";
+  if (liked) {
+    var autres = n - 1;
+    return autres <= 0 ? "Aimé par toi" : "Aimé par toi et " + autres + " autre" + (autres > 1 ? "s" : "");
+  }
+  return "Aimé par " + n + " personne" + (n > 1 ? "s" : "");
+}
+function contenuAimePar(id, liked, n) {
+  var t = texteAimePar(liked, n);
+  if (!t) return "";
+  return '<button type="button" class="post-aime-par" onclick="event.stopPropagation();openPostLikers(\'' + escapeJsArg(id) + '\')" aria-label="' + escapeHtml(t + " — voir qui") + '">' + escapeHtml(t) + '</button>';
+}
+function ligneAimeParHTML(p, liked) {
+  if (!postAJaimeReels(p)) return "";
+  return '<div class="post-aime-par-holder" data-likers="' + escapeHtml(p.id) + '">' + contenuAimePar(p.id, liked, p.likes || 0) + '</div>';
+}
+// Repeint TOUTES les lignes « Aimé par » d'une publication (fil, profil, page de
+// la publication). Comparaison d'ATTRIBUT, jamais un sélecteur construit avec
+// l'identifiant (E-08).
+function peindreAimePar(id, liked, n) {
+  var cible = String(id);
+  document.querySelectorAll("[data-likers]").forEach(function (h) {
+    if (h.getAttribute("data-likers") === cible) h.innerHTML = contenuAimePar(cible, liked, n);
+  });
+}
 function peindreLikePost(el, liked, n) {
   if (!el) return;
   el.classList.toggle("liked", !!liked);
@@ -12089,6 +12131,7 @@ function patchPostLikeDom(post) {
   document.querySelectorAll(sel).forEach(function(span){
     peindreLikePost(span, liked, post.likes || 0);
   });
+  peindreAimePar(post.id, liked, post.likes || 0);
 }
 
 // renderFeed() différé + coalescé, et SEULEMENT si le fil est visible. Pour les
@@ -12679,6 +12722,7 @@ function renderPostHTML(p) {
       </span>
       <span class="post-react-chip-holder" data-postchip="${escapeHtml(p.id)}" style="margin-left:auto;">${_postReactChipHtml(p.id)}</span>
     </div>
+    ${ligneAimeParHTML(p, liked)}
 
     ${typeof feedIrlBridgeCtaHtml === "function" ? feedIrlBridgeCtaHtml(p) : ""}
 
@@ -12794,6 +12838,7 @@ async function openPost(id) {
         </span>
         <span class="post-react-chip-holder" data-postchip="${escapeHtml(id)}" style="margin-left:auto;">${_postReactChipHtml(id)}</span>
       </div>
+      ${ligneAimeParHTML(post, liked)}
     </div>
     <div style="margin-top:8px;">
       <div class="post-page-intertitre">Discussion (${nbCommentairesPost(post)})</div>
@@ -12871,6 +12916,7 @@ function likePostDetail(id, el) {
   if (el) {
     peindreLikePost(el, liked, n);
   }
+  peindreAimePar(id, liked, n);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

@@ -15120,3 +15120,17 @@ label.field > span.ev-champ-erreur {
 }
 /* 2026-12-01 : listes abonnés/abonnements d'un autre compte — retour au profil dans le flux, pas en surimpression du titre. */
 .personnes-retour-profil { position: static; margin: 0 0 6px; box-shadow: none; background: rgba(124, 58, 237, 0.1); }
+
+/* « Aimé par … » et feuille « J'aime » (2026-12-03) — qui a aimé une publication,
+   comme Instagram. La ligne est un vrai bouton de 44 px de haut (cible tactile),
+   texte à l'encre, jamais à la couleur seule. */
+.post-aime-par-holder:empty { display: none; }
+.post-aime-par {
+  display: block; width: 100%; min-height: 44px; margin: 2px 0 0; padding: 0 2px;
+  background: none; border: none; text-align: left; cursor: pointer;
+  color: var(--text); font-weight: 700; font-size: 14px; font-family: inherit;
+}
+.post-aime-par:hover, .post-aime-par:focus-visible { text-decoration: underline; }
+.likers-liste { gap: 6px; }
+.likers-suivre { flex-shrink: 0; min-height: 44px; padding: 0 14px; border-radius: 14px; font-size: 13px; font-weight: 700; }
+#likersPlus[hidden] { display: none !important; }
