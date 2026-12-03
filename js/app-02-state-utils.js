@@ -6855,7 +6855,7 @@ async function captchaPreparer() {
   try {
     _captchaWidget = turnstile.render(box, {
       sitekey: captchaSitekey(),
-      language: "fr",
+      language: (window.PassioLangue && PassioLangue.courante() !== "fr") ? "auto" : "fr", // 🌐 js/i18n.js
       callback: function (t) { _captchaJetonCourant = t; _captchaResoudreAttentes(t); },
       "expired-callback": function () { _captchaJetonCourant = ""; },
       "error-callback": function () { _captchaJetonCourant = ""; },
