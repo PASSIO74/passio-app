@@ -946,6 +946,7 @@
       racine.insertBefore(b, racine.firstChild);
     }
     var texte = typeof texteDemandesAValider === "function" ? texteDemandesAValider(n) : n + " à valider";
+    if (window.PassioLangue) texte = PassioLangue.traduire(texte); // 🌐 js/i18n.js
     if (b.textContent !== texte) b.textContent = texte;
   }
 
@@ -1054,6 +1055,7 @@
       var ev = evenementCourant();
       if (places && ev) {
         var texte = texteParticipation(ev);
+        if (window.PassioLangue) texte = PassioLangue.traduire(texte); // 🌐 js/i18n.js
         if (places.textContent !== texte) places.textContent = texte;
       }
       appliquerCta();

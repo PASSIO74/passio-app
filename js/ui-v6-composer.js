@@ -258,6 +258,9 @@
     try {
       var t = document.querySelector("[data-v6-passio]");
       var v = libellePublieDans() + (libellePassionChoisie() || "—");
+      // 🌐 Écrire la version TRADUITE : sinon js/i18n.js retraduit, on réécrit
+      // le français, et la boucle de repos-sans-boucle revient (langue ≠ fr).
+      if (window.PassioLangue) v = PassioLangue.traduire(v);
       if (t && t.textContent !== v) t.textContent = v;
     } catch (e) {}
   }

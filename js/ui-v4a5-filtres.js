@@ -710,6 +710,7 @@
         if (pose && typeof irlDateResumeTexte === "function") resume = irlDateResumeTexte();
       } catch (e) {}
       var voulu = resume || "Choisir une date";
+      if (window.PassioLangue) voulu = PassioLangue.traduire(voulu); // 🌐 js/i18n.js
       if (txt.textContent !== voulu) txt.textContent = voulu;
     }
   }

@@ -502,6 +502,19 @@ if (fs.existsSync(dataDir)) {
     fs.copyFileSync(path.join(dataDir, f), path.join(cible, f));
     nData++;
   }
+  // 🌐 Dictionnaires de langue (js/i18n.js, 2026-12-03) : un sous-dossier, que
+  //    la boucle ci-dessus ne descend pas. `_source-fr.json` (liste de travail
+  //    des traducteurs) reste hors de dist.
+  const i18nDir = path.join(dataDir, "i18n");
+  if (fs.existsSync(i18nDir)) {
+    const cibleI18n = path.join(cible, "i18n");
+    fs.mkdirSync(cibleI18n, { recursive: true });
+    for (const f of fs.readdirSync(i18nDir)) {
+      if (!f.endsWith(".json") || f.startsWith("_")) continue;
+      fs.copyFileSync(path.join(i18nDir, f), path.join(cibleI18n, f));
+      nData++;
+    }
+  }
   if (nData) console.log("  + data/ :", nData, "fichier(s) JSON copié(s)");
 }
 // 8. Bibliothèques AUTO-HÉBERGÉES (js/vendor/*) — chargées à la demande par les

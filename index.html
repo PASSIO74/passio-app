@@ -58,6 +58,12 @@
        drapeau. Inerte en local. Voir js/reglages-distants.js. -->
   <script src="js/reglages-distants.js"></script>
 
+  <!-- 🌐 LANGUE DE L'INTERFACE (2026-12-03) : traduit le rendu, libellé par
+       libellé, dans la langue choisie (ou celle du navigateur). En français,
+       ne fait RIEN. Tôt dans <head> pour traduire dès la première peinture.
+       Voir js/i18n.js. -->
+  <script src="js/i18n.js"></script>
+
   <!-- Télémétrie (centre de pilotage) : opt-in via ?telemetry=1, sans PII.
        Chargée après platform.js dont elle réutilise window.supa. -->
   <script src="js/telemetry.js"></script>
@@ -108,7 +114,10 @@
         <div class="landing-logo"><img id="logoLanding" alt="PASSIO" /></div>
         <div class="brand-name" style="font-size:15px;">PASSIO</div>
       </div>
-      <div class="landing-badge">Gratuit · 18 ans et +</div>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <button type="button" class="langue-bouton" onclick="ouvrirChoixLangue()" aria-label="Langue · Language" data-no-i18n>🌐 <span data-langue-courante>Français</span></button>
+        <div class="landing-badge">Gratuit · 18 ans et +</div>
+      </div>
     </div>
 
     <div class="landing-hero">
@@ -655,6 +664,9 @@
         <span class="settings-arrow">›</span>
       </div>
       <div class="settings-section-body">
+        <!-- 🌐 Langue (2026-12-03) : le libellé reste lisible dans toutes les
+             langues (« 🌐 Language · Langue — English »), peint par js/i18n.js. -->
+        <button class="btn ghost" id="settingsLangue" data-no-i18n onclick="event.stopPropagation();toggleDevPanel();ouvrirChoixLangue()">🌐 <span data-langue-mot>Langue</span> — <span data-langue-courante>Français</span></button>
         <button class="btn ghost" onclick="event.stopPropagation();toggleDevPanel();openConfigurator()">Affichage</button>
         <button class="btn ghost" onclick="event.stopPropagation();toggleDevPanel();openNotifSettings()">Notifications</button>
         <button class="btn ghost" onclick="event.stopPropagation();toggleDevPanel();openPrivacySettings()">Confidentialité</button>

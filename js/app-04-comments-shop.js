@@ -2548,7 +2548,11 @@ function _findCommentThread(threadId) {
 // (répondre) — avant, chaque tap remettait le scroll en haut et pouvait vider une
 // réponse à moitié tapée. C'est LE correctif de fluidité des commentaires.
 function _setThreadHtml(el, html) {
+  // 🌐 Comparer au DERNIER html POSÉ, pas au DOM : js/i18n.js traduit le DOM,
+  // qui ne serait plus jamais égal au gabarit français (no-op perdu).
+  // Le cache ne vaut que si personne n'a remplacé le contenu depuis (même 1er nœud).
   if (!el || el.innerHTML === html) return;
+  if (el._dernierHtmlFil === html && el._dernierNoeudFil && el._dernierNoeudFil === el.firstChild) return;
   var sc = el.scrollTop;
   // Sauver une saisie de réponse ouverte (champ dynamique hors innerHTML re-rendu).
   var active = document.activeElement;
@@ -2557,6 +2561,8 @@ function _setThreadHtml(el, html) {
     save = { id: active.id, val: active.value, s: active.selectionStart, e: active.selectionEnd };
   }
   el.innerHTML = html;
+  el._dernierHtmlFil = html;
+  el._dernierNoeudFil = el.firstChild;
   el.scrollTop = sc;
   if (save && save.id) {
     var again = document.getElementById(save.id);
