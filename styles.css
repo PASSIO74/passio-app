@@ -1482,7 +1482,9 @@
          90 px suffisait sur Android (inset nul) et laissait le toast SOUS la
          barre sur un iPhone à barre d'accueil : toute confirmation d'action
          (« Lien copié », « Publié », « Message envoyé ») devenait invisible, et
-         l'utilisateur ne savait pas si son geste avait abouti. */
+         l'utilisateur ne savait pas si son geste avait abouti.
+         Depuis le 2026-12-03 (NAV-PILULE, téléphone) la barre est une pilule qui
+         occupe `--nav-pilule-place` (72 px + inset) : 90 px la laissent dessous. */
       bottom: calc(90px + env(safe-area-inset-bottom, 0px));
       display: flex;
       flex-direction: column;
@@ -12349,7 +12351,8 @@ button, a, label, select, summary,
      · en `position: fixed`, il s'étalerait sur toute la fenêtre au lieu de
        rester dans la colonne de 440 px du grand écran.
    ⚠️ SA DISTANCE AU BAS EST CELLE DE LA BARRE D'ONGLETS, safe-area COMPRISE
-   (`62px + env(safe-area-inset-bottom)`, cf. `.app-nav`). Une constante nue
+   (`62px + env(safe-area-inset-bottom)`, cf. `.app-nav`) ; sous 1024 px, depuis
+   le 2026-12-03, `--nav-pilule-place` (bloc NAV-PILULE). Une constante nue
    suffirait sur Android (inset nul) et glisserait le bouton SOUS la barre
    d'accueil d'un iPhone — le même défaut que celui corrigé sur les toasts.
    ═══════════════════════════════════════════════════════════════════════════ */
@@ -15122,3 +15125,107 @@ label.field > span.ev-champ-erreur {
 .likers-liste { gap: 6px; }
 .likers-suivre { flex-shrink: 0; min-height: 44px; padding: 0 14px; border-radius: 14px; font-size: 13px; font-weight: 700; }
 #likersPlus[hidden] { display: none !important; }
+
+
+/* ═══ NAV-PILULE:DEBUT — barre du bas en pilule flottante, app plein écran (2026-12-03) ═══
+   Demande de Benjamin (capture Instagram à l'appui) : « j'adore la présentation des
+   onglets en bas d'Instagram, fais pareil » + « l'app prend toute la place de l'écran ».
+   ▸ La barre ne mange plus une bande du bas : elle FLOTTE, en pilule blanche ombrée,
+     au-dessus du contenu, qui défile jusqu'au bord de l'écran, dessous.
+   ▸ Icônes seules (le libellé reste lu par l'aria-label) ; l'onglet actif est posé
+     sur une pastille arrondie claire, comme Instagram ; « Créer » est une pastille
+     violette DANS la pilule, plus un carré qui dépasse.
+   ⚠️ Invariants :
+   · Téléphone et tablette SEULEMENT (< 1024 px) : au-delà, le menu latéral du bloc
+     ORDINATEUR-PLEINE-PAGE reste maître, ce bloc n'y écrit rien.
+   · `--nav-pilule-place` = tout ce que la pilule occupe depuis le bas de la coque
+     (marge + hauteur + barre d'accueil de l'iPhone). TOUT ce qui se pose « juste
+     au-dessus de la barre » (pied des filtres IRL…) se compte depuis elle.
+   · Le contenu garde sa fin lisible : `#appMain::after` réserve exactement cette
+     place, EN PLUS du padding-bottom propre à chaque écran — qui garde donc son
+     sens d'avant (« marge au-dessus de la barre ») sans qu'on le réécrive.
+   · z-index 45 : au-dessus du contenu défilant (sticky ≤ 6), SOUS l'accueil (60),
+     l'inscription (50), les toasts et toutes les surcouches plein écran.
+   · Coupure : `localStorage.passio_ui_v2="0"` rend l'ancienne barre comme avant.
+   ═════════════════════════════════════════════════════════════════════════════ */
+@media (max-width: 1023px) {
+  :root.passio-ui-v2 {
+    --nav-pilule-h: 62px;
+    --nav-pilule-marge: 10px;
+    /* L'inset passe par une variable : c'est elle que `cadrage.spec.js` force
+       (env() n'est pas injectable en test) pour simuler la barre d'accueil. */
+    --nav-pilule-inset: env(safe-area-inset-bottom, 0px);
+    --nav-pilule-place: calc(var(--nav-pilule-h) + var(--nav-pilule-marge) + var(--nav-pilule-inset));
+  }
+  /* ⚠️ DANS LE FLUX, JAMAIS `position: absolute` : sous WebKit (moteur de l'iPhone),
+     une pilule absolue calée sur le bas de la coque NE SUIT PAS la coque quand
+     `--app-vh` rétrécit (barre d'URL, clavier) : mesuré en CI, coque à 640 px,
+     pilule restée à 802 (cadrage.spec.js, « un viewport qui rétrécit »). Elle reste
+     donc le dernier enfant flex de la coque, comme l'ancienne barre, et sa marge
+     haute NÉGATIVE rend exactement la place qu'elle prend : flux net nul,
+     `#appMain` descend jusqu'au bas et passe dessous. */
+  :root.passio-ui-v2 #appNavV2.app-nav-v2 {
+    position: relative;
+    /* 14 px nus sur les côtés : `.app-shell` porte DÉJÀ l'inset latéral en padding
+       (l'ajouter ici le comptait deux fois en paysage sur un iPhone à encoche). */
+    margin: calc(-1 * var(--nav-pilule-place)) 14px
+            calc(var(--nav-pilule-marge) + var(--nav-pilule-inset)) 14px;
+    z-index: 45;
+    height: var(--nav-pilule-h);
+    min-height: 0;
+    padding: 6px;
+    gap: 2px;
+    align-items: center;
+    border-radius: 999px;
+    border: 1px solid rgba(24, 16, 48, 0.07);
+    border-top: 1px solid rgba(24, 16, 48, 0.07);
+    background: rgba(255, 255, 255, 0.95);
+    backdrop-filter: blur(22px) saturate(160%);
+    -webkit-backdrop-filter: blur(22px) saturate(160%);
+    box-shadow: 0 10px 30px rgba(28, 14, 64, 0.16), 0 2px 6px rgba(28, 14, 64, 0.08);
+  }
+  :root.passio-ui-v2 #appNavV2 .nav-v2-item {
+    height: 50px;
+    min-height: 44px;
+    padding: 0;
+    gap: 0;
+    border-radius: 999px;
+    color: #1d1830;
+    transition: background-color 180ms ease, color 180ms ease;
+  }
+  :root.passio-ui-v2 #appNavV2 .nav-label { display: none; }
+  :root.passio-ui-v2 #appNavV2 .nav-icon { width: 28px; height: 28px; }
+  :root.passio-ui-v2 #appNavV2 .nav-icon svg { width: 27px; height: 27px; stroke-width: 1.9; }
+  :root.passio-ui-v2 #appNavV2 .nav-v2-item:hover { color: #1d1830; }
+  :root.passio-ui-v2 #appNavV2 .nav-v2-item.active {
+    background: #efecf5;
+    color: var(--accent);
+  }
+  :root.passio-ui-v2 #appNavV2 .nav-v2-item.active .nav-icon { transform: none; }
+  :root.passio-ui-v2 #appNavV2 .nav-v2-item.active .nav-icon svg { stroke-width: 2.3; }
+  :root.passio-ui-v2 #appNavV2 .nav-v2-item.active::before { display: none; }
+  :root.passio-ui-v2 #appNavV2 .nav-v2-item:active .nav-icon { transform: scale(0.9); }
+  :root.passio-ui-v2 #appNavV2 .nav-v2-cta .nav-icon {
+    width: 40px;
+    height: 40px;
+    margin-top: 0;
+    border-radius: 999px;
+    box-shadow: 0 4px 12px rgba(124, 58, 237, 0.32);
+  }
+  :root.passio-ui-v2 #appNavV2 .nav-v2-cta .nav-icon svg { width: 22px; height: 22px; stroke-width: 2.4; }
+  :root.passio-ui-v2 #appNavV2 .nav-v2-item:focus-visible { outline-offset: -3px; }
+
+  /* Le contenu descend jusqu'au bas de l'écran, sous la pilule ; sa fin reste
+     au-dessus d'elle (cf. invariant). */
+  :root.passio-ui-v2 #appMain::after {
+    content: "";
+    display: block;
+    height: var(--nav-pilule-place);
+    pointer-events: none;
+  }
+  /* Pied « Afficher N résultats » : juste au-dessus de la pilule. */
+  :root.passio-ui-v2.passio-ui-4a5[data-v4a5-vue="filtres"] .v4a5-pied {
+    bottom: calc(var(--nav-pilule-place) - 4px);
+  }
+}
+/* ═══ NAV-PILULE:FIN ═══ */
