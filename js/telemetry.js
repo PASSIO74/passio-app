@@ -230,6 +230,11 @@
     try {
       var ua = navigator.userAgent || "";
       if (navigator.webdriver === true || ROBOT_UA_RE.test(ua)) return "robot";
+      // 2026-12-03 : un « Android » à écran CARRÉ (400 × 400, 32 Go de mémoire,
+      // une seconde, zéro geste, connexion US) comptait pour un visiteur. Aucun
+      // téléphone ni tablette n'a un écran carré : c'est la fenêtre par défaut
+      // d'un navigateur automatisé qui se déguise. Bureau exclu (moniteurs carrés).
+      if (/android|iphone|ipad|ipod|mobile/i.test(ua) && window.screen && screen.width > 0 && screen.width === screen.height) return "robot";
       if (/iphone|ipad|ipod/i.test(ua) && (navigator.connection || navigator.userAgentData)) return "emulation";
     } catch (e) {}
     return equipe ? "equipe" : null;
