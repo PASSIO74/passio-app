@@ -15166,8 +15166,10 @@ label.field > span.ev-champ-erreur {
      `#appMain` descend jusqu'au bas et passe dessous. */
   :root.passio-ui-v2 #appNavV2.app-nav-v2 {
     position: relative;
-    margin: calc(-1 * var(--nav-pilule-place)) calc(14px + env(safe-area-inset-right, 0px))
-            calc(var(--nav-pilule-marge) + var(--nav-pilule-inset)) calc(14px + env(safe-area-inset-left, 0px));
+    /* 14 px nus sur les côtés : `.app-shell` porte DÉJÀ l'inset latéral en padding
+       (l'ajouter ici le comptait deux fois en paysage sur un iPhone à encoche). */
+    margin: calc(-1 * var(--nav-pilule-place)) 14px
+            calc(var(--nav-pilule-marge) + var(--nav-pilule-inset)) 14px;
     z-index: 45;
     height: var(--nav-pilule-h);
     min-height: 0;
