@@ -149,3 +149,27 @@ test("⑧ un nom de la feuille ouvre le profil et ferme la feuille", async ({ pa
   // `closeModal` masque le fond sans vider son contenu : on mesure la VISIBILITÉ.
   await expect(page.locator("#likersListe")).toBeHidden();
 });
+
+test("⑨ la ligne est DISCRÈTE (12 px) mais garde une cible tactile de 44 px", async ({ page }) => {
+  await preparer(page, { likers: ["autre_1"], likes: 3 });
+  // `.post` est en `content-visibility: auto` : son contenu n'est peint (donc
+  // touchable) qu'à la frame suivante. Un vrai doigt arrive après ; le test aussi.
+  await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const m = await page.evaluate(() => {
+    const b = document.querySelector("#likers-scene .post-aime-par");
+    const r = b.getBoundingClientRect();
+    const cs = getComputedStyle(b);
+    const x = r.left + 10;
+    // La cible se mesure par elementFromPoint, jamais par le style du ::after.
+    const touche = (y) => { const el = document.elementFromPoint(x, y); return !!el && (el === b || b.contains(el)); };
+    // Au-dessus : la barre d'actions (cœur) doit garder ses touchers.
+    const coeur = document.querySelector('#likers-scene [data-action="like"]').getBoundingClientRect();
+    const auCoeur = document.elementFromPoint(coeur.left + coeur.width / 2, coeur.bottom - 2);
+    return { taille: parseFloat(cs.fontSize), bas: touche(r.bottom + 12), hauteur: r.height,
+      coeurLibre: !!auCoeur && !b.contains(auCoeur) && auCoeur !== b };
+  });
+  expect(m.taille).toBeLessThanOrEqual(12);
+  expect(m.hauteur + 16).toBeGreaterThanOrEqual(40);
+  expect(m.bas).toBe(true);
+  expect(m.coeurLibre).toBe(true);
+});
