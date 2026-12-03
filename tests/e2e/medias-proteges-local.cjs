@@ -214,7 +214,7 @@ function heritageClient(raw,rows,tokens) {
   function passionById(){return {emoji:'●',label:'Test'};}function postAimeParMoi(){return false;}function fmtTime(){return 'Test';}function avatarBg(){return '#888';}function avatarInner(){return '';}
   function renderPostCover(){return '';}function _boutonOptionsPost(){return '';}function _moodTagHTML(){return '';}function attrsLikePost(){return '';}function contenuLikePost(){return '0';}
   function attrsCommentairesPost(){return '';}function nbCommentairesPost(){return 0;}function contenuCommentairesPost(){return '0';}function contenuReagirPost(){return '';}
-  function shareIconSvg(){return '';}function _postReactChipHtml(){return '';}function pushOverlayHistory(){}function _loadPostDetailComments(){}function arreterVideoPublique(){}
+  function shareIconSvg(){return '';}function _postReactChipHtml(){return '';}function ligneAimeParHTML(){return '';}function pushOverlayHistory(){}function _loadPostDetailComments(){}function arreterVideoPublique(){}
   function passioThumb(v){return passioMediaProteges.route(v);}
   async function metadata(route,body,signal){const r=await fetch('/heritage/'+route,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+syntheticSession(MY_UID).data.session.access_token},body:JSON.stringify(body),signal});return r.ok?r.json():{data:null,error:{code:'SYNTHETIC_REFUS'},status:r.status};}
   supa.rpc=function(name,body){
