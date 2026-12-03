@@ -1254,4 +1254,8 @@ Demande de Benjamin : « comment voir qui a liké les posts ? comment fait Insta
   déjà les j'aime d'une publication à qui peut la voir — un compte privé reste fermé.
 - Ligne construite à la main et non par `_storyLigneProfil` : celle-là appelle `closeStoryViewer`, qui
   repeint les stories et touche l'historique même lecteur fermé.
+- ⚠️ **La ligne peut différer de la liste, et c'est connu** : « Aimé par N » lit le compteur `posts.likes`
+  (colonne compteur, pas un `count`) ; la liste lit `post_likes` et retire les comptes bloqués. Une
+  publication à moi encore en file affiche « Aimé par toi » et une liste vide. Ne pas « corriger » en
+  comptant la liste à l'affichage : une requête par carte.
 - **Verrou** : `tests/e2e/post-likers.spec.js` (8).

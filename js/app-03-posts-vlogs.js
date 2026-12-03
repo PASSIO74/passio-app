@@ -708,8 +708,12 @@ function _paintPostLike(id, liked, count, el, pop) {
 var LIKERS_PAGE = 50;
 var _likersJeton = 0;
 function openPostLikers(postId) {
-  var post = findPostAnywhere(postId);
-  if (!post) return;
+  // La publication peut n'être que dans `window._feedExtraPosts` (tout juste
+  // publiée, reçue en direct) : la liste se lit sur son identifiant, on ne sort
+  // pas — sinon « Aimé par N » serait un bouton mort.
+  if (!postId) return;
+  var post = findPostAnywhere(postId)
+    || (window._feedExtraPosts || []).find(function (x) { return x && x.id === postId; }) || {};
   var jeton = ++_likersJeton;
   openModal('<div class="modal-handle"></div><div class="modal-title">J\'aime</div>'
     + '<div id="likersListe" class="story-com-list likers-liste" aria-live="polite"><div class="story-com-vide">Chargement…</div></div>'
@@ -752,12 +756,12 @@ function openPostLikers(postId) {
       var pr = _storyProfilAffiche(id, profs);
       noms[id] = pr.nom;
       if (id !== moi && !(typeof estPersonneExemple === "function" && estPersonneExemple(id))) {
-        droite = document.createElement("button");
-        droite.type = "button";
-        droite.className = "btn ghost likers-suivre";
-        droite.setAttribute("data-follow-uid", id);
-        droite.textContent = libelleBoutonSuivi(id);
-        if (etatSuivi(id) === "suivi") droite.classList.add("est-suivi");
+        // Mêmes attributs que les autres surfaces de suivi (`attrsBoutonSuivi` :
+        // aria-pressed, infobulle, état d'attente) ; aucun `onclick` (MSG-02).
+        var boite = document.createElement("span");
+        boite.innerHTML = '<button type="button" class="btn ghost likers-suivre" data-follow-uid="' + escapeHtml(id) + '"'
+          + attrsBoutonSuivi(id) + '>' + escapeHtml(libelleBoutonSuivi(id)) + '</button>';
+        droite = boite.firstChild;
       }
       // Ligne construite ici et non par `_storyLigneProfil` : celle-là ferme AUSSI
       // le lecteur de stories (repeint des stories, historique) au toucher du nom.
