@@ -120,7 +120,7 @@
     var _isWindows    = /windows/i.test(_ua);
     var _isMac        = /mac os x/i.test(_ua) && !_isIOS;
     var _isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
-    // _pwaInstalled : référencé par pwa-landing.js mais jamais déclaré
+    // _pwaInstalled : référencé par app-09 (et pwa-landing.js, retiré le 2026-12-03) mais jamais déclaré
     // → « ReferenceError: _pwaInstalled is not defined » (4310 erreurs en 3 j).
     // Vrai si l'app tourne en standalone OU déjà installée (flag persistant).
     var _pwaInstalled = _isStandalone;
@@ -182,22 +182,27 @@
         // NE PAS appeler e.prompt() ici : Chrome exige un geste utilisateur,
         // sinon « Failed to execute 'prompt' on 'BeforeInstallPromptEvent' »
         // (4305 erreurs en 3 jours). Le prompt est déclenché au clic sur le
-        // bouton INSTALLER (pwaInstall(), app-09).
-        var btn = document.getElementById('btn-install-app');
-        if (btn) btn.style.display = '';
+        // geste « Installer PASSIO » (pwaInstall(), app-09), proposé à la
+        // création du compte — jamais sur la page d'accueil (2026-12-03).
       });
 
       window.addEventListener('load', function() {
-        // Afficher le bouton INSTALLER seulement si pas encore installé
-        var btn = document.getElementById('btn-install-app');
-        if (btn) btn.style.display = '';
+        // ⚠️ (2026-12-03) Plus de bouton « Installer l'application » sur la page
+        // d'accueil : l'installation se propose à la création du compte (app-09).
+        // Les deux redirections plus bas étaient accrochées, par un `else`, au
+        // `if (btn)` de ce bouton — TOUJOURS présent dans index.html : elles ne
+        // s'exécutaient donc jamais. Retirer le bouton les aurait réveillées en
+        // silence (Firefox Android renvoyé vers Chrome dès l'ouverture). On garde
+        // le comportement de la production : inertes.
+        var _redirectionsNavigateurInertes = true;
+        if (_redirectionsNavigateurInertes) { /* voir ci-dessus */ }
 
         // ⚠️ PLUS DE MUR AUTOMATIQUE SUR iPHONE SAFARI (UXO-01, contre-revue
         // Astra, 2026-09-14). Le guide « Installer sur iPhone / iPad » s'ouvrait
         // 1,5 s après le chargement, PAR-DESSUS le fil de première visite — avant
-        // que la personne ait vu quoi que ce soit. La porte reste : le bouton
-        // « Installer l'application » et l'entrée des Paramètres (`pwaInstall`).
-        // Rien ne se pose tout seul.
+        // que la personne ait vu quoi que ce soit. Les portes : la proposition
+        // faite à la création du compte et l'entrée des Paramètres (`pwaInstall`).
+        // Rien ne se pose tout seul à l'ouverture.
         // ══ iOS autre navigateur : ramener sur l'adresse canonique ══
         // ⚠️ Rectifié le 2026-08-28. Cette redirection n'ouvre PAS Safari : le
         // schéma reste `https`, donc on demeure dans le navigateur courant.

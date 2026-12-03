@@ -12914,8 +12914,7 @@ button, a, label, select, summary,
 .liens-evitement { position: fixed; top: env(safe-area-inset-top, 0px); left: env(safe-area-inset-left, 0px); z-index: 100010; }
 .lien-evitement { position: absolute; left: -9999px; top: 8px; min-height: 44px; padding: 0 16px; border: none; border-radius: 12px; background: #4c1d95; color: #fff; font: inherit; font-weight: 700; white-space: nowrap; }
 .lien-evitement:focus { left: 8px; outline: 3px solid #fff; outline-offset: -5px; }
-/* ENT-C13 : une action principale ; installation en lien ; boutons du tour à 44 px. */
-.landing-cta-lien { display: block; margin: 8px auto 0; min-height: 44px; padding: 0 12px; border: none; background: transparent; color: #5b21b6; font: inherit; font-size: 14px; font-weight: 700; text-decoration: underline; cursor: pointer; }
+/* ENT-C13 : une action principale ; boutons du tour à 44 px (lien d'installation du landing retiré le 2026-12-03). */
 .tour-btn { min-height: 44px; }
 /* ENT-C17 : en paysage, les barres rendent la hauteur au contenu. */
 @media (orientation: landscape) and (max-height: 500px) {
@@ -13909,7 +13908,6 @@ body.passio-hors-ligne #conv-fullpage .conv-fp-head::after {
     -webkit-mask-image: none;
     mask-image: none;
   }
-  .landing-cta .landing-cta-lien { margin-left: 0; }
   .landing-pillars { grid-column: 2; grid-row: 2 / 4; align-self: center; }
 
   /* ── Inscription et connexion : une colonne centrée ───────────────────── */

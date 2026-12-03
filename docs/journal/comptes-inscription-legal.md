@@ -11,6 +11,7 @@
 
 ## Sommaire
 
+- 📲 L'INSTALLATION SE PROPOSE À LA CRÉATION DU COMPTE, PLUS À LA PREMIÈRE OUVERTURE (2026-12-03)
 - 📉 L'ENTONNOIR D'INSCRIPTION SURVIT À LA PURGE — chaque étape agrégée par appareil et par jour (2026-12-01)
 - 🪪 LA FEUILLE « AVANT DE CONTINUER » DIT VRAI À CHAQUE COMPTE (2026-11-22)
 - 🚧 CONNEXION — CHAQUE IMPASSE LAISSE UNE TRACE ET DIT VRAI (2026-11-21)
@@ -977,3 +978,17 @@ Demande de Benjamin : « parcours d'inscription ». **Mesuré au canal ① le 01
 **Verrous** : `tests/e2e/entonnoir-inscription.spec.js` (3, réinjection : retirer chaque signal rougit son cas, le témoin reste vert) · `tests/unit/croissance.test.mjs` ⑩ ⑪ · banc `tests/sql/migration-croissance-entonnoir.test.sh`.
 
 **Non fait, délibérément** : modifier l'écran d'inscription sans mesure. À relire dans 2 à 4 semaines dans le pilotage : l'étape au plus faible passage désigne le prochain lot.
+
+## 📲 L'INSTALLATION SE PROPOSE À LA CRÉATION DU COMPTE, PLUS À LA PREMIÈRE OUVERTURE (2026-12-03)
+
+**Demande** (Benjamin) : ne plus proposer l'installation de l'app à la première ouverture — « trop d'info d'un coup » — mais à la création du compte.
+
+**Fait** :
+- Le lien « Installer l'application » de la page d'accueil (`#btn-install-app`) est **retiré**, avec tout ce qui le visait : `js/pwa-landing.js` (supprimé), ses deux affichages dans `platform.js`, son masquage dans `pwaInstall`, la classe CSS `.landing-cta-lien`.
+- ① Sous « ✅ Compte créé ! » (inscription par e-mail) : bloc secondaire `#authInstallTop` (`proposerInstallationInscription`, app-09), retiré à chaque `switchAuthTab`.
+- ② Première session d'un compte NEUF (< 30 min, non anonyme — Google surtout, qui ne voit jamais « Compte créé ! ») : `proposerInstallationNouveauCompte` (app-09), appelée à côté de `signalerInscriptionViaLien` (boot + onAuthStateChange). Elle attend un écran libre (ni landing, ni onboarding, ni modale), au plus ~2 min.
+- Une seule proposition par appareil (`localStorage.passio_pwa_proposee`), et seulement là où l'installation se fait vraiment : prompt natif, Safari iPhone/iPad, Safari Mac. Jamais les redirections automatiques de `pwaShowOverlay`. L'entrée des Paramètres reste la porte permanente.
+
+**Piège trouvé** : dans `platform.js`, les redirections « iOS autre navigateur → adresse canonique » et « Firefox Android → Chrome » étaient accrochées par un `else` au `if (btn)` du bouton — toujours présent, donc **jamais exécutées**. Retirer le bouton les aurait réveillées en silence ; elles restent inertes, explicitement (`_redirectionsNavigateurInertes`).
+
+**Verrou** : `tests/e2e/installation-a-l-inscription.spec.js` (4 cas : landing muet, bloc sous « Compte créé ! » + prompt, rien sans moyen d'installer, proposition unique au compte neuf).
