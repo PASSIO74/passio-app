@@ -15157,11 +15157,17 @@ label.field > span.ev-champ-erreur {
     --nav-pilule-inset: env(safe-area-inset-bottom, 0px);
     --nav-pilule-place: calc(var(--nav-pilule-h) + var(--nav-pilule-marge) + var(--nav-pilule-inset));
   }
+  /* ⚠️ DANS LE FLUX, JAMAIS `position: absolute` : sous WebKit (moteur de l'iPhone),
+     une pilule absolue calée sur le bas de la coque NE SUIT PAS la coque quand
+     `--app-vh` rétrécit (barre d'URL, clavier) : mesuré en CI, coque à 640 px,
+     pilule restée à 802 (cadrage.spec.js, « un viewport qui rétrécit »). Elle reste
+     donc le dernier enfant flex de la coque, comme l'ancienne barre, et sa marge
+     haute NÉGATIVE rend exactement la place qu'elle prend : flux net nul,
+     `#appMain` descend jusqu'au bas et passe dessous. */
   :root.passio-ui-v2 #appNavV2.app-nav-v2 {
-    position: absolute;
-    left: calc(14px + env(safe-area-inset-left, 0px));
-    right: calc(14px + env(safe-area-inset-right, 0px));
-    bottom: calc(var(--nav-pilule-marge) + var(--nav-pilule-inset));
+    position: relative;
+    margin: calc(-1 * var(--nav-pilule-place)) calc(14px + env(safe-area-inset-right, 0px))
+            calc(var(--nav-pilule-marge) + var(--nav-pilule-inset)) calc(14px + env(safe-area-inset-left, 0px));
     z-index: 45;
     height: var(--nav-pilule-h);
     min-height: 0;
