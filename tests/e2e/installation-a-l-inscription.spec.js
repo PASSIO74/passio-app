@@ -15,7 +15,7 @@
 // ═══════════════════════════════════════════════════════════════════════════
 const { test, expect } = require("@playwright/test");
 const { GATE_TOKEN, GATE_KEY } = require("./gate-helper");
-const { projetSupabaseVide, bootOnboarded } = require("./app-helper");
+const { sansDonneesDistantes, bootOnboarded } = require("./app-helper");
 
 async function poserPromptNatif(page) {
   await page.evaluate(() => {
@@ -25,7 +25,7 @@ async function poserPromptNatif(page) {
 }
 
 async function ouvrirLanding(page) {
-  await projetSupabaseVide(page);
+  await sansDonneesDistantes(page);
   await page.addInitScript(([k, t]) => {
     sessionStorage.setItem(k, t);
     localStorage.setItem("passio_first_run_experience_v1", "0");
