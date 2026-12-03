@@ -2,20 +2,21 @@
 // L'INSTALLATION SE PROPOSE À LA CRÉATION DU COMPTE, PAS À LA PREMIÈRE OUVERTURE
 // (2026-12-03).
 //
-// Benjamin : « il y a trop d'info d'un coup à la première ouverture ». La page
-// d'accueil portait un lien « Installer l'application » sous « Créer un compte »
-// et « Se connecter ». Il est retiré ; l'installation se propose :
+// Benjamin : « il y a trop d'info d'un coup à la première ouverture ». Un
+// visiteur voyait le bandeau INSTALLER sur le fil dès l'ouverture (et la landing
+// portait un lien « Installer l'application »). L'installation se propose :
 //   ① sous « ✅ Compte créé ! » (#authInstallTop) ;
-//   ② une fois, à la première session d'un compte neuf (Google compris).
+//   ② par le bandeau INSTALLER, une fois un vrai compte connecté (Google compris)
+//      — verrou visiteur/compte : installer-bandeau.spec.js ⑥.
 // Ce que cette suite exige : ① le landing ne parle plus d'installation, même
 // avec un prompt natif disponible ; ② le bloc apparaît sous « Compte créé ! »
 // et déclenche le prompt ; ③ il n'apparaît pas là où on ne sait pas installer,
-// ni après une bascule d'onglet ; ④ la proposition d'un compte neuf s'ouvre
-// une fois, jamais pour un compte ancien.
+// ni après une bascule d'onglet ; ④ sur téléphone, le bandeau attend un compte.
 // ═══════════════════════════════════════════════════════════════════════════
-const { test, expect } = require("@playwright/test");
+const { test, expect, devices } = require("@playwright/test");
 const { GATE_TOKEN, GATE_KEY } = require("./gate-helper");
-const { sansDonneesDistantes, bootOnboarded } = require("./app-helper");
+const { sansDonneesDistantes } = require("./app-helper");
+const { bootVisiteur } = require("./first-run-helper");
 
 async function poserPromptNatif(page) {
   await page.evaluate(() => {
@@ -66,7 +67,6 @@ test("② « Compte créé ! » propose l'installation, et le bouton ouvre le pr
   await inscrire(page);
   const bloc = page.locator("#authInstallTop");
   await expect(bloc).toBeVisible();
-  expect(await page.evaluate(() => localStorage.getItem("passio_pwa_proposee"))).toBe("1");
   await page.locator("#authInstallTopBtn").click();
   await expect.poll(() => page.evaluate(() => window.__prompte)).toBe(1);
   // Une bascule d'onglet retire la proposition : elle n'appartient qu'à ce message.
@@ -79,21 +79,17 @@ test("③ sans moyen d'installer ici, rien n'est proposé sous « Compte créé 
   await page.evaluate(() => { window._pwaPrompt = null; });
   await inscrire(page);
   await expect(page.locator("#authInstallTop")).toBeHidden();
-  expect(await page.evaluate(() => localStorage.getItem("passio_pwa_proposee"))).toBeNull();
 });
 
-test("④ compte neuf : une proposition unique une fois l'app à l'écran ; compte ancien : rien", async ({ page }) => {
-  await bootOnboarded(page);
-  await poserPromptNatif(page);
-  const ancien = await page.evaluate(() => proposerInstallationNouveauCompte({ user: { id: "a", created_at: new Date(Date.now() - 2 * 3600e3).toISOString() } }));
-  expect(ancien).toBe(false);
-  const neuf = await page.evaluate(() => proposerInstallationNouveauCompte({ user: { id: "n", created_at: new Date().toISOString() } }));
-  expect(neuf).toBe(true);
-  const ov = page.locator("#pwa-overlay");
-  await expect(ov).toBeVisible({ timeout: 10000 });
-  await expect(ov).toContainText("Ton compte est prêt");
-  await ov.getByRole("button", { name: /Installer PASSIO/ }).click();
-  await expect.poll(() => page.evaluate(() => window.__prompte)).toBe(1);
-  // Déjà proposée sur cet appareil : plus jamais.
-  expect(await page.evaluate(() => proposerInstallationNouveauCompte({ user: { id: "n2", created_at: new Date().toISOString() } }))).toBe(false);
+test.describe("④ téléphone", () => {
+  test.use({ userAgent: devices["Pixel 7"].userAgent, hasTouch: true, isMobile: true });
+
+  test("④ première ouverture sans compte : aucun bandeau ; compte connecté : le bandeau INSTALLER", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("passio_installer_test", "1"));
+    await bootVisiteur(page);
+    await page.waitForTimeout(2500);
+    await expect(page.locator("#installerBandeau")).toHaveCount(0);
+    expect(await page.evaluate(() => proposerInstallationCompte({ user: { id: "3f2a9c64-5b71-4e2d-8a10-9c7b6d5e4f31" } }))).toBe(true);
+    await expect(page.locator("#installerBandeau")).toBeVisible({ timeout: 8000 });
+  });
 });

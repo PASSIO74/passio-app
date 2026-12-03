@@ -2279,103 +2279,51 @@ function pwaDismiss() {
 }
 
 // ══ L'INSTALLATION SE PROPOSE À LA CRÉATION DU COMPTE (2026-12-03) ══
-// Benjamin : « il y a trop d'info d'un coup à la première ouverture ». Le lien
-// « Installer l'application » de la page d'accueil est retiré ; l'installation
-// est proposée à deux moments seulement, UNE fois par appareil :
-//   ① sous « ✅ Compte créé ! » (inscription par e-mail) — #authInstallTop ;
-//   ② à la première session d'un compte NEUF (Google surtout : il ne passe
-//      jamais par « Compte créé ! »), une fois l'app à l'écran et rien d'ouvert.
-// On ne propose que là où l'installation se fait vraiment : prompt natif
-// (Chrome/Edge/Samsung/Opera), Safari iPhone/iPad, Safari Mac. Jamais les
-// redirections automatiques de `pwaShowOverlay` (Firefox → Chrome, etc.).
-var PASSIO_PWA_PROPOSEE = "passio_pwa_proposee";
-var INSTALL_COMPTE_NEUF_MS = 30 * 60 * 1000;
-function _installationProposable() {
+// Benjamin : « ne mets pas directement la possibilité d'installer l'app à la
+// première ouverture pour les nouveaux, il faut le proposer à la création de
+// compte — il y a trop d'info d'un coup à la première ouverture ».
+// Le bandeau INSTALLER (js/installer-bandeau.js) ne part plus au chargement :
+// un visiteur sans compte ne voit plus aucune proposition d'installation.
+//   ① sous « ✅ Compte créé ! » (inscription par e-mail) : #authInstallTop ;
+//   ② dès qu'un VRAI compte est connecté (Google compris, qui ne passe jamais
+//      par « Compte créé ! ») : le bandeau INSTALLER, sur le fil, comme avant
+//      (× le range 3 jours — sa règle à lui).
+// Le geste d'installation est celui du bandeau (`PassioInstaller.installer`) :
+// guide iPhone, ouverture dans Safari/Chrome depuis une appli, prompt natif.
+function _installationProposableIci() {
   try {
     if (_isStandalone || _pwaInstalled) return false;
-    return !!(window._pwaPrompt || _isIOSSafari || (_isSafari && _isMac));
+    return !!(_isIOS || _isAndroid || window._pwaPrompt);
   } catch (e) { return false; }
-}
-function _installationDejaProposee() {
-  try { return localStorage.getItem(PASSIO_PWA_PROPOSEE) === "1"; } catch (e) { return false; }
-}
-function _noterInstallationProposee() {
-  try { localStorage.setItem(PASSIO_PWA_PROPOSEE, "1"); } catch (e) {}
 }
 
 // ① « Compte créé ! » (app-02, branche signUp sans session).
 function proposerInstallationInscription() {
   var bloc = document.getElementById("authInstallTop");
   if (!bloc) return false;
-  if (!_installationProposable()) { bloc.style.display = "none"; return false; }
-  bloc.style.display = "block";
-  _noterInstallationProposee();
-  return true;
+  var oui = _installationProposableIci();
+  bloc.style.display = oui ? "block" : "none";
+  return oui;
 }
 
-// L'écran est-il libre ? Ni page d'accueil, ni onboarding, ni modale, ni
-// overlay déjà ouvert : on n'empile pas la proposition sur autre chose.
-function _ecranLibrePourProposerInstallation() {
+// Bouton de #authInstallTop : le geste du bandeau sur téléphone, le prompt
+// natif (`pwaInstall`) ailleurs.
+function installerDepuisInscription() {
   try {
-    if (document.visibilityState && document.visibilityState !== "visible") return false;
-    var vu = function (id) { var el = document.getElementById(id); return !!(el && el.getClientRects().length); };
-    if (vu("landing") || vu("onboarding")) return false;
-    var mb = document.getElementById("modalBackdrop");
-    if (mb && mb.classList.contains("active")) return false;
-    var ov = document.getElementById("pwa-overlay");
-    if (ov && ov.style.display === "flex") return false;
-    return true;
-  } catch (e) { return false; }
+    if ((_isIOS || _isAndroid) && window.PassioInstaller && typeof PassioInstaller.installer === "function") {
+      return PassioInstaller.installer();
+    }
+  } catch (e) {}
+  return pwaInstall();
 }
 
-function _afficherPropositionInstallation() {
-  var ov = document.getElementById("pwa-overlay");
-  var content = document.getElementById("pwa-content");
-  if (!ov || !content) return false;
-  var lp = document.getElementById("pwaLogoImg");
-  if (lp && typeof LOGO_SRC !== "undefined") lp.src = LOGO_SRC;
-  content.innerHTML =
-    '<div style="text-align:center;padding:4px 0 14px;">' +
-      '<div style="font-size:16px;font-weight:800;color:#1e1b4b;margin-bottom:6px;">Ton compte est prêt</div>' +
-      '<div style="font-size:13px;color:#6b7280;">Ajoute PASSIO à ton écran d\'accueil pour la retrouver en un geste.</div>' +
-    '</div>' +
-    '<button class="pwa-btn-install" onclick="installerDepuisProposition()">📲&nbsp;&nbsp;Installer PASSIO</button>' +
-    '<button class="pwa-btn-skip" onclick="pwaDismiss()">Plus tard</button>';
-  ov.style.display = "flex";
-  _noterInstallationProposee();
-  return true;
-}
-
-// Le bouton de la proposition : on ferme SANS `pwaDismiss` (qui marquerait la
-// session « refusée » et empêcherait le guide iPhone de `pwaInstall` de s'ouvrir).
-function installerDepuisProposition() {
-  var ov = document.getElementById("pwa-overlay");
-  if (ov) ov.style.display = "none";
-  pwaInstall();
-}
-
-// ② Première session d'un compte neuf (appelé par boot et onAuthStateChange,
-// app-08, à côté de `signalerInscriptionViaLien`). On attend que l'écran soit
-// libre (onboarding fini, rien d'ouvert), au plus ~2 min, puis on abandonne :
-// l'entrée des Paramètres reste la porte permanente.
-var _propositionInstallMinuteur = null;
-function proposerInstallationNouveauCompte(session) {
+// ② Session d'un vrai compte (appelé par boot et onAuthStateChange, app-08, à
+// côté de `signalerInscriptionViaLien`). Un compte anonyme n'est pas un compte.
+function proposerInstallationCompte(session) {
   try {
     if (!session || !session.user || session.user.is_anonymous) return false;
-    if (_isStandalone || _pwaInstalled) return false;
-    if (_installationDejaProposee() || _propositionInstallMinuteur) return false;
-    var cree = Date.parse(session.user.created_at || "");
-    if (!isFinite(cree) || Date.now() - cree > INSTALL_COMPTE_NEUF_MS) return false;
-    var essais = 0;
-    var arreter = function () { clearInterval(_propositionInstallMinuteur); _propositionInstallMinuteur = null; };
-    _propositionInstallMinuteur = setInterval(function () {
-      essais++;
-      if (essais > 40 || _installationDejaProposee()) { arreter(); return; }
-      // Le prompt natif arrive APRÈS le chargement : on le laisse venir.
-      if (!_installationProposable() || !_ecranLibrePourProposerInstallation()) return;
-      arreter();
-      _afficherPropositionInstallation();
-    }, 3000);
+    if (!window.PassioInstaller || typeof PassioInstaller.proposer !== "function") return false;
+    PassioInstaller.proposer();
     return true;
   } catch (e) { return false; }
 }

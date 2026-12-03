@@ -166,9 +166,9 @@
          compte »), la connexion en secondaire.
          ⚠️ PLUS D'« Installer l'application » ICI (2026-12-03 : trop d'info d'un
          coup à la première ouverture). L'installation se propose à la CRÉATION
-         DU COMPTE : #authInstallTop sous « Compte créé ! », et une proposition
-         unique à la première session d'un compte neuf, Google compris
-         (`proposerInstallationNouveauCompte`, app-09). -->
+         DU COMPTE : #authInstallTop sous « Compte créé ! », puis le bandeau
+         INSTALLER dès qu'un vrai compte est connecté, Google compris
+         (`proposerInstallationCompte`, app-09). -->
     <div class="landing-cta">
       <button onclick="exitLandingAsAuth('signup')" class="btn primary block" style="font-size:15px;padding:14px;font-weight:800;min-height:48px;">Créer un compte</button>
       <button onclick="exitLandingAsAuth('signin')" class="btn ghost block landing-cta-secondaire" style="margin-top:8px;font-size:15px;padding:12px;font-weight:700;min-height:44px;">Se connecter</button>
@@ -424,7 +424,7 @@
              reste l'action principale de cet écran. -->
         <div id="authInstallTop" style="display:none;margin:-4px 0 14px;padding:12px;border:1px solid var(--border);border-radius:12px;">
           <p style="margin:0 0 8px;font-size:12px;line-height:1.45;color:var(--muted);">En attendant le lien : ajoute PASSIO à ton écran d'accueil pour la retrouver en un geste.</p>
-          <button type="button" id="authInstallTopBtn" onclick="pwaInstall()" style="display:block;width:100%;min-height:44px;padding:10px 14px;font-size:14px;font-weight:700;color:var(--accent);background:transparent;border:1px solid var(--accent);border-radius:12px;cursor:pointer;">📲 Installer PASSIO</button>
+          <button type="button" id="authInstallTopBtn" onclick="installerDepuisInscription()" style="display:block;width:100%;min-height:44px;padding:10px 14px;font-size:14px;font-weight:700;color:var(--accent);background:transparent;border:1px solid var(--accent);border-radius:12px;cursor:pointer;">📲 Installer PASSIO</button>
         </div>
 
         <!-- LA CASE DE CONSENTEMENT AVANT GOOGLE (2026-11-09) — mesuré sur iPhone : 3 inscriptions

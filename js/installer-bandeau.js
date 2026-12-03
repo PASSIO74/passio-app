@@ -255,6 +255,7 @@
     retirerBandeau();
     fermerGuide();
     try { localStorage.setItem("passio_pwa_installed", "1"); } catch (e) {}
+    try { var ins = document.getElementById("authInstallTop"); if (ins) ins.style.display = "none"; } catch (e) {}
     try { if (typeof toast === "function") toast("PASSIO installée ! 🎉", "success"); } catch (e) {}
   }
 
@@ -319,14 +320,25 @@
 
   window.addEventListener("appinstalled", installee);
 
+  // ⚠️ PLUS DE DÉPART AU CHARGEMENT (2026-12-03). Benjamin : « ne mets pas
+  // directement la possibilité d'installer l'app à la première ouverture pour
+  // les nouveaux, il faut le proposer à la création de compte ». Le bandeau ne
+  // part plus que par `proposer()`, appelé quand un VRAI compte est connecté
+  // (`proposerInstallationCompte`, app-09 ← boot / onAuthStateChange, app-08).
+  // Un visiteur sans compte ne voit donc aucune proposition d'installation.
+  var _minuteur = null;
+  function proposer() {
+    if (_minuteur) return;
+    var go = function () { _minuteur = setTimeout(function () { _minuteur = null; montrerBandeau(); }, 1200); };
+    if (document.readyState === "complete") go();
+    else window.addEventListener("load", go, { once: true });
+  }
+
   window.PassioInstaller = Object.freeze({
     installer: installer,
     montrer: montrerBandeau,
+    proposer: proposer,
     _intentChrome: intentChrome,
     _lienSafari: lienSafari,
   });
-
-  function demarrer() { setTimeout(montrerBandeau, 1200); }
-  if (document.readyState === "complete") demarrer();
-  else window.addEventListener("load", demarrer);
 })();
