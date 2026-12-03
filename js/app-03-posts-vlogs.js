@@ -690,7 +690,143 @@ function _paintPostLike(id, liked, count, el, pop) {
     if (lab) lab.textContent = count;
     done.push(n);
   });
+  // Ligne « Aimé par … » sous la barre (app-02) : même nombre, même état.
+  if (typeof peindreAimePar === "function") peindreAimePar(id, liked, count);
   return done.length;
+}
+
+// ═══ « J'AIME » — QUI A AIMÉ UNE PUBLICATION (2026-12-03) ═══════════════════
+// Ouvert par la ligne « Aimé par … » (`contenuAimePar`, app-02), comme Instagram :
+// avatar, nom (vers le profil), bouton Suivre ; moi d'abord, puis les comptes que
+// je suis, puis les autres. Lecture `post_likes` par PAGES (clé `user_id`, ordre
+// stable), jamais la table entière : une publication à 3 000 j'aime ne télécharge
+// pas 3 000 lignes à l'ouverture. Aucune migration : la RLS de lecture
+// (« Lecture selon visibilite du post ») laisse déjà voir les j'aime d'une
+// publication à qui peut voir la publication — ni plus, ni moins.
+// Rendu DOM seulement : nom et photo d'un AUTRE compte passent par textContent
+// et `_storyAvatarEl` (app-08), jamais par un `onclick` inline (règle MSG-02).
+var LIKERS_PAGE = 50;
+var _likersJeton = 0;
+function openPostLikers(postId) {
+  // La publication peut n'être que dans `window._feedExtraPosts` (tout juste
+  // publiée, reçue en direct) : la liste se lit sur son identifiant, on ne sort
+  // pas — sinon « Aimé par N » serait un bouton mort.
+  if (!postId) return;
+  var post = findPostAnywhere(postId)
+    || (window._feedExtraPosts || []).find(function (x) { return x && x.id === postId; }) || {};
+  var jeton = ++_likersJeton;
+  openModal('<div class="modal-handle"></div><div class="modal-title">J\'aime</div>'
+    + '<div id="likersListe" class="story-com-list likers-liste" aria-live="polite"><div class="story-com-vide">Chargement…</div></div>'
+    + '<button type="button" class="btn secondary block" id="likersPlus" hidden>Voir plus</button>');
+  var liste = document.getElementById("likersListe");
+  var plus = document.getElementById("likersPlus");
+  if (!liste) return;
+  var moi = (typeof MY_UID !== "undefined" && MY_UID) ? String(MY_UID) : "";
+  var ids = [];          // ordre d'affichage
+  var profs = {};
+  var decalage = 0;      // lignes LUES (bloqués compris), pour la page suivante
+  var noms = {};
+  var actif = function () { return jeton === _likersJeton && document.body.contains(liste); };
+  try { if (window.tel && tel.action) tel.action("post_likers_ouverts", { n: Number(post.likes) || 0 }); } catch (_t) {}
+
+  liste.addEventListener("click", function (e) {
+    var b = e.target && e.target.closest ? e.target.closest(".likers-suivre") : null;
+    if (!b) return;
+    e.stopPropagation(); e.preventDefault();
+    var uid = b.getAttribute("data-follow-uid") || "";
+    if (uid && typeof toggleFollowUser === "function") toggleFollowUser(uid, noms[uid] || "ce compte");
+  });
+
+  var rang = function (id) {
+    if (id === moi) return 0;
+    return (typeof etatSuivi === "function" && etatSuivi(id) === "suivi") ? 1 : 2;
+  };
+  var peindre = function () {
+    if (!actif()) return;
+    liste.innerHTML = "";
+    if (!ids.length) {
+      var vide = document.createElement("div");
+      vide.className = "story-com-vide";
+      vide.textContent = "Personne n'a encore aimé cette publication.";
+      liste.appendChild(vide);
+      return;
+    }
+    ids.slice().sort(function (a, b) { return rang(a) - rang(b); }).forEach(function (id) {
+      var droite = null;
+      var pr = _storyProfilAffiche(id, profs);
+      noms[id] = pr.nom;
+      if (id !== moi && !(typeof estPersonneExemple === "function" && estPersonneExemple(id))) {
+        // Mêmes attributs que les autres surfaces de suivi (`attrsBoutonSuivi` :
+        // aria-pressed, infobulle, état d'attente) ; aucun `onclick` (MSG-02).
+        var boite = document.createElement("span");
+        boite.innerHTML = '<button type="button" class="btn ghost likers-suivre" data-follow-uid="' + escapeHtml(id) + '"'
+          + attrsBoutonSuivi(id) + '>' + escapeHtml(libelleBoutonSuivi(id)) + '</button>';
+        droite = boite.firstChild;
+      }
+      // Ligne construite ici et non par `_storyLigneProfil` : celle-là ferme AUSSI
+      // le lecteur de stories (repeint des stories, historique) au toucher du nom.
+      var ligne = document.createElement("div");
+      ligne.className = "story-feuille-ligne likers-ligne";
+      ligne.appendChild(_storyAvatarEl(pr));
+      var nomEl = document.createElement("button");
+      nomEl.type = "button";
+      nomEl.className = "story-feuille-nom";
+      nomEl.textContent = pr.nom;
+      nomEl.addEventListener("click", function () { try { closeModal(); openUserProfile(id); } catch (e) {} });
+      ligne.appendChild(nomEl);
+      if (droite) ligne.appendChild(droite);
+      liste.appendChild(ligne);
+    });
+  };
+  var echec = function (msg) {
+    if (!actif()) return;
+    if (!ids.length) {
+      liste.innerHTML = "";
+      var v = document.createElement("div");
+      v.className = "story-com-vide";
+      v.textContent = msg;
+      liste.appendChild(v);
+    } else { try { toast(msg); } catch (_) {} }
+  };
+  var lot = async function () {
+    if (typeof supa === "undefined" || !supa) { echec("Liste indisponible pour le moment."); return; }
+    if (plus) plus.disabled = true;
+    var r;
+    try {
+      // LIKERS_PAGE + 1 lignes demandées : la dernière prouve qu'il en reste.
+      r = await supa.from("post_likes").select("user_id").eq("post_id", String(postId))
+        .order("user_id", { ascending: true }).range(decalage, decalage + LIKERS_PAGE);
+    } catch (e) { r = { error: e }; }
+    if (!actif()) return;
+    if (plus) plus.disabled = false;
+    if (!r || r.error) {
+      try { diagLog("post_likers: " + ((r && r.error && r.error.message) || "?")); } catch (_) {}
+      echec("Impossible de charger les j'aime — vérifie ta connexion.");
+      return;
+    }
+    var lignes = r.data || [];
+    var encore = lignes.length > LIKERS_PAGE;
+    lignes = lignes.slice(0, LIKERS_PAGE);
+    decalage += lignes.length;
+    var neufs = [];
+    lignes.forEach(function (l) {
+      var id = l && l.user_id ? String(l.user_id) : "";
+      if (!id || ids.indexOf(id) > -1 || (typeof isBlocked === "function" && isBlocked(id))) return;
+      ids.push(id); neufs.push(id);
+    });
+    if (plus) plus.hidden = !encore;
+    peindre();
+    if (neufs.length && typeof _resolveProfilesByIds === "function") {
+      try {
+        var p = await _resolveProfilesByIds(neufs);
+        if (!actif()) return;
+        Object.keys(p || {}).forEach(function (k) { profs[k] = p[k]; });
+        peindre();
+      } catch (_) {}
+    }
+  };
+  if (plus) plus.addEventListener("click", function () { lot(); });
+  lot();
 }
 
 // Applique (ou révoque) MON like dans l'état local. Isolé de l'écriture réseau :

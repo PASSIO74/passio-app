@@ -28,6 +28,7 @@
 - ↪️ TRANSFÉRER UN VOCAL ENVOYAIT UN MESSAGE VIDE — il part en vocal, son objet copié ou déposé dans la cible (2026-11-07)
 - 📡 LE RELAIS DES LIVES ET DES APPELS ÉTAIT MORT — relais Cloudflare, identifiants fabriqués par le serveur (2026-11-09)
 - 📵 LES PUSH SOCIALES PLANTAIENT DEPUIS LE 07/11 — `uid` jamais déclaré dans `notify-call` (2026-11-09)
+- ❤️ « AIMÉ PAR … » — VOIR QUI A AIMÉ UNE PUBLICATION (2026-12-03)
 - 📣 MENTION DANS LA STORY OU LA BOBINE D'UN COMPTE PRIVÉ — un non-abonné était prévenu (2026-11-26)
 - 📅 INVITER LA PERSONNE DE LA CONVERSATION À UNE ACTIVITÉ — carte d'activité dans le fil ; plusieurs invités, groupes (2026-11-23)
 - 🎞️ LES GIF PASSENT PAR KLIPY — Tenor fermé, Giphy plafonné à 100 recherches par heure pour toute l'app (2026-11-09)
@@ -1232,3 +1233,29 @@ Demande de Benjamin (capture du formulaire) : « dans créer une activité rajou
 ## 2026-12-02 — « Lire la suite » inerte sur le profil visité
 
 Capture de Benjamin : « Lire la suite » sur une publication de Mag ne faisait rien. Télémétrie : Explorer → « Mag · Voir → », puis quatre `ios_tap_post_open` d'affilée — la page s'ouvrait, mais **derrière** la modale (`#modalBackdrop` z-index 10001, `#postDetailPage` 200). `openPost` ferme désormais la modale ouverte AU GESTE (capturée avant le premier `await` : une modale ouverte après le toucher, comme les commentaires enchaînés, n'est pas à elle), et `closePost` ramène au profil visité (`_postRetourProfil`, remis à null par `goTo` et `deletePost`). Verrou : `tests/e2e/profil-visite-lire-la-suite.spec.js` (2), réinjection faite.
+
+## ❤️ « AIMÉ PAR … » — VOIR QUI A AIMÉ UNE PUBLICATION (2026-12-03)
+
+Demande de Benjamin : « comment voir qui a liké les posts ? comment fait Instagram ? » puis « fais tout ».
+
+- **Ligne « Aimé par … »** sous la barre d'actions (carte du fil, profil, page de la publication) :
+  `ligneAimeParHTML(p, liked)` (app-02). Le texte se DÉDUIT sans requête (nombre + mon état) :
+  « Aimé par N personnes », « Aimé par toi », « Aimé par toi et N autres ». Le conteneur
+  `[data-likers]` est posé même à zéro j'aime — c'est lui que `peindreAimePar` remplit au premier like.
+  Repeint par `_paintPostLike` (app-03), `patchPostLikeDom` (realtime) et `likePostDetail`.
+- **Jamais sur une publication d'exemple** (`postAJaimeReels`) : son compteur est écrit dans le socle,
+  personne ne l'a aimée en base — une liste vide sous « Aimé par 42 » se lirait comme une panne.
+- **Feuille « J'aime »** : `openPostLikers(id)` (app-03). `post_likes` lu par PAGES de 50, ordonné par
+  `user_id` (la table n'a pas d'horodatage), 51 lignes demandées pour savoir s'il en reste (« Voir plus »).
+  Profils par `_resolveProfilesByIds`. Ordre : moi, puis les comptes suivis, puis les autres ; comptes
+  bloqués exclus. Bouton Suivre en `data-follow-uid` sans `onclick` (MSG-02), écouté sur la liste →
+  `toggleFollowUser` ; repeint par le moteur commun `_peindreBoutonsSuivi`.
+- **Aucune migration** : la policy SELECT de `post_likes` (« Lecture selon visibilite du post ») montre
+  déjà les j'aime d'une publication à qui peut la voir — un compte privé reste fermé.
+- Ligne construite à la main et non par `_storyLigneProfil` : celle-là appelle `closeStoryViewer`, qui
+  repeint les stories et touche l'historique même lecteur fermé.
+- ⚠️ **La ligne peut différer de la liste, et c'est connu** : « Aimé par N » lit le compteur `posts.likes`
+  (colonne compteur, pas un `count`) ; la liste lit `post_likes` et retire les comptes bloqués. Une
+  publication à moi encore en file affiche « Aimé par toi » et une liste vide. Ne pas « corriger » en
+  comptant la liste à l'affichage : une requête par carte.
+- **Verrou** : `tests/e2e/post-likers.spec.js` (8).
