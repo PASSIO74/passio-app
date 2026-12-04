@@ -254,6 +254,11 @@
   // AU-DESSUS du contenu qu'elle commande, donc sous la tête UI-4A0 — c'est
   // l'ordre du §8, où le choix d'affichage précède immédiatement le contenu.
   function poserBarre() {
+    // Verrou de coupure (2026-12-04) : `poserBarre` est aussi la surface
+    // publique `refresh`. Appelée par un autre lot pendant que celui-ci est
+    // COUPÉ (UI-4A6 rend la sélection à la Liste en se retirant), elle
+    // reconstruisait la barre d'un lot éteint.
+    if (!actif()) return false;
     var ancre = ancreBarre();
     if (!ancre || !ancre.parentNode) return false;
     var b = barre();

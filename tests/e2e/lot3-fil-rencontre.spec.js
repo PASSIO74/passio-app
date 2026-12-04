@@ -100,6 +100,11 @@ for (const largeur of [360, 390]) {
 }
 
 test("④ la fiche d'une passion propose « Voir les activités », qui ouvre Rencontrer filtré sur elle", async ({ page }) => {
+  // Depuis le lot UI-4A6 (2026-12-04), l'agenda de la passion tient la tête de
+  // la page et ce bouton n'est plus que MASQUÉ derrière lui ; « Ouvrir l'agenda
+  // complet » mène à Rencontrer filtré (verrou `ui-v4a6-agenda.spec.js` ⑦).
+  // Coupé, l'écran d'avant revient à la lettre : c'est lui que l'on éprouve ici.
+  await page.addInitScript(() => localStorage.setItem("passio_ui_4a6", "0"));
   await boot(page);
   await page.evaluate((ev) => { state.seed.events = [ev]; }, evenement("ev_lot3c"));
   await page.evaluate(() => openPassionExplorer("musique"));

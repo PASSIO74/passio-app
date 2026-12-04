@@ -46,8 +46,10 @@ async function boot(page, errors, n = 3) {
   //   · UI-4A5 : « Filtres » devient une vue de Rencontrer.
   //   · UI-8   : le libellé du composer (« Passion : » → « Publication dans : »)
   //              et l'état de la carte de passion (rendu par app-06, plus par UI-6B).
+  //   · UI-4A6 : une quatrième case, « Agenda », dans le commutateur de Rencontrer.
   await page.addInitScript(() => localStorage.setItem("passio_ui_4a5", "0"));
   await page.addInitScript(() => localStorage.setItem("passio_ui_8", "0"));
+  await page.addInitScript(() => localStorage.setItem("passio_ui_4a6", "0"));
   await bootOnboarded(page, errors, n);
 }
 
