@@ -504,6 +504,7 @@ function openPassionExplorer(pid, retourUserId, libelleConnu) {
     +   '</div>'
     +   '<div style="margin-left:auto;">' + profileBtn + '</div>'
     + '</div>'
+    + _pexAgendaHoteHTML(pid)
     + _pexActivitesHTML(pid, p.label || pid)
     + '<div class="section-title" style="margin-top:6px;">Créateurs</div>'
     + '<div id="pexCreators">' + creatorsHTML + '</div>'
@@ -527,8 +528,25 @@ function openPassionExplorer(pid, retourUserId, libelleConnu) {
   // héritait du défilement de la fiche précédente (scrollTop 1 226 mesuré).
   try { var _mc = document.getElementById("modalContent"); if (_mc) _mc.scrollTop = 0; } catch (e) {}
 
+  _pexPeindreAgenda(pid, p.label || pid, retourUserId);
   _pexChargerCreateurs(pid, creators);
   _pexPeindreLiees(pid);
+}
+
+// Lot UI-4A6 (2026-12-04, demande de Benjamin) : l'AGENDA de la passion en tête
+// de sa page — les 14 prochains jours d'un coup d'œil, puis toutes les activités
+// prévues. L'hôte est posé ICI, AVANT le bouton « Voir les activités » ; le
+// contenu est peint par `js/ui-v4a6-agenda.js` (drapeau `passio_ui_4a6`), qui
+// masque alors ce bouton par CSS (borné au marqueur `data-v4a6-peint`). Coupé
+// ou en échec, l'hôte reste VIDE et le bouton reste la porte vers Rencontrer.
+function _pexAgendaHoteHTML(pid) {
+  return '<div class="pex-agenda" id="pexAgenda" data-pid="' + escapeHtml(String(pid)) + '"></div>';
+}
+
+function _pexPeindreAgenda(pid, label, retourUserId) {
+  try {
+    if (window.PassioUIV4A6 && typeof PassioUIV4A6.peindrePassion === "function") PassioUIV4A6.peindrePassion(pid, label, retourUserId || "");
+  } catch (e) { try { diagLog("pex agenda " + (e && e.message ? e.message : e)); } catch (_) {} }
 }
 
 // Les comptes RÉELS qui portent cette passion. Bornée, tolérante à l'échec, et

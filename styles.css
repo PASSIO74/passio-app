@@ -11846,6 +11846,391 @@ button, a, label, select, summary,
 .post-cover-photo.cover-ok .post-cover-caption { display: none; }
 
 /* ═══════════════════════════════════════════════════════════════════════════
+   PASSIO UI V4 — lot UI-4A6 : l'AGENDA, dans Rencontrer et sur la page d'une
+   passion. ACTIF PAR DÉFAUT (coupures : localStorage.passio_ui_4a6 = "0" ·
+   window.PASSIO_UI_4A6 = false). Module : js/ui-v4a6-agenda.js.
+
+   Tout est ancré à `:root.passio-ui-4a6`, à l'attribut `data-v4a6-vue` que le
+   module pose sur la racine quand la vue est ouverte, au marqueur `data-v4a6`
+   de la barre et au marqueur `data-v4a6-peint` de la page passion. Coupé, tout
+   disparaît : la barre revient à trois cases, la liste reprend l'écran, la page
+   passion retrouve son bouton « Voir les activités ».
+
+   ⚠️ Ce bloc est posé AVANT celui d'UI-4A5, qui doit rester le DERNIER des lots
+   du commutateur. Ce qui doit gagner sur UI-4A4 / UI-4A5 / UI-7 (largeur des
+   cases, sélection) gagne par SPÉCIFICITÉ (`[data-v4a6]` en plus), jamais par
+   l'ordre du fichier.
+
+   Couleurs : les seuls jetons de la charte — violet pour la sélection et « tu
+   participes », cases « violet léger » (`--accent-tile*`, opaques) pour les
+   cases pleines, corail réservé au passage au réel (« Je participe »).
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* ── La quatrième case : Liste · Agenda · Carte · Filtre ─────────────────── */
+:root.passio-ui-4a6 .v4a3-vue[data-v4a6] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+:root.passio-ui-4a6 .v4a3-vue[data-v4a4][data-v4a6] { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+/* UI-4A5 coupé, « Filtre » redevient une action à côté des onglets (UI-7). */
+:root.passio-ui-4a6.passio-ui-7:not(.passio-ui-4a5) .v4a3-vue[data-v4a4][data-v4a6] {
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+}
+:root.passio-ui-4a6 .v4a3-vue[data-v4a6] .v4a3-onglet,
+:root.passio-ui-4a6 .v4a3-vue[data-v4a6] .v4a4-outils-hote > .ctx-trigger {
+  padding-left: 4px;
+  padding-right: 4px;
+  font-size: 13px;
+}
+
+/* La vue Agenda prend la sélection — même si un autre lot vient de repeindre
+   la sienne avant que le module ne repasse. */
+:root.passio-ui-4a6[data-v4a6-vue="agenda"] .v4a3-vue .v4a3-onglet[aria-selected="true"]:not(#v4a6Onglet),
+:root.passio-ui-4a6[data-v4a6-vue="agenda"] .v4a3-vue .v4a4-outils-hote > .ctx-trigger[aria-selected="true"] {
+  background: transparent;
+  color: var(--muted);
+}
+
+/* ── ① La vue : cachée hors de sa vue, jamais retirée du DOM ────────────── */
+:root.passio-ui-4a6 .v4a6-agenda { display: none; max-width: 760px; }
+:root.passio-ui-4a6[data-v4a6-vue="agenda"] .v4a6-agenda { display: block; }
+/* La liste passe la main, comme en vue Filtre. `!important` : `#irlSearchEmpty`
+   porte un `display` INLINE. Le moteur continue d'écrire dans la liste, et
+   revenir à la vue Liste la retrouve telle quelle. */
+:root.passio-ui-4a6[data-v4a6-vue="agenda"] #eventList,
+:root.passio-ui-4a6[data-v4a6-vue="agenda"] #irlSearchEmpty {
+  display: none !important;
+}
+
+/* Commandes communes (Rencontrer et page passion) */
+:root.passio-ui-4a6 .v4a6-portee { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 4px; }
+:root.passio-ui-4a6 .v4a6-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 44px; padding: 0 13px;
+  border-radius: 999px; border: 1px solid var(--border-strong, var(--border));
+  background: var(--bg-card); color: var(--text-dim);
+  font-family: var(--v2-titre, inherit); font-size: 13px; font-weight: 700;
+  cursor: pointer;
+}
+:root.passio-ui-4a6 .v4a6-chip[aria-pressed="true"] {
+  background: var(--accent-tile-on); border-color: var(--accent-tile-line); color: var(--accent-3, var(--accent));
+}
+:root.passio-ui-4a6 .v4a6-chip svg { width: 15px; height: 15px; flex: 0 0 auto; }
+:root.passio-ui-4a6 .v4a6-chip-n { font-weight: 800; }
+:root.passio-ui-4a6 .v4a6-tete { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 16px 2px 10px; }
+:root.passio-ui-4a6 .v4a6-h2 {
+  margin: 0; color: var(--text);
+  font-family: var(--v2-titre, inherit); font-size: 17px; font-weight: 800; line-height: 1.2;
+}
+:root.passio-ui-4a6 .v4a6-h2 small {
+  display: block; margin-top: 2px; color: var(--muted);
+  font-family: inherit; font-size: 12px; font-weight: 600;
+}
+:root.passio-ui-4a6 .v4a6-seg {
+  flex: 0 0 auto; display: inline-flex; padding: 3px;
+  border-radius: 12px; border: 1px solid var(--border); background: var(--bg-card);
+}
+:root.passio-ui-4a6 .v4a6-seg button {
+  min-height: 38px; padding: 0 11px; border: 0; border-radius: 9px;
+  background: transparent; color: var(--muted);
+  font-family: var(--v2-titre, inherit); font-size: 12.5px; font-weight: 700; cursor: pointer;
+}
+:root.passio-ui-4a6 .v4a6-seg button[aria-pressed="true"] { background: var(--accent-tile-on); color: var(--accent-3, var(--accent)); }
+
+/* Le planning */
+:root.passio-ui-4a6 .v4a6-carte {
+  padding: 10px; border-radius: 20px; border: 1px solid var(--border);
+  background: var(--bg-card); box-shadow: var(--shadow-soft);
+}
+:root.passio-ui-4a6 .v4a6-nav { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+:root.passio-ui-4a6 .v4a6-fleche {
+  flex: 0 0 auto; width: 44px; height: 44px; display: grid; place-items: center;
+  border-radius: 12px; border: 1px solid var(--border); background: var(--bg-soft, var(--bg-card));
+  color: var(--text); cursor: pointer;
+}
+:root.passio-ui-4a6 .v4a6-fleche svg { width: 18px; height: 18px; }
+:root.passio-ui-4a6 .v4a6-fleche:disabled { opacity: .3; cursor: default; }
+:root.passio-ui-4a6 .v4a6-nav-lib { flex: 1; min-width: 0; text-align: center; }
+:root.passio-ui-4a6 .v4a6-nav-lib small { display: block; font-size: 11px; font-weight: 600; color: var(--muted); }
+:root.passio-ui-4a6 .v4a6-nav-lib strong {
+  display: block; margin-top: 2px; color: var(--text);
+  font-family: var(--v2-titre, inherit); font-size: 14.5px; font-weight: 800;
+}
+:root.passio-ui-4a6 .v4a6-grille {
+  --v4a6-lab: 96px;
+  display: grid; grid-template-columns: var(--v4a6-lab) repeat(7, minmax(0, 1fr));
+  column-gap: 3px; row-gap: 4px;
+}
+:root.passio-ui-4a6 .v4a6-jour {
+  min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 3px;
+  padding: 3px 0 6px; border: 0; border-radius: 10px; background: none; color: var(--text);
+  font: inherit; cursor: pointer;
+}
+:root.passio-ui-4a6 .v4a6-jour-j {
+  color: var(--muted); font-family: var(--v2-titre, inherit); font-size: 9px; font-weight: 800; letter-spacing: .05em;
+}
+:root.passio-ui-4a6 .v4a6-jour-n {
+  width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%;
+  font-family: var(--v2-titre, inherit); font-size: 13.5px; font-weight: 800;
+}
+:root.passio-ui-4a6 .v4a6-jour.is-we .v4a6-jour-j { color: var(--accent-2, var(--accent)); }
+:root.passio-ui-4a6 .v4a6-jour.is-auj .v4a6-jour-j { color: var(--accent); }
+:root.passio-ui-4a6 .v4a6-jour.is-auj .v4a6-jour-n { background: var(--accent); color: #fff; }
+:root.passio-ui-4a6 .v4a6-jour.is-sel { background: var(--accent-tile); }
+:root.passio-ui-4a6 .v4a6-grp {
+  grid-column: 1 / -1; padding: 9px 2px 1px; color: var(--muted);
+  font-family: var(--v2-titre, inherit); font-size: 9.5px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase;
+}
+:root.passio-ui-4a6 .v4a6-ligne {
+  min-width: 0; min-height: 42px; display: flex; align-items: center; gap: 6px;
+  padding: 0 3px 0 2px; border: 0; border-radius: 10px; background: none; color: var(--text);
+  font: inherit; text-align: left; cursor: pointer;
+}
+:root.passio-ui-4a6 .v4a6-ligne.is-sel { background: var(--accent-tile); }
+:root.passio-ui-4a6 .v4a6-ligne-e { flex: 0 0 auto; font-size: 17px; line-height: 1; }
+:root.passio-ui-4a6 .v4a6-ligne-t {
+  min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  font-family: var(--v2-titre, inherit); font-size: 11px; font-weight: 750; line-height: 1.15;
+  overflow-wrap: normal; word-break: normal;
+}
+:root.passio-ui-4a6 .v4a6-case {
+  position: relative; min-width: 0; min-height: 42px; display: grid; place-items: center;
+  padding: 0; border: 0; border-radius: 10px; background: transparent; color: var(--accent-3, var(--accent));
+  font-family: var(--v2-titre, inherit); font-size: 10px; font-weight: 800; letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+:root.passio-ui-4a6 button.v4a6-case { cursor: pointer; }
+:root.passio-ui-4a6 .v4a6-case.is-long { font-size: 9.5px; letter-spacing: -.04em; }
+:root.passio-ui-4a6 .v4a6-case.is-pleine { background: var(--accent-tile); box-shadow: inset 0 0 0 1px var(--accent-tile-line); }
+:root.passio-ui-4a6 .v4a6-case.is-moi { background: var(--accent); color: #fff; box-shadow: none; }
+:root.passio-ui-4a6 .v4a6-case.is-exemple {
+  background: repeating-linear-gradient(135deg, var(--bg-card) 0 4px, var(--accent-tile) 4px 8px);
+  color: var(--text-dim);
+}
+:root.passio-ui-4a6 .v4a6-case.is-annule { text-decoration: line-through; color: var(--muted); }
+:root.passio-ui-4a6 .v4a6-case.is-libre { border: 1.5px dashed var(--accent-tile-line); }
+:root.passio-ui-4a6 .v4a6-case.is-libre:hover,
+:root.passio-ui-4a6 .v4a6-case.is-libre:focus-visible { background: var(--accent-tile); }
+:root.passio-ui-4a6 .v4a6-case.is-libre:hover::after,
+:root.passio-ui-4a6 .v4a6-case.is-libre:focus-visible::after { content: "+"; font-size: 15px; color: var(--accent); }
+:root.passio-ui-4a6 .v4a6-case.is-vide::after {
+  content: ""; width: 4px; height: 4px; border-radius: 50%; background: var(--border-strong, var(--border));
+}
+:root.passio-ui-4a6 .v4a6-case.is-col { background-color: var(--accent-wash, transparent); }
+:root.passio-ui-4a6 .v4a6-case.is-pleine.is-col { background: var(--accent-tile-on); }
+:root.passio-ui-4a6 .v4a6-case.is-moi.is-col { background: var(--accent); }
+:root.passio-ui-4a6 .v4a6-case.is-sel { outline: 2px solid var(--text); outline-offset: 1px; }
+:root.passio-ui-4a6 .v4a6-plus {
+  position: absolute; top: -6px; right: -5px; min-width: 19px; height: 19px; padding: 0 4px;
+  border: 2px solid var(--bg-card); border-radius: 10px; background: var(--accent-3, var(--accent)); color: #fff;
+  font-size: 9px; line-height: 15px; text-align: center; box-sizing: border-box;
+}
+:root.passio-ui-4a6 .v4a6-legende {
+  display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; padding: 9px 2px 0;
+  border-top: 1px solid var(--border); color: var(--muted); font-size: 11.5px;
+}
+:root.passio-ui-4a6 .v4a6-legende span { display: inline-flex; align-items: center; gap: 6px; }
+:root.passio-ui-4a6 .v4a6-pt {
+  display: inline-block; width: 12px; height: 12px; border-radius: 4px;
+  background: var(--accent-tile); box-shadow: inset 0 0 0 1px var(--accent-tile-line);
+}
+:root.passio-ui-4a6 .v4a6-pt.is-moi { background: var(--accent); box-shadow: none; }
+:root.passio-ui-4a6 .v4a6-pt.is-libre { background: transparent; box-shadow: none; border: 1.5px dashed var(--accent-tile-line); box-sizing: border-box; }
+:root.passio-ui-4a6 .v4a6-pt.is-exemple { background: repeating-linear-gradient(135deg, var(--bg-card) 0 3px, var(--accent-tile) 3px 6px); }
+:root.passio-ui-4a6 .v4a6-barre-moi { display: inline-block; width: 16px; height: 4px; border-radius: 2px; background: var(--accent); }
+:root.passio-ui-4a6 .v4a6-lien {
+  display: block; width: 100%; min-height: 44px; margin-top: 6px; padding: 0 6px; border: 0; background: none;
+  color: var(--accent); font-family: var(--v2-titre, inherit); font-size: 13px; font-weight: 800; cursor: pointer;
+}
+:root.passio-ui-4a6 .v4a6-vide {
+  padding: 16px 12px 8px; border: 1px dashed var(--accent-tile-line); border-radius: 16px; background: var(--bg-card);
+  color: var(--muted); font-size: 13.5px; line-height: 1.45; text-align: center;
+}
+:root.passio-ui-4a6 .v4a6-carte .v4a6-vide { border: 0; }
+:root.passio-ui-4a6 .v4a6-vide b {
+  display: block; margin-bottom: 4px; color: var(--text);
+  font-family: var(--v2-titre, inherit); font-size: 15px;
+}
+
+/* Vue Mois */
+:root.passio-ui-4a6 .v4a6-mois { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+:root.passio-ui-4a6 .v4a6-mois-j {
+  padding: 4px 0 6px; text-align: center; color: var(--muted);
+  font-family: var(--v2-titre, inherit); font-size: 10px; font-weight: 800;
+}
+:root.passio-ui-4a6 .v4a6-mois-c {
+  min-width: 0; min-height: 58px; display: flex; flex-direction: column; align-items: center; gap: 3px;
+  padding: 5px 1px 4px; border: 1px solid transparent; border-radius: 12px; background: transparent;
+  color: var(--text); font: inherit; cursor: pointer;
+}
+:root.passio-ui-4a6 .v4a6-mois-c.is-hors { visibility: hidden; }
+:root.passio-ui-4a6 .v4a6-mois-c.is-pleine { background: var(--accent-tile); }
+:root.passio-ui-4a6 .v4a6-mois-c.is-sel { background: var(--accent-tile-on); border-color: var(--accent-tile-line); }
+:root.passio-ui-4a6 .v4a6-mois-c.is-passe { color: var(--muted); cursor: default; }
+:root.passio-ui-4a6 .v4a6-mois-n {
+  width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%;
+  font-family: var(--v2-titre, inherit); font-size: 12.5px; font-weight: 800;
+}
+:root.passio-ui-4a6 .v4a6-mois-c.is-passe .v4a6-mois-n { font-weight: 600; }
+:root.passio-ui-4a6 .v4a6-mois-c.is-auj .v4a6-mois-n { background: var(--accent); color: #fff; }
+:root.passio-ui-4a6 .v4a6-mois-e { font-size: 11px; line-height: 1.1; letter-spacing: -1px; white-space: nowrap; }
+:root.passio-ui-4a6 .v4a6-mois-c.is-exemple { background: repeating-linear-gradient(135deg, var(--bg-card) 0 4px, var(--accent-tile) 4px 8px); }
+:root.passio-ui-4a6 .v4a6-mois-p { color: var(--muted); font-size: 9px; font-weight: 800; }
+:root.passio-ui-4a6 .v4a6-mois-moi { width: 16px; height: 3px; border-radius: 2px; background: var(--accent); }
+
+/* La liste sous le planning, et celle de la page passion */
+:root.passio-ui-4a6 .v4a6-pastille {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px; margin: 0 0 10px; padding: 0 4px 0 13px;
+  border-radius: 999px; border: 1px solid var(--accent-tile-line); background: var(--accent-tile-on);
+  color: var(--accent-3, var(--accent)); font-family: var(--v2-titre, inherit); font-size: 12.5px; font-weight: 700;
+}
+:root.passio-ui-4a6 .v4a6-pastille button {
+  width: 36px; height: 36px; display: grid; place-items: center; border: 0; border-radius: 50%;
+  background: var(--bg-card); color: var(--accent-3, var(--accent)); cursor: pointer;
+}
+:root.passio-ui-4a6 .v4a6-sec {
+  display: flex; align-items: center; gap: 8px; margin: 16px 2px 8px; color: var(--text);
+  font-family: var(--v2-titre, inherit); font-size: 14.5px; font-weight: 800;
+}
+:root.passio-ui-4a6 .v4a6-sec > span:first-child { font-size: 18px; line-height: 1; }
+:root.passio-ui-4a6 .v4a6-sec-tag {
+  padding: 4px 7px; border-radius: 999px; background: var(--accent-tile); color: var(--accent-3, var(--accent));
+  font-size: 9.5px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase;
+}
+:root.passio-ui-4a6 .v4a6-sec-n { margin-left: auto; color: var(--muted); font-size: 12px; font-weight: 700; }
+:root.passio-ui-4a6 .v4a6-ev {
+  display: flex; align-items: center; gap: 8px; margin-bottom: 8px; padding: 10px;
+  border-radius: 16px; border: 1px solid var(--border); background: var(--bg-card); box-shadow: var(--shadow-soft);
+}
+:root.passio-ui-4a6 .v4a6-ev.is-moi { border-color: var(--accent-tile-line); }
+:root.passio-ui-4a6 .v4a6-ev-main {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 0;
+  border: 0; border-radius: 12px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+:root.passio-ui-4a6 .v4a6-tuile {
+  flex: 0 0 auto; width: 52px; height: 60px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  border-radius: 12px; border: 1px solid var(--border); background: var(--accent-tile);
+}
+:root.passio-ui-4a6 .v4a6-tuile-j {
+  color: var(--accent-2, var(--accent)); font-family: var(--v2-titre, inherit); font-size: 9px; font-weight: 800; letter-spacing: .06em;
+}
+:root.passio-ui-4a6 .v4a6-tuile-n { color: var(--text); font-family: var(--v2-titre, inherit); font-size: 19px; font-weight: 800; line-height: 1; }
+:root.passio-ui-4a6 .v4a6-tuile-e { font-size: 22px; line-height: 1; }
+:root.passio-ui-4a6 .v4a6-tuile-h { color: var(--text-dim); font-family: var(--v2-titre, inherit); font-size: 10.5px; font-weight: 700; line-height: 1; }
+:root.passio-ui-4a6 .v4a6-ev-corps { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+:root.passio-ui-4a6 .v4a6-ev-titre {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  color: var(--text); font-family: var(--v2-titre, inherit); font-size: 14px; font-weight: 800; line-height: 1.25;
+}
+:root.passio-ui-4a6 .v4a6-ev.is-annule .v4a6-ev-titre { text-decoration: line-through; }
+:root.passio-ui-4a6 .v4a6-ev-meta { color: var(--muted); font-size: 12px; line-height: 1.35; overflow-wrap: anywhere; }
+:root.passio-ui-4a6 .v4a6-ev-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+:root.passio-ui-4a6 .v4a6-tag {
+  padding: 4px 7px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg-soft, var(--bg-card));
+  color: var(--text-dim); font-family: var(--v2-titre, inherit); font-size: 10.5px; font-weight: 700; line-height: 1;
+}
+:root.passio-ui-4a6 .v4a6-tag.is-rec { border-color: var(--accent-tile-line); background: var(--accent-tile); color: var(--accent-3, var(--accent)); }
+:root.passio-ui-4a6 .v4a6-tag.is-chaud { border-color: rgba(180, 35, 24, 0.35); background: var(--bg-card); color: #b42318; }
+/* Corail : le passage au réel (§5), comme « Je participe » sur la carte UI-4A2. */
+:root.passio-ui-4a6 .v4a6-go {
+  flex: 0 0 auto; max-width: 112px; min-height: 44px; padding: 0 11px; border: 0; border-radius: 12px;
+  background: var(--v3-coral-texte, #c13d28); color: #fff;
+  font-family: var(--v2-titre, inherit); font-size: 12.5px; font-weight: 800; line-height: 1.15; text-align: center; cursor: pointer;
+}
+:root.passio-ui-4a6 .v4a6-go.is-rep { border: 1px solid var(--accent-tile-line); background: var(--accent-tile-on); color: var(--accent-3, var(--accent)); }
+:root.passio-ui-4a6 .v4a6-etat {
+  flex: 0 0 auto; display: inline-flex; align-items: center; min-height: 36px; padding: 0 10px;
+  border-radius: 12px; border: 1px solid var(--border); color: var(--muted);
+  font-family: var(--v2-titre, inherit); font-size: 12px; font-weight: 700;
+}
+:root.passio-ui-4a6 .v4a6-etat.is-exemple { border-style: dashed; border-color: var(--accent-tile-line); }
+:root.passio-ui-4a6 .v4a6-etat.is-annule { color: #b42318; border-color: rgba(180, 35, 24, 0.45); }
+
+/* « Rien de prévu ce jour-là » (modale de l'app) */
+:root.passio-ui-4a6 .v4a6-libre-tete { display: flex; align-items: center; gap: 12px; margin: 4px 0 10px; }
+:root.passio-ui-4a6 .v4a6-libre-e {
+  width: 52px; height: 52px; display: grid; place-items: center; flex: 0 0 auto;
+  border-radius: 14px; background: var(--accent-tile); font-size: 26px;
+}
+:root.passio-ui-4a6 .v4a6-libre-p { color: var(--text); font-family: var(--v2-titre, inherit); font-size: 16px; font-weight: 800; }
+:root.passio-ui-4a6 .v4a6-libre-j { color: var(--muted); font-size: 13px; }
+:root.passio-ui-4a6 .v4a6-libre-txt { margin: 0 0 14px; color: var(--text-dim); font-size: 14px; line-height: 1.5; }
+:root.passio-ui-4a6 .v4a6-libre-actions { display: flex; flex-direction: column; gap: 8px; }
+
+/* ── ② La page d'une passion ─────────────────────────────────────────────── */
+:root.passio-ui-4a6 #pexAgenda[data-v4a6-peint="1"] { margin: 0 0 18px; }
+/* L'agenda remplace le bouton « Voir les activités » — seulement une fois
+   PEINT : en échec, l'hôte reste vide et le bouton reste la porte. */
+:root.passio-ui-4a6 #pexAgenda[data-v4a6-peint="1"] + .pex-activites { display: none; }
+:root.passio-ui-4a6 .v4a6-pex-titre { display: flex; align-items: center; gap: 8px; }
+:root.passio-ui-4a6 .v4a6-pex-compte {
+  margin-left: auto; color: var(--muted);
+  font-size: 12.5px; font-weight: 700; letter-spacing: 0; text-transform: none;
+}
+:root.passio-ui-4a6 #pexAgenda .v4a6-portee { margin-bottom: 10px; }
+:root.passio-ui-4a6 .v4a6-bande {
+  display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none;
+  padding: 2px 1px 6px; scroll-snap-type: x proximity;
+}
+:root.passio-ui-4a6 .v4a6-bande::-webkit-scrollbar { display: none; }
+:root.passio-ui-4a6 .v4a6-bj {
+  flex: 0 0 46px; height: 66px; scroll-snap-align: start;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 0;
+  border-radius: 14px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text);
+  font: inherit; cursor: pointer;
+}
+:root.passio-ui-4a6 .v4a6-bj-j { color: var(--muted); font-family: var(--v2-titre, inherit); font-size: 9px; font-weight: 800; letter-spacing: .05em; }
+:root.passio-ui-4a6 .v4a6-bj.is-we .v4a6-bj-j { color: var(--accent-2, var(--accent)); }
+:root.passio-ui-4a6 .v4a6-bj-n {
+  width: 26px; height: 24px; display: grid; place-items: center; border-radius: 12px;
+  font-family: var(--v2-titre, inherit); font-size: 15px; font-weight: 800;
+}
+:root.passio-ui-4a6 .v4a6-bj.is-auj .v4a6-bj-j { color: var(--accent); }
+:root.passio-ui-4a6 .v4a6-bj.is-auj .v4a6-bj-n { background: var(--accent); color: #fff; }
+:root.passio-ui-4a6 .v4a6-bj-p { display: flex; gap: 3px; height: 6px; }
+:root.passio-ui-4a6 .v4a6-bj-p i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+:root.passio-ui-4a6 .v4a6-bj-p i.is-exemple { background: var(--accent-tile-line); }
+:root.passio-ui-4a6 .v4a6-bj.is-pleine { background: var(--accent-tile); border-color: var(--accent-tile-line); }
+:root.passio-ui-4a6 .v4a6-bj.is-moi { background: var(--accent); border-color: transparent; }
+:root.passio-ui-4a6 .v4a6-bj.is-moi .v4a6-bj-j,
+:root.passio-ui-4a6 .v4a6-bj.is-moi .v4a6-bj-n { color: #fff; }
+:root.passio-ui-4a6 .v4a6-bj.is-moi .v4a6-bj-p i { background: #fff; }
+:root.passio-ui-4a6 .v4a6-bj.is-auj.is-moi .v4a6-bj-n { background: #fff; color: var(--accent); }
+:root.passio-ui-4a6 .v4a6-bj.is-sel { outline: 2px solid var(--text); outline-offset: 1px; }
+:root.passio-ui-4a6 #pexAgenda .v4a6-legende { margin: 2px 0 6px; padding-top: 2px; border-top: 0; }
+:root.passio-ui-4a6 #pexAgenda .v4a6-grp {
+  padding: 12px 2px 8px; color: var(--muted);
+  font-family: var(--v2-titre, inherit); font-size: 10px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase;
+}
+:root.passio-ui-4a6 .v4a6-pex-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+:root.passio-ui-4a6 .v4a6-pex-complet {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 0 14px;
+  border-radius: 14px; border: 1px solid var(--border-strong, var(--border)); background: var(--bg-card); color: var(--text);
+  font-family: var(--v2-titre, inherit); font-size: 13.5px; font-weight: 800; cursor: pointer;
+}
+:root.passio-ui-4a6 .v4a6-pex-complet svg { width: 17px; height: 17px; flex: 0 0 auto; }
+:root.passio-ui-4a6 .v4a6-pex-proposer {
+  min-height: 48px; padding: 0 14px; border-radius: 14px;
+  border: 1.5px dashed var(--accent-tile-line); background: var(--accent-tile); color: var(--accent-3, var(--accent));
+  font-family: var(--v2-titre, inherit); font-size: 13.5px; font-weight: 800; cursor: pointer;
+}
+
+/* Petits écrans : une case du planning n'a plus que ~24 px — les minutes
+   partent (« 19h »), le libellé de la passion se resserre. */
+@media (max-width: 359px) {
+  :root.passio-ui-4a6 .v4a6-grille { --v4a6-lab: 84px; }
+  :root.passio-ui-4a6 .v4a6-case .v4a6-min { display: none; }
+  :root.passio-ui-4a6 .v4a6-ligne-t { font-size: 9.5px; }
+  :root.passio-ui-4a6 .v4a6-ligne-e { font-size: 15px; }
+  :root.passio-ui-4a6 .v4a3-vue[data-v4a6] .v4a3-onglet,
+  :root.passio-ui-4a6 .v4a3-vue[data-v4a6] .v4a4-outils-hote > .ctx-trigger { font-size: 12px; }
+}
+@media (min-width: 360px) and (max-width: 374px) {
+  :root.passio-ui-4a6 .v4a6-grille { --v4a6-lab: 90px; }
+  :root.passio-ui-4a6 .v4a6-case.is-long { font-size: 9px; }
+  :root.passio-ui-4a6 .v4a6-ligne-t { font-size: 10px; }
+  :root.passio-ui-4a6 .v4a6-ligne-e { font-size: 15px; }
+}
+/* ═══ fin du lot UI-4A6 ═══ */
+
+/* ═══════════════════════════════════════════════════════════════════════════
    PASSIO UI V4 — lot UI-4A5 : « Filtre » est une VUE de « Rencontrer ».
    ACTIF PAR DÉFAUT.
    (coupures : localStorage.passio_ui_4a5 = "0" · window.PASSIO_UI_4A5 = false)

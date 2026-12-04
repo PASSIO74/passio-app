@@ -18,11 +18,15 @@
 // Convention du projet : la suite qui observe le comportement historique coupe
 // le lot qui le recouvre et garde TOUTES ses assertions ; la cohabitation est
 // prouvée à part, dans `ui-v4a5-filtres.spec.js`.
+// Même convention pour le lot UI-4A6 (2026-12-04), qui ajoute une quatrième
+// case, « Agenda », et range son panneau juste avant `#eventList` : coupé au
+// boot, assertions intactes ; cohabitation prouvée dans `ui-v4a6-agenda.spec.js`.
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
 
 async function boot(page, opts = {}) {
   await page.addInitScript(() => localStorage.setItem("passio_ui_4a5", "0"));
+  await page.addInitScript(() => localStorage.setItem("passio_ui_4a6", "0"));
   if (opts.killLocal) {
     await page.addInitScript(() => localStorage.setItem("passio_ui_4a4", "0"));
   }

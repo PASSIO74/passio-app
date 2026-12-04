@@ -752,6 +752,10 @@ test("UI-4A0 coupé : le marqueur d'UI-3A reste à USAGE UNIQUE", async ({ page 
 });
 
 test("« Voir la page de la passion » ouvre le parcours Passion, sans contact automatique", async ({ page }) => {
+  // Depuis le lot UI-4A6 (2026-12-04), l'agenda de la passion ouvre la page,
+  // AVANT « Créateurs » (verrou `ui-v4a6-agenda.spec.js` ⑦). Coupé, la page
+  // d'avant revient à la lettre : c'est elle que cette assertion décrit.
+  await page.addInitScript(() => localStorage.setItem("passio_ui_4a6", "0"));
   await boot(page);
   await seedFeed(page, POSTS);
 
