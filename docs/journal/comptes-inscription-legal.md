@@ -11,7 +11,8 @@
 
 ## Sommaire
 
-- 📲 L'INSTALLATION SE PROPOSE À LA CRÉATION DU COMPTE, PLUS À LA PREMIÈRE OUVERTURE (2026-12-03)
+- 📲 L'INSTALLATION SE PROPOSE DE NOUVEAU DÈS LA PREMIÈRE OUVERTURE (2026-12-04)
+- 📲 L'INSTALLATION SE PROPOSE À LA CRÉATION DU COMPTE, PLUS À LA PREMIÈRE OUVERTURE (2026-12-03) — remplacée le lendemain
 - 📉 L'ENTONNOIR D'INSCRIPTION SURVIT À LA PURGE — chaque étape agrégée par appareil et par jour (2026-12-01)
 - 🪪 LA FEUILLE « AVANT DE CONTINUER » DIT VRAI À CHAQUE COMPTE (2026-11-22)
 - 🚧 CONNEXION — CHAQUE IMPASSE LAISSE UNE TRACE ET DIT VRAI (2026-11-21)
@@ -981,6 +982,8 @@ Demande de Benjamin : « parcours d'inscription ». **Mesuré au canal ① le 01
 
 ## 📲 L'INSTALLATION SE PROPOSE À LA CRÉATION DU COMPTE, PLUS À LA PREMIÈRE OUVERTURE (2026-12-03)
 
+> ⚠️ **Remplacée le 2026-12-04** : le bandeau INSTALLER repart dès la première ouverture (fiche suivante). Restent de celle-ci : la landing sans lien d'installation, `#authInstallTop` sous « Compte créé ! » et les redirections inertes de `platform.js`.
+
 **Demande** (Benjamin) : ne plus proposer l'installation de l'app à la première ouverture — « trop d'info d'un coup » — mais à la création du compte.
 
 **Ce que voyait vraiment un nouveau venu** : pas la landing (plus montrée à un visiteur depuis la première visite directe, `first-run.js`), mais le **bandeau INSTALLER** de `js/installer-bandeau.js` (#1171, 2026-12-01), posé sur le fil 1,2 s après le chargement. ⚠️ Un premier jet ne visait que la landing : des captures prises avec `passio_first_run_experience_v1="0"` montrent un écran qu'aucun visiteur ne voit — vérifier le parcours RÉEL avant de corriger.
@@ -993,3 +996,17 @@ Demande de Benjamin : « parcours d'inscription ». **Mesuré au canal ① le 01
 **Piège trouvé** : dans `platform.js`, les redirections « iOS autre navigateur → adresse canonique » et « Firefox Android → Chrome » étaient accrochées par un `else` au `if (btn)` du bouton — toujours présent, donc **jamais exécutées**. Retirer le bouton les aurait réveillées en silence ; elles restent inertes, explicitement (`_redirectionsNavigateurInertes`).
 
 **Verrous** : `tests/e2e/installation-a-l-inscription.spec.js` (4 : landing muet, bloc sous « Compte créé ! » + prompt, rien sans moyen d'installer, bandeau absent sans compte puis présent avec) · `tests/e2e/installer-bandeau.spec.js` ⑥ (visiteur, compte anonyme : aucun bandeau) ; ses autres cas simulent un compte connecté (`bootCompte`).
+
+## 📲 L'INSTALLATION SE PROPOSE DE NOUVEAU DÈS LA PREMIÈRE OUVERTURE (2026-12-04)
+
+**Demande** (Benjamin, le lendemain de #1200) : « Il faut remettre la possibilité d'installer passio dès la première ouverture ».
+
+**Ce qui manquait** : depuis #1200 (2026-12-03 au soir), le bandeau INSTALLER n'apparaissait qu'à un compte connecté. Un visiteur arrivé par un lien partagé (la bio Instagram comprise) n'avait plus aucune porte d'installation : la landing, qui en portait une, n'est montrée à aucun visiteur (entrée directe, `first-run.js`).
+
+**Fait** :
+- `js/installer-bandeau.js` repart au **chargement** (`load` + 1,2 s), pour tout visiteur sur téléphone, avec ou sans compte — le départ de #1171 (2026-12-01). Ses règles ne changent pas : fil seulement (`body.screen-feed-active`), sous toute modale, × = 3 jours, coupures `passio_ui_installer="0"` / `PASSIO_INSTALLER=false`, muet sous automate sans `passio_installer_test="1"`.
+- Retirés, parce qu'un bandeau posé à l'ouverture les rendait sans objet : `proposerInstallationCompte` (app-09), ses deux appels dans `boot()` et `onAuthStateChange` (app-08), `PassioInstaller.proposer` et `window._passioInstallerDemande`.
+- Gardés de #1200 : `#authInstallTop` sous « ✅ Compte créé ! » (seconde porte, sur ordinateur aussi quand le navigateur sait installer), la landing sans lien d'installation, les redirections inertes de `platform.js`.
+- Position vérifiée avec la barre du bas en pilule (NAV-PILULE, #1195) : le bandeau est à `86px + inset` du bas, la pilule occupe `72px + inset` — 14 px d'écart, rien de couvert.
+
+**Verrous** : `tests/e2e/installer-bandeau.spec.js` (tous les cas partent d'une première ouverture de visiteur ; ⑥ : visiteur sans compte → bandeau visible, au-dessus de la barre du bas ; ④ : × le tait au rechargement, avec témoin) · `tests/e2e/installation-a-l-inscription.spec.js` ④ (Android, première ouverture sans compte → bandeau ; plus de déclenchement par compte).

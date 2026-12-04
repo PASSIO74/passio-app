@@ -174,10 +174,10 @@
     <!-- ENT-C13 (audit UX/UI du 2026-11-10) : UNE action principale (« Créer un
          compte »), la connexion en secondaire.
          ⚠️ PLUS D'« Installer l'application » ICI (2026-12-03 : trop d'info d'un
-         coup à la première ouverture). L'installation se propose à la CRÉATION
-         DU COMPTE : #authInstallTop sous « Compte créé ! », puis le bandeau
-         INSTALLER dès qu'un vrai compte est connecté, Google compris
-         (`proposerInstallationCompte`, app-09). -->
+         coup). Aucun visiteur ne voit d'ailleurs cette page (entrée directe dans
+         le fil, first-run.js) : l'installation se propose par le bandeau
+         INSTALLER, en bas du fil DÈS LA PREMIÈRE OUVERTURE (2026-12-04,
+         js/installer-bandeau.js), puis sous « Compte créé ! » (#authInstallTop). -->
     <div class="landing-cta">
       <button onclick="exitLandingAsAuth('signup')" class="btn primary block" style="font-size:15px;padding:14px;font-weight:800;min-height:48px;">Créer un compte</button>
       <button onclick="exitLandingAsAuth('signin')" class="btn ghost block landing-cta-secondaire" style="margin-top:8px;font-size:15px;padding:12px;font-weight:700;min-height:44px;">Se connecter</button>
@@ -425,8 +425,9 @@
           <button type="button" id="authResendTopBtn" onclick="onbResendConfirmation()" style="display:block;width:100%;min-height:44px;padding:11px 14px;font-size:14px;font-weight:800;color:#fff;background:var(--accent);border:none;border-radius:12px;cursor:pointer;">📧 Renvoyer l'e-mail de confirmation</button>
         </div>
 
-        <!-- L'INSTALLATION SE PROPOSE À LA CRÉATION DU COMPTE (2026-12-03), plus à
-             la première ouverture : la page d'accueil en disait trop d'un coup.
+        <!-- L'INSTALLATION SE PROPOSE AUSSI À LA CRÉATION DU COMPTE (2026-12-03) :
+             seconde porte, après le bandeau INSTALLER posé sur le fil dès la
+             première ouverture (2026-12-04, js/installer-bandeau.js).
              Montré UNIQUEMENT sous « Compte créé ! » par
              `proposerInstallationInscription` (app-09), caché à chaque bascule
              d'onglet (`switchAuthTab`). Secondaire : la confirmation d'e-mail

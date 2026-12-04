@@ -1,17 +1,21 @@
 // ═══════════════════════════════════════════════════════════════════════════
-// L'INSTALLATION SE PROPOSE À LA CRÉATION DU COMPTE, PAS À LA PREMIÈRE OUVERTURE
-// (2026-12-03).
+// L'INSTALLATION : DÈS LA PREMIÈRE OUVERTURE, PUIS À LA CRÉATION DU COMPTE
+// (2026-12-03, rétabli le 2026-12-04).
 //
-// Benjamin : « il y a trop d'info d'un coup à la première ouverture ». Un
-// visiteur voyait le bandeau INSTALLER sur le fil dès l'ouverture (et la landing
-// portait un lien « Installer l'application »). L'installation se propose :
-//   ① sous « ✅ Compte créé ! » (#authInstallTop) ;
-//   ② par le bandeau INSTALLER, une fois un vrai compte connecté (Google compris)
-//      — verrou visiteur/compte : installer-bandeau.spec.js ⑥.
-// Ce que cette suite exige : ① le landing ne parle plus d'installation, même
-// avec un prompt natif disponible ; ② le bloc apparaît sous « Compte créé ! »
-// et déclenche le prompt ; ③ il n'apparaît pas là où on ne sait pas installer,
-// ni après une bascule d'onglet ; ④ sur téléphone, le bandeau attend un compte.
+// 2026-12-03, Benjamin : « il y a trop d'info d'un coup à la première
+// ouverture » — la landing perd son lien « Installer l'application », le bandeau
+// INSTALLER attend un compte, « Compte créé ! » propose l'installation.
+// 2026-12-04, Benjamin : « Il faut remettre la possibilité d'installer passio
+// dès la première ouverture » — le bandeau repart au chargement, compte ou non.
+// L'installation se propose donc :
+//   · par le bandeau INSTALLER, en bas du fil, dès la première ouverture
+//     (verrous : installer-bandeau.spec.js ⑥ sur iPhone, ④ ci-dessous sur Android) ;
+//   · ① sous « ✅ Compte créé ! » (#authInstallTop), seconde porte.
+// Ce que cette suite exige : ① la landing (qu'aucun visiteur ne voit) ne parle
+// pas d'installation, même avec un prompt natif disponible ; ② le bloc apparaît
+// sous « Compte créé ! » et déclenche le prompt ; ③ il n'apparaît pas là où on
+// ne sait pas installer, ni après une bascule d'onglet ; ④ sur téléphone, le
+// bandeau est là dès la première ouverture, sans compte.
 // ═══════════════════════════════════════════════════════════════════════════
 const { test, expect, devices } = require("@playwright/test");
 const { GATE_TOKEN, GATE_KEY } = require("./gate-helper");
@@ -84,12 +88,12 @@ test("③ sans moyen d'installer ici, rien n'est proposé sous « Compte créé 
 test.describe("④ téléphone", () => {
   test.use({ userAgent: devices["Pixel 7"].userAgent, hasTouch: true, isMobile: true });
 
-  test("④ première ouverture sans compte : aucun bandeau ; compte connecté : le bandeau INSTALLER", async ({ page }) => {
+  test("④ première ouverture sans compte : le bandeau INSTALLER est là, sans attendre de compte", async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("passio_installer_test", "1"));
     await bootVisiteur(page);
-    await page.waitForTimeout(2500);
-    await expect(page.locator("#installerBandeau")).toHaveCount(0);
-    expect(await page.evaluate(() => proposerInstallationCompte({ user: { id: "3f2a9c64-5b71-4e2d-8a10-9c7b6d5e4f31" } }))).toBe(true);
+    expect(await page.evaluate(() => window.PassioFirstRun.estVisiteur())).toBe(true);
     await expect(page.locator("#installerBandeau")).toBeVisible({ timeout: 8000 });
+    // Le déclenchement « compte connecté » du 2026-12-03 n'existe plus : l'ouverture suffit.
+    expect(await page.evaluate(() => typeof window.proposerInstallationCompte)).toBe("undefined");
   });
 });

@@ -2278,16 +2278,18 @@ function pwaDismiss() {
   try { sessionStorage.setItem("passio_pwa_dismissed", "1"); } catch (e) {}
 }
 
-// ══ L'INSTALLATION SE PROPOSE À LA CRÉATION DU COMPTE (2026-12-03) ══
-// Benjamin : « ne mets pas directement la possibilité d'installer l'app à la
-// première ouverture pour les nouveaux, il faut le proposer à la création de
-// compte — il y a trop d'info d'un coup à la première ouverture ».
-// Le bandeau INSTALLER (js/installer-bandeau.js) ne part plus au chargement :
-// un visiteur sans compte ne voit plus aucune proposition d'installation.
-//   ① sous « ✅ Compte créé ! » (inscription par e-mail) : #authInstallTop ;
-//   ② dès qu'un VRAI compte est connecté (Google compris, qui ne passe jamais
-//      par « Compte créé ! ») : le bandeau INSTALLER, sur le fil, comme avant
-//      (× le range 3 jours — sa règle à lui).
+// ══ L'INSTALLATION : DÈS LA PREMIÈRE OUVERTURE, PUIS SOUS « COMPTE CRÉÉ ! » ══
+// 2026-12-03, Benjamin : « ne mets pas directement la possibilité d'installer
+// l'app à la première ouverture pour les nouveaux, il faut le proposer à la
+// création de compte » — le bandeau INSTALLER avait alors attendu un compte.
+// 2026-12-04, Benjamin : « Il faut remettre la possibilité d'installer passio
+// dès la première ouverture ». Aujourd'hui :
+//   · le bandeau INSTALLER (js/installer-bandeau.js) part au CHARGEMENT, pour
+//     tout visiteur sur téléphone, avec ou sans compte (× le range 3 jours) ;
+//     le déclenchement « compte connecté » (`proposerInstallationCompte`) est
+//     retiré : il n'ajoutait rien à un bandeau déjà posé à l'ouverture ;
+//   · ① sous « ✅ Compte créé ! » (inscription par e-mail) : #authInstallTop,
+//     seconde porte — sur ordinateur aussi quand le navigateur sait installer.
 // Le geste d'installation est celui du bandeau (`PassioInstaller.installer`) :
 // guide iPhone, ouverture dans Safari/Chrome depuis une appli, prompt natif.
 // Téléphone/tablette au sens du bandeau : un iPad sous iPadOS se présente avec
@@ -2323,23 +2325,6 @@ function installerDepuisInscription() {
     }
   } catch (e) {}
   return pwaInstall();
-}
-
-// ② Session d'un vrai compte (appelé par boot et onAuthStateChange, app-08, à
-// côté de `signalerInscriptionViaLien`). Un compte anonyme n'est pas un compte.
-function proposerInstallationCompte(session) {
-  try {
-    if (!session || !session.user || session.user.is_anonymous) return false;
-    // En dev, app-09 s'exécute AVANT installer-bandeau.js (script séparé, plus
-    // bas dans index.html) et `boot()` peut arriver ici avant lui : la demande
-    // est alors posée, et le bandeau la lit à son initialisation.
-    if (!window.PassioInstaller || typeof PassioInstaller.proposer !== "function") {
-      window._passioInstallerDemande = true;
-      return true;
-    }
-    PassioInstaller.proposer();
-    return true;
-  } catch (e) { return false; }
 }
 
 // ═══ Cadrage bas : hauteur RÉELLE du viewport (--app-vh, 2026-07-22) ═══

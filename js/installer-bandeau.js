@@ -320,30 +320,22 @@
 
   window.addEventListener("appinstalled", installee);
 
-  // ⚠️ PLUS DE DÉPART AU CHARGEMENT (2026-12-03). Benjamin : « ne mets pas
-  // directement la possibilité d'installer l'app à la première ouverture pour
-  // les nouveaux, il faut le proposer à la création de compte ». Le bandeau ne
-  // part plus que par `proposer()`, appelé quand un VRAI compte est connecté
-  // (`proposerInstallationCompte`, app-09 ← boot / onAuthStateChange, app-08).
-  // Un visiteur sans compte ne voit donc aucune proposition d'installation.
-  // `_enAttente` : une seule demande en vol (boot et chaque événement auth
-  // peuvent appeler `proposer()` ; sans lui, un écouteur `load` par appel).
-  var _enAttente = false;
-  function proposer() {
-    if (_enAttente) return;
-    _enAttente = true;
-    var go = function () { setTimeout(function () { _enAttente = false; montrerBandeau(); }, 1200); };
-    if (document.readyState === "complete") go();
-    else window.addEventListener("load", go, { once: true });
-  }
-
   window.PassioInstaller = Object.freeze({
     installer: installer,
     montrer: montrerBandeau,
-    proposer: proposer,
     _intentChrome: intentChrome,
     _lienSafari: lienSafari,
   });
-  // Demande arrivée avant ce script (dev : `boot()` peut précéder ce fichier).
-  try { if (window._passioInstallerDemande) { window._passioInstallerDemande = false; proposer(); } } catch (e) {}
+
+  // DÈS LA PREMIÈRE OUVERTURE, DE NOUVEAU (2026-12-04). Benjamin : « Il faut
+  // remettre la possibilité d'installer passio dès la première ouverture ».
+  // La veille au soir (#1200), le bandeau avait été réservé à un compte connecté
+  // (`proposerInstallationCompte`, retiré) : un visiteur arrivé par un lien
+  // partagé — Instagram compris — n'avait plus AUCUNE porte d'installation.
+  // Il repart donc au chargement, pour tout visiteur sur téléphone, avec ou sans
+  // compte. Ses règles ne changent pas : fil seulement, jamais de mur, × = 3 jours.
+  // La proposition sous « ✅ Compte créé ! » (#authInstallTop, app-09) reste.
+  function demarrer() { setTimeout(montrerBandeau, 1200); }
+  if (document.readyState === "complete") demarrer();
+  else window.addEventListener("load", demarrer, { once: true });
 })();
