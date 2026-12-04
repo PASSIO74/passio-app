@@ -8210,8 +8210,9 @@ async function onbDoAuth() {
         switchAuthTab("signin");
         _showAuthMsg("✅ Compte créé ! Vérifie tes e-mails (et les spams) pour confirmer, puis reviens te connecter.", "success");
         _showResendConfirmation(email);
-        // C'est ICI, et plus sur la page d'accueil, que l'installation se propose
-        // (2026-12-03). APRÈS `switchAuthTab`, qui la retire à chaque bascule.
+        // L'installation se propose ici une seconde fois (2026-12-03) — la
+        // première est le bandeau INSTALLER, dès l'ouverture (2026-12-04).
+        // APRÈS `switchAuthTab`, qui la retire à chaque bascule.
         if (typeof proposerInstallationInscription === "function") proposerInstallationInscription();
         if (btn) { btn.disabled = false; btn.textContent = "Se connecter"; }
         return;

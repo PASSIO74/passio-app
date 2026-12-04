@@ -402,3 +402,7 @@ fil, au-dessus de la barre de navigation : logo · « Installe l'app sur ton té
 il se tait** — une vingtaine de suites émulent un téléphone et un fixe imprévu y intercepterait des clics ; sa
 suite l'appelle par `passio_installer_test="1"`. Verrou : `tests/e2e/installer-bandeau.spec.js` (8).
 
+> **2026-12-03 → 2026-12-04** : réservé une journée à un compte connecté (#1200), le bandeau repart de nouveau au
+> chargement, pour tout visiteur — fiche « L'INSTALLATION SE PROPOSE DE NOUVEAU DÈS LA PREMIÈRE OUVERTURE » de
+> `docs/journal/comptes-inscription-legal.md`.
+

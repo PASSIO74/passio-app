@@ -181,14 +181,17 @@
         window._pwaPrompt = e;
         // NE PAS appeler e.prompt() ici : Chrome exige un geste utilisateur,
         // sinon « Failed to execute 'prompt' on 'BeforeInstallPromptEvent' »
-        // (4305 erreurs en 3 jours). Le prompt est déclenché au clic sur le
-        // geste « Installer PASSIO » (pwaInstall(), app-09), proposé à la
-        // création du compte — jamais sur la page d'accueil (2026-12-03).
+        // (4305 erreurs en 3 jours). Le prompt est déclenché par un geste :
+        // INSTALLER du bandeau posé sur le fil dès la première ouverture
+        // (js/installer-bandeau.js, 2026-12-04), ou « Installer PASSIO » sous
+        // « Compte créé ! » (app-09) — jamais sur la page d'accueil (2026-12-03).
       });
 
       window.addEventListener('load', function() {
         // ⚠️ (2026-12-03) Plus de bouton « Installer l'application » sur la page
-        // d'accueil : l'installation se propose à la création du compte (app-09).
+        // d'accueil, qu'aucun visiteur ne voit : l'installation se propose par le
+        // bandeau INSTALLER dès la première ouverture (2026-12-04) et sous
+        // « Compte créé ! » (app-09).
         // Les deux redirections plus bas étaient accrochées, par un `else`, au
         // `if (btn)` de ce bouton — TOUJOURS présent dans index.html : elles ne
         // s'exécutaient donc jamais. Retirer le bouton les aurait réveillées en
@@ -200,9 +203,10 @@
         // ⚠️ PLUS DE MUR AUTOMATIQUE SUR iPHONE SAFARI (UXO-01, contre-revue
         // Astra, 2026-09-14). Le guide « Installer sur iPhone / iPad » s'ouvrait
         // 1,5 s après le chargement, PAR-DESSUS le fil de première visite — avant
-        // que la personne ait vu quoi que ce soit. Les portes : la proposition
-        // faite à la création du compte et l'entrée des Paramètres (`pwaInstall`).
-        // Rien ne se pose tout seul à l'ouverture.
+        // que la personne ait vu quoi que ce soit. Les portes : le bandeau
+        // INSTALLER en bas du fil dès la première ouverture (2026-12-04 : un
+        // bandeau qu'on range d'un ×, jamais un mur), et « Installer PASSIO »
+        // sous « Compte créé ! ». Aucun guide ne s'ouvre tout seul.
         // ══ iOS autre navigateur : ramener sur l'adresse canonique ══
         // ⚠️ Rectifié le 2026-08-28. Cette redirection n'ouvre PAS Safari : le
         // schéma reste `https`, donc on demeure dans le navigateur courant.

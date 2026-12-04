@@ -11,9 +11,11 @@
 //    acceptée, le bandeau disparaît.
 // ④ × le range, et il ne revient pas au rechargement.
 // ⑤ Ordinateur : aucun bandeau. Coupure `passio_ui_installer="0"` : aucun bandeau.
-// ⑥ (2026-12-03) Visiteur SANS compte : aucun bandeau — l'installation se propose
-//    à la création du compte (`proposerInstallationCompte`, app-09), plus à la
-//    première ouverture. Les autres cas simulent donc un compte connecté.
+// ⑥ (2026-12-04) Visiteur SANS compte, à la première ouverture : le bandeau est là,
+//    sans aucun geste ni compte, et il ne couvre pas la barre du bas. Benjamin :
+//    « Il faut remettre la possibilité d'installer passio dès la première
+//    ouverture » — la veille (#1200), il attendait un compte connecté.
+//    Tous les cas partent donc d'une première ouverture de visiteur.
 // ═══════════════════════════════════════════════════════════════════════════
 const { test, expect, devices } = require("@playwright/test");
 const { bootVisiteur } = require("./first-run-helper");
@@ -21,12 +23,6 @@ const { bootVisiteur } = require("./first-run-helper");
 const IPHONE_SAFARI = devices["iPhone 13"].userAgent;
 const IPHONE_CHROME = IPHONE_SAFARI.replace(/Version\/[\d.]+/, "CriOS/120.0.0.0");
 const ANDROID_CHROME = devices["Pixel 7"].userAgent;
-
-// Un VRAI compte vient d'être connecté : ce que font boot / onAuthStateChange (app-08).
-async function bootCompte(page, opts) {
-  await bootVisiteur(page, opts);
-  expect(await page.evaluate(() => proposerInstallationCompte({ user: { id: "3f2a9c64-5b71-4e2d-8a10-9c7b6d5e4f31" } }))).toBe(true);
-}
 
 async function armer(page, extra) {
   await page.addInitScript((x) => {
@@ -40,7 +36,7 @@ test.describe("Bandeau INSTALLER — iPhone", () => {
 
   test("① Safari : bandeau sur le fil, INSTALLER ouvre le guide en 3 étapes", async ({ page }) => {
     await armer(page);
-    await bootCompte(page);
+    await bootVisiteur(page);
     const bandeau = page.locator("#installerBandeau");
     await expect(bandeau).toBeVisible({ timeout: 8000 });
     // Enfant de <body>, jamais de #appMain (WebKit fait défiler un fixe avec son conteneur).
@@ -57,33 +53,44 @@ test.describe("Bandeau INSTALLER — iPhone", () => {
 
   test("④ × range le bandeau, qui ne revient pas au rechargement", async ({ page }) => {
     await armer(page);
-    await bootCompte(page);
+    await bootVisiteur(page);
     const bandeau = page.locator("#installerBandeau");
     await expect(bandeau).toBeVisible({ timeout: 8000 });
     await bandeau.locator(".installer-x").click();
     await expect(bandeau).toHaveCount(0);
     await page.reload();
-    // Le compte est toujours là au rechargement : la proposition repart, le × la tait.
-    await page.waitForFunction(() => typeof proposerInstallationCompte === "function", null, { timeout: 25000 });
-    await page.evaluate(() => proposerInstallationCompte({ user: { id: "3f2a9c64-5b71-4e2d-8a10-9c7b6d5e4f31" } }));
+    // Le départ au chargement (load + 1,2 s) a eu lieu : seul le × le tait.
+    await page.waitForFunction(() => document.readyState === "complete" && !!window.PassioInstaller, null, { timeout: 25000 });
     await page.waitForTimeout(2500);
     await expect(page.locator("#installerBandeau")).toHaveCount(0);
+    // Témoin : sans la marque du ×, ce même écran le montre — c'est bien le × qui le tait.
+    await page.evaluate(() => { localStorage.removeItem("passio_installer_ferme_le"); window.PassioInstaller.montrer(); });
+    await expect(page.locator("#installerBandeau")).toBeVisible();
   });
 
-  test("⑥ visiteur sans compte : aucun bandeau à la première ouverture", async ({ page }) => {
+  test("⑥ première ouverture d'un visiteur sans compte : le bandeau est là, au-dessus de la barre du bas", async ({ page }) => {
     await armer(page);
     await bootVisiteur(page);
-    await page.waitForTimeout(2500);
-    await expect(page.locator("#installerBandeau")).toHaveCount(0);
-    // Un compte anonyme n'est pas un compte.
-    expect(await page.evaluate(() => proposerInstallationCompte({ user: { id: "a", is_anonymous: true } }))).toBe(false);
-    await page.waitForTimeout(1800);
-    await expect(page.locator("#installerBandeau")).toHaveCount(0);
+    // Prémisse vérifiée : un visiteur, aucun compte sur l'appareil, aucun geste fait.
+    expect(await page.evaluate(() => window.PassioFirstRun.estVisiteur())).toBe(true);
+    const bandeau = page.locator("#installerBandeau");
+    await expect(bandeau).toBeVisible({ timeout: 8000 });
+    await expect(bandeau.locator(".installer-go")).toHaveText("INSTALLER");
+    // Il ne couvre pas la barre du bas (pilule flottante depuis le 2026-12-03).
+    const m = await page.evaluate(() => {
+      const b = document.getElementById("installerBandeau").getBoundingClientRect();
+      const nav = ["appNavV2", "appNav"].map((id) => document.getElementById(id))
+        .find((n) => n && n.getBoundingClientRect().height > 0 && getComputedStyle(n).display !== "none");
+      return { haut: b.top, bas: b.bottom, nav: nav ? nav.getBoundingClientRect().top : null, vh: innerHeight };
+    });
+    expect(m.nav).not.toBeNull();
+    expect(m.bas).toBeLessThanOrEqual(m.nav);
+    expect(m.haut).toBeGreaterThan(m.vh / 2);
   });
 
   test("⑤ coupure passio_ui_installer=0 : aucun bandeau", async ({ page }) => {
     await armer(page, { passio_ui_installer: "0" });
-    await bootCompte(page);
+    await bootVisiteur(page);
     await page.waitForTimeout(2500);
     await expect(page.locator("#installerBandeau")).toHaveCount(0);
   });
@@ -94,7 +101,7 @@ test.describe("Bandeau INSTALLER — iPhone hors Safari", () => {
 
   test("② Chrome iOS : « Ouvrir dans Safari » vise x-safari-https://", async ({ page }) => {
     await armer(page);
-    await bootCompte(page);
+    await bootVisiteur(page);
     await page.locator("#installerBandeau .installer-go").click({ timeout: 8000 });
     const guide = page.locator("#installerGuide");
     await expect(guide.locator(".installer-principal")).toContainText("Ouvrir dans Safari");
@@ -109,7 +116,7 @@ test.describe("Bandeau INSTALLER — Android", () => {
 
   test("③ INSTALLER déclenche la fenêtre native, acceptée → bandeau retiré", async ({ page }) => {
     await armer(page);
-    await bootCompte(page);
+    await bootVisiteur(page);
     await expect(page.locator("#installerBandeau")).toBeVisible({ timeout: 8000 });
     await page.evaluate(() => {
       window.__prompts = 0;
@@ -123,14 +130,14 @@ test.describe("Bandeau INSTALLER — Android", () => {
 
   test("③ter Instagram/Facebook (WebView) : le même lien part dans Chrome", async ({ page }) => {
     await armer(page);
-    await bootCompte(page, { query: "?plk=abc" });
+    await bootVisiteur(page, { query: "?plk=abc" });
     const intent = await page.evaluate(() => window.PassioInstaller._intentChrome());
     expect(intent).toMatch(/^intent:\/\/[^#]+\/index\.html\?plk=abc#Intent;scheme=https;package=com\.android\.chrome;/);
   });
 
   test("③bis sans proposition du navigateur : le guide du menu ⋮", async ({ page }) => {
     await armer(page);
-    await bootCompte(page);
+    await bootVisiteur(page);
     await page.locator("#installerBandeau .installer-go").click({ timeout: 8000 });
     await expect(page.locator("#installerGuide")).toContainText("Installer l'application", { timeout: 6000 });
   });
@@ -138,7 +145,7 @@ test.describe("Bandeau INSTALLER — Android", () => {
 
 test("⑤ ordinateur : aucun bandeau", async ({ page }) => {
   await armer(page);
-  await bootCompte(page);
+  await bootVisiteur(page);
   await page.waitForTimeout(2500);
   await expect(page.locator("#installerBandeau")).toHaveCount(0);
 });
