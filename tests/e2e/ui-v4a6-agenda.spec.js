@@ -306,6 +306,16 @@ test.describe("UI-4A6 — l'Agenda des activités", () => {
 
   test("⑦ la page d'une passion peint son agenda et mène à l'agenda complet", async ({ page }) => {
     const errors = { js: [], console: [], network: [] };
+    // Aucune demande de position, ni pour « Près de <ville> », ni en ouvrant
+    // l'agenda complet (la passerelle `seeActivities` n'en demande jamais) :
+    // on compte les appels sans jamais y répondre.
+    await page.addInitScript(() => {
+      window.__geoCalls = 0;
+      try {
+        const g = navigator.geolocation;
+        if (g) Object.defineProperty(g, "getCurrentPosition", { configurable: true, value: function () { window.__geoCalls++; } });
+      } catch (e) {}
+    });
     await boot(page, { errors });
     await ouvrirIrl(page);
     const s = await semer(page);
@@ -332,6 +342,10 @@ test.describe("UI-4A6 — l'Agenda des activités", () => {
     expect(await page.evaluate(() => document.getElementById("screen-irl").classList.contains("active"))).toBe(true);
     expect(await page.evaluate(() => [...irlPassionFilterSet()])).toEqual([s.mienne]);
     await expect(page.locator("#v4a6Agenda .v4a6-ligne")).toHaveCount(1);
+    expect(await page.evaluate(() => window.__geoCalls), "aucune demande de position").toBe(0);
+    // Témoin : le compteur est bien branché — le geste explicite, lui, la demande.
+    await page.evaluate(() => useMyPositionForIrl());
+    expect(await page.evaluate(() => window.__geoCalls), "le compteur est branché").toBe(1);
 
     expect(errors.js, "exceptions JS").toEqual([]);
     expect(errors.console, "erreurs console").toEqual([]);

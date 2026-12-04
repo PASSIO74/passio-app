@@ -62,6 +62,6 @@ Deux maquettes le même jour : la vue Agenda de Rencontrer (« J'adore l'idée, 
 
 ## Verrous
 
-`tests/e2e/ui-v4a6-agenda.spec.js` (17) : la place de la case, le planning et ses filtres, la case libre et le jour pré-rempli, les commandes du moteur, une réponse par le vrai moteur qui repeint (bouton ET feuille), la vue Mois, l'exclusivité des quatre vues, la page passion, son état neuf et son retour au profil, l'agenda complet, les exemples (première visite active ou coupée), un titre piégé, les deux coupures, et l'absence de débordement à 320, 390 et 430 px.
+`tests/e2e/ui-v4a6-agenda.spec.js` (17) : la place de la case, le planning et ses filtres, la case libre et le jour pré-rempli, les commandes du moteur, une réponse par le vrai moteur qui repeint (bouton ET feuille), la vue Mois, l'exclusivité des quatre vues, la page passion, son état neuf et son retour au profil, l'agenda complet (sans aucune demande de position — compteur et témoin), les exemples (première visite active ou coupée), un titre piégé, les deux coupures, et l'absence de débordement à 320, 390 et 430 px.
 
 Suites historiques qui coupent le lot au boot et gardent TOUTES leurs assertions (convention des lots du commutateur) : `ui-v4a3-vue.spec.js`, `ui-v4a4-outils.spec.js`, `ui-v7-lot.spec.js` (trois cases), et un test chacune dans `lot3-fil-rencontre.spec.js` ④ et `ui-v3-passerelle.spec.js` (le bouton « Voir les activités » et « Créateurs » en tête de la page passion).
