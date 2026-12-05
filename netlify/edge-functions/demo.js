@@ -88,6 +88,15 @@ export default async (req) => {
   const cible = analyser(new URL(req.url));
   if (cible.statut) return erreur(cible.statut);
 
+  // La photo de skate a été retirée d'Unsplash. Garder les adresses des
+  // couvertures et des anciennes versions de la PWA utilisables.
+  if (cible.id === "photo-1543364195-077a52659557") {
+    const h = new Headers({ Location: "/img/demo/skate-" + cible.format + ".webp" });
+    enTetesSecurite(h);
+    h.set("Cache-Control", req.method === "HEAD" ? "no-store" : `public, max-age=${TTL_NAVIGATEUR}`);
+    return new Response(null, { status: 302, headers: h });
+  }
+
   let origine;
   try {
     // ④ Une requête neuve : aucun en-tête du visiteur, Accept fixe.

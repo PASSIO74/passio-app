@@ -552,6 +552,8 @@ if (fs.existsSync(fontsDir)) {
 //    Wikimedia : l'IP du visiteur ne part chez personne). Lues à l'affichage d'une
 //    bulle par `passionPhotoPartagee` (app-02). Même règle que data/ : copiées ICI.
 const photosPassionsDir = path.join(root, "img", "passions");
+// Affiche de la bobine de skate et couvertures du fil, servies par /demo/.
+fs.cpSync(path.join(root, "img", "demo"), path.join(path.dirname(outPath), "img", "demo"), { recursive: true });
 if (fs.existsSync(photosPassionsDir)) {
   const cible = path.join(path.dirname(outPath), "img", "passions");
   fs.mkdirSync(cible, { recursive: true });
