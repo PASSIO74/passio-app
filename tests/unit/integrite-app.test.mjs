@@ -51,9 +51,11 @@ const sri = (octets) => "sha384-" + crypto.createHash("sha384").update(octets).d
 // nomme FAUX_TERSER_ECHEC.
 const FAUX_TERSER = `#!/usr/bin/env node
 const fs = require("fs");
-const [entree, , sortie] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const entree = args[0], i = args.indexOf("-o");
 if (process.env.FAUX_TERSER_ECHEC && entree.endsWith(process.env.FAUX_TERSER_ECHEC)) { console.error("refus du faux terser"); process.exit(1); }
-fs.writeFileSync(sortie, fs.readFileSync(entree, "utf8").split("\\n").filter((l) => !/^\\s*\\/\\//.test(l)).join("\\n"));
+const contenu = fs.readFileSync(entree, "utf8").split("\\n").filter((l) => !/^\\s*\\/\\//.test(l)).join("\\n");
+if (i < 0) process.stdout.write(contenu); else fs.writeFileSync(args[i + 1], contenu);
 `;
 // Le faux clean-css : même interface que la commande du build (`-o <sortie> <entrée>`).
 // Il retire les lignes vides — des octets différents, une feuille toujours valide — et
@@ -245,7 +247,16 @@ test("③ la minification du build : chaque empreinte devient celle des octets m
   assert.equal(mini.release.cssHash, brut.release.cssHash);
   // Rien d'autre n'a bougé dans la page que les empreintes — et la minification de la
   // page elle-même (étape 6 ter, le faux minifieur : `fauxPage`).
-  const sansEmpreintes = (h) => h.replace(/"sha384-[A-Za-z0-9+/]+={0,2}"/g, '"…"');
+  for (const version of [mini, brut]) {
+    const meta = /<meta name="passio-agenda" content="(vues\/agenda-[0-9a-f]{10}\.js)" data-integrity="([^"]+)">/.exec(version.html);
+    assert.ok(meta, "le calendrier doit être chargé par son adresse versionnée");
+    const octets = fs.readFileSync(path.join(version.dossier, meta[1]));
+    assert.equal(meta[2], sri(octets));
+    assert.ok(octets.length > 0);
+    assert.ok(fs.readFileSync(path.join(version.dossier, "sw.js"), "utf8").includes('"./' + meta[1] + '"'));
+  }
+  const sansEmpreintes = (h) => h.replace(/"sha384-[A-Za-z0-9+/]+={0,2}"/g, '"…"')
+    .replace(/"vues\/agenda-[0-9a-f]{10}\.js"/g, '"vues/agenda-….js"');
   assert.equal(sansEmpreintes(mini.html), sansEmpreintes(fauxPage(brut.html)));
 });
 

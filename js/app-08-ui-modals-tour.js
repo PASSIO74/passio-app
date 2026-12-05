@@ -11260,7 +11260,45 @@ async function supaProchaineSortie(compte) {
 // l'app (Jerem, 2026-10-23).
 // `eventId` cible une invitation même si l’activité est hors des 60 plus récentes.
 let _numeroLectureSorties = 0;
-async function supaLoadEvents(authorId, eventId, signalerErreur = false) {
+const TAILLE_PAGE_AGENDA = 60;
+function requetePageAgenda(q, filtre, apres) {
+  if (filtre.fin) q = q.gte("date_at", filtre.debut).lt("date_at", filtre.fin);
+  else {
+    // La page passion conserve aussi les activités commencées encore en cours.
+    const sansFin = new Date(Date.parse(filtre.debut) - IRL_DEFAULT_DURATION_MS).toISOString();
+    q = q.or("date_at.gte." + sansFin + ",end_at.gte." + filtre.debut);
+  }
+  // Une sélection exceptionnellement longue reste appliquée par le moteur.
+  // Éviter qu'une liste de centaines d'identifiants dépasse la taille d'URL.
+  if (filtre.passions.length && encodeURIComponent(filtre.passions.join(",")).length <= 3072) {
+    q = q.in("passion_id", filtre.passions);
+  }
+  if (filtre.ville) {
+    // Une ville correspond par préfixe de mot DANS LES DEUX SENS. Garder les
+    // graphies accentuées pour le pliage exact du moteur (_normIrlCityName).
+    const mot = _normIrlCityName(filtre.ville).split(" ")[0].slice(0, 24);
+    if (mot) {
+      // Une lettre accentuée peut être précomposée ou suivie d'un diacritique.
+      // Le motif est construit exclusivement à partir des caractères [a-z0-9].
+      const debutDuNom = Array.from(mot, c => "(" + c + "|[^ -~])").join("[^ -~]*");
+      q = q.filter("city", "imatch", "^[^a-z0-9]*" + debutDuNom);
+    }
+  }
+  if (filtre.bandeLat) {
+    // Préfiltre englobant. Les coordonnées manquantes sont résolues par le
+    // dictionnaire de villes du client ; le rayon exact y est ensuite appliqué.
+    const [sud, nord] = filtre.bandeLat;
+    q = q.or("lat.is.null,lng.is.null,and(lat.gte." + sud + ",lat.lte." + nord + ")");
+  }
+  if (apres) {
+    // Conserver la précision SQL des dates et citer les valeurs du curseur.
+    const citer = v => '"' + String(v).replace(/["\\]/g, "\\$&") + '"';
+    const date = citer(apres.date);
+    q = q.or("date_at.gt." + date + ",and(date_at.eq." + date + ",id.gt." + citer(apres.id) + ")");
+  }
+  return q.order("date_at", { ascending: true }).order("id", { ascending: true }).limit(TAILLE_PAGE_AGENDA + 1);
+}
+async function supaLoadEvents(authorId, eventId, signalerErreur = false, pageAgenda = null) {
   const lecture = ++_numeroLectureSorties;
   const etat = state, compte = MY_UID;
   if (eventId != null && !LIEN_COURT_ID_RE.test(eventId)) return [];
@@ -11277,10 +11315,11 @@ async function supaLoadEvents(authorId, eventId, signalerErreur = false) {
     // les sorties terminées depuis 30 jours au plus — pointage, avis et notes
     // de la fiche s'en servent, et elles ne prennent plus la place des sorties à
     // venir. Le profil (`authorId`) et les lectures par id ne changent pas.
-    const listeCatalogue = eventId == null && !authorId;
+    const listeCatalogue = eventId == null && !authorId && !pageAgenda;
     const borneVenir = new Date(Date.now() - 86400000).toISOString();
     const lire = (cols, recentes) => {
       let q = supa.from("events").select(cols);
+      if (pageAgenda) return requetePageAgenda(q, pageAgenda.filtre, pageAgenda.apres);
       if (eventId != null) return q.eq("id", eventId).limit(1);
       if (authorId) return q.or("author_id.eq." + authorId + ",organizer_id.eq." + authorId)
         .order("created_at", { ascending: false }).limit(60);
@@ -11315,7 +11354,11 @@ async function supaLoadEvents(authorId, eventId, signalerErreur = false) {
       console.warn("supaLoadEvents:", error.message);
       return [];
     }
-    const rows = data || [];
+    const rows = pageAgenda ? (data || []).slice(0, TAILLE_PAGE_AGENDA) : (data || []);
+    if (pageAgenda && data && data.length > rows.length) {
+      const derniere = rows[rows.length - 1];
+      pageAgenda.suite = { date: derniere.date_at, id: derniere.id };
+    }
     if (listeCatalogue) {
       // Lecture ② : mêmes colonnes que celles que la ① a obtenues. Son échec
       // n'efface pas la ① — on perd seulement les sorties terminées.

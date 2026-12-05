@@ -303,6 +303,7 @@ const inliner = (morceau) => morceau.replace(/^([ \t]*)<script src="(js\/[^"]+)"
   (m, indent, file) => indent + "<script>\n" + read(file) + indent + "</script>");
 const pageAvantContrat = inliner(htmlAvantContrat);
 const pageApresContrat = inliner(htmlApresContrat);
+const sourceAgenda = read("js/ui-v4a6-agenda.js");
 
 // 5. Contrat de release — UNE identité commune au navigateur, au cockpit et à
 //    Sentinel. Le buildId ne dépend PAS d'un timestamp : deux builds des mêmes
@@ -321,7 +322,7 @@ const pageApresContrat = inliner(htmlApresContrat);
 const commitRef = process.env.COMMIT_REF || process.env.GITHUB_SHA || null;
 const buildId = crypto.createHash("sha1")
   .update(pageAvantContrat).update("\0").update(pageApresContrat)
-  .update("\0").update(appJs).update("\0").update(css)
+  .update("\0").update(appJs).update("\0").update(css).update("\0").update(sourceAgenda)
   .digest("hex").slice(0, 12);
 const release = {
   schema: 1,
@@ -348,6 +349,19 @@ if (cibleUrl) console.log("cible Supabase de l'artefact : " + cibleUrl + " (PAS 
 const releaseBootstrap = '  <script>window.PASSIO_RELEASE=' + JSON.stringify(release).replace(/</g, "\\u003c") + ';</script>';
 html = pageAvantContrat + cibleBootstrap + releaseBootstrap + "\n" + pageApresContrat;
 
+// Le nom et le SRI désignent les octets réellement servis. Une page ouverte
+// pendant une bascule ne peut pas exécuter le calendrier d'une autre version.
+const agendaServi = process.env.PASSIO_MINIFIER_APP === "1"
+  ? execFileSync(process.execPath, [require.resolve("terser/bin/terser", { paths: [root] }),
+      path.join(root, "js/ui-v4a6-agenda.js"), "--compress", "--mangle"], { encoding: "utf8", timeout: 120000 })
+  : sourceAgenda;
+const agendaRef = "vues/agenda-" + hash10(agendaServi) + ".js";
+const metaAgenda = '<meta name="passio-agenda" content="js/ui-v4a6-agenda.js">';
+if (!html.includes(metaAgenda)) throw new Error("Adresse du module Agenda absente");
+html = html.replace(metaAgenda, '<meta name="passio-agenda" content="' + agendaRef + '" data-integrity="' + sri(agendaServi) + '">');
+fs.mkdirSync(path.join(path.dirname(outPath), "vues"), { recursive: true });
+fs.writeFileSync(path.join(path.dirname(outPath), agendaRef), agendaServi);
+
 // 6. Service worker : même buildId que le contrat de release. Une modif réelle
 //    change cet identifiant → dist/sw.js change → le navigateur réinstalle le SW.
 //    Le contrat et le cache parlent ainsi EXACTEMENT de la même release.
@@ -363,7 +377,7 @@ if (sw === swBefore) throw new Error("Ligne CACHE de sw.js introuvable — auto-
 //    un second buildId : leurs empreintes sont déjà dans le sien.
 const swAvantFichiers = sw;
 sw = sw.replace(/const FICHIERS_VERSION = \[\];/,
-  "const FICHIERS_VERSION = " + JSON.stringify([...appScripts.map(s => "./" + s.ref), "./" + cssRef]) + "; // build");
+  "const FICHIERS_VERSION = " + JSON.stringify([...appScripts.map(s => "./" + s.ref), "./" + cssRef, "./" + agendaRef]) + "; // build");
 if (sw === swAvantFichiers) throw new Error("Ligne FICHIERS_VERSION de sw.js introuvable — les fichiers de la version ne seraient plus gardés d'une mise à jour à l'autre");
 
 fs.mkdirSync(path.dirname(outPath), { recursive: true });
@@ -562,6 +576,11 @@ if (fs.existsSync(photosPassionsDir)) {
     nPhotos++;
   }
   console.log("  + img/passions/ :", nPhotos, "photo(s) de passion copiée(s)");
+}
+// Les petits projets de test du build peuvent omettre les illustrations.
+const illustrationsDemo = path.join(root, "img", "demo");
+if (fs.existsSync(illustrationsDemo)) {
+  fs.cpSync(illustrationsDemo, path.join(path.dirname(outPath), "img", "demo"), { recursive: true });
 }
 // 9. Le PILOTAGE NUAGE (pilotage/) — page téléphone autonome, hors du monolithe
 //    (ses scripts ne doivent jamais être inlinés dans l'app). Copié avec la cible publique de l’application,
