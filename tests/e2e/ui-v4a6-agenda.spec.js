@@ -22,7 +22,7 @@
 //   ⑩ les deux coupures rendent l'écran d'avant, à la lettre ;
 //   ⑪ aucun débordement de 320 à 430 px, cases du commutateur à 44 px.
 const { test, expect } = require("@playwright/test");
-const { bootOnboarded } = require("./app-helper");
+const { bootOnboarded, serviceWorkersHorsWebkit } = require("./app-helper");
 
 async function boot(page, opts = {}) {
   if (opts.killLocal) {
@@ -182,6 +182,8 @@ test.describe("Agenda avec le client HTTP local", () => {
 });
 
 test.describe("UI-4A6 — l'Agenda des activités", () => {
+  test.use({ serviceWorkers: serviceWorkersHorsWebkit });
+
   test("① la case « Agenda » se pose entre Liste et Carte, et sa vue remplace la liste", async ({ page }) => {
     const errors = { js: [], console: [], network: [] };
     await boot(page, { errors });
