@@ -607,7 +607,7 @@ test("la reconnexion relit une seule tête visible et ses compteurs", async ({ p
   expect(lectures.filter(t => t === "rpc/fil_compteurs")).toHaveLength(1);
 });
 
-test("sans filet de démarrage, la reconnexion seule peut vider le fil", async ({ page }) => {
+test("sans filet de démarrage, la reconnexion vide le fil et ne repeint pas une liste déjà vide", async ({ page }) => {
   await preparer(page, 8);
   await page.evaluate(async () => {
     window._supaReal = true;
@@ -617,10 +617,23 @@ test("sans filet de démarrage, la reconnexion seule peut vider le fil", async (
   });
   expect(await page.evaluate(() => state.supabasePosts.length)).toBe(3);
   await page.evaluate(() => {
+    document.getElementById("screen-feed").classList.add("active");
+    const rendre = window.renderFeed;
+    window.__rendusReconnexion = 0;
+    window.renderFeed = function () { window.__rendusReconnexion++; return rendre.apply(this, arguments); };
     __lignes.length = 0;
     window.dispatchEvent(new Event("online"));
   });
   await expect.poll(() => page.evaluate(() => state.supabasePosts.length)).toBe(0);
+  expect(await page.evaluate(() => __rendusReconnexion)).toBe(1);
+  const premiere = await page.evaluate(() => {
+    const tete = _feedTeteDerniereServie;
+    __lectures.length = 0;
+    window.dispatchEvent(new Event("online"));
+    return tete;
+  });
+  await expect.poll(() => page.evaluate(() => _feedTeteDerniereServie)).toBeGreaterThan(premiere);
+  expect(await page.evaluate(() => [__lectures.filter(q => q.table === "posts").length, __rendusReconnexion])).toEqual([1, 1]);
 });
 
 test("stop/start pendant une lecture lente réarme le nouveau cycle après la réponse ancienne", async ({ page }) => {

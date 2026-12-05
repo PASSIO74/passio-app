@@ -281,7 +281,11 @@ function togglePwd(id, btn) {
       const posts = await supaLoadPosts(0, null, { teteServie: seq => { tete = seq; } });
       if (!tete || tete !== _feedTeteDerniereServie) return;
       const ids = new Set(posts.map(p => p.id));
-      state.supabasePosts = posts.concat((window._feedExtraPosts || []).filter(p => !ids.has(p.id)));
+      const suivants = posts.concat((window._feedExtraPosts || []).filter(p => !ids.has(p.id)));
+      // Une tête vide confirmée retire les anciennes cartes. Si le fil était
+      // déjà vide, repeindre recréerait les images de démonstration de l'accueil.
+      if (!suivants.length && !state.supabasePosts?.length) return;
+      state.supabasePosts = suivants;
       const fil = document.getElementById("screen-feed");
       if (fil && fil.classList.contains("active")) renderFeed();
     } catch (e) { diagLog("fil_reconnexion", e && e.message); }
