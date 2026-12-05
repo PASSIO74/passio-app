@@ -103,8 +103,10 @@
   var jourMois = null;                      // clé du jour choisi en vue Mois
   var choix = null;                         // { pid, jour } : ligne, colonne ou case choisie
   var autresDeplies = false;
+  var jourMoisManuel = false;
   var pex = null;                           // { pid, label, portee, jour, plus } : page passion
   var rendu = { libre: false, exemple: false };
+  var lectures = { agenda: null, passion: null };
 
   var enPanne = false;
   var observateur = null;
@@ -177,13 +179,101 @@
   }
   function moteurPret() { return typeof allEvents === "function" && typeof _filterIrlEvents === "function"; }
 
-  function catalogue() {
+  function catalogue(lecture) {
     if (!moteurPret() || !etatPret()) return [];
-    try { return allEvents() || []; } catch (e) { fail("catalogue", e); return []; }
+    try {
+      var evs = allEvents() || [];
+      if (!lecture) return evs;
+      // Une sortie supprimée ou devenue privée peut encore être dans le cache
+      // général. La page lue pour le compte courant fait foi ici.
+      return evs.filter(function (ev) {
+        return !ev.fromSupabase || lecture.ids.has(ev.id)
+          || (!lecture.confirmee && !estPrivee(ev));
+      });
+    } catch (e) { fail("catalogue", e); return []; }
   }
   function filtrees() {
     if (!moteurPret() || !etatPret()) return [];
-    try { return _filterIrlEvents(allEvents()) || []; } catch (e) { fail("filtre", e); return []; }
+    try { return _filterIrlEvents(catalogue(lectures.agenda)) || []; } catch (e) { fail("filtre", e); return []; }
+  }
+
+  function filtreLecture(surface) {
+    var jour = minuit(new Date());
+    if (surface === "passion") {
+      return { debut: jour.toISOString(), fin: null, passions: [pex.pid], ville: "", bandeLat: null };
+    }
+    var f = fenetre();
+    if (mode === "mois") {
+      f.debut = new Date(jour.getFullYear(), jour.getMonth() + mois, 1);
+      f.fin = new Date(jour.getFullYear(), jour.getMonth() + mois + 1, 1);
+    }
+    var bandeLat = null;
+    if (irlDistanceFilter && _irlAReferenceReelle()) {
+      var centre = _irlReferenceLoc();
+      // Un degré de latitude vaut plus de 110 km avec le rayon du moteur.
+      var delta = Number(irlDistanceFilter) / 110;
+      if (Number.isFinite(delta) && delta > 0) bandeLat = [centre.lat - delta, centre.lat + delta];
+    }
+    return { debut: f.debut.toISOString(), fin: f.fin.toISOString(),
+      passions: Array.from(irlPassionFilterSet()).sort(), ville: irlCityIntentName(), bandeLat: bandeLat };
+  }
+
+  function preparerLecture(surface) {
+    if (!window._supaReal || typeof supaLoadEvents !== "function" || !etatPret() || document.hidden) return;
+    var filtre = filtreLecture(surface), cle = JSON.stringify(filtre), l = lectures[surface];
+    if (l && (l.compte !== MY_UID || l.etat !== state || l.cle !== cle)) lectures[surface] = l = null;
+    if (l || navigator.onLine === false) return;
+    l = { cle: cle, filtre: filtre, etat: state, compte: MY_UID,
+      ids: new Set(), suite: null, occupe: false, erreur: false, confirmee: false };
+    lectures[surface] = l;
+    lirePage(surface);
+  }
+
+  async function lirePage(surface) {
+    var l = lectures[surface];
+    if (!l || l.occupe) return;
+    l.occupe = true;
+    l.erreur = false;
+    var page = { filtre: l.filtre, apres: l.suite, suite: null };
+    var courante = function () {
+      return actif() && lectures[surface] === l && state === l.etat && MY_UID === l.compte
+        && (surface === "agenda" ? ouvert && ecranIrl()?.classList.contains("active") : pex && hotePex(pex.pid));
+    };
+    try {
+      var evs = await supaLoadEvents(null, null, true, page);
+      if (!courante()) { if (lectures[surface] === l) lectures[surface] = null; return; }
+      fusionnerEvenementsServeur(evs);
+      evs.forEach(function (ev) { l.ids.add(ev.id); });
+      l.suite = page.suite;
+      l.confirmee = true;
+    } catch (e) {
+      if (!courante()) { if (lectures[surface] === l) lectures[surface] = null; return; }
+      l.erreur = true;
+      fail("lecture_page", new Error("Lecture des activités interrompue"));
+    } finally { l.occupe = false; }
+    if (surface === "agenda") rendreAgenda(); else repeindrePassion();
+  }
+
+  function reprendreLectures() {
+    if (document.hidden || !actif()) return;
+    if (ouvert && ecranIrl()?.classList.contains("active")) {
+      lectures.agenda = null;
+      rendreAgenda();
+    }
+    if (pex && hotePex(pex.pid)) {
+      lectures.passion = null;
+      repeindrePassion();
+    }
+  }
+  document.addEventListener("visibilitychange", reprendreLectures);
+  window.addEventListener("online", reprendreLectures);
+
+  function partielle(l) { return l && (l.occupe || l.erreur || l.suite); }
+  function suiteHTML(l) {
+    if (!partielle(l)) return "";
+    if (l.occupe) return '<p role="status">Chargement des activités…</p>';
+    var lib = l.erreur ? "Réessayer le chargement des activités" : "Charger la suite des activités";
+    return '<button type="button" class="v4a6-lien" data-v4a6-act="suite">' + lib + '</button>';
   }
   function passion(pid) {
     try {
@@ -544,6 +634,7 @@
   function fermer(raison) {
     if (!ouvert) return;
     ouvert = false;
+    lectures.agenda = null;
     choix = null;
     document.documentElement.removeAttribute(ATTR_VUE);
     syncOnglets();
@@ -566,7 +657,10 @@
     // Un rendu qui lève laisserait la vue VIDE (la liste est masquée dessous) et
     // relancerait l'erreur à chaque `renderIRL` : le disjoncteur coupe le lot pour
     // la session et rend l'écran d'avant, une seule fois.
-    try { html = agendaHTML(); } catch (e) { enPanne = true; fail("rendu", e); appliquer(); return; }
+    try {
+      if (ecranIrl()?.classList.contains("active")) preparerLecture("agenda");
+      html = agendaHTML() + suiteHTML(lectures.agenda);
+    } catch (e) { enPanne = true; fail("rendu", e); appliquer(); return; }
     if (html === dernierHtml && c.firstChild) return;   // anti-boucle : rien n'a changé
     dernierHtml = html;
     c.innerHTML = html;
@@ -722,7 +816,7 @@
           + '" data-v4a6-act="case" data-v4a6-pid="' + esc(pid) + '" data-v4a6-jour="' + k + '" aria-pressed="' + selCase
           + '" aria-label="' + esc(lbl) + '">' + hc.html
           + (du.length > 1 ? '<span class="v4a6-plus" aria-hidden="true">+' + (du.length - 1) + "</span>" : "") + "</button>";
-      } else if (mienne && libre(cat, pid, d)) {
+      } else if (mienne && !partielle(lectures.agenda) && libre(cat, pid, d)) {
         rendu.libre = true;
         h += '<button type="button" class="v4a6-case is-libre' + col + '" data-v4a6-act="libre" data-v4a6-pid="' + esc(pid)
           + '" data-v4a6-jour="' + k + '" aria-label="' + esc("Rien de prévu en " + nom + " le " + jourLong(d) + " : proposer une activité") + '"></button>';
@@ -736,6 +830,7 @@
   // Jamais une impasse : la prochaine activité qui correspond, et la porte pour
   // proposer la première.
   function videPlanningHTML(f) {
+    if (partielle(lectures.agenda)) return "";
     var apres = filtrees().filter(function (ev) { return Number(ev.date) >= f.fin.getTime(); }).sort(parDate)[0];
     var titre = jeParticipeActif() ? "Rien de prévu pour toi sur ces 7 jours"
       : rechercheActive() ? "Aucune activité ne correspond sur ces 7 jours"
@@ -757,7 +852,7 @@
     var y = base.getFullYear(), m = base.getMonth();
     var debut = new Date(y, m, 1), fin = new Date(y, m + 1, 1);
     var evs = filtrees().filter(function (ev) { var t = Number(ev.date); return t >= debut.getTime() && t < fin.getTime(); });
-    if (!jourMois || deCle(jourMois).getMonth() !== m || deCle(jourMois).getFullYear() !== y) {
+    if (!jourMoisManuel || !jourMois || deCle(jourMois).getMonth() !== m || deCle(jourMois).getFullYear() !== y) {
       jourMois = cle(premierJour(evs, auj, debut));
     }
     var sous = mois === 0 ? "Ce mois-ci" : mois === 1 ? "Le mois prochain" : "Dans " + mois + " mois";
@@ -862,6 +957,7 @@
   }
 
   function videListeHTML() {
+    if (partielle(lectures.agenda)) return "";
     if (rechercheActive()) return '<div class="v4a6-vide"><b>Aucun résultat ici</b>Change de période ou de mot-clé.</div>';
     if (jeParticipeActif()) {
       return '<div class="v4a6-vide"><b>Rien de prévu pour toi ici</b>Réponds « Je participe » à une activité : elle apparaîtra en couleur sur ton planning.</div>';
@@ -916,14 +1012,15 @@
     var val = t.getAttribute("data-v4a6-val");
     tracerGeste("ui_v4a6_geste", act, val);
     try {
-      if (act === "toutes") { if (typeof setIrlPassionsToutes === "function") setIrlPassionsToutes(); }
+      if (act === "suite") { lirePage("agenda"); rendreAgenda(); }
+      else if (act === "toutes") { if (typeof setIrlPassionsToutes === "function") setIrlPassionsToutes(); }
       else if (act === "miennes") { if (typeof setIrlPassionsMiennes === "function") setIrlPassionsMiennes(); }
       else if (act === "mode") { if (val !== mode) { mode = val === "mois" ? "mois" : "semaine"; choix = null; rendreAgenda(); } }
       else if (act === "groupe") { groupe = val === "jour" ? "jour" : "passion"; rendreAgenda(); }
       else if (act === "prec" || act === "suiv") {
         var pas = act === "suiv" ? 1 : -1;
         if (mode === "semaine") semaine = Math.max(0, Math.min(SEMAINES_MAX, semaine + pas));
-        else { mois = Math.max(0, Math.min(MOIS_MAX, mois + pas)); jourMois = null; }
+        else { mois = Math.max(0, Math.min(MOIS_MAX, mois + pas)); jourMois = null; jourMoisManuel = false; }
         choix = null;
         rendreAgenda();
       }
@@ -938,7 +1035,7 @@
         choix = null;
         rendreAgenda();
       }
-      else if (act === "mois-jour") { jourMois = jour; rendreAgenda(); versListe(); }
+      else if (act === "mois-jour") { jourMois = jour; jourMoisManuel = true; rendreAgenda(); versListe(); }
       else if (act === "libre") proposerJour(pid, jour, "rencontrer", null);
       else if (act === "proposer") { track("ui_v4a6_proposer", { v: VERSION, src: "rencontrer", j: 0 }); creer(choix && choix.pid, null); }
       else if (act === "fiche") ouvrirFiche(id, false);
@@ -991,28 +1088,28 @@
   function pexHTML() {
     var pid = pex.pid, p = passion(pid);
     var nom = pex.label || p.label || "Passion";
-    var toutes = catalogue().filter(function (ev) {
+    var toutes = catalogue(lectures.passion).filter(function (ev) {
       return ev && String(ev.passion) === pid && !estAnnule(ev) && !estTermine(ev);
     }).sort(parDate);
     var ref = reference();
     var kms = {};
     toutes.forEach(function (ev) { kms[ev.id] = ref ? distanceKm(ev, ref) : null; });
     var proches = ref ? toutes.filter(function (ev) { var km = kms[ev.id]; return km !== null && km <= PEX_RAYON_KM; }) : [];
-    if (!ref) pex.portee = "partout";
-    else if (!pex.portee) pex.portee = proches.some(function (ev) { return !estExemple(ev); }) ? "pres" : "partout";
-    var evs = pex.portee === "pres" ? proches : toutes;
+    var portee = ref && (pex.portee || (proches.some(function (ev) { return !estExemple(ev); }) ? "pres" : "partout"));
+    var evs = portee === "pres" ? proches : toutes;
     var reelles = function (l) { return l.filter(function (ev) { return !estExemple(ev); }).length; };
     var ex = evs.length - reelles(evs);
 
-    var compte = (reelles(evs) ? reelles(evs) + " à venir" : "Rien à venir") + (ex ? " · " + pluriel(ex, "exemple") : "");
+    var incomplet = partielle(lectures.passion);
+    var compte = (reelles(evs) ? reelles(evs) + " à venir" : incomplet ? "" : "Rien à venir") + (ex ? " · " + pluriel(ex, "exemple") : "");
     var h = '<div class="section-title v4a6-pex-titre">Agenda<span class="v4a6-pex-compte">' + esc(compte) + "</span></div>";
 
     if (ref) {
       var lieu = ref.nom ? "Près " + deVille(ref.nom) : "Près de toi";
       h += '<div class="v4a6-portee" role="group" aria-label="Où ?">'
-        + '<button type="button" class="v4a6-chip" data-v4a6-act="pex-portee" data-v4a6-val="pres" aria-pressed="' + (pex.portee === "pres") + '">'
+        + '<button type="button" class="v4a6-chip" data-v4a6-act="pex-portee" data-v4a6-val="pres" aria-pressed="' + (portee === "pres") + '">'
         + ICONE_LIEU + esc(lieu) + '<span class="v4a6-chip-n">· ' + reelles(proches) + "</span></button>"
-        + '<button type="button" class="v4a6-chip" data-v4a6-act="pex-portee" data-v4a6-val="partout" aria-pressed="' + (pex.portee === "partout") + '">'
+        + '<button type="button" class="v4a6-chip" data-v4a6-act="pex-portee" data-v4a6-val="partout" aria-pressed="' + (portee === "partout") + '">'
         + 'Partout<span class="v4a6-chip-n">· ' + reelles(toutes) + "</span></button></div>";
     }
 
@@ -1026,10 +1123,10 @@
       var sel = pex.jour === k;
       var moi = du.some(jeParticipe);
       var points = du.slice(0, 3).map(function (ev) { return estExemple(ev) ? '<i class="is-exemple"></i>' : "<i></i>"; }).join("");
-      var lbl = jourLong(d) + (du.length ? " : " + pluriel(du.length, "activité") + (moi ? ", tu participes" : "") : " : rien de prévu, proposer une activité");
+      var lbl = jourLong(d) + (du.length ? " : " + pluriel(du.length, "activité") + (moi ? ", tu participes" : "") : incomplet ? "" : " : rien de prévu, proposer une activité");
       h += '<button type="button" class="v4a6-bj' + (i === 0 ? " is-auj" : "") + (we ? " is-we" : "") + (du.length ? " is-pleine" : "") + (moi ? " is-moi" : "") + (sel ? " is-sel" : "")
         + '" data-v4a6-act="' + (du.length ? "pex-jour" : "pex-libre") + '" data-v4a6-jour="' + k + '"'
-        + (du.length ? ' aria-pressed="' + sel + '"' : "") + ' aria-label="' + esc(lbl) + '">'
+        + (du.length ? ' aria-pressed="' + sel + '"' : incomplet ? " disabled" : "") + ' aria-label="' + esc(lbl) + '">'
         + '<span class="v4a6-bj-j">' + (i === 0 ? "AUJ." : JOURS_MAJ[d.getDay()]) + '</span><span class="v4a6-bj-n">' + d.getDate()
         + '</span><span class="v4a6-bj-p" aria-hidden="true">' + points + "</span></button>";
     }
@@ -1043,8 +1140,8 @@
       h += '<div class="v4a6-pastille">' + esc(jourLong(deCle(pex.jour)))
         + '<button type="button" data-v4a6-act="pex-effacer" aria-label="Voir toutes les dates">✕</button></div>';
     }
-    if (!liste.length) {
-      h += '<div class="v4a6-vide"><b>' + esc("Aucune activité " + nom + " prévue" + (pex.portee === "pres" && ref ? " près de toi" : "")) + "</b>"
+    if (!liste.length && !incomplet) {
+      h += '<div class="v4a6-vide"><b>' + esc("Aucune activité " + nom + " prévue" + (portee === "pres" && ref ? " près de toi" : "")) + "</b>"
         + esc("Lance la première : les passionnés de " + nom + " la verront ici et dans Rencontrer.") + "</div>";
     } else {
       var montrer = pex.jour || pex.plus ? liste : liste.slice(0, PEX_AVANT_PLUS);
@@ -1052,7 +1149,7 @@
       montrer.forEach(function (ev) {
         var g = estExemple(ev) ? "Exemples" : groupePex(minuit(dateDe(ev)));
         if (!pex.jour && g !== courant) { h += '<div class="v4a6-grp">' + esc(g) + "</div>"; courant = g; }
-        var dist = pex.portee === "partout" && ref && !chiffresMasques(ev) ? texteDistance(kms[ev.id]) : "";
+        var dist = portee !== "pres" && ref && !chiffresMasques(ev) ? texteDistance(kms[ev.id]) : "";
         h += ligneHTML(ev, "date", false, dist);
       });
       if (!pex.jour && !pex.plus && liste.length > PEX_AVANT_PLUS) {
@@ -1061,7 +1158,7 @@
           + (reste === 1 ? "Voir l'autre activité" : "Voir les " + reste + " autres activités") + "</button>";
       }
     }
-    h += '<div class="v4a6-pex-actions">'
+    h += suiteHTML(lectures.passion) + '<div class="v4a6-pex-actions">'
       + '<button type="button" class="v4a6-pex-complet" data-v4a6-act="pex-complet">' + ICONE_CAL + "Ouvrir l'agenda complet</button>"
       + '<button type="button" class="v4a6-pex-proposer" data-v4a6-act="pex-proposer">' + esc("＋ Proposer une activité " + nom) + "</button>"
       + "</div>";
@@ -1081,6 +1178,7 @@
     if (!actif()) return false;                       // verrou de coupure
     if (!hotePex(pid)) return false;
     pex = { pid: String(pid), label: String(label || ""), retour: retour ? String(retour) : "", portee: null, jour: null, plus: false };
+    lectures.passion = null;
     return peindre();
   }
 
@@ -1090,6 +1188,7 @@
     var hote = hotePex(pex.pid);
     if (!hote) return false;
     try {
+      preparerLecture("passion");
       hote.innerHTML = pexHTML();
       hote.setAttribute(MARQUEUR_PEX, "1");
       if (!hote.hasAttribute("data-v4a6-ecoute")) {
@@ -1144,7 +1243,8 @@
     var pid = pex.pid, label = pex.label;
     tracerGeste("ui_v4a6_pex", act, val);
     try {
-      if (act === "pex-portee") { pex.portee = val === "pres" ? "pres" : "partout"; pex.jour = null; pex.plus = false; repeindrePassion(); }
+      if (act === "suite") { lirePage("passion"); repeindrePassion(); }
+      else if (act === "pex-portee") { pex.portee = val === "pres" ? "pres" : "partout"; pex.jour = null; pex.plus = false; repeindrePassion(); }
       else if (act === "pex-jour") { pex.jour = pex.jour === jour ? null : jour; repeindrePassion(); }
       else if (act === "pex-effacer") { pex.jour = null; repeindrePassion(); }
       else if (act === "pex-plus") { pex.plus = true; repeindrePassion(); }
@@ -1173,6 +1273,7 @@
     poserConteneur();
     syncOnglets();
     if (ouvert) {
+      if (!ecranIrl()?.classList.contains("active")) lectures.agenda = null;
       if (!document.documentElement.hasAttribute(ATTR_VUE)) document.documentElement.setAttribute(ATTR_VUE, "agenda");
       rendreAgenda();
     }
@@ -1194,7 +1295,7 @@
     if (!ecran) return;
     try {
       observateur = new MutationObserver(planifier);
-      observateur.observe(ecran, { childList: true });
+      observateur.observe(ecran, { childList: true, attributes: true, attributeFilter: ["class"] });
     } catch (e) { fail("observateur", e); observateur = null; }
   }
 
@@ -1231,6 +1332,7 @@
     if (!actif()) {
       var etaitOuvert = ouvert;
       ouvert = false;
+      lectures.agenda = lectures.passion = null;
       choix = null;
       dernierHtml = "";
       root.classList.remove(ROOT_CLASS);
