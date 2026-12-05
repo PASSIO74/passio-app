@@ -190,7 +190,11 @@ function passioTexteMentionsLegales() {
     // Photos des passions (2026-12-02) : images de Wikimedia Commons sous licence
     // libre (CC BY, CC BY-SA, domaine public…). Les licences « BY » exigent de
     // nommer l'auteur : la liste complète est dans « Crédits photos ».
-    p("Photos des passions.", 'Les photos qui illustrent les passions proviennent de Wikimedia Commons, sous licences libres. L’auteur et la licence de chacune sont indiqués dans « Crédits photos ».') +
+    // ⚠️ (2026-12-05) Le texte ne promet QUE ce que l'écran affiche : auteur,
+    // licence et modification pour un crédit vérifié ; sinon la mention « en
+    // cours de vérification » et le lien vers la page source. Les photos
+    // publiées par les membres ne sont pas concernées.
+    p("Photos des passions.", 'Les photos du catalogue qui illustrent les passions proviennent de Wikimedia Commons ; PASSIO les recadre au carré et les réduit. « Crédits photos » indique pour chacune la page source et, lorsque le crédit a été vérifié, l’auteur, la licence (avec son lien) ou le statut de domaine public. Un crédit qui n’a pas encore été vérifié y est signalé comme tel. Les photos publiées par les membres restent la propriété de leurs auteurs.') +
     p("Données personnelles.", 'Voir la politique de confidentialité, accessible depuis Paramètres → Support. Réclamation possible auprès de la CNIL (cnil.fr).') +
     '<p style="margin:0;font-size:11.5px;">Conditions générales d’utilisation : accessibles depuis Paramètres → Support et depuis l’écran de création de compte.</p>';
 }

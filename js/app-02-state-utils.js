@@ -6637,29 +6637,110 @@ function openLegalNotice() {
 // produit par scripts/passions-photos/telecharger.py. Chargé À LA DEMANDE (jamais
 // au démarrage). Auteur et licence viennent de Wikimedia : texte d'un tiers,
 // toujours échappé ; le lien est RECONSTRUIT ici depuis le nom de fichier.
+//
+// ⚠️ CRÉDIT VÉRIFIÉ OU DÉCLARÉ NON VÉRIFIÉ, JAMAIS UN CRÉDIT VIDE (2026-12-05).
+// Les mentions légales annonçaient « l'auteur et la licence de chacune » alors
+// que les 2 009 entrées du fichier avaient ces deux champs vides : l'écran ne
+// montrait qu'un lien « source » (« Photographier les aurores », Mortimer
+// Bay-1.jpg). Une entrée est VÉRIFIÉE quand l'étape `licences` du script en a
+// rapporté la licence ET l'auteur (ou un statut de domaine public) ; sinon
+// l'écran le DIT (« crédit en cours de vérification ») au lieu de l'ancien repli
+// d'auteur générique, qui passait pour un crédit. Une passion qui HÉRITE de la photo
+// d'une passion plus générale est nommée sous celle-ci (« Aussi pour »), sans
+// dupliquer la ligne. Verrou : tests/unit/credits-photos-passions.test.mjs et
+// tests/e2e/credits-photos-passions.spec.js.
 // ---------------------------------------------------------------------------
+// Produire (telecharger.py `produire_image`) recadre au carré et réduit à 192 px.
+var CREDITS_PHOTOS_MODIFICATION = "recadrée au carré et réduite par PASSIO";
+
+function _creditPhotoDomainePublic(licence) {
+  return /^(public domain|domaine public|pd\b|pd-|cc0)/i.test(String(licence || "").trim());
+}
+
+// « verifie » | « non_verifie » — une entrée à moitié remplie (licence sans
+// auteur hors domaine public, auteur sans licence) n'est PAS un crédit.
+function _creditPhotoStatut(c) {
+  var nom = String((c && c[0]) || "").trim();
+  var auteur = String((c && c[1]) || "").trim();
+  var licence = String((c && c[2]) || "").trim();
+  if (!nom || !licence) return "non_verifie";
+  if (auteur || _creditPhotoDomainePublic(licence)) return "verifie";
+  return "non_verifie";
+}
+
+// Lien de l'acte de licence, reconstruit depuis le nom court de Commons
+// (« CC BY-SA 4.0 », « CC BY 2.0 de », « CC0 »). Inconnu : null (la page
+// source, toujours liée, porte alors le texte de la licence).
+function _creditPhotoLienLicence(licence) {
+  var s = String(licence || "").trim();
+  var m = /^CC[ -]BY((?:-(?:SA|NC|ND))*)[ -]([0-9]\.[0-9])(?:[ -]([a-z]{2}))?$/i.exec(s);
+  if (m) return "https://creativecommons.org/licenses/by" + m[1].toLowerCase() + "/" + m[2] + "/" + (m[3] ? m[3].toLowerCase() + "/" : "");
+  if (/^CC0(?: 1\.0)?$/i.test(s)) return "https://creativecommons.org/publicdomain/zero/1.0/";
+  if (/^(public domain mark|PDM)(?: 1\.0)?$/i.test(s)) return "https://creativecommons.org/publicdomain/mark/1.0/";
+  return null;
+}
+
 function openCreditsPhotosPassions() {
   openModal('<div class="modal-handle"></div><div class="modal-title">Crédits photos</div>' +
     '<div id="creditsPhotosPassions" style="font-size:12.5px;color:var(--muted);">Chargement…</div>' +
     '<button class="btn primary block" onclick="openLegalNotice()" style="margin-top:14px;">Retour</button>');
+  // Le référentiel (libellés des 5 001 passions) est chargé avec le fichier :
+  // sans lui, une ligne s'intitulait « photo-aurores ». Son échec n'empêche rien.
+  var referentiel = Promise.resolve();
+  try { if (window.PassioPassions && PassioPassions.actif()) referentiel = Promise.resolve(PassioPassions.charger()).catch(function () {}); } catch (e) {}
   fetch("data/passions-photos-credits.json", { cache: "force-cache" })
     .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+    .then(function (d) { return referentiel.then(function () { return d; }); })
     .then(function (d) {
       var cible = document.getElementById("creditsPhotosPassions");
       if (!cible) return;
       var photos = (d && d.photos) || {};
+      var herite = (d && d.herite) || {};
+      var libelleDe = function (id) {
+        try { var m = passionById(id); if (m && m.label && m.label !== "Passion") return m.label; } catch (e) {}
+        return id;
+      };
+      // Héritage : une ligne par FICHIER produit, les passions qui le reprennent
+      // nommées dessous (jamais une ligne de crédit en double).
+      var aussi = {};
+      Object.keys(herite).forEach(function (id) {
+        var a = herite[id];
+        if (typeof a === "string" && photos[a]) (aussi[a] = aussi[a] || []).push(libelleDe(id));
+      });
+      var nVerifies = 0;
       var lignes = Object.keys(photos).map(function (id) {
-        var c = photos[id] || [];
-        var nom = String(c[0] || ""), libelle = id;
-        try { var m = passionById(id); if (m && m.label && m.label !== "Passion") libelle = m.label; } catch (e) {}
-        return { libelle: libelle, nom: nom, auteur: String(c[1] || ""), licence: String(c[2] || "") };
+        var c = Array.isArray(photos[id]) ? photos[id] : [];
+        var statut = _creditPhotoStatut(c);
+        if (statut === "verifie") nVerifies++;
+        return { id: id, libelle: libelleDe(id), nom: String(c[0] || "").trim(), auteur: String(c[1] || "").trim(),
+          licence: String(c[2] || "").trim(), statut: statut,
+          aussi: (aussi[id] || []).sort(function (a, b) { return a.localeCompare(b, "fr"); }) };
       }).sort(function (a, b) { return a.libelle.localeCompare(b.libelle, "fr"); });
-      cible.innerHTML = '<p style="margin:0 0 10px;">Photos de Wikimedia Commons, sous licences libres. Une passion sans photo propre reprend celle de la passion plus générale.</p>' +
+      var nAVerifier = lignes.length - nVerifies;
+      var lien = function (url, texte) {
+        return '<a href="' + safeUrlAttr(url) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(texte) + '</a>';
+      };
+      cible.innerHTML = '<p style="margin:0 0 10px;">Photos de Wikimedia Commons, ' + escapeHtml(CREDITS_PHOTOS_MODIFICATION) +
+        '. Une passion sans photo propre reprend celle de la passion plus générale : elle est nommée sous celle-ci.</p>' +
+        '<p class="credits-photos-compte" style="margin:0 0 10px;">' + nVerifies + ' photo' + (nVerifies > 1 ? 's' : '') + ' au crédit vérifié · ' +
+        nAVerifier + ' dont l’auteur et la licence sont en cours de vérification (la page source de Wikimedia Commons les indique).</p>' +
         lignes.map(function (l) {
-          var lien = "https://commons.wikimedia.org/wiki/File:" + encodeURIComponent(l.nom.replace(/ /g, "_"));
-          return '<div style="padding:6px 0;border-bottom:1px solid var(--border);"><strong style="color:var(--text);">' + escapeHtml(l.libelle) + '</strong> — ' +
-            (l.auteur || l.licence ? escapeHtml(l.auteur || "auteur non précisé") + (l.licence ? ' · ' + escapeHtml(l.licence) : '') : 'auteur et licence indiqués sur la page source') +
-            ' · <a href="' + safeUrlAttr(lien) + '" target="_blank" rel="noopener noreferrer">source</a></div>';
+          var source = "https://commons.wikimedia.org/wiki/File:" + encodeURIComponent(l.nom.replace(/ /g, "_"));
+          var credit;
+          if (l.statut === "verifie") {
+            var urlLicence = _creditPhotoLienLicence(l.licence);
+            var pd = _creditPhotoDomainePublic(l.licence);
+            credit = (l.auteur ? 'Photo : ' + escapeHtml(l.auteur) + ' · ' : '') +
+              (pd ? 'Domaine public' + (/^(public domain|domaine public)$/i.test(l.licence) ? '' : ' (' + (urlLicence ? lien(urlLicence, l.licence) : escapeHtml(l.licence)) + ')')
+                  : 'Licence ' + (urlLicence ? lien(urlLicence, l.licence) : escapeHtml(l.licence))) +
+              ' · ' + lien(source, "source : Wikimedia Commons") + ' · ' + escapeHtml(CREDITS_PHOTOS_MODIFICATION);
+          } else {
+            credit = 'crédit en cours de vérification · ' + lien(source, "page source");
+          }
+          return '<div class="credit-photo" data-credit-photo="' + escapeHtml(l.id) + '" data-statut="' + escapeHtml(l.statut) + '" style="padding:6px 0;border-bottom:1px solid var(--border);">' +
+            '<strong style="color:var(--text);">' + escapeHtml(l.libelle) + '</strong> — ' + credit +
+            (l.aussi.length ? '<div class="credit-photo-aussi" style="font-size:11.5px;margin-top:2px;">Aussi pour : ' + escapeHtml(l.aussi.join(", ")) + '</div>' : '') +
+            '</div>';
         }).join("");
     })
     .catch(function () {
