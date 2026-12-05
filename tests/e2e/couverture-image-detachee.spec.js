@@ -23,7 +23,7 @@ const { bootOnboarded } = require("./app-helper");
 // est une fonction de bord de la production : le serveur de banc ne la connaît pas).
 const GIF_1PX = Buffer.from("R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==", "base64");
 
-test.describe("couverture d'une carte : le load d'une image détachée", () => {
+test.describe("couvertures et affiches de démonstration", () => {
   // ⚠️ SANS SERVICE WORKER : une fois la page contrôlée, c'est le worker qui demande l'image, et une
   // requête émise par un worker échappe à `page.route` — le banc recevait le 404 du serveur statique
   // au lieu de son image, donc `error` au lieu de `load` (mesuré en écrivant cette suite).
@@ -80,5 +80,50 @@ test.describe("couverture d'une carte : le load d'une image détachée", () => {
     }, gabarit.toString());
     await expect(page.locator("#bancCouverture .post-cover-photo.cover-ok"), "la légende de repli est retirée une fois la photo arrivée").toHaveCount(1, { timeout: 15000 });
     expect(erreurs).toEqual([]);
+  });
+
+  test("le skate s’affiche depuis les WebP locaux dans le fil, le profil et le lecteur de bobines", async ({ page }) => {
+    const origine = new URL(page.url()).origin;
+    const portrait = origine + "/img/demo/skate-portrait.webp";
+    const couverture = origine + "/img/demo/skate-couverture.webp";
+    const adresses = await page.evaluate(() => {
+      const reel = getSeedReelPosts().find((r) => r.id === "reel_seed_sport_skate_1");
+      const banc = document.createElement("section");
+      banc.id = "bancSkate";
+      banc.innerHTML = renderPostCover({ cover: "skate" }, { label: "Sport" })
+        + miniatureVideoPubliqueHTML(reel.poster, reel.video) + reelMediaHTML(reel);
+      document.body.appendChild(banc);
+      for (const img of banc.querySelectorAll("img")) img.loading = "eager";
+      return {
+        profil: banc.querySelector('img[alt="Aperçu de la bobine"]').src,
+        fil: banc.querySelector(".post-cover-img").src,
+        poster: banc.querySelector("video").poster,
+        variantePortrait: resolveCoverUrl("skate"),
+        mini: imageDemo(COVER_PHOTOS.skate, "mini"),
+        avatar: passionPhotoUrlSocle({ photo: COVER_PHOTOS.skate }),
+        formatInconnu: imageDemo(COVER_PHOTOS.skate, "grand"),
+        autre: imageDemo(COVER_PHOTOS.gym, "couverture"),
+      };
+    });
+    expect(adresses).toEqual({
+      profil: portrait,
+      fil: couverture,
+      poster: portrait,
+      variantePortrait: portrait,
+      mini: origine + "/img/demo/skate-mini.webp",
+      avatar: origine + "/img/demo/skate-avatar.webp",
+      formatInconnu: null,
+      autre: origine + "/demo/u/photo-1534438327276-14e5300c3a48/couverture",
+    });
+    await expect(page.locator("#bancSkate .post-cover-photo")).toHaveClass(/cover-ok/);
+    await expect(page.locator('#bancSkate img[alt="Aperçu de la bobine"]')).toHaveJSProperty("naturalWidth", 720);
+    expect(await page.evaluate(async (urls) => Promise.all(urls.map(async (url) => {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      return [img.naturalWidth, img.naturalHeight];
+    })), [adresses.fil, adresses.poster, adresses.avatar, adresses.mini])).toEqual([
+      [900, 560], [720, 1280], [200, 200], [160, 160],
+    ]);
   });
 });

@@ -45,6 +45,23 @@ test("① un identifiant et un format de la liste : l'image d'Unsplash, aux mêm
   }
 });
 
+test("les quatre anciennes adresses du skate mènent à des WebP locaux, même sans Unsplash", async () => {
+  for (const format of Object.keys(FORMATS)) {
+    const chemin = "/demo/u/photo-1543364195-077a52659557/" + format;
+    for (const method of ["GET", "HEAD"]) {
+      const r = await get(chemin, { method });
+      assert.equal(r.status, 302);
+      assert.equal(r.headers.get("location"), "/img/demo/skate-" + format + ".webp");
+      assert.equal(r.headers.get("x-content-type-options"), "nosniff");
+      if (method === "HEAD") assert.equal(r.headers.get("cache-control"), "no-store");
+    }
+    const octets = fs.readFileSync(path.join(RACINE, "img", "demo", "skate-" + format + ".webp"));
+    assert.equal(octets.toString("ascii", 0, 4), "RIFF");
+    assert.equal(octets.toString("ascii", 8, 12), "WEBP");
+  }
+  assert.equal(appels.length, 0);
+});
+
 test("② hors liste : 404 sans aucune lecture d'origine", async () => {
   for (const chemin of [
     "/demo/u/photo-1111111111111-aaaaaaaaaaaa/couverture",   // identifiant inventé
