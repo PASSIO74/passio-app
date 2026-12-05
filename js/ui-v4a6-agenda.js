@@ -103,6 +103,7 @@
   var jourMois = null;                      // clé du jour choisi en vue Mois
   var choix = null;                         // { pid, jour } : ligne, colonne ou case choisie
   var autresDeplies = false;
+  var jourMoisManuel = false;
   var pex = null;                           // { pid, label, portee, jour, plus } : page passion
   var rendu = { libre: false, exemple: false };
   var lectures = { agenda: null, passion: null };
@@ -902,7 +903,7 @@
     var y = base.getFullYear(), m = base.getMonth();
     var debut = new Date(y, m, 1), fin = new Date(y, m + 1, 1);
     var evs = filtrees().filter(function (ev) { var t = Number(ev.date); return t >= debut.getTime() && t < fin.getTime(); });
-    if (!jourMois || deCle(jourMois).getMonth() !== m || deCle(jourMois).getFullYear() !== y) {
+    if (!jourMoisManuel || !jourMois || deCle(jourMois).getMonth() !== m || deCle(jourMois).getFullYear() !== y) {
       jourMois = cle(premierJour(evs, auj, debut));
     }
     var sous = mois === 0 ? "Ce mois-ci" : mois === 1 ? "Le mois prochain" : "Dans " + mois + " mois";
@@ -1070,7 +1071,7 @@
       else if (act === "prec" || act === "suiv") {
         var pas = act === "suiv" ? 1 : -1;
         if (mode === "semaine") semaine = Math.max(0, Math.min(SEMAINES_MAX, semaine + pas));
-        else { mois = Math.max(0, Math.min(MOIS_MAX, mois + pas)); jourMois = null; }
+        else { mois = Math.max(0, Math.min(MOIS_MAX, mois + pas)); jourMois = null; jourMoisManuel = false; }
         choix = null;
         rendreAgenda();
       }
@@ -1085,7 +1086,7 @@
         choix = null;
         rendreAgenda();
       }
-      else if (act === "mois-jour") { jourMois = jour; rendreAgenda(); versListe(); }
+      else if (act === "mois-jour") { jourMois = jour; jourMoisManuel = true; rendreAgenda(); versListe(); }
       else if (act === "libre") proposerJour(pid, jour, "rencontrer", null);
       else if (act === "proposer") { track("ui_v4a6_proposer", { v: VERSION, src: "rencontrer", j: 0 }); creer(choix && choix.pid, null); }
       else if (act === "fiche") ouvrirFiche(id, false);

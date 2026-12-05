@@ -11259,13 +11259,18 @@ function requetePageAgenda(q, filtre, apres) {
   if (filtre.fin) q = q.gte("date_at", filtre.debut).lt("date_at", filtre.fin);
   else {
     // La page passion conserve aussi les activités commencées encore en cours.
-    q = q.or("date_at.gte." + filtre.debut + ",end_at.gte." + filtre.debut);
+    const sansFin = new Date(Date.parse(filtre.debut) - IRL_DEFAULT_DURATION_MS).toISOString();
+    q = q.or("date_at.gte." + sansFin + ",end_at.gte." + filtre.debut);
   }
-  if (filtre.passions.length) q = q.in("passion_id", filtre.passions);
+  // Une sélection exceptionnellement longue reste appliquée par le moteur.
+  // Éviter qu'une liste de centaines d'identifiants dépasse la taille d'URL.
+  if (filtre.passions.length && encodeURIComponent(filtre.passions.join(",")).length <= 3072) {
+    q = q.in("passion_id", filtre.passions);
+  }
   if (filtre.ville) {
     // Une ville correspond par préfixe de mot DANS LES DEUX SENS. Garder les
     // graphies accentuées pour le pliage exact du moteur (_normIrlCityName).
-    const mot = _normIrlCityName(filtre.ville).split(" ")[0];
+    const mot = _normIrlCityName(filtre.ville).split(" ")[0].slice(0, 24);
     if (mot) {
       // Une lettre accentuée peut être précomposée ou suivie d'un diacritique.
       // Le motif est construit exclusivement à partir des caractères [a-z0-9].
