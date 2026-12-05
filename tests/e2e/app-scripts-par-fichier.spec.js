@@ -688,6 +688,20 @@ test.describe("avec le vrai worker : ce qui part sur le réseau", () => {
   const controleur = () => !!navigator.serviceWorker.controller;
   const lireBuild = (page) => page.evaluate(() => (window.PASSIO_RELEASE && window.__appPrete === true) ? window.PASSIO_RELEASE.buildId : null).catch(() => null);
 
+  test("l’agenda se lance pour la première fois hors ligne après installation", async ({ page, context }) => {
+    await page.goto(adresse());
+    await page.waitForFunction(controleur, null, { polling: 50, timeout: 20000 });
+    const ref = await page.locator('meta[name="passio-agenda"]').getAttribute("content");
+    const source = page.locator('script[src="' + ref + '"]');
+    await expect(source).toHaveCount(0);
+    expect(await page.evaluate((url) => caches.match(url).then(Boolean), ref)).toBe(true);
+    await context.setOffline(true);
+    await page.evaluate(() => { goTo("irl"); document.getElementById("v4a6Onglet").click(); });
+    await expect(page.locator("#v4a6Onglet")).toHaveAttribute("aria-selected", "true");
+    await expect(source).toHaveCount(1);
+    await expect(page.locator("#v4a6Agenda h2").filter({ hasText: /^Planning$/ })).toHaveCount(1);
+  });
+
   test("④ une version qui ne change qu'un script ne fait retélécharger QUE lui", async ({ page }) => {
     // Première visite : les 9 scripts et la feuille de style, rien d'autre de
     // versionné. Chacun part une fois pour la page (le preload sert l'exécution), et

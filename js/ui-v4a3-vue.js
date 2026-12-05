@@ -234,6 +234,7 @@
         wrap.appendChild(b);
       })(VUES[i]);
     }
+    if (window.PassioUIV4A6) window.PassioUIV4A6.poserOnglet(wrap);
     return wrap;
   }
 

@@ -133,7 +133,7 @@ test("② la liste du ① contient tout ce qu'index.html déclare et les gardes 
 });
 
 test("③ le CSS et le HTML changent toujours le buildId", () => {
-  for (const rel of ["styles.css", "index.html"]) {
+  for (const rel of ["styles.css", "index.html", "js/ui-v4a6-agenda.js"]) {
     assert.notEqual(construire({ muter: rel }).contrat.buildId, temoin.contrat.buildId, rel);
   }
 });

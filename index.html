@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="fr">
 <head>
+  <meta name="passio-agenda" content="js/ui-v4a6-agenda.js">
   <meta charset="UTF-8" />
   <title>PASSIO — Le réseau social de tes passions</title>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
@@ -1775,14 +1776,14 @@
 
 <!-- UI-4A6 (« Agenda » : quatrième vue de Rencontrer, et l'agenda en tête de la
      page de chaque passion) — hors bloc app : composant autonome (IIFE
-     window.PassioUIV4A6), inliné individuellement au build. ACTIF PAR DÉFAUT ;
+     window.PassioUIV4A6), chargé au premier affichage. ACTIF PAR DÉFAUT ;
      coupé par localStorage.passio_ui_4a6="0" ou window.PASSIO_UI_4A6=false.
      ⚠️ Chargé APRÈS ui-v4a3-vue.js, ui-v4a4-outils.js et ui-v4a5-filtres.js : il
      AJOUTE une case au commutateur (juste avant « Carte ») sans le reconstruire,
      et son écouteur de capture passe après celui d'UI-4A5. Aucun moteur : la
      liste vient de _filterIrlEvents(allEvents()), les gestes sont ceux de la
      carte UI-4A2 (setEventRsvp, openEventRsvpSheet, openEventDetails). -->
-<script src="js/ui-v4a6-agenda.js"></script>
+<script src="js/agenda-chargeur.js"></script>
 
 <!-- UI V6 (§9 composer de publication, §11 sortie des mécaniques économiques) —
      hors bloc app : composant autonome (IIFE window.PassioUIV6), inliné
