@@ -313,7 +313,7 @@ vérifie le refus réseau/run/FFI. Il ne s'agit pas d'un confinement général d
 L'extracteur de configuration exige le bootstrap de types officiel, même pour `import type` :
 **seules ses trois commandes** autorisent la résolution des imports sur `edge.netlify.com:443`.
 Le cache neuf doit contenir exactement `https://edge.netlify.com/bootstrap/globals/types.ts`,
-670 octets de source, SHA256 `eaa6148ded3121d8dee62dd91c86e7fe76601df0f3ca8d7962243a30f4c8935f`.
+663 octets de source au 5 décembre 2026, SHA256 `f79afade93efdf853a0751499b13e66e79303ce1d5303e129737b51c50a431a1`.
 Son import type relatif de context.ts n'est pas chargé par ces commandes. Tout autre cache distant
 ou changement de cette source fait échouer la preuve. Les fetch applicatifs restent refusés par
 Deno. Le check facultatif Node `https://edge.netlify.com/version.txt` est bloqué et recensé ;
@@ -326,6 +326,9 @@ netlify-compat, la contre-revue, la gouvernance et l'aperçu autorisé restent r
 aucun nouveau lockfile ne doit recevoir le jeton de production avant leur validation.
 
 **Une PR Dependabot de ce dossier ne se fusionne jamais telle quelle.**
+
+Le 5 décembre 2026, l’override global de minimatch est passé à 11.0.10 pour
+corriger [GHSA-3924-r96c-gp9w](https://github.com/advisories/GHSA-3924-r96c-gp9w).
 
 - Elle tourne sans les secrets du dépôt : son job « Déploiement preview (PR) » n'a pas de jeton, et
   il échoue par construction. L'épreuve de bout en bout n'a donc jamais lieu.
