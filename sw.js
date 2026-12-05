@@ -13,6 +13,7 @@ const FICHIERS_VERSION = [];
 // Un fichier VERSIONNÉ : son adresse porte l'empreinte de son contenu (scripts/build.js :
 // `app/<nom>.js?v=<hash>`, `styles.css?v=<hash>`) — il ne change jamais sous elle.
 function estVersionne(url) {
+  if (!url.search && /\/vues\/agenda-[0-9a-f]{10}\.js$/.test(url.pathname)) return true;
   return /^\?v=[0-9a-f]{6,40}$/.test(url.search) && /\.(js|css)$/.test(url.pathname);
 }
 // Ce qu'on accepte d'en garder sans jamais le revalider : une réponse complète du
@@ -560,7 +561,7 @@ self.addEventListener("fetch", e => {
   // ⚠️ La protection de la prod vient donc du HASH, pas de ce worker : si les
   // chaînes `?v=` disparaissaient un jour du build, le mélange de versions
   // reviendrait en silence.
-  if (url.pathname.endsWith(".js") && !url.search) {
+  if (url.pathname.endsWith(".js") && !url.search && !estVersionne(url)) {
     e.respondWith(
       fetch(e.request)
         .then(res => {

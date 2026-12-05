@@ -62,6 +62,10 @@ Deux maquettes le même jour : la vue Agenda de Rencontrer (« J'adore l'idée, 
 
 ## Verrous
 
+Depuis le 5 décembre, le bouton Agenda est disponible au démarrage. Son premier clic, ou l’ouverture d’une page de passion, charge le calendrier. En production, son adresse contient l’empreinte de son contenu et le navigateur vérifie ses octets. Le service worker le prépare après le chargement de la page pour permettre une première ouverture hors ligne. Une coupure laisse la liste utilisable et un nouveau clic réessaie.
+
+Sur des builds minifiés du même commit de base, l’extraction a réduit le HTML de 496 722 à 464 443 octets avant compression et de 130 500 à 122 282 octets avec Brotli de niveau 5. Sur cinq ouvertures à froid par variante dans Chromium mobile simulé (Pixel 7, CPU ralenti quatre fois, 1,6 Mbit/s et 80 ms de latence), la première frame après l’événement de démarrage est passée de 5,07 s à 4,63 s en médiane. Le test utilisait des données locales et un cache vide.
+
 `tests/e2e/ui-v4a6-agenda.spec.js` (17) : la place de la case, le planning et ses filtres, la case libre et le jour pré-rempli, les commandes du moteur, une réponse par le vrai moteur qui repeint (bouton ET feuille), la vue Mois, l'exclusivité des quatre vues, la page passion, son état neuf et son retour au profil, l'agenda complet (sans aucune demande de position — compteur et témoin), les exemples (première visite active ou coupée), un titre piégé, les deux coupures, et l'absence de débordement à 320, 390 et 430 px.
 
 Suites historiques qui coupent le lot au boot et gardent TOUTES leurs assertions (convention des lots du commutateur) : `ui-v4a3-vue.spec.js`, `ui-v4a4-outils.spec.js`, `ui-v7-lot.spec.js` (trois cases), et un test chacune dans `lot3-fil-rencontre.spec.js` ④ et `ui-v3-passerelle.spec.js` (le bouton « Voir les activités » et « Créateurs » en tête de la page passion).

@@ -61,7 +61,7 @@
 (function () {
   "use strict";
 
-  var STORAGE_KEY = "passio_ui_4a6";
+  var chargeur = window.PassioUIV4A6;
   var ROOT_CLASS = "passio-ui-4a6";
   var VERSION = "ui4a6";
   var ATTR_VUE = "data-v4a6-vue";          // "agenda" quand la vue est ouverte
@@ -117,13 +117,7 @@
   // ══════════════════════════════════════════════════════════════════════════
   // DRAPEAU — il ne sait qu'enlever.
   // ══════════════════════════════════════════════════════════════════════════
-  function lotActif() {
-    try { if (window.PASSIO_UI_4A6 === false) return false; } catch (e) {}
-    try { if (localStorage.getItem(STORAGE_KEY) === "0") return false; } catch (e) {}
-    return true;
-  }
-
-  function actif() { return !enPanne && lotActif(); }
+  function actif() { return !enPanne && chargeur.isEnabled(); }
 
   // Un `catch` muet sur un chemin de rendu masque un ReferenceError : tout
   // échec est audible, et strictement TECHNIQUE (aucun contenu d'activité).
@@ -462,36 +456,6 @@
   function conteneur() { return document.getElementById(VUE_ID); }
   function onglet() { return document.getElementById(ONGLET_ID); }
 
-  function construireOnglet() {
-    var b = document.createElement("button");
-    b.type = "button";
-    b.id = ONGLET_ID;
-    b.className = "v4a3-onglet v4a6-onglet";
-    b.setAttribute("role", "tab");
-    b.setAttribute("aria-selected", "false");
-    b.setAttribute("aria-controls", VUE_ID);
-    b.textContent = "Agenda";
-    return b;
-  }
-
-  // Juste avant « Carte » (l'ordre de la maquette validée : Liste · Agenda ·
-  // Carte · Filtre). Ré-alignement, jamais capture : on n'écrit que si la place
-  // a changé.
-  function poserOnglet() {
-    var b = barre();
-    if (!b) return false;
-    var o = onglet();
-    if (!o) o = construireOnglet();
-    var carte = b.querySelector('[data-v4a3-onglet="carte"]');
-    var cible = carte && carte.parentNode === b ? carte : null;
-    if (o.parentNode !== b || (cible && o.nextElementSibling !== cible)) {
-      if (cible) b.insertBefore(o, cible);
-      else b.appendChild(o);
-    }
-    if (!b.hasAttribute(MARQUEUR_BARRE)) b.setAttribute(MARQUEUR_BARRE, "");
-    return true;
-  }
-
   // Rend la sélection à UI-4A3 (Liste ou Carte) — SEULEMENT si ce lot est actif :
   // sa surface `refresh` reconstruirait sinon la barre d'un lot coupé.
   function rafraichirVueListe() {
@@ -558,7 +522,7 @@
 
   function ouvrir(src) {
     if (!actif()) return;
-    if (!poserOnglet() || !poserConteneur()) return;
+    if (!chargeur.poserOnglet() || !poserConteneur()) return;
     // Trois vues exclusives : la vue Filtre se referme, et la carte quitte
     // l'écran comme en vue Liste.
     try { if (window.PassioUIV4A5 && typeof PassioUIV4A5.isOpen === "function" && PassioUIV4A5.isOpen()) PassioUIV4A5.close("vue"); }
@@ -593,21 +557,6 @@
     }, 0);
     track("ui_v4a6_ferme", { v: VERSION, r: String(raison || "") });
   }
-
-  // ⚠️ CAPTURE sur `document`, comme UI-4A5 : l'onglet Agenda s'ouvre, et un clic
-  // sur Liste, Carte ou Filtre referme l'agenda AVANT que leur propre geste ne
-  // s'applique — l'événement suit ensuite son cours normal.
-  document.addEventListener("click", function (e) {
-    if (!actif()) return;
-    var t = e.target;
-    if (!t || typeof t.closest !== "function") return;
-    if (t.closest("#" + ONGLET_ID)) {
-      e.preventDefault();
-      ouvrir("onglet");
-      return;
-    }
-    if (ouvert && (t.closest("[data-v4a3-onglet]") || t.closest("#irlToolsBtn"))) fermer("vue");
-  }, true);
 
   function rendreAgenda() {
     if (!actif() || !ouvert) return;
@@ -1220,7 +1169,7 @@
   function decorer() {
     if (!actif()) return;                             // verrou de coupure
     observerListe();
-    poserOnglet();
+    chargeur.poserOnglet();
     poserConteneur();
     syncOnglets();
     if (ouvert) {
@@ -1320,15 +1269,14 @@
   });
 
   // Surface publique unique (aucun global top-level : `audit:globals` reste vert).
-  window.PassioUIV4A6 = {
-    isEnabled: lotActif,
+  chargeur.installer({
     isActive: actif,
     apply: appliquer,
     open: function (src) { ouvrir(src || "api"); },
     close: function (raison) { fermer(raison || "api"); },
     isOpen: function () { return ouvert; },
     peindrePassion: peindrePassion,
-  };
+  });
 
   window.addEventListener("passio:app-ready", function () {
     essais = 0;
