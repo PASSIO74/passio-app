@@ -268,10 +268,56 @@ test("pagination sans trou après filtre privé et insertion temps réel, même 
   expect(r.more).toBe(false);
 });
 
+for (const staging of [false, true]) {
+  test("bascule du GET sans RPC, sur " + (staging ? "staging" : "la cible de production simulée"), async ({ page }) => {
+    await preparer(page, 20, staging, false);
+    const etats = await page.evaluate(async () => {
+      window.__rpcPresent = true;
+      const ligne = __lignes[5];
+      ligne.shared_from_post_id = "origine";
+      ligne.shared_data = JSON.stringify({ texte: "Avant la mise à jour" });
+      ligne.overlays = [{ type: "dessin", option: null }];
+      ligne.calques_json = JSON.stringify(ligne.overlays);
+      async function lire() {
+        __lectures.length = 0;
+        const carte = (await supaLoadPosts()).find(p => p.id === ligne.id);
+        const get = __lectures.find(r => r.table === "posts");
+        return { casts: get.cols.includes("calques_json:overlays::text"), format: !!get.accept,
+          rpc: __lectures.some(r => r.table === "rpc/fil_cartes_page"), texte: carte.sharedReelData.texte, calques: carte.overlays };
+      }
+      const etats = [await lire()];
+      (window.PASSIO_SUPABASE_CIBLE ||= {}).testerFilCompact = true;
+      etats.push(await lire());
+      for (const valeur of ["0", "1", "inconnu"]) {
+        localStorage.setItem("passio_fil_compact_v1", valeur);
+        etats.push(await lire());
+      }
+      localStorage.removeItem("passio_fil_compact_v1");
+      etats.push(await lire());
+      const getItem = Storage.prototype.getItem;
+      Storage.prototype.getItem = function (cle) {
+        if (cle === "passio_fil_compact_v1") throw new Error("Stockage indisponible");
+        return getItem.call(this, cle);
+      };
+      etats.push(await lire());
+      Storage.prototype.getItem = getItem;
+      localStorage.setItem("passio_fil_compact_v1", "1");
+      delete PassioCartesFil.lectureCompacteActive; // ancien module de la PWA
+      etats.push(await lire());
+      return etats;
+    });
+    const attendu = [false, staging, false, true, false, staging, false, false];
+    expect(etats).toEqual(attendu.map(compacte => ({
+      casts: compacte, format: compacte, rpc: false, texte: "Avant la mise à jour", calques: [{ type: "dessin", option: null }],
+    })));
+  });
+}
+
 test("les cartes compactes gardent les calques, le partage et un changement de visibilité", async ({ page }) => {
   await preparer(page, 20, true, false);
   const resultat = await page.evaluate(async () => {
     window.__rpcPresent = true;
+    window.PASSIO_SUPABASE_CIBLE.testerFilCompact = true;
     const row = __lignes[5];
     const calques = [{ type: "dessin", trace: [1, null, 2], option: null }];
     row.calques_json = JSON.stringify(calques);
@@ -301,6 +347,7 @@ test("le fil projette les anciens partages et isole les métadonnées invalides 
   await preparer(page, 20, true, false);
   const cartes = await page.evaluate(async () => {
     window.__rpcPresent = true;
+    window.PASSIO_SUPABASE_CIBLE.testerFilCompact = true;
     passioMediaProteges.session = async () => ({});
     const rpc = supa.rpc;
     supa.rpc = function (nom, args) {

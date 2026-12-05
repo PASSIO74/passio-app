@@ -3,7 +3,15 @@
 const PassioCartesFil = (() => {
   // Le transport en texte conserve aussi les clés nulles du JSON libre.
   const acceptDirect = "application/vnd.pgrst.array+json;nulls=stripped, application/json;q=0.9";
-  const colonnesDirectes = "id, author_id, passion_id, mood, content, media_url, created_at, edited_at, is_reel, calques_json:overlays::text, vlog, shared_from_post_id, shared_data::text, event_id, profiles!author_id(username,emoji,color,avatar_url,is_private)";
+  const colonnesHistoriques = "id, author_id, passion_id, mood, content, media_url, created_at, edited_at, is_reel, overlays, vlog, shared_from_post_id, shared_data, event_id, profiles!author_id(username,emoji,color,avatar_url,is_private)";
+  const colonnesDirectes = colonnesHistoriques.replace(" overlays,", " calques_json:overlays::text,").replace(" shared_data,", " shared_data::text,");
+  function lectureCompacteActive(urlProjet) {
+    try {
+      const choix = localStorage.getItem("passio_fil_compact_v1");
+      if (choix !== null) return choix === "1";
+      return urlProjet === "https://fcksxofaelcdmmifnwjo.supabase.co" && window.PASSIO_SUPABASE_CIBLE?.testerFilCompact === true;
+    } catch { return false; }
+  }
   function lireJson(valeur) {
     // Une colonne TEXT ou JSONB structurée prend une lecture. Une ancienne
     // écriture JSON.stringify dans un scalaire JSONB en prend une deuxième.
@@ -57,6 +65,6 @@ const PassioCartesFil = (() => {
     }
     return { ...reponse, data, cache: lignes.size ? { expiration: precedent ? precedent.expiration : maintenant + duree, lignes } : null };
   }
-  return { lire, acceptDirect, colonnesDirectes, lireCalques, normaliserLigneDirecte };
+  return { lire, acceptDirect, colonnesHistoriques, colonnesDirectes, lectureCompacteActive, lireCalques, normaliserLigneDirecte };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = PassioCartesFil;

@@ -3503,7 +3503,17 @@ responsable ; le banc `charge-realiste` simule des acteurs ACTIFS en continu, il
 
 ## Lecture directe du fil et retour en ligne (5 décembre 2026)
 
-Le navigateur et le banc demandent la même page PostgREST et autorisent le serveur à omettre les champs nuls. Les calques et les données de partage voyagent sous forme de texte JSON pour conserver leurs propriétés et les valeurs nulles des objets imbriqués. Le chargement relit les publications et les compteurs avec les droits du lecteur à chaque page.
+La production conserve par défaut la projection PostgREST historique. La variante compacte autorise le serveur à omettre les champs nuls. Ses calques et ses données de partage voyagent sous forme de texte JSON pour conserver les valeurs nulles imbriquées. Les deux formats relisent les publications et les compteurs avec les droits du lecteur à chaque page.
+
+Pour essayer le format compact sur un appareil, exécuter `localStorage.setItem("passio_fil_compact_v1", "1")` sur l’origine de l’application. La prochaine lecture utilise le format compact. Pour revenir au GET historique dès la lecture suivante, utiliser `localStorage.setItem("passio_fil_compact_v1", "0")`. Pour retrouver le réglage de la cible, utiliser `localStorage.removeItem("passio_fil_compact_v1")`.
+
+L’aperçu de PR construit avec `PASSIO_SUPABASE_URL` et `PASSIO_SUPABASE_ANON` démarre lui aussi en format historique. Une fois cet aperçu ouvert, `window.PASSIO_SUPABASE_CIBLE.testerFilCompact = true` active la variante dans cet onglet pour le projet de staging. Le choix de l’appareil est prioritaire. Le RPC expérimental conserve son propre réglage `testerCartesFil`.
+
+Le banc utilise `--lecture-cartes complete` par défaut. Pour préparer hors ligne la mesure compacte sur le même scénario, lancer la commande suivante. Remplacer `compacte` par `complete` prépare la référence historique. Pour exécuter un palier autorisé, remplacer `--plan` par `--executer --sortie .passio/tmp/charge/essai-fil-compact.json` et donner à chaque campagne son propre fichier.
+
+```sh
+node scripts/charge-realiste.mjs --plan --projet fcksxofaelcdmmifnwjo --paliers 100,200 --pages 20 --duree 150 --graine 20260920 --scenario complet --profil-realtime sans-cdc --compteurs-cadence adaptative --fraicheur-likes fil --lecture-cartes compacte
+```
 
 Sur le staging, six GET anonymes alternés ont relu les mêmes vingt publications synthétiques de la campagne du 5 décembre. L’ordre, les identités visibles et les valeurs affichables étaient identiques sur les six réponses HTTP 200.
 

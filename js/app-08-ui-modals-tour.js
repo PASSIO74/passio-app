@@ -9514,8 +9514,10 @@ async function supaLoadPosts(offset = 0, authorId = null, options = {}) {
     // vers l'IRL disparaissait simplement.
     // `edited_at` (CRE-C16 / FIL-C24, migration du 2026-11-13) : la mention
     // « modifié ». Même repli qu'`event_id` sur une base pas encore migrée.
-    const compacte = typeof PassioCartesFil !== "undefined" && typeof PassioCartesFil.normaliserLigneDirecte === "function";
-    var COLONNES = compacte ? PassioCartesFil.colonnesDirectes : "id, author_id, passion_id, mood, content, media_url, created_at, edited_at, is_reel, overlays, vlog, shared_from_post_id, shared_data, event_id, profiles!author_id(username,emoji,color,avatar_url,is_private)";
+    const compacte = typeof PassioCartesFil !== "undefined" && PassioCartesFil.lectureCompacteActive?.(SUPABASE_URL) === true;
+    // Une PWA peut encore servir l'ancien module de cartes pendant la mise à jour.
+    var COLONNES = "id, author_id, passion_id, mood, content, media_url, created_at, edited_at, is_reel, overlays, vlog, shared_from_post_id, shared_data, event_id, profiles!author_id(username,emoji,color,avatar_url,is_private)";
+    if (compacte) COLONNES = PassioCartesFil.colonnesDirectes;
     async function _interroger(cols) {
       let q = supa.from("posts").select(cols);
       if (compacte && typeof q.setHeader === "function") q = q.setHeader("Accept", PassioCartesFil.acceptDirect);

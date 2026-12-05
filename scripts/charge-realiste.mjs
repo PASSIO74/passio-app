@@ -381,10 +381,12 @@ export async function executer(options) {
         cartes: data.length, reutilisees: data.filter(r => r.carte === null).length });
       return { data };
     }
+    const compacte = o.lectureCartes === "compacte";
+    const colonnes = compacte ? PassioCartesFil.colonnesDirectes : PassioCartesFil.colonnesHistoriques;
     const resultat = o.lectureCartes === "rpc" && page === 20
       ? await PassioCartesFil.lire(appeler, compte.cacheCartes)
-      : { data: await rest("fil_posts", "posts", { select: PassioCartesFil.colonnesDirectes.replace(/ /g, ""), order: "created_at.desc,id.desc", limit: String(page) },
-          { jwt, acteur: compte.index, extra: { Accept: PassioCartesFil.acceptDirect },
+      : { data: await rest("fil_posts", "posts", { select: colonnes.replace(/ /g, ""), order: "created_at.desc,id.desc", limit: String(page) },
+          { jwt, acteur: compte.index, ...(compacte ? { extra: { Accept: PassioCartesFil.acceptDirect } } : {}),
             attentes: { ...attendreTableau(page, ["id", "author_id"]), imbrique: "profiles" } }) };
     if (resultat.error) throw new Error(resultat.error.code);
     const posts = resultat.data;
