@@ -552,8 +552,6 @@ if (fs.existsSync(fontsDir)) {
 //    Wikimedia : l'IP du visiteur ne part chez personne). Lues à l'affichage d'une
 //    bulle par `passionPhotoPartagee` (app-02). Même règle que data/ : copiées ICI.
 const photosPassionsDir = path.join(root, "img", "passions");
-// Affiche de la bobine de skate et couvertures du fil, servies par /demo/.
-fs.cpSync(path.join(root, "img", "demo"), path.join(path.dirname(outPath), "img", "demo"), { recursive: true });
 if (fs.existsSync(photosPassionsDir)) {
   const cible = path.join(path.dirname(outPath), "img", "passions");
   fs.mkdirSync(cible, { recursive: true });
@@ -564,6 +562,11 @@ if (fs.existsSync(photosPassionsDir)) {
     nPhotos++;
   }
   console.log("  + img/passions/ :", nPhotos, "photo(s) de passion copiée(s)");
+}
+// Les petits projets de test du build peuvent omettre les illustrations.
+const illustrationsDemo = path.join(root, "img", "demo");
+if (fs.existsSync(illustrationsDemo)) {
+  fs.cpSync(illustrationsDemo, path.join(path.dirname(outPath), "img", "demo"), { recursive: true });
 }
 // 9. Le PILOTAGE NUAGE (pilotage/) — page téléphone autonome, hors du monolithe
 //    (ses scripts ne doivent jamais être inlinés dans l'app). Copié avec la cible publique de l’application,
