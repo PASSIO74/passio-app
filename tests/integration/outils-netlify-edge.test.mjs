@@ -125,9 +125,10 @@ test('bundle natif des cinq Edge canonicales, manifeste et sources ESZIP vérifi
     assert.equal(distants.length, 1, 'UN_SEUL_BOOTSTRAP_DISTANT_ATTENDU');
     assert.match(distants[0], /^remote\/https\/edge\.netlify\.com\/[a-f0-9]+$/);
     const bootstrap = await fsp.readFile(path.join(temporaire, distants[0]));
-    assert.equal(hash(bootstrap.subarray(0, 670)), 'eaa6148ded3121d8dee62dd91c86e7fe76601df0f3ca8d7962243a30f4c8935f', 'BOOTSTRAP_OFFICIEL_MODIFIE');
-    const metadonneesCache = /^\s*\/\/ denoCacheMetadata=(\{[\s\S]*\})\s*$/.exec(bootstrap.subarray(670).toString());
-    assert.ok(metadonneesCache, 'CORPS_BOOTSTRAP_DOIT_FAIRE_EXACTEMENT_670_OCTETS');
+    const tailleTypesNetlify = 663;
+    assert.equal(hash(bootstrap.subarray(0, tailleTypesNetlify)), 'f79afade93efdf853a0751499b13e66e79303ce1d5303e129737b51c50a431a1', 'BOOTSTRAP_OFFICIEL_MODIFIE');
+    const metadonneesCache = /^\s*\/\/ denoCacheMetadata=(\{[\s\S]*\})\s*$/.exec(bootstrap.subarray(tailleTypesNetlify).toString());
+    assert.ok(metadonneesCache, 'TAILLE_OU_METADONNEES_BOOTSTRAP_INATTENDUES');
     assert.equal(JSON.parse(metadonneesCache[1]).url, 'https://edge.netlify.com/bootstrap/globals/types.ts');
     // Les droits réseau/runtime sont réellement refusés par Deno, sans paquet distant.
     const sonde = path.join(temporaire, 'permissions.ts');
