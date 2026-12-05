@@ -57,6 +57,7 @@ async function preparer(page, n = 55, staging = false, testerCartesFil = true) {
       const req = { table, orders: [] };
       const q = {
         select: (cols) => { req.cols = cols; return q; },
+        setHeader: (nom, valeur) => { if (nom === "Accept") req.accept = valeur; return q; },
         eq: (col, value) => { req.eq = [col, value]; return q; },
         in: (col, values) => { req.ids = values.slice(); return q; },
         order: (col) => { req.orders.push(col); return q; },
@@ -267,6 +268,35 @@ test("pagination sans trou après filtre privé et insertion temps réel, même 
   expect(r.more).toBe(false);
 });
 
+test("les cartes compactes gardent les calques, le partage et un changement de visibilité", async ({ page }) => {
+  await preparer(page, 20, true, false);
+  const resultat = await page.evaluate(async () => {
+    window.__rpcPresent = true;
+    const row = __lignes[5];
+    const calques = [{ type: "dessin", trace: [1, null, 2], option: null }];
+    row.calques_json = JSON.stringify(calques);
+    row.shared_from_post_id = "origine";
+    row.shared_data = JSON.stringify({ texte: "Original", media: { photo: null }, series: [null, 2] });
+    delete row.overlays;
+    delete row.media_url;
+    delete row.event_id;
+    delete row.profiles.avatar_url;
+    const post = (await supaLoadPosts()).find(p => p.id === row.id);
+    row.profiles.is_private = true;
+    const suivantes = await supaLoadPosts();
+    return { calques: post.overlays, partage: post.sharedReelData, image: post.image, avatar: post.authorAvatar,
+      visible: suivantes.some(p => p.id === row.id), requete: __lectures.find(q => q.table === "posts") };
+  });
+  expect(resultat.calques).toEqual([{ type: "dessin", trace: [1, null, 2], option: null }]);
+  expect(resultat.partage).toEqual({ texte: "Original", media: { photo: null }, series: [null, 2] });
+  expect(resultat.image).toBeNull();
+  expect(resultat.avatar).toBeNull();
+  expect(resultat.visible).toBe(false);
+  expect(resultat.requete.accept).toContain("application/vnd.pgrst.array+json;nulls=stripped");
+  expect(resultat.requete.cols).toContain("calques_json:overlays::text");
+  expect(resultat.requete.cols).toContain("shared_data::text");
+});
+
 test("une nouvelle tête ne perd ni la queue déjà lue ni les posts entre deux pages", async ({ page }) => {
   await preparer(page);
   const r = await page.evaluate(async () => {
@@ -468,6 +498,41 @@ test("aucune requête du filet sous onglet masqué ou rechargement annoncé", as
     return appels;
   });
   expect(r).toBe(0);
+});
+
+test("la reconnexion relit une seule tête visible et ses compteurs", async ({ page }) => {
+  await preparer(page, 8);
+  await page.evaluate(() => {
+    window._supaReal = true;
+    window.__rpcPresent = true;
+    MY_UID = "lecteur-reconnexion";
+    goTo("feed");
+    startFeedRefreshLoop();
+    window.dispatchEvent(new Event("online"));
+  });
+  await expect.poll(() => page.evaluate(() => state.supabasePosts.length)).toBe(3);
+  const lectures = await page.evaluate(() => {
+    stopFeedRefreshLoop();
+    return __lectures.map(l => l.table);
+  });
+  expect(lectures.filter(t => t === "posts")).toHaveLength(1);
+  expect(lectures.filter(t => t === "rpc/fil_compteurs")).toHaveLength(1);
+});
+
+test("sans filet de démarrage, la reconnexion seule peut vider le fil", async ({ page }) => {
+  await preparer(page, 8);
+  await page.evaluate(async () => {
+    window._supaReal = true;
+    window.__rpcPresent = true;
+    MY_UID = "lecteur-reconnexion";
+    state.supabasePosts = await supaLoadPosts();
+  });
+  expect(await page.evaluate(() => state.supabasePosts.length)).toBe(3);
+  await page.evaluate(() => {
+    __lignes.length = 0;
+    window.dispatchEvent(new Event("online"));
+  });
+  await expect.poll(() => page.evaluate(() => state.supabasePosts.length)).toBe(0);
 });
 
 test("stop/start pendant une lecture lente réarme le nouveau cycle après la réponse ancienne", async ({ page }) => {

@@ -3500,3 +3500,18 @@ sans reprise, discussion sans repos.
 bobine sans toucher, et le fil se tait (le live, lui, est exempté). La remesure 100/200 attend l'ordre du
 responsable ; le banc `charge-realiste` simule des acteurs ACTIFS en continu, il ne voit donc pas ce gain
 (protocole dans la PR).
+
+## Lecture directe du fil et retour en ligne (5 décembre 2026)
+
+Le navigateur et le banc demandent la même page PostgREST et autorisent le serveur à omettre les champs nuls. Les calques et les données de partage voyagent sous forme de texte JSON pour conserver leurs propriétés et les valeurs nulles des objets imbriqués. Le chargement relit les publications et les compteurs avec les droits du lecteur à chaque page.
+
+Sur le staging, six GET anonymes alternés ont relu les mêmes vingt publications synthétiques de la campagne du 5 décembre. L’ordre, les identités visibles et les valeurs affichables étaient identiques sur les six réponses HTTP 200.
+
+| Représentation | Taille de la réponse décodée | Taille après recompression gzip locale |
+|---|---:|---:|
+| JSON habituel | 17 058 octets | 1 161 octets |
+| JSON sans champs nuls | 13 981 octets | 1 069 octets |
+
+Cette page de texte gagne 18,0 % d’octets applicatifs. Le gain après recompression locale est de 7,9 %. L’essai couvre la réponse des publications. Le poids dépend du contenu et la compression réellement appliquée sur le réseau peut varier. Six lectures ne permettent pas d’établir le p95 sous charge.
+
+Au retour du réseau, le filet du fil prend en charge la relecture. Le bandeau conserve une lecture de secours pour les premières visites qui démarrent sans ce filet. Le banc Chromium compte une lecture de publications et un appel de compteurs lors de la reconnexion sur le fil visible.

@@ -9514,9 +9514,11 @@ async function supaLoadPosts(offset = 0, authorId = null, options = {}) {
     // vers l'IRL disparaissait simplement.
     // `edited_at` (CRE-C16 / FIL-C24, migration du 2026-11-13) : la mention
     // « modifié ». Même repli qu'`event_id` sur une base pas encore migrée.
-    var COLONNES = "id, author_id, passion_id, mood, content, media_url, created_at, edited_at, is_reel, overlays, vlog, shared_from_post_id, shared_data, event_id, profiles!author_id(username,emoji,color,avatar_url,is_private)";
+    const compacte = typeof PassioCartesFil !== "undefined" && !!PassioCartesFil.colonnesDirectes;
+    var COLONNES = compacte ? PassioCartesFil.colonnesDirectes : "id, author_id, passion_id, mood, content, media_url, created_at, edited_at, is_reel, overlays, vlog, shared_from_post_id, shared_data, event_id, profiles!author_id(username,emoji,color,avatar_url,is_private)";
     async function _interroger(cols) {
       let q = supa.from("posts").select(cols);
+      if (compacte && typeof q.setHeader === "function") q = q.setHeader("Accept", PassioCartesFil.acceptDirect);
       if (authorId) q = q.eq("author_id", authorId);
       if (options.pagePassions) q = q.in("passion_id", options.pagePassions.ids);
       if (options.postId) q = q.eq("id", options.postId);
@@ -9816,7 +9818,7 @@ async function supaLoadPosts(offset = 0, authorId = null, options = {}) {
         // lit pour poser « Voir l'activité ». Absent, la publication est
         // traitée comme non reliée — sans erreur, et sans porte vers l'IRL.
         ...(r.event_id ? { eventId: r.event_id } : {}),
-        overlays: r.overlays || null,
+        overlays: compacte ? PassioCartesFil.lireCalques(r) : r.overlays || null,
         // ⚠️ La réhydratation des champs de carnet a été retirée (§6) : aucun
         // viewer ne les lit plus. La colonne `vlog` reste demandée dans le
         // SELECT — c'est elle qui permet, plus bas, de reconnaître un carnet
@@ -15757,7 +15759,9 @@ document.addEventListener("visibilitychange", function () {
 // attendre des minutes une connexion qui vient de se rétablir.
 window.addEventListener("online", function () {
   _feedFiletEchecs = 0;
-  if (!document.hidden) feedFiletReveiller(true);
+  if (document.hidden) return;
+  if (_feedRefreshInFlight && _feedRefreshTour) _feedRefreshRelance = true;
+  else feedFiletReveiller(true);
 });
 
 // ═══ ANALYTICS LÉGÈRES ═══
