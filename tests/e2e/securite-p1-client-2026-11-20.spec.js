@@ -121,7 +121,11 @@ test("fil : la fonction ABSENTE (PGRST202) garde le chemin d'avant — seul cas 
 // ── D14-01 : les compteurs des cartes ───────────────────────────────────────
 async function cartes(page, n) {
   await page.evaluate(() => { stopFeedRefreshLoop(); stopPostLikeRefresh(); });
-  await page.clock.install();
+  // Figer avant d'armer les compteurs : les allers-retours avec Chromium
+  // peuvent dépasser les 50 ms de stabilisation quand la machine est chargée.
+  const debut = Date.now();
+  await page.clock.install({ time: new Date(debut) });
+  await page.clock.pauseAt(new Date(debut + 60000));
   await page.evaluate((n) => {
     stopFeedRefreshLoop();
     stopPostLikeRefresh();
@@ -163,7 +167,7 @@ async function cartes(page, n) {
     };
     startPostLikeRefresh();
   }, n);
-  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 50)));
+  await page.clock.runFor(50);
 }
 async function passer(page, ms) { await page.clock.fastForward(ms); await page.evaluate(() => Promise.resolve()); }
 
