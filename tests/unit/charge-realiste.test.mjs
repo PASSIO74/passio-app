@@ -74,6 +74,7 @@ test("page 20 seule reste une variante dans le plan exécutable, les autres séq
     assert.equal(plan.plan, true);
     assert.deepEqual(plan.pages, [20]);
     assert.equal(plan.lectureCartes, "complete");
+    assert.equal(optionsBanc([...cible, "--pages", "20", "--lecture-cartes", "compacte"]).lectureCartes, "compacte");
     assert.equal(optionsBanc([...cible, "--pages", "20", "--lecture-cartes", "rpc"]).lectureCartes, "rpc");
     assert.deepEqual(plan.paliers, [200]);
     assert.deepEqual(plan.limites, LIMITES);
@@ -570,7 +571,7 @@ function filSimule(fraicheurLikes = "fil", lectureCartes = "complete") {
   const postsFixture = Array.from({ length: 20 }, (_, i) => ({ id: `fixture_${i}` }));
   const ctx = { prefix, profilsFixture, postsFixture, phase: "mesure", LIKES_VISIBLES,
     o: { fraicheurLikes, lectureCartes }, PassioCartesFil, mesures: [], stage: { taille: 100 }, performance: { now: () => etat.horloge },
-    colonnesFil: "id,author_id,media_url,profiles!author_id(username)", liste: ids => `in.(${ids.join(",")})`,
+    liste: ids => `in.(${ids.join(",")})`,
     attendreTableau: (min = 1, champs = ["id"]) => ({ tableau: true, min, champs }),
   };
   const etat = { horloge: 0, posts: postsFixture.map(p => ({ ...carteComplete(p.id), author_id: profilsFixture[0] })),
@@ -708,25 +709,32 @@ test("le vrai parcours fil utilise le RPC du client courant, sans anciennes list
   assert.match(client, /_lectureGroupee\("interactions_cibles", \{ _comment_ids: uniq, _kinds: null, _limite: 1000 \}\)/);
 });
 
-test("le tri du banc suit les appels du vrai chargeur UI, y compris le départage des horodatages égaux", async () => {
-  const client = readFileSync(new URL("../../js/app-08-ui-modals-tour.js", import.meta.url), "utf8");
-  const chargeur = client.indexOf("async function supaLoadPosts("), debut = client.indexOf("async function _interroger(", chargeur);
-  const fin = client.indexOf("const versionner =", debut);
-  assert.ok(chargeur >= 0 && debut > chargeur && fin > debut, "extraire la requête du chargeur produit, pas une copie de son ordre");
-  const ordres = [];
-  const requete = {
-    select() { return this; },
-    order(colonne, options) { ordres.push(`${colonne}.${options.ascending ? "asc" : "desc"}`); return this; },
-    range() { return { data: [], error: null }; },
-  };
-  await runInNewContext(client.slice(debut, fin) + '\n_interroger("id");', {
-    supa: { from: table => { assert.equal(table, "posts"); return requete; } },
-    authorId: null, options: {}, offset: 0, pageSize: 20,
+for (const mode of ["complete", "compacte"]) {
+  test("page " + mode + " : le banc reprend les colonnes, l’en-tête et le tri du vrai chargeur UI", async () => {
+    const client = readFileSync(new URL("../../js/app-08-ui-modals-tour.js", import.meta.url), "utf8");
+    const chargeur = client.indexOf("async function supaLoadPosts("), debut = client.indexOf("var COLONNES =", chargeur);
+    const fin = client.indexOf("const versionner =", debut);
+    assert.ok(chargeur >= 0 && debut > chargeur && fin > debut, "extraire la requête du chargeur produit, pas une copie de son ordre");
+    const ordres = [], entetes = {};
+    let projection;
+    const requete = {
+      select(champs) { projection = champs; return this; },
+      setHeader(nom, valeur) { entetes[nom] = valeur; return this; },
+      order(colonne, options) { ordres.push(`${colonne}.${options.ascending ? "asc" : "desc"}`); return this; },
+      range() { return { data: [], error: null }; },
+    };
+    await runInNewContext(client.slice(debut, fin) + '\n_interroger(COLONNES);', {
+      supa: { from: table => { assert.equal(table, "posts"); return requete; } },
+      authorId: null, options: {}, offset: 0, pageSize: 20, compacte: mode === "compacte", PassioCartesFil,
+    });
+    assert.ok(ordres.length >= 2, "la date seule ne départage pas les créations simultanées");
+    const { etat, lire } = filSimule("fil", mode); await lire();
+    const posts = etat.appels.find(a => a.nom === "fil_posts");
+    assert.equal(posts.params.order, ordres.join(","));
+    assert.equal(posts.params.select, projection.replace(/ /g, ""));
+    assert.equal(posts.opt.extra?.Accept, entetes.Accept);
   });
-  assert.ok(ordres.length >= 2, "la date seule ne départage pas les créations simultanées");
-  const { etat, lire } = filSimule(); await lire();
-  assert.equal(etat.appels.find(a => a.nom === "fil_posts").params.order, ordres.join(","));
-});
+}
 
 test("vingt nouveaux posts sans commentaire sont valides, sans profiles in.() ni requête superflue", async () => {
   const { etat, lire } = filSimule();

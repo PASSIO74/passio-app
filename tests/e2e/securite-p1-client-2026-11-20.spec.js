@@ -121,7 +121,11 @@ test("fil : la fonction ABSENTE (PGRST202) garde le chemin d'avant — seul cas 
 // ── D14-01 : les compteurs des cartes ───────────────────────────────────────
 async function cartes(page, n) {
   await page.evaluate(() => { stopFeedRefreshLoop(); stopPostLikeRefresh(); });
-  await page.clock.install();
+  // Figer avant d'armer les compteurs : les allers-retours avec Chromium
+  // peuvent dépasser les 50 ms de stabilisation quand la machine est chargée.
+  const debut = Date.now();
+  await page.clock.install({ time: new Date(debut) });
+  await page.clock.pauseAt(new Date(debut + 60000));
   await page.evaluate((n) => {
     stopFeedRefreshLoop();
     stopPostLikeRefresh();
@@ -163,7 +167,7 @@ async function cartes(page, n) {
     };
     startPostLikeRefresh();
   }, n);
-  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 50)));
+  await page.clock.runFor(50);
 }
 async function passer(page, ms) { await page.clock.fastForward(ms); await page.evaluate(() => Promise.resolve()); }
 
@@ -329,12 +333,20 @@ test("cartes : un échec recule, et le retour au premier plan ne remet PAS le re
   const appels = await page.evaluate(() => __rpc.length);
   // Passer en arrière-plan puis revenir, et le réseau qui « revient » :
   await page.evaluate(() => {
+    // La carte reste visible pendant la panne. La lecture de secours de la
+    // tête échoue aussi : une page vide réussie confirmerait son retrait.
+    const repondre = __repondre;
+    __repondre = (req) => req.table === "posts"
+      ? { data: null, status: 503, error: { code: "57P03", message: "Base indisponible" } }
+      : repondre(req);
+    __lectures.length = 0;
     Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
     document.dispatchEvent(new Event("visibilitychange"));
     Object.defineProperty(document, "hidden", { configurable: true, get: () => false });
     document.dispatchEvent(new Event("visibilitychange"));
     window.dispatchEvent(new Event("online"));
   });
+  await expect.poll(() => page.evaluate(() => __lectures.filter(q => q.table === "posts").length)).toBe(1);
   const apresRetour = await page.evaluate(() => ({ echecs: _postLikeRefreshEchecs, dans: _postLikeRefreshNextAt - Date.now() }));
   // Avant le correctif : echecs remis à 0 et rendez-vous ramené à ≤ 16,5 s.
   expect(apresRetour.echecs).toBe(1);

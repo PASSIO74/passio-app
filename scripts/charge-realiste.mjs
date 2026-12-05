@@ -24,7 +24,6 @@ function attendreCompteurs(ms, compte) {
 }
 const octets = value => Buffer.byteLength(value, "utf8");
 const liste = ids => `in.(${ids.join(",")})`;
-const colonnesFil = "id,author_id,passion_id,mood,content,media_url,created_at,edited_at,is_reel,overlays,vlog,shared_from_post_id,shared_data,event_id,profiles!author_id(username,emoji,color,avatar_url,is_private)";
 const motifSur = e => /^[A-Z][A-Z0-9_: ]{0,100}$/.test(e?.message || "") ? e.message : "ERREUR_INTERNE_OU_RESEAU";
 const attendreTableau = (min = 1, champs = ["id"]) => ({ tableau: true, min, champs });
 export async function verifierPublicationLue(id, publier, lire) {
@@ -382,10 +381,13 @@ export async function executer(options) {
         cartes: data.length, reutilisees: data.filter(r => r.carte === null).length });
       return { data };
     }
+    const compacte = o.lectureCartes === "compacte";
+    const colonnes = compacte ? PassioCartesFil.colonnesDirectes : PassioCartesFil.colonnesHistoriques;
     const resultat = o.lectureCartes === "rpc" && page === 20
       ? await PassioCartesFil.lire(appeler, compte.cacheCartes)
-      : { data: await rest("fil_posts", "posts", { select: colonnesFil, order: "created_at.desc,id.desc", limit: String(page) },
-          { jwt, acteur: compte.index, attentes: { ...attendreTableau(page, ["id", "author_id"]), imbrique: "profiles" } }) };
+      : { data: await rest("fil_posts", "posts", { select: colonnes.replace(/ /g, ""), order: "created_at.desc,id.desc", limit: String(page) },
+          { jwt, acteur: compte.index, ...(compacte ? { extra: { Accept: PassioCartesFil.acceptDirect } } : {}),
+            attentes: { ...attendreTableau(page, ["id", "author_id"]), imbrique: "profiles" } }) };
     if (resultat.error) throw new Error(resultat.error.code);
     const posts = resultat.data;
     if (posts.length !== page || new Set(posts.map(p => p.id)).size !== page || posts.some(p => !p.author_id))

@@ -3500,3 +3500,28 @@ sans reprise, discussion sans repos.
 bobine sans toucher, et le fil se tait (le live, lui, est exempté). La remesure 100/200 attend l'ordre du
 responsable ; le banc `charge-realiste` simule des acteurs ACTIFS en continu, il ne voit donc pas ce gain
 (protocole dans la PR).
+
+## Lecture directe du fil et retour en ligne (5 décembre 2026)
+
+La production conserve par défaut la projection PostgREST historique. La variante compacte autorise le serveur à omettre les champs nuls. Ses calques et ses données de partage voyagent sous forme de texte JSON pour conserver les valeurs nulles imbriquées. Les deux formats relisent les publications et les compteurs avec les droits du lecteur à chaque page.
+
+Pour essayer le format compact sur un appareil, exécuter `localStorage.setItem("passio_fil_compact_v1", "1")` sur l’origine de l’application. La prochaine lecture utilise le format compact. Pour revenir au GET historique dès la lecture suivante, utiliser `localStorage.setItem("passio_fil_compact_v1", "0")`. Pour retrouver le réglage de la cible, utiliser `localStorage.removeItem("passio_fil_compact_v1")`.
+
+L’aperçu de PR construit avec `PASSIO_SUPABASE_URL` et `PASSIO_SUPABASE_ANON` démarre lui aussi en format historique. Une fois cet aperçu ouvert, `window.PASSIO_SUPABASE_CIBLE.testerFilCompact = true` active la variante dans cet onglet pour le projet de staging. Le choix de l’appareil est prioritaire. Le RPC expérimental conserve son propre réglage `testerCartesFil`.
+
+Le banc utilise `--lecture-cartes complete` par défaut. Pour préparer hors ligne la mesure compacte sur le même scénario, lancer la commande suivante. Remplacer `compacte` par `complete` prépare la référence historique. Pour exécuter un palier autorisé, remplacer `--plan` par `--executer --sortie .passio/tmp/charge/essai-fil-compact.json` et donner à chaque campagne son propre fichier.
+
+```sh
+node scripts/charge-realiste.mjs --plan --projet fcksxofaelcdmmifnwjo --paliers 100,200 --pages 20 --duree 150 --graine 20260920 --scenario complet --profil-realtime sans-cdc --compteurs-cadence adaptative --fraicheur-likes fil --lecture-cartes compacte
+```
+
+Sur le staging, six GET anonymes alternés ont relu les mêmes vingt publications synthétiques de la campagne du 5 décembre. L’ordre, les identités visibles et les valeurs affichables étaient identiques sur les six réponses HTTP 200.
+
+| Représentation | Taille de la réponse décodée | Taille après recompression gzip locale |
+|---|---:|---:|
+| JSON habituel | 17 058 octets | 1 161 octets |
+| JSON sans champs nuls | 13 981 octets | 1 069 octets |
+
+Cette page de texte gagne 18,0 % d’octets applicatifs. Le gain après recompression locale est de 7,9 %. L’essai couvre la réponse des publications. Le poids dépend du contenu et la compression réellement appliquée sur le réseau peut varier. Six lectures ne permettent pas d’établir le p95 sous charge.
+
+Au retour du réseau, le filet du fil prend en charge la relecture. Le bandeau conserve une lecture de secours pour les premières visites qui démarrent sans ce filet. Le banc Chromium compte une lecture de publications et un appel de compteurs lors de la reconnexion sur le fil visible.

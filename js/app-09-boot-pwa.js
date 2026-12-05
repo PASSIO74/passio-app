@@ -270,23 +270,25 @@ function togglePwd(id, btn) {
     });
   }
   window.addEventListener("offline", showOffline);
-  window.addEventListener("online", function() {
+  window.addEventListener("online", async function() {
     hideOffline();
-    // Tente de re-synchroniser les posts au retour en ligne
+    // Le filet d'app-08 rattrape déjà le fil, ou attend son retour à l'écran.
+    // La première visite publique peut encore avoir un chargeur sans filet.
+    if (window._supaReal && typeof _feedRefreshTour === "function") return;
+    if (typeof supaLoadPosts !== "function" || typeof MY_UID === "undefined" || !MY_UID) return;
     try {
-      if (typeof supaLoadPosts === "function" && typeof MY_UID !== "undefined" && MY_UID) {
-        supaLoadPosts().then(function(posts) {
-          if (posts && posts.length > 0) {
-            var extra = (window._feedExtraPosts || []).filter(function(p) {
-              return !posts.some(function(x) { return x.id === p.id; });
-            });
-            state.supabasePosts = posts.concat(extra);
-            var feedEl = document.getElementById("screen-feed");
-            if (feedEl && feedEl.classList.contains("active")) renderFeed();
-          }
-        }).catch(function() {});
-      }
-    } catch(_) {}
+      let tete = 0;
+      const posts = await supaLoadPosts(0, null, { teteServie: seq => { tete = seq; } });
+      if (!tete || tete !== _feedTeteDerniereServie) return;
+      const ids = new Set(posts.map(p => p.id));
+      const suivants = posts.concat((window._feedExtraPosts || []).filter(p => !ids.has(p.id)));
+      // Une tête vide confirmée retire les anciennes cartes. Si le fil était
+      // déjà vide, repeindre recréerait les images de démonstration de l'accueil.
+      if (!suivants.length && !state.supabasePosts?.length) return;
+      state.supabasePosts = suivants;
+      const fil = document.getElementById("screen-feed");
+      if (fil && fil.classList.contains("active")) renderFeed();
+    } catch (e) { diagLog("fil_reconnexion", e && e.message); }
   });
 })();
 

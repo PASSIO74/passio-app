@@ -9514,9 +9514,13 @@ async function supaLoadPosts(offset = 0, authorId = null, options = {}) {
     // vers l'IRL disparaissait simplement.
     // `edited_at` (CRE-C16 / FIL-C24, migration du 2026-11-13) : la mention
     // « modifié ». Même repli qu'`event_id` sur une base pas encore migrée.
+    const compacte = typeof PassioCartesFil !== "undefined" && PassioCartesFil.lectureCompacteActive?.(SUPABASE_URL) === true;
+    // Une PWA peut encore servir l'ancien module de cartes pendant la mise à jour.
     var COLONNES = "id, author_id, passion_id, mood, content, media_url, created_at, edited_at, is_reel, overlays, vlog, shared_from_post_id, shared_data, event_id, profiles!author_id(username,emoji,color,avatar_url,is_private)";
+    if (compacte) COLONNES = PassioCartesFil.colonnesDirectes;
     async function _interroger(cols) {
       let q = supa.from("posts").select(cols);
+      if (compacte && typeof q.setHeader === "function") q = q.setHeader("Accept", PassioCartesFil.acceptDirect);
       if (authorId) q = q.eq("author_id", authorId);
       if (options.pagePassions) q = q.in("passion_id", options.pagePassions.ids);
       if (options.postId) q = q.eq("id", options.postId);
@@ -9528,7 +9532,9 @@ async function supaLoadPosts(offset = 0, authorId = null, options = {}) {
         q = q.or("created_at.lt." + date + ",and(created_at.eq." + date + ",id.lt." + id + ")");
       }
       const debut = options.cursor && !authorId ? 0 : offset;
-      return await q.order("created_at", { ascending: false }).order("id", { ascending: false }).range(debut, debut + pageSize - 1);
+      const resultat = await q.order("created_at", { ascending: false }).order("id", { ascending: false }).range(debut, debut + pageSize - 1);
+      if (compacte && Array.isArray(resultat.data)) resultat.data = resultat.data.map(PassioCartesFil.normaliserLigneDirecte);
+      return resultat;
     }
     // La variante a réduit les octets, mais a dépassé le seuil de latence du banc.
     const versionner = teteSeq && owner && SUPABASE_URL === "https://fcksxofaelcdmmifnwjo.supabase.co"
@@ -15800,7 +15806,9 @@ document.addEventListener("visibilitychange", function () {
 // attendre des minutes une connexion qui vient de se rétablir.
 window.addEventListener("online", function () {
   _feedFiletEchecs = 0;
-  if (!document.hidden) feedFiletReveiller(true);
+  if (document.hidden) return;
+  if (_feedRefreshInFlight && _feedRefreshTour) _feedRefreshRelance = true;
+  else feedFiletReveiller(true);
 });
 
 // ═══ ANALYTICS LÉGÈRES ═══

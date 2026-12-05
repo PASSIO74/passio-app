@@ -57,6 +57,7 @@ async function preparer(page, n = 55, staging = false, testerCartesFil = true) {
       const req = { table, orders: [] };
       const q = {
         select: (cols) => { req.cols = cols; return q; },
+        setHeader: (nom, valeur) => { if (nom === "Accept") req.accept = valeur; return q; },
         eq: (col, value) => { req.eq = [col, value]; return q; },
         in: (col, values) => { req.ids = values.slice(); return q; },
         order: (col) => { req.orders.push(col); return q; },
@@ -267,6 +268,123 @@ test("pagination sans trou après filtre privé et insertion temps réel, même 
   expect(r.more).toBe(false);
 });
 
+for (const staging of [false, true]) {
+  test("bascule du GET sans RPC, sur " + (staging ? "staging" : "la cible de production simulée"), async ({ page }) => {
+    await preparer(page, 20, staging, false);
+    const etats = await page.evaluate(async () => {
+      window.__rpcPresent = true;
+      const ligne = __lignes[5];
+      ligne.shared_from_post_id = "origine";
+      ligne.shared_data = JSON.stringify({ texte: "Avant la mise à jour" });
+      ligne.overlays = [{ type: "dessin", option: null }];
+      ligne.calques_json = JSON.stringify(ligne.overlays);
+      async function lire() {
+        __lectures.length = 0;
+        const carte = (await supaLoadPosts()).find(p => p.id === ligne.id);
+        const get = __lectures.find(r => r.table === "posts");
+        return { casts: get.cols.includes("calques_json:overlays::text"), format: !!get.accept,
+          rpc: __lectures.some(r => r.table === "rpc/fil_cartes_page"), texte: carte.sharedReelData.texte, calques: carte.overlays };
+      }
+      const etats = [await lire()];
+      (window.PASSIO_SUPABASE_CIBLE ||= {}).testerFilCompact = true;
+      etats.push(await lire());
+      for (const valeur of ["0", "1", "inconnu"]) {
+        localStorage.setItem("passio_fil_compact_v1", valeur);
+        etats.push(await lire());
+      }
+      localStorage.removeItem("passio_fil_compact_v1");
+      etats.push(await lire());
+      const getItem = Storage.prototype.getItem;
+      Storage.prototype.getItem = function (cle) {
+        if (cle === "passio_fil_compact_v1") throw new Error("Stockage indisponible");
+        return getItem.call(this, cle);
+      };
+      etats.push(await lire());
+      Storage.prototype.getItem = getItem;
+      localStorage.setItem("passio_fil_compact_v1", "1");
+      delete PassioCartesFil.lectureCompacteActive; // ancien module de la PWA
+      etats.push(await lire());
+      return etats;
+    });
+    const attendu = [false, staging, false, true, false, staging, false, false];
+    expect(etats).toEqual(attendu.map(compacte => ({
+      casts: compacte, format: compacte, rpc: false, texte: "Avant la mise à jour", calques: [{ type: "dessin", option: null }],
+    })));
+  });
+}
+
+test("les cartes compactes gardent les calques, le partage et un changement de visibilité", async ({ page }) => {
+  await preparer(page, 20, true, false);
+  const resultat = await page.evaluate(async () => {
+    window.__rpcPresent = true;
+    window.PASSIO_SUPABASE_CIBLE.testerFilCompact = true;
+    const row = __lignes[5];
+    const calques = [{ type: "dessin", trace: [1, null, 2], option: null }];
+    row.calques_json = JSON.stringify(calques);
+    row.shared_from_post_id = "origine";
+    row.shared_data = JSON.stringify({ texte: "Original", media: { photo: null }, series: [null, 2] });
+    delete row.overlays;
+    delete row.media_url;
+    delete row.event_id;
+    delete row.profiles.avatar_url;
+    const post = (await supaLoadPosts()).find(p => p.id === row.id);
+    row.profiles.is_private = true;
+    const suivantes = await supaLoadPosts();
+    return { calques: post.overlays, partage: post.sharedReelData, image: post.image, avatar: post.authorAvatar,
+      visible: suivantes.some(p => p.id === row.id), requete: __lectures.find(q => q.table === "posts") };
+  });
+  expect(resultat.calques).toEqual([{ type: "dessin", trace: [1, null, 2], option: null }]);
+  expect(resultat.partage).toEqual({ texte: "Original", media: { photo: null }, series: [null, 2] });
+  expect(resultat.image).toBeNull();
+  expect(resultat.avatar).toBeNull();
+  expect(resultat.visible).toBe(false);
+  expect(resultat.requete.accept).toContain("application/vnd.pgrst.array+json;nulls=stripped");
+  expect(resultat.requete.cols).toContain("calques_json:overlays::text");
+  expect(resultat.requete.cols).toContain("shared_data::text");
+});
+
+test("le fil projette les anciens partages et isole les métadonnées invalides de chaque carte", async ({ page }) => {
+  await preparer(page, 20, true, false);
+  const cartes = await page.evaluate(async () => {
+    window.__rpcPresent = true;
+    window.PASSIO_SUPABASE_CIBLE.testerFilCompact = true;
+    passioMediaProteges.session = async () => ({});
+    const rpc = supa.rpc;
+    supa.rpc = function (nom, args) {
+      if (nom !== "media_projeter_heritage") return rpc(nom, args);
+      return { abortSignal: async () => ({ error: null, data: args.p_references.map(({ id }) => ({
+        post_id: id, reference: "https://media.passio.invalid/private-media/posts/" + id + "/00000000-0000-4000-8000-000000000001/original",
+      })) }) };
+    };
+    const partage = { texte: "Original", media: { photo: null }, series: [null, 2] };
+    const calques = [{ type: "dessin", option: null, trace: [1, null] }];
+    const texte = JSON.stringify;
+    const formes = [
+      [texte(partage), texte(calques)], // TEXT et objets JSONB projetés en texte
+      [texte(texte(partage)), texte(texte(calques))], // scalaires chaîne JSONB
+      [partage, calques], [null, null], ["null", "null"], ["{invalide", "{invalide"],
+      [texte(texte(texte(partage))), texte(texte(texte(calques)))], ["[]", "{}"], ["true", "42"],
+    ];
+    const lignes = __lignes.slice(5, 5 + formes.length);
+    for (const [i, row] of lignes.entries()) {
+      [row.shared_data, row.calques_json] = formes[i];
+      row.shared_from_post_id = "origine";
+      row.media_url = "/media/content/ancien/visuel.jpg";
+    }
+    const posts = await supaLoadPosts();
+    return lignes.map(row => {
+      const post = posts.find(p => p.id === row.id);
+      return { texte: post.sharedReelData?.texte ?? null, media: post.sharedReelData?.media ?? null,
+        series: post.sharedReelData?.series ?? null, calques: post.overlays, imageProjetee: !!post.image };
+    });
+  });
+  const complet = { texte: "Original", media: { photo: null }, series: [null, 2],
+    calques: [{ type: "dessin", option: null, trace: [1, null] }], imageProjetee: true };
+  const absent = { texte: null, media: null, series: null, calques: null, imageProjetee: true };
+  const invalide = { ...absent, imageProjetee: false };
+  expect(cartes).toEqual([complet, complet, complet, absent, absent, invalide, invalide, invalide, invalide]);
+});
+
 test("une nouvelle tête ne perd ni la queue déjà lue ni les posts entre deux pages", async ({ page }) => {
   await preparer(page);
   const r = await page.evaluate(async () => {
@@ -468,6 +586,54 @@ test("aucune requête du filet sous onglet masqué ou rechargement annoncé", as
     return appels;
   });
   expect(r).toBe(0);
+});
+
+test("la reconnexion relit une seule tête visible et ses compteurs", async ({ page }) => {
+  await preparer(page, 8);
+  await page.evaluate(() => {
+    window._supaReal = true;
+    window.__rpcPresent = true;
+    MY_UID = "lecteur-reconnexion";
+    goTo("feed");
+    startFeedRefreshLoop();
+    window.dispatchEvent(new Event("online"));
+  });
+  await expect.poll(() => page.evaluate(() => state.supabasePosts.length)).toBe(3);
+  const lectures = await page.evaluate(() => {
+    stopFeedRefreshLoop();
+    return __lectures.map(l => l.table);
+  });
+  expect(lectures.filter(t => t === "posts")).toHaveLength(1);
+  expect(lectures.filter(t => t === "rpc/fil_compteurs")).toHaveLength(1);
+});
+
+test("sans filet de démarrage, la reconnexion vide le fil et ne repeint pas une liste déjà vide", async ({ page }) => {
+  await preparer(page, 8);
+  await page.evaluate(async () => {
+    window._supaReal = true;
+    window.__rpcPresent = true;
+    MY_UID = "lecteur-reconnexion";
+    state.supabasePosts = await supaLoadPosts();
+  });
+  expect(await page.evaluate(() => state.supabasePosts.length)).toBe(3);
+  await page.evaluate(() => {
+    document.getElementById("screen-feed").classList.add("active");
+    const rendre = window.renderFeed;
+    window.__rendusReconnexion = 0;
+    window.renderFeed = function () { window.__rendusReconnexion++; return rendre.apply(this, arguments); };
+    __lignes.length = 0;
+    window.dispatchEvent(new Event("online"));
+  });
+  await expect.poll(() => page.evaluate(() => state.supabasePosts.length)).toBe(0);
+  expect(await page.evaluate(() => __rendusReconnexion)).toBe(1);
+  const premiere = await page.evaluate(() => {
+    const tete = _feedTeteDerniereServie;
+    __lectures.length = 0;
+    window.dispatchEvent(new Event("online"));
+    return tete;
+  });
+  await expect.poll(() => page.evaluate(() => _feedTeteDerniereServie)).toBeGreaterThan(premiere);
+  expect(await page.evaluate(() => [__lectures.filter(q => q.table === "posts").length, __rendusReconnexion])).toEqual([1, 1]);
 });
 
 test("stop/start pendant une lecture lente réarme le nouveau cycle après la réponse ancienne", async ({ page }) => {
