@@ -1,12 +1,25 @@
 // La base relit les vingt cartes avec les droits du lecteur, dans un seul
 // instantané. Une valeur absente de la Map ne peut jamais alimenter une carte.
 const PassioCartesFil = (() => {
-  // PostgREST peut omettre les champs nuls. Le JSON libre des calques reste
-  // un texte pendant le transport pour conserver aussi ses clés nulles.
+  // Le transport en texte conserve aussi les clés nulles du JSON libre.
   const acceptDirect = "application/vnd.pgrst.array+json;nulls=stripped, application/json;q=0.9";
   const colonnesDirectes = "id, author_id, passion_id, mood, content, media_url, created_at, edited_at, is_reel, calques_json:overlays::text, vlog, shared_from_post_id, shared_data::text, event_id, profiles!author_id(username,emoji,color,avatar_url,is_private)";
+  function lireJson(valeur) {
+    // Une colonne TEXT ou JSONB structurée prend une lecture. Une ancienne
+    // écriture JSON.stringify dans un scalaire JSONB en prend une deuxième.
+    for (let couche = 0; couche < 2 && typeof valeur === "string"; couche++) {
+      try { valeur = JSON.parse(valeur); } catch { break; }
+    }
+    // Le projecteur des médias hérités accepte un partage absent et refuse
+    // les types invalides. Garder cette distinction sans lui redonner de texte.
+    return typeof valeur === "string" ? false : valeur;
+  }
   function lireCalques(ligne) {
-    return (typeof ligne.calques_json === "string" ? JSON.parse(ligne.calques_json) : ligne.overlays) || null;
+    const calques = lireJson(ligne.calques_json ?? ligne.overlays);
+    return Array.isArray(calques) ? calques : null;
+  }
+  function normaliserLigneDirecte(ligne) {
+    return { ...ligne, overlays: lireCalques(ligne), shared_data: lireJson(ligne.shared_data) };
   }
   const duree = 120000;
   const champsCarte = ["id", "xmin", "author_id", "passion_id", "mood", "content", "media_url", "created_at",
@@ -44,6 +57,6 @@ const PassioCartesFil = (() => {
     }
     return { ...reponse, data, cache: lignes.size ? { expiration: precedent ? precedent.expiration : maintenant + duree, lignes } : null };
   }
-  return { lire, acceptDirect, colonnesDirectes, lireCalques };
+  return { lire, acceptDirect, colonnesDirectes, lireCalques, normaliserLigneDirecte };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = PassioCartesFil;

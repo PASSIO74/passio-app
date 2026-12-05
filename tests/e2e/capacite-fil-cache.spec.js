@@ -297,6 +297,47 @@ test("les cartes compactes gardent les calques, le partage et un changement de v
   expect(resultat.requete.cols).toContain("shared_data::text");
 });
 
+test("le fil projette les anciens partages et isole les métadonnées invalides de chaque carte", async ({ page }) => {
+  await preparer(page, 20, true, false);
+  const cartes = await page.evaluate(async () => {
+    window.__rpcPresent = true;
+    passioMediaProteges.session = async () => ({});
+    const rpc = supa.rpc;
+    supa.rpc = function (nom, args) {
+      if (nom !== "media_projeter_heritage") return rpc(nom, args);
+      return { abortSignal: async () => ({ error: null, data: args.p_references.map(({ id }) => ({
+        post_id: id, reference: "https://media.passio.invalid/private-media/posts/" + id + "/00000000-0000-4000-8000-000000000001/original",
+      })) }) };
+    };
+    const partage = { texte: "Original", media: { photo: null }, series: [null, 2] };
+    const calques = [{ type: "dessin", option: null, trace: [1, null] }];
+    const texte = JSON.stringify;
+    const formes = [
+      [texte(partage), texte(calques)], // TEXT et objets JSONB projetés en texte
+      [texte(texte(partage)), texte(texte(calques))], // scalaires chaîne JSONB
+      [partage, calques], [null, null], ["null", "null"], ["{invalide", "{invalide"],
+      [texte(texte(texte(partage))), texte(texte(texte(calques)))], ["[]", "{}"], ["true", "42"],
+    ];
+    const lignes = __lignes.slice(5, 5 + formes.length);
+    for (const [i, row] of lignes.entries()) {
+      [row.shared_data, row.calques_json] = formes[i];
+      row.shared_from_post_id = "origine";
+      row.media_url = "/media/content/ancien/visuel.jpg";
+    }
+    const posts = await supaLoadPosts();
+    return lignes.map(row => {
+      const post = posts.find(p => p.id === row.id);
+      return { texte: post.sharedReelData?.texte ?? null, media: post.sharedReelData?.media ?? null,
+        series: post.sharedReelData?.series ?? null, calques: post.overlays, imageProjetee: !!post.image };
+    });
+  });
+  const complet = { texte: "Original", media: { photo: null }, series: [null, 2],
+    calques: [{ type: "dessin", option: null, trace: [1, null] }], imageProjetee: true };
+  const absent = { texte: null, media: null, series: null, calques: null, imageProjetee: true };
+  const invalide = { ...absent, imageProjetee: false };
+  expect(cartes).toEqual([complet, complet, complet, absent, absent, invalide, invalide, invalide, invalide]);
+});
+
 test("une nouvelle tête ne perd ni la queue déjà lue ni les posts entre deux pages", async ({ page }) => {
   await preparer(page);
   const r = await page.evaluate(async () => {

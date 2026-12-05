@@ -9514,7 +9514,7 @@ async function supaLoadPosts(offset = 0, authorId = null, options = {}) {
     // vers l'IRL disparaissait simplement.
     // `edited_at` (CRE-C16 / FIL-C24, migration du 2026-11-13) : la mention
     // « modifié ». Même repli qu'`event_id` sur une base pas encore migrée.
-    const compacte = typeof PassioCartesFil !== "undefined" && !!PassioCartesFil.colonnesDirectes;
+    const compacte = typeof PassioCartesFil !== "undefined" && typeof PassioCartesFil.normaliserLigneDirecte === "function";
     var COLONNES = compacte ? PassioCartesFil.colonnesDirectes : "id, author_id, passion_id, mood, content, media_url, created_at, edited_at, is_reel, overlays, vlog, shared_from_post_id, shared_data, event_id, profiles!author_id(username,emoji,color,avatar_url,is_private)";
     async function _interroger(cols) {
       let q = supa.from("posts").select(cols);
@@ -9530,7 +9530,9 @@ async function supaLoadPosts(offset = 0, authorId = null, options = {}) {
         q = q.or("created_at.lt." + date + ",and(created_at.eq." + date + ",id.lt." + id + ")");
       }
       const debut = options.cursor && !authorId ? 0 : offset;
-      return await q.order("created_at", { ascending: false }).order("id", { ascending: false }).range(debut, debut + pageSize - 1);
+      const resultat = await q.order("created_at", { ascending: false }).order("id", { ascending: false }).range(debut, debut + pageSize - 1);
+      if (compacte && Array.isArray(resultat.data)) resultat.data = resultat.data.map(PassioCartesFil.normaliserLigneDirecte);
+      return resultat;
     }
     // La variante a réduit les octets, mais a dépassé le seuil de latence du banc.
     const versionner = teteSeq && owner && SUPABASE_URL === "https://fcksxofaelcdmmifnwjo.supabase.co"
@@ -9818,7 +9820,7 @@ async function supaLoadPosts(offset = 0, authorId = null, options = {}) {
         // lit pour poser « Voir l'activité ». Absent, la publication est
         // traitée comme non reliée — sans erreur, et sans porte vers l'IRL.
         ...(r.event_id ? { eventId: r.event_id } : {}),
-        overlays: compacte ? PassioCartesFil.lireCalques(r) : r.overlays || null,
+        overlays: r.overlays || null,
         // ⚠️ La réhydratation des champs de carnet a été retirée (§6) : aucun
         // viewer ne les lit plus. La colonne `vlog` reste demandée dans le
         // SELECT — c'est elle qui permet, plus bas, de reconnaître un carnet
