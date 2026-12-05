@@ -1200,3 +1200,11 @@ Demande de Benjamin : « associer une photo à une bulle et que tout le monde vo
 ⚠️ **Ordre de livraison** : la migration AVANT le client — sans la colonne `photo_url`, `chargerPhotosPassions` reçoit un 400, le journalise et garde le catalogue (rien ne casse, mais rien ne se pose).
 Coupure : `localStorage.passio_photo_passion_partagee_v1 = "0"` (ou `window.PASSIO_PHOTO_PASSION_PARTAGEE = false`) — retour à la photo personnelle. Verrou : `tests/e2e/photo-passion-partagee.spec.js` (6), `fil-bulle-photo-passion.spec.js` (2, dont la règle du 12-01 sous la coupure).
 
+
+---
+
+## 🧾 CRÉDITS PHOTOS : VÉRIFIÉ OU DÉCLARÉ NON VÉRIFIÉ (2026-12-05, issue #1209) — chantier OUVERT
+
+Constat : « Photographier les aurores » (Mortimer Bay-1.jpg) ne montrait qu'un lien « source » alors que les mentions légales annonçaient auteur et licence ; les 2 009 entrées directes de `data/passions-photos-credits.json` (1 951 fichiers) ont les deux champs vides, 2 992 passions héritent d'une image.
+**Fait** : l'écran « Crédits photos » distingue un crédit VÉRIFIÉ (`_creditPhotoStatut`, app-02 : licence + auteur, ou domaine public) — auteur, licence AVEC son lien (`_creditPhotoLienLicence`), source, modification (« recadrée au carré et réduite par PASSIO ») — d'un crédit « en cours de vérification » (lien vers la page source seulement, jamais un repli d'auteur générique). Les héritières sont nommées sous leur photo source (« Aussi pour »), sans ligne en double. Les mentions légales ne promettent plus que ce que l'écran affiche. Verrous : `tests/unit/credits-photos-passions.test.mjs` (entrée à moitié remplie, licence CC sans lien, héritière orpheline), `tests/e2e/credits-photos-passions.spec.js` (4, dont le parcours mobile au geste).
+**Reste à faire (bloqué pour l'agent distant : pas d'accès réseau à Commons, `scripts/` hors de son périmètre)** : lancer `python3 scripts/passions-photos/telecharger.py licences` puis `produire` depuis un poste, et décider du repli des visuels non vérifiables — le retirer à l'aveugle aurait ôté 100 % des photos du catalogue.
