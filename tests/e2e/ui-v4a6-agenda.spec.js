@@ -80,6 +80,107 @@ function semer(page, { sansExemples = true, titreA = "Jam session acoustique", e
   }, { sansExemples, titreA, exemple });
 }
 
+test.describe("Agenda avec le client HTTP local", () => {
+  test.use({ serviceWorkers: "block" });
+  test("le planning pagine la semaine et la passion choisies au-delà des soixante premières sorties", async ({ page }) => {
+    await boot(page);
+    await ouvrirIrl(page);
+    const date = await page.evaluate(() => {
+      state.seed.events = [];
+      selectIrlGeoCity("Nîmes", 43.84, 4.36);
+      setIrlCityIntent("Nîmes");
+      irlPassionFilterSet().clear();
+      irlPassionFilterSet().add("photo");
+      const d = new Date();
+      d.setDate(d.getDate() + 1);
+      d.setHours(15, 0, 0, 0);
+      return d.toISOString().replace(".000Z", ".000146");
+    });
+    const sorties = Array.from({ length: 142 }, (_, i) => ({
+      id: "sortie_" + String(i).padStart(3, "0"), date_at: date,
+      city: i < 80 ? "Lyon" : "Nîmes", passion_id: i === 141 ? "danse" : "photo",
+      title: "Sortie photo " + i, status: "active",
+    }));
+    const lectures = [];
+    let refuserSuite = true;
+    await page.route("**/__agenda/rest/v1/**", async route => {
+      const url = new URL(route.request().url()), p = url.searchParams;
+      if (!url.pathname.endsWith("/events")) return route.fulfill({ json: [] });
+      if (p.get("limit") !== "61") return route.fulfill({ json: [] });
+      const passion = p.get("passion_id"), ville = p.get("city"), bornes = p.getAll("date_at");
+      const curseur = (p.get("or") || "").match(/id\.gt\."([^"]+)"/);
+      lectures.push({ passion, ville, bornes, ordre: p.get("order"), curseur: p.get("or") });
+      if (curseur && refuserSuite) {
+        refuserSuite = false;
+        return route.fulfill({ status: 400, json: { code: "TEST", message: "Lecture interrompue" } });
+      }
+      const parVille = ville && new RegExp(ville.slice("imatch.".length), "i");
+      const rows = sorties.filter(s => (!parVille || parVille.test(s.city))
+        && (!passion || passion === "in.(" + s.passion_id + ")")
+        && bornes.every(b => b.startsWith("gte.") ? (date + "Z") >= b.slice(4) : (date + "Z") < b.slice(3))
+        && (!curseur || s.id > curseur[1]));
+      return route.fulfill({ json: rows.slice(0, 61) });
+    });
+    await page.route("**/js/vendor/supabase-js-*", route => route.continue());
+    await page.addScriptTag({ url: "/js/vendor/supabase-js-2.116.0.js" });
+    await page.evaluate(() => {
+      supa = window.supabase.createClient(location.origin + "/__agenda", "cle-test-locale", {
+        auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      });
+      window.supa = supa;
+      window._supaReal = true;
+    });
+    await ouvrirAgenda(page);
+    const agenda = page.locator("#v4a6Agenda");
+    await expect(agenda).toContainText("Sortie photo 139");
+    await expect(agenda).not.toContainText("Sortie photo 140");
+    await agenda.getByRole("button", { name: "Charger la suite des activités" }).click();
+    await agenda.getByRole("button", { name: "Réessayer le chargement des activités" }).click();
+    await expect(agenda).toContainText("Sortie photo 140");
+    await expect(agenda).not.toContainText("Sortie photo 141");
+    await expect(agenda.locator('[data-v4a6-act="suite"]')).toHaveCount(0);
+    expect(lectures[0].passion).toBe("in.(photo)");
+    expect(lectures[0].ville).toMatch(/^imatch\./);
+    expect(lectures[0].bornes).toHaveLength(2);
+    expect(lectures[0].ordre).toBe("date_at.asc,id.asc");
+    expect(lectures[1].curseur).toContain(date);
+    expect(lectures[1].curseur).toContain('"sortie_139"');
+    expect(lectures[2].curseur).toBe(lectures[1].curseur);
+    await agenda.getByRole("button", { name: "7 jours plus tard" }).click();
+    await expect(agenda).not.toContainText("Sortie photo 140");
+    await expect.poll(() => lectures.length).toBe(4);
+    expect(lectures[3].bornes).not.toEqual(lectures[0].bornes);
+  });
+
+  test("une réponse tardive de la semaine quittée ne rejoint pas le cache du calendrier", async ({ page }) => {
+    await boot(page);
+    await ouvrirIrl(page);
+    await page.evaluate(() => {
+      state.seed.events = [];
+      window.__agendaPages = [];
+      const charger = supaLoadEvents;
+      supaLoadEvents = (auteur, id, erreurs, page) => {
+        if (!page) return charger(auteur, id, erreurs);
+        return new Promise(resolve => window.__agendaPages.push({ page, resolve }));
+      };
+      window._supaReal = true;
+    });
+    await ouvrirAgenda(page);
+    const agenda = page.locator("#v4a6Agenda");
+    await expect(agenda.getByRole("status")).toHaveText("Chargement des activités…");
+    await agenda.getByRole("button", { name: "7 jours plus tard" }).click();
+    await page.evaluate(() => {
+      const [ancienne, nouvelle] = window.__agendaPages;
+      const ligne = (p, id) => ({ id, title: id, date: Date.parse(p.page.filtre.debut) + 3600000,
+        passion: "photo", status: "active", fromSupabase: true, attendees: [] });
+      nouvelle.resolve([ligne(nouvelle, "activite_semaine_suivante")]);
+      ancienne.resolve([ligne(ancienne, "reponse_perimee")]);
+    });
+    await expect(agenda).toContainText("activite_semaine_suivante");
+    expect(await page.evaluate(() => state.seed.events.some(e => e.id === "reponse_perimee"))).toBe(false);
+  });
+});
+
 test.describe("UI-4A6 — l'Agenda des activités", () => {
   test("① la case « Agenda » se pose entre Liste et Carte, et sa vue remplace la liste", async ({ page }) => {
     const errors = { js: [], console: [], network: [] };
