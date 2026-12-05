@@ -4,7 +4,7 @@
    ============================================================ */
 
 // Images d'illustration (exemples du fil, photos des passions, couvertures) : servies par PASSIO,
-// /demo/u/<identifiant>/<format> (Edge Function `demo`), plus jamais par le navigateur chez Unsplash.
+// depuis les fichiers livrés avec l'application ou via la fonction de bord /demo/u/<identifiant>/<format>.
 // Le visiteur ne parle donc qu'à PASSIO dès sa première visite (audit de sécurité du 06/11, G-03).
 // Un identifiant hors forme, ou un format inconnu, rend `null` : l'appelant garde son repli sans image.
 // Ici, dans le premier script, parce que les données d'exemple ci-dessous l'appellent au chargement.
@@ -13,6 +13,7 @@ function imageDemo(id, format) {
   if (!/^photo-\d{9,16}-[0-9a-f]{6,16}$/.test(s)) return null;
   if (["couverture", "portrait", "avatar", "mini"].indexOf(format) === -1) return null;
   var origine = (typeof location !== "undefined" && /^https?:/.test(String(location.origin))) ? location.origin : "";
+  if (s === "photo-1543364195-077a52659557") return origine + "/img/demo/skate-" + format + ".webp";
   return origine + "/demo/u/" + s + "/" + format;
 }
 
