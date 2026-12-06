@@ -1018,12 +1018,16 @@ test("ouvertures aujourd'hui (2026-11-27) : le 3ᵉ nombre compte TOUT appareil 
   await monter({
     utilisateurs: [PILOTE, zoe, e2e, marc],
     tables: {
-      profiles: [{ id: zoe.id, username: "Zoé d'Annecy" }, { id: marc.id, username: "Marc R" }],
+      profiles: [
+        { id: zoe.id, username: "Zoé d'Annecy", is_private: true, passions: [{ id: "p", label: "passion confidentielle" }] },
+        { id: marc.id, username: "Marc R", is_private: false, passions: [{ id: "p", label: "Escalade" }] },
+      ],
       telemetry_events: [
         ligne("app-anonyme", maintenant - 1000, { platform: "ios", meta: { src: "instagram" } }),
         ligne("app-anonyme", maintenant - 900, { type: "context", action: "lieu", meta: { lieu: "Annecy", region: "Auvergne-Rhône-Alpes", pays: "FR" } }),
         // 2026-12-01 : PWA rouverte, jeton expiré — l'ouverture part SANS compte, une ligne api le porte.
-        ligne("app-marc", maintenant - 5000),
+        ligne("app-marc", maintenant - 5000, { session_id: "s_test", client_ts: iso(maintenant - 5000), browser: "safari", screen: "feed", meta: { mode: "web" } }),
+        ligne("app-marc", maintenant - 4500, { type: "click", action: "libellé confidentiel", session_id: "s_test", client_ts: iso(maintenant - 4500), screen: "feed" }),
         ligne("app-marc", maintenant - 4000, { type: "api", action: "GET posts", auth_uid: marc.id }),
         // Contre-revue 2026-12-01 : plus de 100 visiteurs PLUS récents que Marc (la recherche ne s'arrête
         // pas au premier lot vide), et un identifiant d'appareil forgé qui ne repart jamais dans un filtre.
@@ -1053,7 +1057,21 @@ test("ouvertures aujourd'hui (2026-11-27) : le 3ᵉ nombre compte TOUT appareil 
   assert.deepEqual(vus[0], { ...vus[0], compte: false, source: "instagram", lieu: "Annecy" });
   assert.ok(vus.some((a) => a.compte && a.nom === "Zoé d'Annecy"));
   assert.ok(vus.some((a) => a.compte && a.nom === "Marc R"), "Marc est retrouvé au-delà des 100 premiers appareils");
-  const texte = JSON.stringify(r.corps);
+  const m = vus.find((a) => a.nom === "Marc R");
+  assert.deepEqual(m.profil, { inscritLe: "2026-11-01T00:00:00.000Z", visibilite: "public", passions: ["Escalade"] });
+  assert.equal(m.detail.mode, "web");
+  assert.equal(m.detail.navigateur, "Safari");
+  assert.equal(m.detail.clics, 1);
+  assert.deepEqual(m.detail.ecrans, ["Fil"]);
+  assert.deepEqual(vus.find((a) => a.nom === "Zoé d'Annecy").profil.passions, []);
+  assert.ok(vus.filter(a => !a.compte).every(a => !("profil" in a)));
+  const texte = JSON.stringify(vus);
+  assert.ok(!texte.includes("confidentiel") && !texte.includes("s_test"));
+  // Les colonnes facultatives ou les événements détaillés peuvent être indisponibles.
+  banc.base.panne = (q) => (q.colonnes?.includes("is_private") || q.colonnes?.includes("client_ts")) ? { message: "inaccessible" } : null;
+  const degrade = await action({ action: "ouvertures", page: 2 });
+  assert.equal(degrade.status, 200);
+  assert.ok(degrade.corps.appareils.some(a => a.nom === "Marc R" && !a.profil && a.detail === null));
   assert.ok(!texte.includes("@") && !texte.includes(zoe.id) && !texte.includes("app-"), "ni e-mail, ni identifiant, ni appareil");
   assert.deepEqual(ecrituresHorsMarque(), [], "lire n'écrit rien");
 });

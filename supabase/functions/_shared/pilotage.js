@@ -12,6 +12,8 @@
 import { raisonsVerdict as raisonsParcours, parcoursARegler, estPanneRouge } from "./parcours.js";
 import { seuilEchelle, pivotEchelle } from "./echelle.js";
 import { ligneReception } from "./reception.js";
+import { profilVisite } from "./profil-visite.js";
+export { resumerDetailOuverture } from "./detail-ouverture.js";
 
 /** Le compte de l'éditeur (même adresse que PASSIO_EDITEUR.email, js/legal-textes.js). */
 export const COMPTE_PILOTE = "passioadmin@gmail.com";
@@ -2146,11 +2148,11 @@ export function resumerOuvertures(liste) {
   return { total: l.length, avecCompte: l.filter((a) => a && a.uid).length, ouvertures: l.reduce((n, a) => n + (Number(a && a.ouvertures) || 0), 0) };
 }
 /** Les appareils pour l'écran : le NOM du compte s'il y en a un, jamais l'appareil ni l'identifiant. */
-export function nommerOuvertures(liste, profils, { nomsLus = true } = {}) {
-  const noms = new Map((profils || []).filter((p) => p && p.id != null).map((p) => [String(p.id), p.username]));
+export function nommerOuvertures(liste, profils, { nomsLus = true, details = null, comptesParId = null } = {}) {
+  const parId = new Map((profils || []).filter((p) => p && p.id != null).map((p) => [String(p.id), p]));
   return (liste || []).filter((a) => a && Number.isFinite(dateUtc(a.vu))).map((a) => ({
     compte: !!a.uid,
-    nom: a.uid && nomsLus ? (borne(noms.get(String(a.uid)), 60) || null) : null,
+    nom: a.uid && nomsLus ? (borne(parId.get(String(a.uid))?.username, 60) || null) : null,
     nomLu: !a.uid || !!nomsLus,
     ouvertures: Math.max(0, Number(a.ouvertures) || 0),
     premier: new Date(dateUtc(a.premier)).toISOString(),
@@ -2158,6 +2160,8 @@ export function nommerOuvertures(liste, profils, { nomsLus = true } = {}) {
     plateforme: a.plateforme ? (Object.hasOwn(PLATEFORMES, a.plateforme) ? PLATEFORMES[a.plateforme] : "autre") : null,
     source: sourceSure(a.source),
     lieu: lieuLisible(a.lieu),
+    ...(details ? { detail: details.get(a.id) ?? null } : {}),
+    ...(a.uid && comptesParId ? { profil: profilVisite(parId.get(a.uid), comptesParId.get(a.uid)) } : {}),
   }));
 }
 
