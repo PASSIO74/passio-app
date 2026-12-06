@@ -738,8 +738,10 @@ test("ouvertures aujourd'hui (2026-11-27) : 3ᵉ nombre, toute ouverture avec ou
   const envois = [];
   const vu = (min) => new Date(Date.now() - min * 60e3).toISOString();
   const liste = { total: 3, avecCompte: 1, ouvertures: 6, tronque: false, depuis: vu(600), page: 1, pages: 1, parPage: 100, appareils: [
-    { compte: false, nom: null, nomLu: true, ouvertures: 1, premier: vu(1), vu: vu(1), plateforme: "iPhone", source: "instagram" },
-    { compte: true, nom: CHARGE, nomLu: true, ouvertures: 4, premier: vu(300), vu: vu(5), plateforme: "Android", source: "direct" },
+    { compte: false, nom: null, nomLu: true, ouvertures: 1, premier: vu(1), vu: vu(1), plateforme: "iPhone", source: "ig", lieu: "Hillsboro, US",
+      detail: { partiel: true, sessions: 1, clics: 2, vues: 3, erreurs: 0, presenceSec: 75, navigateur: "Safari", mode: "web", reseau: null, ecrans: ["Fil", "Rencontrer"] } },
+    { compte: true, nom: CHARGE, nomLu: true, ouvertures: 4, premier: vu(300), vu: vu(5), plateforme: "Android", source: "direct",
+      profil: { inscritLe: "2026-11-14T20:01:00Z", visibilite: "public", passions: ["Randonnée", "Cinéma"] } },
     { compte: false, nom: null, nomLu: true, ouvertures: 0, premier: vu(400), vu: vu(400), plateforme: null, source: "constructor" },
   ] };
   await routerFonction(page, envois, etat({ connectes: { total: 2, tronque: false }, ouvertures: { total: 3, avecCompte: 1, ouvertures: 6, tronque: false } }), { ouvertures: liste });
@@ -769,8 +771,30 @@ test("ouvertures aujourd'hui (2026-11-27) : 3ᵉ nombre, toute ouverture avec ou
   await expect(l.nth(1)).toContainText("4 ouvertures, la première à");
   await expect(l.nth(2)).toContainText("app déjà ouverte avant minuit");
   await expect(l.nth(2)).toContainText("venu par constructor", { useInnerText: true });
+  const visite = l.nth(0).locator("details");
+  await expect(visite.locator("dl")).toBeHidden();
+  await visite.locator("summary").click();
+  await expect(visite.locator("dl")).toBeVisible();
+  await expect(visite).toContainText("Aucun profil PASSIO associé");
+  await expect(visite).toContainText("Temps à l’écran estimé1 min 15 s");
+  await expect(visite).toContainText("Erreurs relevées0");
+  await expect(visite).toContainText("Navigateur web");
+  await expect(visite).toContainText("Lecture partielle");
+  await expect(visite.locator(".visite-parcours li")).toHaveText(["Fil", "Rencontrer"]);
+  const membre = l.nth(1).locator("details");
+  await membre.locator("summary").focus();
+  await page.keyboard.press("Enter");
+  await expect(membre).toContainText("Inscription le 14 novembre 2026");
+  await expect(membre).toContainText("Profil public");
+  await expect(membre).toContainText("Randonnée, Cinéma");
+  await expect(membre).toContainText("mesures d’activité sont indisponibles");
+  expect(await sansBarreHorizontale(page)).toBeLessThanOrEqual(0);
   expect(await page.evaluate(() => window.__pwn)).toBeUndefined();
   await expect(page.locator("#ouverturesResume")).toContainText("3 appareils depuis minuit (heure de Paris) : 1 avec un compte, 2 sans compte, 6 ouvertures en tout");
+  liste.appareils[0].detail.clics = 5;
+  await page.click("#actualiser");
+  await expect(l.nth(0).locator("details")).toContainText("Clics enregistrés5");
+  expect(envois.filter((e) => e.corps.action === "ouvertures").map((e) => e.corps.page)).toEqual([1, 1]);
   await page.click("#retour");
   await expect(page.locator("#accueil")).toBeVisible();
 });

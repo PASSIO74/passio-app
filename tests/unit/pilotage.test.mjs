@@ -3144,3 +3144,104 @@ test("ouvertures : la ville du DERNIER `context/lieu` du jour, bornée, hostile 
   assert.equal(lieuLisible({ ville: "x".repeat(200), pays: "fr" }), "x".repeat(60));
   assert.equal(lieuLisible(null), null);
 });
+
+// Détail des ouvertures du jour.
+import { resumerDetailOuverture } from "../../supabase/functions/_shared/detail-ouverture.js";
+
+const origine = Date.parse("2026-12-06T10:00:00Z");
+const instant = (s) => new Date(origine + s * 1000).toISOString();
+const ligne = (session_id, s, type, action, attrs = {}) => ({
+  session_id, client_ts: instant(s), received_at: instant(s), type, action, ...attrs,
+});
+const detail = (lignes, partiel = false) => resumerDetailOuverture(lignes, partiel, origine, origine + 86400000);
+
+test("deux onglets visibles en même temps ne doublent pas le temps de présence", () => {
+  const traces = [
+    ligne("s_onglet_a", 1, "session", "start"),
+    ligne("s_onglet_b", 10, "session", "start"),
+    ligne("s_onglet_a", 21, "lifecycle", "heartbeat"),
+    ligne("s_onglet_b", 30, "lifecycle", "heartbeat"),
+    ligne("s_onglet_b", 900, "lifecycle", "heartbeat"),
+  ];
+  const d = detail([...traces].reverse());
+  assert.equal(d.sessions, 2);
+  assert.equal(d.presenceSec, 29, "l’union des intervalles va de 1 à 30 s, le silence jusqu’à 900 s est exclu");
+});
+
+test("une mesure absente ou isolée ne donne aucune durée exploitable", () => {
+  assert.equal(detail([]), null);
+  const d = detail([ligne("s_onglet", 1, "session", "start")], true);
+  assert.equal(d.partiel, true);
+  assert.equal(d.presenceSec, null);
+});
+
+test("le pilote peut lire les compteurs sans recevoir les libellés, identifiants ou données libres du visiteur", () => {
+  const libre = "ne-pas-transmettre@example.test";
+  const champs = { screen: libre, browser: libre, connection: libre, mode: libre, message: libre };
+  const d = detail([
+    ligne(libre, 0, "session", "start", champs),
+    ligne(libre, 1, "click", libre, champs),
+    ligne(libre, 2, "nav", "screen_view", { ...champs, screen: "feed" }),
+    ligne(libre, 3, "nav", "screen_view", champs),
+    ligne(libre, 4, "error", libre, champs),
+  ]);
+  assert.equal(d.clics, 1);
+  assert.equal(d.vues, 2);
+  assert.equal(d.erreurs, 1);
+  assert.equal(JSON.stringify(d).includes(libre), false);
+  assert.ok(JSON.stringify(d.ecrans).includes("Fil"));
+});
+
+test("un lot reçu en bloc conserve les horaires observés et l’onglet masqué interrompt la mesure", () => {
+  const arrivee = { received_at: instant(140) };
+  const d = detail([
+    ligne("s_a", 1, "session", "start", arrivee),
+    ligne("s_a", 20, "lifecycle", "hidden", arrivee),
+    ligne("s_a", 75, "lifecycle", "visible", arrivee),
+    ligne("s_a", 90, "lifecycle", "heartbeat", arrivee),
+    ligne("s_a", 100, "lifecycle", "heartbeat", { ...arrivee, client_ts: null }),
+  ]);
+  assert.equal(d.presenceSec, 34);
+});
+
+test("la présence est bornée par minuit et les lignes reçues hors du jour sont écartées", () => {
+  const d = detail([
+    ligne("s_a", -5, "nav", "screen_view"),
+    ligne("s_b", -5, "session", "start", { received_at: instant(4) }),
+    ligne("s_b", 10, "lifecycle", "heartbeat"),
+  ]);
+  assert.equal(d.sessions, 1);
+  assert.equal(d.vues, 0);
+  assert.equal(d.presenceSec, 10);
+});
+
+test("deux battements visibles espacés par le délestage mesurent une présence", () => {
+  const d = detail([
+    ligne("s_lecture", 1, "lifecycle", "heartbeat"),
+    ligne("s_lecture", 241, "lifecycle", "heartbeat"),
+    ligne("s_lecture", 800, "lifecycle", "heartbeat"),
+  ]);
+  assert.equal(d.presenceSec, 240);
+});
+
+// Détail des ouvertures du jour.
+import { profilVisite } from "../../supabase/functions/_shared/profil-visite.js";
+
+test("fiche membre : seulement les libellés actifs du profil public et la date d'inscription", () => {
+  const compte = { created_at: "2026-12-01T10:00:00Z", email: "membre@example.org" };
+  const profil = { is_private: false, passions: [
+    { id: "ancien", label: "Ancienne passion", archived: true },
+    { id: "initial", label: "Passion automatique", _parDefaut: true },
+    { id: "a", label: "Escalade", bio: "texte personnel" },
+    { id: "a", label: "Escalade" }, { id: "b", label: "Photo" }, { id: "c", label: "Ski" },
+    { id: "d", label: "Une quatrième" }
+  ] };
+  assert.deepEqual(profilVisite(profil, compte), {
+    inscritLe: "2026-12-01T10:00:00.000Z", visibilite: "public", passions: ["Escalade", "Photo", "Ski"]
+  });
+  assert.equal(profilVisite(profil, null), null);
+  for (const is_private of [true, null, undefined]) {
+    assert.deepEqual(profilVisite({ ...profil, is_private }, compte).passions, []);
+  }
+  assert.deepEqual(profilVisite(null, { created_at: "inconnue" }), { inscritLe: null, visibilite: null, passions: [] });
+});

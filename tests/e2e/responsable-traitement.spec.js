@@ -79,7 +79,7 @@ test.describe("ASTRA-09 — responsable du traitement à la collecte", () => {
     // 2026-11-09 : §6 nomme le relais Cloudflare à la place d'Open Relay.
     // 2026-11-26 : §6 nomme la musique des stories (Openverse).
     // 2026-12-01 : §3 nomme la ville approximative de la connexion (Netlify, /geo).
-    expect(r.version).toBe("2026-12-01");
+    expect(r.version).toBe("2026-12-06");
     expect(r.texte).toContain(r.version);
   });
 });

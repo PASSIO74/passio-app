@@ -867,8 +867,62 @@
   // minuit (heure de Paris), avec ou sans compte, le dernier venu d'abord. Le NOM
   // du compte quand il y en a un (écrit par la personne : rendu en TEXTE), sinon
   // « Sans compte » ; l'appareil, la ville, la source d'arrivée et le nombre d'ouvertures.
-  const SOURCES = { direct: "lien direct ou appli", lien: "lien partagé", instagram: "Instagram", facebook: "Facebook", tiktok: "TikTok",
+  const SOURCES = { direct: "lien direct ou appli", lien: "lien partagé", ig: "Instagram", instagram: "Instagram", facebook: "Facebook", tiktok: "TikTok",
     google: "Google", whatsapp: "WhatsApp", x: "X", linkedin: "LinkedIn", snapchat: "Snapchat", youtube: "YouTube", reddit: "Reddit", autre: "un autre site" };
+  // Une ligne regroupe un appareil sur la journée. Les signaux reçus peuvent
+  // venir de plusieurs onglets et ne prouvent pas la présence d'une personne.
+  function detailsOuverture(x) {
+    const fiche = el("details", "visite-fiche");
+    fiche.append(el("summary", null, "Détails de l’activité"));
+    const grille = el("dl", "visite-mesures");
+    function mesure(titre, valeur) {
+      const groupe = el("div");
+      groupe.append(el("dt", null, titre), el("dd", null, valeur));
+      grille.append(groupe);
+    }
+    if (x.compte) {
+      fiche.append(el("p", "visite-titre", "Compte PASSIO"));
+      const profil = x.profil;
+      const infos = [];
+      if (profil) {
+        const date = Date.parse(profil.inscritLe);
+        if (Number.isFinite(date)) infos.push("Inscription le " + new Date(date).toLocaleDateString("fr-FR", { timeZone: "Europe/Paris", dateStyle: "long" }));
+        if (profil.visibilite === "public" || profil.visibilite === "prive") infos.push(profil.visibilite === "public" ? "Profil public" : "Profil privé");
+        if (Array.isArray(profil.passions) && profil.passions.length) infos.push("Passions affichées : " + profil.passions.join(", "));
+      }
+      fiche.append(el("p", null, infos.length ? infos.join(" · ") : "Informations de profil indisponibles."));
+    } else {
+      fiche.append(el("p", null, "Aucun profil PASSIO associé à cette visite."));
+    }
+    fiche.append(el("p", "visite-titre", "Activité de l’appareil aujourd’hui"));
+    mesure("Première présence relevée", heureParis(x.premier));
+    mesure("Dernière présence relevée", heureParis(x.vu));
+    if (x.lieu) mesure("Lieu approximatif du réseau", x.lieu);
+    fiche.append(grille);
+    const d = x.detail;
+    if (!d) {
+      fiche.append(el("p", null, "Les mesures d’activité sont indisponibles pour cet appareil."));
+      return fiche;
+    }
+    if (d.partiel) fiche.append(el("p", "visite-limite", "Lecture partielle. Les nombres portent sur les signaux disponibles."));
+    const sec = d.presenceSec;
+    const temps = !Number.isFinite(sec) || sec < 0 ? "Indéterminé" : sec < 60 ? sec + " s"
+      : sec < 3600 ? Math.floor(sec / 60) + " min " + (sec % 60) + " s"
+      : Math.floor(sec / 3600) + " h " + Math.floor(sec % 3600 / 60) + " min";
+    mesure("Temps à l’écran estimé", temps);
+    if (d.navigateur) mesure("Navigateur", d.navigateur);
+    if (d.mode === "web" || d.mode === "pwa") mesure("Mode d’affichage", d.mode === "pwa" ? "Mode application" : "Navigateur web");
+    if (d.reseau) mesure("Débit réseau estimé", "Équivalent " + d.reseau);
+    for (const [titre, valeur] of [["Sessions observées", d.sessions], ["Vues d’écran", d.vues], ["Clics enregistrés", d.clics], ["Erreurs relevées", d.erreurs]]) {
+      if (Number.isInteger(valeur) && valeur >= 0) mesure(titre, valeur);
+    }
+    if (Array.isArray(d.ecrans) && d.ecrans.length) {
+      const parcours = el("ul", "visite-parcours");
+      d.ecrans.forEach((nom) => parcours.append(el("li", null, nom)));
+      fiche.append(el("p", "visite-titre", "Écrans observés"), parcours);
+    }
+    return fiche;
+  }
   function listeOuvertures(liste) {
     const c = el("article", "carte");
     const ul = el("ul", "liste-comptes");
@@ -887,7 +941,7 @@
       if (x.source) morceaux.push(el("span", null, "venu par " + (Object.hasOwn(SOURCES, x.source) ? SOURCES[x.source] : x.source)));
       const det = el("p", "compte-detail");
       morceaux.forEach((m, i) => { if (i) det.append(document.createTextNode(" · ")); det.append(m); });
-      li.append(det);
+      li.append(det, detailsOuverture(x));
       ul.append(li);
     });
     c.append(ul);
@@ -898,17 +952,17 @@
     ouverturesChargees = []; ouverturesPage = 0; ouverturesPages = 1;
     aller("ouvertures");
   }
-  async function chargerOuvertures() {
+  async function chargerOuvertures(depuisDebut = false) {
     if (ouverturesEnCours) return;
     ouverturesEnCours = true;
     const liste = $("ouverturesListe"), suite = $("ouverturesSuite");
     suite.disabled = true;
     if (!ouverturesChargees.length) { vider("ouverturesListe").append(carte("Chargement…", "", "", "")); $("ouverturesResume").textContent = ""; }
     try {
-      const r = await appeler({ action: "ouvertures", page: ouverturesPage + 1 });
+      const r = await appeler({ action: "ouvertures", page: depuisDebut ? 1 : ouverturesPage + 1 });
       const lot = Array.isArray(r && r.appareils) ? r.appareils : [];
-      ouverturesChargees = ouverturesChargees.concat(lot);
-      ouverturesPage = Number(r.page) || ouverturesPage + 1;
+      ouverturesChargees = depuisDebut ? lot : ouverturesChargees.concat(lot);
+      ouverturesPage = Number(r.page) || (depuisDebut ? 1 : ouverturesPage + 1);
       ouverturesPages = Number(r.pages) || 1;
       vider("ouverturesListe");
       if (!ouverturesChargees.length) liste.append(carte("Personne depuis minuit", "", "", ""));
@@ -916,14 +970,14 @@
       const total = Number(r.total) || 0, avec = Number(r.avecCompte) || 0, nb = Number(r.ouvertures) || 0;
       $("ouverturesResume").textContent = total + " appareil" + (total > 1 ? "s" : "") + (r.tronque ? " au moins" : "")
         + " depuis minuit (heure de Paris) : " + avec + " avec un compte, " + (total - avec) + " sans compte, "
-        + nb + " ouverture" + (nb > 1 ? "s" : "") + " en tout. Le dernier venu d'abord, remis à zéro chaque nuit. Hors robots, émulations, appareils de l'équipe et comptes de test"
+        + nb + " ouverture" + (nb > 1 ? "s" : "") + " en tout. Le dernier venu d'abord, remis à zéro chaque nuit. Les robots, émulations, appareils de l'équipe et comptes de test reconnus sont exclus"
         + (ouverturesPages > 1 ? ". " + ouverturesChargees.length + " affichés." : ".");
       suite.hidden = ouverturesPage >= ouverturesPages;
     } catch (e) {
       if (e.status === 401) { ecran("connexion"); return; }
       const c = carte("Liste impossible à lire", "Non lu", e.message, "gris");
       const b = el("button", "btn", "Réessayer"); b.type = "button";
-      b.addEventListener("click", () => chargerOuvertures());
+      b.addEventListener("click", () => chargerOuvertures(depuisDebut));
       actions(c).append(b);
       if (!ouverturesChargees.length) vider("ouverturesListe");
       liste.append(c);
@@ -1420,7 +1474,10 @@
     }
   }
   // Le bouton « Actualiser » relit au frais : c'est ce que veut celui qui le touche.
-  $("actualiser").addEventListener("click", () => actualiser(true));
+  $("actualiser").addEventListener("click", () => {
+    if ($("ouvertures").classList.contains("actif")) chargerOuvertures(true);
+    actualiser(true);
+  });
   // Quitter la page fait partir ce qui était armé (voir `armer`).
   function partirTout() { pageQuittee = true; [...armes].forEach((a) => a.partir()); }
   window.addEventListener("pagehide", partirTout);

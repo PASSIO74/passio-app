@@ -36,7 +36,7 @@ import {
   activation, compteMesurable, dateUtc, GESTES_ACTIVATION, COHORTE_ACTIVATION_JOURS,
   PLAFONDS, bornesJours, estObjetAbsent, MAX_LIGNES_POSTGREST, COMPTE_PILOTE, estAveugle, mesureAveugle,
   tenirVerdict, verdictAffiche, tendance, fenetreMiseEnLigne, aFaire, compteCree, comptesRecents, COMPTES_RECENTS_MAX,
-  pageInscrits, INSCRITS_PAR_PAGE, debutJourParis, connectesDuJour, nommerConnectes, CONNECTES_PAR_PAGE, ouverturesDuJour, resumerOuvertures, nommerOuvertures, canariDu, ligneCanari, bandePassanteEstimee, coutMensuel, resumerPr, croissanceInscrits,
+  pageInscrits, INSCRITS_PAR_PAGE, debutJourParis, connectesDuJour, nommerConnectes, CONNECTES_PAR_PAGE, ouverturesDuJour, resumerOuvertures, nommerOuvertures, resumerDetailOuverture, canariDu, ligneCanari, bandePassanteEstimee, coutMensuel, resumerPr, croissanceInscrits,
   EVT_GESTE, RELANCE_SUIVIE_MS, resumerRuns, tentativesARelire, runATranche, TENTATIVES_RELUES_MAX, EVENEMENTS_RUNS, partielGithub, RUNS_DU_VOYANT, ISSUES_PAR_FILTRE_MAX, LABELS_SUIVIS, shaValide, PILOTE_GITHUB, seuilsLancement,
   EVT_CANARI, CANARI_LECTURE_MS, CANARI_MARQUES_MAX, marqueCanari, bilanCanari, MIGRATION_TELEMETRIE_CLASSES, remplissage, remplissageAveugle, jaugeRemplissage,
 } from "../_shared/pilotage.js";
@@ -1546,7 +1546,8 @@ async function listerConnectes(admin: Admin, corps: Record<string, unknown>) {
 // heure de Paris, avec ou sans compte. Règle : `ouverturesDuJour` (_shared).
 // Les lignes marquées hors public sont LUES (pour écarter tout l'appareil), pas
 // filtrées en base. Même borne que les connectés : au-delà, « + ».
-async function lireOuverturesJour(admin: Admin) {
+const ID_APPAREIL = /^[A-Za-z0-9_-]{1,64}$/;
+async function lireOuverturesJour(admin: Admin, avecProfils = false) {
   const depuis = debutJourParis(Date.now());
   const depuisIso = new Date(depuis).toISOString();
   const lignes: Record<string, unknown>[] = [];
@@ -1574,7 +1575,6 @@ async function lireOuverturesJour(admin: Admin) {
   // `device_id` est écrit par le client, sans contrainte en base : seul le format
   // émis par telemetry.js (`dev_…`) repart dans un filtre `.in()` — une valeur
   // forgée (guillemet, virgule, 50 Ko) ferait échouer toute la liste (contre-revue 2026-12-01).
-  const ID_APPAREIL = /^[A-Za-z0-9_-]{1,64}$/;
   const sansCompte = new Set(lignes.map((l) => String(l.device_id)).filter((id) => ID_APPAREIL.test(id)));
   for (const l of lignes) if (l.auth_uid) sansCompte.delete(String(l.device_id));
   for (let tour = 0; tour < OUVERTURES_TOURS_COMPTE && sansCompte.size; tour++) {
@@ -1613,22 +1613,59 @@ async function lireOuverturesJour(admin: Admin) {
     }
   }
   const liste = ouverturesDuJour(lignes, depuis, comptes, EXTRA);
-  return { resume: resumerOuvertures(liste), tronque, depuis: depuisIso, liste };
+  const comptesParId = avecProfils ? new Map(comptes.map((c) => [String(c.id), { created_at: c.created_at }])) : null;
+  return { resume: resumerOuvertures(liste), tronque, depuis: depuisIso, liste, comptesParId };
+}
+
+// Seulement à l'ouverture de la liste et pour la page demandée. Instant figé et
+// ordre stable (la réception est souvent identique pour tout un lot).
+async function lireDetailsOuvertures(admin: Admin, ids: string[], depuis: string) {
+  const details = new Map();
+  const appareils = ids.filter((id) => ID_APPAREIL.test(id));
+  if (!appareils.length) return details;
+  const jusqua = new Date();
+  const parAppareil = new Map<string, Record<string, unknown>[]>();
+  let partiel = false;
+  const maxPages = 3;
+  for (let p = 0; p < maxPages; p++) {
+    const { data, error } = await admin.from("telemetry_events")
+      .select("device_id,session_id,received_at,client_ts,type,action,screen,browser,connection,mode:meta->>mode")
+      .eq("env", "production").gte("received_at", depuis).lte("received_at", jusqua.toISOString())
+      .in("device_id", appareils).in("type", ["session", "lifecycle", "nav", "click", "error"])
+      .order("received_at", { ascending: false }).order("id", { ascending: false })
+      .range(p * MAX_LIGNES_POSTGREST, (p + 1) * MAX_LIGNES_POSTGREST - 1);
+    if (error) { partiel = true; break; }
+    for (const r of data || []) {
+      const id = String(r.device_id);
+      if (!parAppareil.has(id)) parAppareil.set(id, []);
+      parAppareil.get(id)!.push(r);
+    }
+    if ((data || []).length < MAX_LIGNES_POSTGREST) break;
+    if (p === maxPages - 1) partiel = true;
+  }
+  for (const [id, lignes] of parAppareil) details.set(id, resumerDetailOuverture(lignes, partiel, Date.parse(depuis), jusqua.getTime()));
+  return details;
 }
 // Le toucher sur le 3ᵉ nombre : qui a ouvert l'app aujourd'hui, le dernier venu
 // d'abord, le NOM du compte quand il y en a un, sinon « sans compte ».
 async function listerOuvertures(admin: Admin, corps: Record<string, unknown>) {
   try {
-    const { resume, tronque, depuis, liste } = await lireOuverturesJour(admin);
+    const { resume, tronque, depuis, liste, comptesParId } = await lireOuverturesJour(admin, true);
     const tranche = pageInscrits(liste, Number(corps.page) || 1, CONNECTES_PAR_PAGE, "vu");
     const uids = [...new Set(tranche.comptes.map((a) => a.uid).filter(Boolean))];
-    let profils: { id: string; username: string | null }[] = [], nomsLus = true;
+    const details = await lireDetailsOuvertures(admin, tranche.ids, depuis).catch(() => new Map());
+    let profils: Record<string, unknown>[] = [], nomsLus = true, profilsLus = true;
     if (uids.length) {
-      const { data: pr, error: ep } = await admin.from("profiles").select("id,username").in("id", uids);
-      if (ep) nomsLus = false; else profils = (pr || []) as { id: string; username: string | null }[];
+      const { data, error } = await admin.from("profiles").select("id,username,is_private,passions").in("id", uids);
+      if (!error) profils = data || [];
+      else {
+        profilsLus = false;
+        const noms = await admin.from("profiles").select("id,username").in("id", uids);
+        if (noms.error) nomsLus = false; else profils = noms.data || [];
+      }
     }
     return json({ ...resume, tronque, depuis, page: tranche.page, pages: tranche.pages, parPage: tranche.parPage,
-      appareils: nommerOuvertures(tranche.comptes, profils, { nomsLus }) });
+      appareils: nommerOuvertures(tranche.comptes, profils, { nomsLus, details, comptesParId: profilsLus ? comptesParId : null }) });
   } catch (err) {
     return json({ error: "Ouvertures illisibles : " + String((err as { message?: string })?.message || err).slice(0, 120) }, 502);
   }
