@@ -234,7 +234,8 @@ test.describe("UI-8 — un profil personnel, plusieurs passions", () => {
     // Publications ET Activité, et il filtre pour de vrai.
     const rangee = page.locator("#v9ProfilePassions");
     await expect(rangee).toBeVisible();
-    await expect(rangee.locator(".profile-tile")).toHaveCount(3); // 3 passions, plus de « Toutes »
+    await expect(rangee.locator("[data-passion-tile]")).toHaveCount(3);
+    await expect(rangee.getByRole("button", { name: "Ajouter une passion" })).toHaveCount(1);
     await expect(rangee.locator('[data-passion-tile=""]')).toHaveCount(0);
     // Neutre au départ : aucune cochée, tout est là.
     await expect(rangee.locator(".profile-tile.active")).toHaveCount(0);

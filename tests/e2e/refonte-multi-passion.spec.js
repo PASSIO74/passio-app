@@ -158,11 +158,7 @@ test("① le profil porte le rail de passions du Fil, au-dessus des onglets", as
         && rail.querySelectorAll(".profile-tile .profile-tile-avatar").length > 0,
       cles: Array.from(rail.querySelectorAll("[data-passion-tile]"))
         .map(t => t.getAttribute("data-passion-tile")),
-      // ⚠️ LE RAIL EST UNE COMMANDE DE LECTURE, ET C'EST LE SEUL CAS DE CETTE
-      // SUITE QUI PEUT LE DIRE INDÉPENDAMMENT DU DRAPEAU. `cles` passe désormais
-      // par construction (la porte a quitté le rail le 2026-09-03) ; sans cette
-      // ligne, remettre la bulle dans le rail ne ferait rougir personne ici.
-      porteDansLeRail: rail.querySelectorAll('[data-passion-tile="__ajouter__"]').length,
+      ajoutEnTete: rail.firstElementChild.matches("button.profile-passion-add"),
       // Au-DESSUS des onglets : le rail précède la barre dans le document.
       avantLesOnglets: !!barre &&
         (rail.compareDocumentPosition(barre) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
@@ -175,8 +171,7 @@ test("① le profil porte le rail de passions du Fil, au-dessus des onglets", as
   // donc la bulle offrait une seconde commande pour un état déjà atteignable.
   expect(vu.cles, "une bulle par passion, et rien d'autre")
     .toEqual(["pp_moto", "pp_pod", "pp_voy"]);
-  expect(vu.porteDansLeRail,
-    "aucune porte d'ACQUISITION dans une commande de lecture (2026-09-03)").toBe(0);
+  expect(vu.ajoutEnTete).toBe(true);
   expect(vu.avantLesOnglets, "le sélecteur se pose AU-DESSUS des onglets").toBe(true);
 });
 
@@ -358,11 +353,11 @@ test("① quater — un profil sans passion affiche un état propre, pas une ran
   await page.waitForTimeout(600);
   const vu = await page.evaluate(() => {
     const rail = document.getElementById("v9ProfilePassions");
-    return { txt: rail ? rail.innerText : "", bulles: rail ? rail.querySelectorAll(".profile-tile").length : -1 };
+    return { txt: rail ? rail.innerText : "", bulles: rail ? rail.querySelectorAll("[data-passion-tile]").length : -1 };
   });
   expect(vu.bulles, "aucune bulle, mais pas une rangée muette").toBe(0);
   expect(vu.txt).toContain("Aucune passion");
-  expect(vu.txt, "et une sortie explicite").toContain("Ajouter une passion");
+  await expect(page.getByRole("button", { name: "Ajouter une passion", exact: true })).toBeVisible();
 });
 
 test("① quinquies — une passion sans publication et sans activité le DIT", async ({ page }) => {

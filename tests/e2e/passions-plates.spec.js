@@ -848,29 +848,20 @@ test.describe("la porte d'ajout et son plafond", () => {
     }, n);
   }
 
-  test("㉑ la bulle « + » est dans « Gérer mes passions », ni dans le Fil ni dans le rail du Profil", async ({ page }) => {
-    // ⚠️ TITRE ET ASSERTIONS RETOURNÉS, CAS CONSERVÉ (2026-09-03). Ce cas disait
-    // « sur le Profil, et nulle part dans le Fil » ; Benjamin l'a fait descendre
-    // d'un cran : « enlever la bulle + sur le profil passion et la mettre dans
-    // Gérer mes passions ». Les DEUX rails sont maintenant des commandes de
-    // lecture pure, et l'acquisition vit dans le panneau qui l'administre.
+  test("㉑ ajouter depuis la première tuile du profil ouvre la recherche", async ({ page }) => {
     await bootOnboarded(page, null, 1, { query: APERCU });
     await page.waitForTimeout(800);
     // Le Fil n'en porte plus depuis le 2026-09-01.
     expect(await page.locator('#profileStrip [data-passion-tile="__ajouter__"]').count()).toBe(0);
     await page.evaluate(() => goTo("profiles"));
     await page.waitForTimeout(600);
-    // Le rail du Profil non plus depuis le 2026-09-03.
-    expect(await page.locator('#v9ProfilePassions [data-passion-tile="__ajouter__"]').count()).toBe(0);
+    const ajout = page.locator("#v9ProfilePassions > :first-child");
+    await expect(ajout).toHaveAccessibleName("Ajouter une passion");
     // Elle existe dans le panneau, repliée tant qu'on ne l'ouvre pas.
     const bulle = page.locator('#passionManager [data-passion-tile="__ajouter__"]');
     await expect(bulle).toHaveCount(1);
     await expect(bulle).toBeHidden();
-    await page.evaluate(() => openPassionManager());
-    await page.waitForTimeout(400);
-    await expect(bulle).toBeVisible();
-    // Et elle ouvre bien la recherche.
-    await bulle.click();
+    await ajout.click();
     await expect(page.locator(".psel-input")).toBeVisible({ timeout: 10000 });
   });
 

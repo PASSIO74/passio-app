@@ -10456,6 +10456,23 @@ body.ctx-locked #appMain { overflow: hidden; }
   font-size: 18px;
 }
 #v9ProfilePassions .profile-tile.active .profile-tile-avatar { font-size: 28px; }
+#v9ProfilePassions .profile-passion-add {
+  font: inherit;
+  color: var(--accent);
+  opacity: 1;
+  filter: none;
+  transform: none;
+}
+#v9ProfilePassions .profile-passion-add .profile-tile-avatar {
+  background: var(--bg-tint);
+  border-color: var(--bg-card);
+  box-shadow: 0 0 0 2px var(--accent), 0 4px 12px rgba(124, 58, 237, 0.22);
+  color: var(--accent);
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1;
+}
+#v9ProfilePassions .profile-passion-add .profile-tile-label { color: var(--accent); font-weight: 600; -webkit-text-stroke: 0.45px currentColor; }
 #v9ProfilePassions .profile-tile-label { font-size: 10px; max-width: 64px; }
 /* (Le libellé coché ne grossit plus — 11,5 px ici jusqu'au 2026-12-01, cf.
    `.profile-tile.active .profile-tile-label`.) */

@@ -2907,7 +2907,7 @@ function renderProfilePassionRail() {
     rail.id = "v9ProfilePassions";
     rail.className = "profile-strip v9-profile-strip";
     rail.setAttribute("role", "group");
-    rail.setAttribute("aria-label", "Filtrer ce profil par passion");
+    rail.setAttribute("aria-label", "Passions de mon profil");
   }
   // Sa place : juste avant l'ancre (le `scrollLeft` y est préservé).
   ancrerRailPassions(rail);
@@ -2920,28 +2920,11 @@ function renderProfilePassionRail() {
   var nbSel = 0;
   profilePassionsSelectionnees().forEach(function (pr) { selIds[pr.id] = 1; nbSel++; });
 
-  // État propre « profil sans passion » : on ne laisse pas une rangée vide,
-  // qui se lirait comme un chargement qui n'arrive jamais.
-  // ⚠️ LA SEULE PORTE D'ACQUISITION QUI RESTE DANS CE RAIL, ET ELLE A SA RAISON.
-  // Le lot du 2026-09-03 pose partout l'invariant « le rail est une commande de
-  // LECTURE, aucune porte d'ACQUISITION n'y revient » — CLAUDE.md compris. Ce
-  // lien-ci le contredit en toutes lettres, et sans ces lignes un audit
-  // appliquant l'invariant à la lettre le supprimerait.
-  //
-  // Il n'y a pourtant pas de contradiction : un état VIDE n'est pas une commande
-  // de filtrage. Il n'y a rien à cocher, rien à décocher, aucune bulle avec
-  // laquelle se confondre — le rail n'est alors qu'une phrase, et une phrase qui
-  // constate un manque doit dire par où le combler. C'est le démarrage à froid,
-  // pas le cas courant.
-  //
-  // ⚠️ Et ce n'est pas non plus du code mort, même si `boot()` fabrique un profil
-  // de remplissage et qu'`archiverPassion` refuse de descendre sous une passion
-  // vivante : les deux gardes peuvent bouger, et `refonte-multi-passion.spec.js`
-  // (① quater) exerce précisément cet état. La sortie doit exister quand il
-  // survient.
+  var ajouter = '<button type="button" class="profile-tile profile-passion-add" aria-label="Ajouter une passion" onclick="openCreateProfile()">'
+    + '<span class="profile-tile-avatar" aria-hidden="true">+</span>'
+    + '<span class="profile-tile-label">Ajouter</span></button>';
   if (!vivantes.length) {
-    var vide = '<div class="v9-strip-empty">Aucune passion pour l\'instant · '
-      + '<span class="link" onclick="openCreateProfile()">Ajouter une passion</span></div>';
+    var vide = ajouter + '<div class="v9-strip-empty">Aucune passion pour l’instant</div>';
     if (rail.getAttribute("data-v9-sig") !== "vide") {
       rail.setAttribute("data-v9-sig", "vide");
       ecrireRailCoulissant(rail, vide);
@@ -2963,36 +2946,7 @@ function renderProfilePassionRail() {
   // produisent le même état. En garder une aurait laissé deux commandes pour un
   // seul résultat — et la question « laquelle est active ? » quand on coche une
   // passion alors que « Toutes » l'est déjà.
-  // ⚠️ PLUS DE BULLE « + » ICI NON PLUS (demande de Benjamin, 2026-09-03 :
-  // « enlever la bulle + sur le profil passion et la mettre dans Gérer mes
-  // passions »). Ce rail est une commande de LECTURE, exactement comme celui du
-  // Fil : on y coche ce qu'on veut voir. Y poser la porte d'ACQUISITION —
-  // plafonnée, donc capable d'ouvrir une offre — mélangeait deux gestes de
-  // nature différente sur une même rangée, et faisait tomber sur un mur
-  // quelqu'un qui voulait seulement filtrer son profil.
-  //
-  // ⚠️ CE N'EST PAS UN RETOUR EN ARRIÈRE SUR LE 2026-09-01. Ce jour-là la bulle
-  // avait quitté le rail du FIL pour celui du PROFIL — « la bulle de rajout de
-  // passion doit être sur le profil, pas dans le fil ». Elle reste sur le
-  // profil : elle descend seulement du rail vers le panneau qui ADMINISTRE les
-  // passions. Le raisonnement du 2026-09-02 sur la tête du rail (la bulle posée
-  // en dernier sortait du scrollport, mesurée à x=326 pour un rail arrêté à
-  // 304 px) tombe avec elle : hors d'un conteneur `overflow-x: auto`, il n'y a
-  // plus de scrollport dont sortir.
-  //
-  // ⚠️ LA PORTE N'A PAS DISPARU, ELLE A DÉMÉNAGÉ. C'est le `#nouveauProfilLien`
-  // de `#passionManager` (index.html), qui a pris la FORME de cette bulle —
-  // mêmes classes `.profile-tile.psel-tile-plus`, même `data-passion-tile`,
-  // même `role="button"`. Retirer une porte sans en montrer une autre est
-  // précisément ce qui a rendu la gestion des passions inatteignable quand
-  // l'onglet « À propos » a été supprimé.
-  //
-  // ⚠️ `ouvrirRecherchePassionsCompte` A ÉTÉ RETIRÉE AVEC CETTE BULLE : elle
-  // n'avait plus d'appelant, et une fonction globale sans appelant est ce que
-  // l'audit du 2026-06-10 a trouvé sept fois. La porte du panneau appelle
-  // `openCreateProfile`, qui garde le plafond comme elle ET rend encore une
-  // modale quand le sélecteur plat est coupé — ce que l'autre ne faisait pas.
-  var html = vivantes.map(function (pr) {
+  var html = ajouter + vivantes.map(function (pr) {
     var et = _passionEtiquette(pr);
     var meta = {};
     try { meta = passionById(pr.passion) || {}; } catch (e) {}
