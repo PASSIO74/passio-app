@@ -67,39 +67,60 @@ function openPostOptions(postId) {
 // n'ouvre que la colonne `content`, à l'auteur ; `edited_at` est posé par le
 // serveur. Une publication qui n'existe que sur cet appareil se corrige ici.
 var TEXTE_PUBLICATION_MAX = 5000;
+const legendesEnCours = new Set();
+function publicationPourEdition(postId) {
+  const post = findPostAnywhere(postId);
+  if (post && !post.isReel) return post;
+  const bobine = (state.supabasePosts || []).find(p => p.id === postId) || post
+    || reelsState.items.find(p => p.id === postId);
+  return bobine && bobine.isReel && bobine.authorId === MY_UID ? bobine : null;
+}
+
+function texteCourantPublication(p) {
+  return String(p.text || (p.isReel && p.caption) || "");
+}
+
 function modifierTextePublication(postId) {
-  var p = (typeof findPostAnywhere === "function") ? findPostAnywhere(postId) : null;
+  var p = publicationPourEdition(postId);
   if (!p) { toast("Cette publication n'est plus disponible."); return; }
+  if (legendesEnCours.has(postId)) { toast("Enregistrement de la légende en cours…"); return; }
+  const texte = texteCourantPublication(p);
+  const limite = p.isReel ? Math.max(600, texte.length) : TEXTE_PUBLICATION_MAX;
   openModal(`
     <div class="modal-handle"></div>
-    <div class="modal-title">Modifier le texte</div>
-    <div class="modal-subtitle">La passion, la photo et la vidéo ne changent pas. La publication portera la mention « modifié ».</div>
-    <textarea class="textarea" id="pubTexteEdit" aria-label="Texte de la publication" maxlength="${TEXTE_PUBLICATION_MAX}" style="min-height:120px;"></textarea>
+    <div class="modal-title">${p.isReel ? "Modifier la légende" : "Modifier le texte"}</div>
+    ${p.isReel ? "" : '<div class="modal-subtitle">La passion, la photo et la vidéo ne changent pas. La publication portera la mention « modifié ».</div>'}
+    <textarea class="textarea" id="pubTexteEdit" aria-label="${p.isReel ? "Légende de la bobine" : "Texte de la publication"}" maxlength="${limite}" style="min-height:120px;"></textarea>
     <div style="display:flex;gap:8px;margin-top:12px;">
       <button class="btn ghost block" onclick="closeModal()">Annuler</button>
       <button class="btn primary block" id="pubTexteEnregistrer" onclick="enregistrerTextePublication('${escapeJsArg(postId)}')">Enregistrer</button>
     </div>
   `);
   var champ = document.getElementById("pubTexteEdit");
-  if (champ) { champ.value = String(p.text || ""); try { champ.focus(); } catch (e) {} }
+  if (champ) { champ.value = texte; try { champ.focus(); } catch (e) {} }
 }
 async function enregistrerTextePublication(postId) {
   var champ = document.getElementById("pubTexteEdit");
   var bouton = document.getElementById("pubTexteEnregistrer");
-  var p = (typeof findPostAnywhere === "function") ? findPostAnywhere(postId) : null;
+  var p = publicationPourEdition(postId);
   if (!champ || !p) return;
-  var texte = String(champ.value || "").trim().slice(0, TEXTE_PUBLICATION_MAX);
-  if (!texte && !p.image && !p.video && !p.audio) { toast("Écris quelque chose, ou supprime la publication"); return; }
-  if (texte === String(p.text || "").trim()) { closeModal(); return; }
-  if (bouton) { if (bouton.disabled) return; bouton.disabled = true; bouton.textContent = "Enregistrement…"; }
-  var serveur = !!(p.fromSupabase && typeof supa !== "undefined" && supa && window._supaReal
+  var texte = String(champ.value || "").trim().slice(0, champ.maxLength);
+  if (!texte && !p.isReel && !p.image && !p.video && !p.audio) { toast("Écris quelque chose, ou supprime la publication"); return; }
+  if (texte === texteCourantPublication(p).trim()) { closeModal(); return; }
+  var serveur = !!((p.fromSupabase || p.isReel) && typeof supa !== "undefined" && supa && window._supaReal
     && typeof _uidEstUnCompte === "function" && _uidEstUnCompte());
+  if (p.isReel && !serveur) { toast("Modification non enregistrée. Vérifie ta connexion et réessaie.", "warning"); return; }
+  if (bouton) { if (bouton.disabled) return; bouton.disabled = true; bouton.textContent = "Enregistrement…"; }
+  const auteur = MY_UID;
   var editedAt = Date.now();
   if (serveur) {
     var r = null;
+    if (p.isReel) legendesEnCours.add(postId);
     try {
       r = await supa.from("posts").update({ content: texte }).eq("id", postId).eq("author_id", MY_UID).select("id, edited_at");
     } catch (e) { r = { error: e }; }
+    finally { if (p.isReel) legendesEnCours.delete(postId); }
+    if (MY_UID !== auteur) return;
     var ok = r && !r.error && Array.isArray(r.data) && r.data.length === 1;
     if (!ok) {
       if (bouton) { bouton.disabled = false; bouton.textContent = "Enregistrer"; }
@@ -111,12 +132,19 @@ async function enregistrerTextePublication(postId) {
     }
     if (r.data[0].edited_at) editedAt = supaTs(r.data[0].edited_at);
   }
-  // Toutes les copies vivantes (userPosts, supabasePosts, seed, extras du fil).
-  [state.userPosts, state.supabasePosts, state.seed && state.seed.posts, window._feedExtraPosts].forEach(function (liste) {
-    (liste || []).forEach(function (x) { if (x && x.id === postId) { x.text = texte; x.editedAt = editedAt; } });
+  _copiesDiscussion(postId, p).forEach(function (copie) {
+    copie.text = texte;
+    copie.editedAt = editedAt;
+    if (p.isReel && "caption" in copie) copie.caption = texte;
   });
   try { saveState(); } catch (e) {}
-  closeModal();
+  if (document.getElementById("pubTexteEdit") === champ) closeModal();
+  if (p.isReel) {
+    const legende = document.querySelector('#reelsList [data-post-id="' + CSS.escape(postId) + '"] .reel-caption');
+    if (legende) legende.textContent = apercuLegendeBobine(texte);
+    toast("Légende modifiée", "success");
+    return;
+  }
   window._feedDomSig = null; window._lastHtml = null;
   try { renderFeed(); } catch (e) {}
   try {

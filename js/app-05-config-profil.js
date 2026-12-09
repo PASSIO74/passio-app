@@ -3556,7 +3556,7 @@ function renderReelHTML(post, idx) {
           </div>
           ${boutonSuivreBobineHTML(post)}
         </div>
-        <div class="reel-caption">${escapeHtml(txt).slice(0, 220)}${txt.length > 220 ? "…" : ""}</div>
+        <div class="reel-caption">${escapeHtml(apercuLegendeBobine(txt))}</div>
       </div>
       <div class="reel-actions">
         <button class="reel-action-btn ${isLiked ? "liked" : ""}" data-reellike="${escapeHtml(post.id)}" onclick="toggleReelLike('${escapeJsArg(post.id)}', this)" aria-label="Aimer">
@@ -3592,6 +3592,10 @@ function renderReelHTML(post, idx) {
 // pour son auteur. La feuille passe au-dessus du lecteur (z-index 9999) ;
 // supprimer FERME d'abord le lecteur, puis passe par la suppression existante
 // (`confirmDeletePost` → `deletePost`, pierre tombale, quatre tableaux).
+function apercuLegendeBobine(texte) {
+  return texte.length > 220 ? texte.slice(0, 220) + "…" : texte;
+}
+
 function openReelMenu(postId) {
   var p = (typeof findPostAnywhere === "function") ? findPostAnywhere(postId) : null;
   if (!p) p = (reelsState.items || []).find(function (x) { return x && x.id === postId; }) || null;
@@ -3600,6 +3604,9 @@ function openReelMenu(postId) {
   var actions = mien
     ? [{ id: "supprimer", libelle: "Supprimer cette bobine", danger: true, agir: function () { window._bobineRetourProfil = null; try { closeReels(); } catch (e) {} confirmDeletePost(postId); } }]
     : [{ id: "signaler", libelle: "Signaler cette bobine", danger: true, agir: function () { reportPost(postId); } }];
+  if (mien && p.isReel && p.authorId === MY_UID) {
+    actions.unshift({ id: "modifier", libelle: "Modifier la légende", agir: function () { modifierTextePublication(postId); } });
+  }
   ouvrirFeuilleConfirmation({ titre: mien ? "Ta bobine" : "Cette bobine", actions: actions });
 }
 
