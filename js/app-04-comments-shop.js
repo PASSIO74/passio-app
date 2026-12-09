@@ -5285,7 +5285,7 @@ async function openUserProfile(authorId, source) {
     \
     <!-- CARTE PROFIL (même structure que #mainProfileCard) -->\
     <div class="main-profile-card" style="margin:0 -18px 4px;border-radius:0;border-left:0;border-right:0;border-top:0;">\
-      <div class="main-profile-cover" style="' + coverStyle + 'cursor:default;">' + boutonPhotoProfil(user.coverUrl, "Agrandir la photo de couverture") + '</div>\
+      <div class="main-profile-cover" data-has-photo="' + (_coverSure ? "1" : "") + '" style="' + coverStyle + 'cursor:default;">' + boutonPhotoProfil(user.coverUrl, "Agrandir la photo de couverture") + '</div>\
       <div class="main-profile-body">\
         <div class="main-profile-avatar-wrap">\
           <div class="main-profile-avatar" style="background:' + avatarBg(user, 352) + ';background-size:cover;background-position:center;cursor:default;">' + avatarInner(user) + boutonPhotoProfil(_userPhoto(user), "Agrandir la photo de profil") + '</div>\

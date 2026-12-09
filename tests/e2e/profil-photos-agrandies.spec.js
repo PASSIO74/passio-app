@@ -22,7 +22,7 @@ for (const visite of [false, true]) {
     const profil = page.locator(visite ? "#modalBackdrop" : "#mainProfileCard");
     for (const [i, nom] of ["photo de profil", "photo de couverture"].entries()) {
       const bouton = profil.getByRole("button", { name: "Agrandir la " + nom });
-      await bouton.click();
+      await bouton.click(i === 1 ? { position: { x: 32, y: 32 } } : {});
       const image = page.locator("#_fiv_img");
       await expect(image).toHaveAttribute("src", photos[i]);
       await expect(image).toBeVisible();
