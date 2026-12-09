@@ -15857,8 +15857,6 @@ function startFeedRefreshLoop() {
       if (window._rechargementImminent === true) return; // rechargement décidé : la requête serait coupée
       const feedEl = document.getElementById("screen-feed");
       if (!feedEl || !feedEl.classList.contains("active")) return;
-      // Une story peut arriver même quand aucune publication du fil n'a changé.
-      rafraichirBandeauStories().catch(() => console.warn("Actualisation du bandeau des stories indisponible"));
       const degradesAvant = window._filComplementsDegradesSeq || 0;
       const reculAvant = window._filComplementsReculSeq || 0;
       let teteServie = 0;
@@ -15868,6 +15866,9 @@ function startFeedRefreshLoop() {
       if ((window._filComplementsDegradesSeq || 0) !== degradesAvant) echec = true;
       if ((window._filComplementsReculSeq || 0) !== reculAvant) echec = true;
       if (generation !== _feedRefreshGeneration) return;
+      // Même si les posts sont identiques, une story peut être arrivée. En cas de
+      // surcharge du fil, attendre le prochain tour avant cette lecture secondaire.
+      if (!echec) rafraichirBandeauStories().catch(() => console.warn("Actualisation du bandeau des stories indisponible"));
       if (posts && (posts.length > 0 || (teteServie && teteServie === _feedTeteDerniereServie))) {
         const extra = (window._feedExtraPosts || []).filter(p => !posts.some(x => x.id === p.id));
         const avant = state.supabasePosts;
