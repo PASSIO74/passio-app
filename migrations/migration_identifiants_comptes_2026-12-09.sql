@@ -16,4 +16,8 @@ create unique index profiles_handle_unique on public.profiles (handle);
 grant select (handle) on public.profiles to anon, authenticated;
 grant update (handle) on public.profiles to authenticated;
 
+select 'Identifiant attribué à chaque profil' as controle,
+       case when count(*) = count(distinct handle) then 'OK' else 'ECHEC' end as valeur
+from public.profiles;
+
 commit;
