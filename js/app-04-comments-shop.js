@@ -5287,6 +5287,11 @@ async function openUserProfile(authorId, source) {
   // `_cssUrl` et non `safeUrlAttr` (audit 2026-11-06) : l'attribut est décodé AVANT le
   // CSS, une URL échappée pour le HTML ressortait donc de son `url(` non cité.
   var _coverSure = user.coverUrl ? _cssUrl(passioThumb(user.coverUrl, 880)) : null;
+  function boutonPhotoProfil(src, label) {
+    if (!src || !_cssUrl(src)) return "";
+    return '<button type="button" class="profile-photo-open" aria-label="' + label
+      + '" data-photo="' + safeUrlAttr(src) + '" onclick="openFullImg(this.dataset.photo, this)"></button>';
+  }
   var coverStyle = _coverSure
     ? "background:url('" + _coverSure + "') center/cover;"
     : 'background:linear-gradient(135deg, #8b5cf6, #6d28d9);';
@@ -5314,10 +5319,10 @@ async function openUserProfile(authorId, source) {
     \
     <!-- CARTE PROFIL (même structure que #mainProfileCard) -->\
     <div class="main-profile-card" style="margin:0 -18px 4px;border-radius:0;border-left:0;border-right:0;border-top:0;">\
-      <div class="main-profile-cover" style="' + coverStyle + 'cursor:default;"></div>\
+      <div class="main-profile-cover" data-has-photo="' + (_coverSure ? "1" : "") + '" style="' + coverStyle + 'cursor:default;">' + boutonPhotoProfil(user.coverUrl, "Agrandir la photo de couverture") + '</div>\
       <div class="main-profile-body">\
         <div class="main-profile-avatar-wrap">\
-          <div class="main-profile-avatar" style="background:' + avatarBg(user, 352) + ';background-size:cover;background-position:center;cursor:default;">' + avatarInner(user) + '</div>\
+          <div class="main-profile-avatar" style="background:' + avatarBg(user, 352) + ';background-size:cover;background-position:center;cursor:default;">' + avatarInner(user) + boutonPhotoProfil(_userPhoto(user), "Agrandir la photo de profil") + '</div>\
         </div>\
         <div class="main-profile-username">' + escapeHtml(user.name || "Passionné") + (user.isPrivate ? ' <span title="Compte privé" style="font-size:13px;">🔒</span>' : '') + '</div>' + identifiantHTML(user.handle) + '\
         ' + (_bioVisiteHtml ? '<div class="main-profile-bio">' + _bioVisiteHtml + '</div>' : '') + '\

@@ -1139,12 +1139,19 @@ function renderMainProfile() {
   if (cover) {
     // data-has-photo protège la photo uploadée des overrides !important du
     // Configurateur (app-05) ; sans photo : mesh gradient au lieu de l'aplat vide
+    var ouvrirCouverture = document.getElementById("mainCoverOpen");
+    ouvrirCouverture.hidden = !g.coverPhoto;
+    ouvrirCouverture.onclick = () => openFullImg(g.coverPhoto, ouvrirCouverture);
     cover.dataset.hasPhoto = g.coverPhoto ? "1" : "";
     cover.style.background = g.coverPhoto
       ? "url(" + passioThumb(g.coverPhoto, 880) + ") center/cover"
       : "radial-gradient(130% 140% at 12% -10%, #c4b5fd 0%, rgba(196,181,253,0) 55%), radial-gradient(120% 130% at 95% 15%, #8b5cf6 0%, rgba(139,92,246,0) 60%), radial-gradient(160% 130% at 50% 115%, #5b21b6 0%, #6d28d9 70%)";
   }
 
+  avatarEl.setAttribute("aria-label", g.avatarPhoto ? "Agrandir la photo de profil" : "Changer ma photo de profil");
+  avatarEl.onclick = g.avatarPhoto
+    ? () => openFullImg(g.avatarPhoto, avatarEl)
+    : () => document.getElementById("avatarPhotoInput").click();
   avatarEl.dataset.hasPhoto = g.avatarPhoto ? "1" : "";
   if (g.avatarPhoto) {
     // 116 px de CSS, donc 352 px sur un écran à 3× — et pas les 2,59 Mo de
@@ -1154,7 +1161,7 @@ function renderMainProfile() {
     avatarEl.style.backgroundImage = "url(" + passioThumb(g.avatarPhoto, 352) + ")";
     avatarEl.style.backgroundSize = "cover";
     avatarEl.style.backgroundPosition = "center";
-    avatarEl.innerHTML = '<div class="main-profile-avatar-badge" aria-hidden="true">📷</div><input type="file" id="avatarPhotoInput" accept="image/*" style="display:none;" onchange="changeAvatarPhoto(event)"/>';
+    avatarEl.textContent = "";
   } else {
     // Initiales façon Notion/Slack (identifiable sans photo) ; emoji en repli
     avatarEl.style.backgroundImage = "";
@@ -1162,7 +1169,7 @@ function renderMainProfile() {
     avatarEl.innerHTML = (_ini
         ? '<span style="font-weight:800;font-size:40px;color:#fff;letter-spacing:.02em;">' + escapeHtml(_ini) + '</span>'
         : escapeHtml(g.emoji || (cur ? cur.emoji : "✨")))
-      + '<div class="main-profile-avatar-badge" aria-hidden="true">📷</div><input type="file" id="avatarPhotoInput" accept="image/*" style="display:none;" onchange="changeAvatarPhoto(event)"/>';
+      + '<div class="main-profile-avatar-badge" aria-hidden="true">📷</div>';
   }
 
   afficherIdentifiantPersonnel();

@@ -2015,11 +2015,12 @@ function fermerVisionneuseImage(depuisRetour) {
   var v = document.getElementById("fullImgViewer");
   if (!v) return false;
   v.remove();
+  if (v.declencheurPhoto && v.declencheurPhoto.isConnected) v.declencheurPhoto.focus({preventScroll:true});
   if (!depuisRetour) { try { if (typeof releaseOverlayHistory === "function") releaseOverlayHistory(); } catch (e) {} }
   return true;
 }
 
-function openFullImg(src) {
+function openFullImg(src, declencheurPhoto) {
   if (!src) return;
   var old = document.getElementById("fullImgViewer");
   if (old) old.remove();
@@ -2032,7 +2033,7 @@ function openFullImg(src) {
   // tout ce que safeUrlAttr n'accepte pas (http(s), data:image|audio|video, blob:).
   var esc = safeUrlAttr(src);
   if (esc === "#") return;
-  v.innerHTML = '<img id="_fiv_img" src="' + escapeHtml(esc) + '" style="max-width:94vw;max-height:90vh;border-radius:14px;box-shadow:0 20px 60px rgba(0,0,0,0.6);transition:transform .15s ease;will-change:transform;" alt=""/>' +
+  v.innerHTML = '<img id="_fiv_img" src="' + esc + '" style="max-width:94vw;max-height:90vh;border-radius:14px;box-shadow:0 20px 60px rgba(0,0,0,0.6);transition:transform .15s ease;will-change:transform;" alt=""/>' +
     '<div style="position:absolute;top:max(16px,env(safe-area-inset-top));right:16px;display:flex;gap:8px;">' +
       '<button id="_fiv_dl" aria-label="Télécharger" style="width:38px;height:38px;border-radius:50%;border:none;background:rgba(255,255,255,0.14);color:#fff;font-size:17px;cursor:pointer;">⬇️</button>' +
       '<button id="_fiv_close" aria-label="Fermer" style="width:38px;height:38px;border-radius:50%;border:none;background:rgba(255,255,255,0.14);color:#fff;font-size:20px;cursor:pointer;">✕</button>' +
@@ -2043,6 +2044,27 @@ function openFullImg(src) {
   // système ferme l'image au lieu de fermer la conversation derrière elle.
   try { if (typeof pushOverlayHistory === "function") pushOverlayHistory("image", "#image"); } catch (e) {}
   var img = v.querySelector("#_fiv_img");
+  if (declencheurPhoto) {
+    v.declencheurPhoto = declencheurPhoto;
+    var titre = declencheurPhoto.getAttribute("aria-label").replace(/^Agrandir la /, "");
+    v.setAttribute("role", "dialog");
+    v.setAttribute("aria-modal", "true");
+    v.setAttribute("aria-label", titre);
+    img.alt = titre;
+    var fermer = v.querySelector("#_fiv_close");
+    var telecharger = v.querySelector("#_fiv_dl");
+    v.addEventListener("keydown", function (event) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        fermerVisionneuseImage();
+      } else if (event.key === "Tab") {
+        event.preventDefault();
+        (document.activeElement === fermer ? telecharger : fermer).focus();
+      }
+    });
+    fermer.focus();
+  }
   var scale = 1, tx = 0, ty = 0, dragging = false, sx = 0, sy = 0, lastTap = 0;
   function apply() { img.style.transform = "translate(" + tx + "px," + ty + "px) scale(" + scale + ")"; img.style.cursor = scale > 1 ? "grab" : "zoom-in"; }
   function reset() { scale = 1; tx = 0; ty = 0; apply(); }
