@@ -5334,7 +5334,7 @@ async function openUserProfile(authorId, source) {
     supaLoadEvents(authorId).then(function (evs) {
       if (window._visited !== visite || MY_UID !== compte) return;
       visite.compteLecture = compte;
-      visite.priveesLues = new Set(evs.filter(activiteEstPrivee).map(e => e.id));
+      visite.activitesLues = new Set(evs.map(e => e.id));
       fusionnerEvenementsServeur(evs);
       _renderVisitedEvents();
     }).catch(function (e) {
@@ -5435,11 +5435,13 @@ function _visitedEvents(authorId, passions) {
   }
   var _p = Array.isArray(passions) ? passions : (passions ? [passions] : []);
   out = out.filter(function (e) {
-    if (activiteEstPrivee(e)) {
+    var privee = activiteEstPrivee(e);
+    // Une ancienne copie publique peut être devenue privée depuis la visite.
+    if (e.fromSupabase || privee) {
       var visite = window._visited;
-      return visite && visite.authorId === authorId && visite.compteLecture === MY_UID && visite.priveesLues?.has(e.id);
+      if (!visite || visite.authorId !== authorId || visite.compteLecture !== MY_UID || !visite.activitesLues?.has(e.id)) return false;
     }
-    return !_p.length || _p.indexOf(e.passion) > -1;
+    return privee || !_p.length || _p.indexOf(e.passion) > -1;
   });
   var maintenant = Date.now();
   out.sort(function (a, b) {

@@ -11441,19 +11441,20 @@ async function supaLoadEvents(authorId, eventId, signalerErreur = false, pageAge
     // fini), le plus proche d'abord. Lecture ② (`recentes`), à part et bornée :
     // les sorties terminées depuis 30 jours au plus — pointage, avis et notes
     // de la fiche s'en servent, et elles ne prennent plus la place des sorties à
-    // venir. Le profil (`authorId`) et les lectures par id ne changent pas.
-    const listeCatalogue = eventId == null && !authorId && !pageAgenda;
-    const borneVenir = new Date(Date.now() - 86400000).toISOString();
+    // venir. Les profils séparent à venir et passé à l'heure exacte et
+    // conservent aussi leurs dernières activités de plus de trente jours.
+    const lirePasse = eventId == null && !pageAgenda;
+    const pourProfil = !!authorId || priveesProfil;
+    const borneVenir = new Date(Date.now() - (pourProfil ? 0 : 86400000)).toISOString();
     const lire = (cols, recentes) => {
       let q = supa.from("events").select(cols);
       if (priveesProfil) q = q.eq("visibilite", "privee");
       if (pageAgenda) return requetePageAgenda(q, pageAgenda.filtre, pageAgenda.apres);
       if (eventId != null) return q.eq("id", eventId).limit(1);
-      if (authorId) return q.or("author_id.eq." + authorId + ",organizer_id.eq." + authorId)
-        .order("created_at", { ascending: false }).limit(60);
+      if (authorId) q = q.or("author_id.eq." + authorId + ",organizer_id.eq." + authorId);
       if (recentes) {
         q = q.lt("date_at", borneVenir);
-        if (!priveesProfil) q = q.gte("date_at", new Date(Date.now() - 30 * 86400000).toISOString());
+        if (!pourProfil) q = q.gte("date_at", new Date(Date.now() - 30 * 86400000).toISOString());
         return q.order("date_at", { ascending: false }).order("id", { ascending: true }).limit(30);
       }
       return q.gte("date_at", borneVenir)
@@ -11490,7 +11491,7 @@ async function supaLoadEvents(authorId, eventId, signalerErreur = false, pageAge
       const derniere = rows[rows.length - 1];
       pageAgenda.suite = { date: derniere.date_at, id: derniere.id };
     }
-    if (listeCatalogue) {
+    if (lirePasse) {
       // Lecture ② : mêmes colonnes que celles que la ① a obtenues. Son échec
       // n'efface pas la ① — on perd seulement les sorties terminées.
       try {

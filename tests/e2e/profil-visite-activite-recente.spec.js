@@ -92,7 +92,8 @@ test.describe("Profil visité — activité publiée après le démarrage", () =
     await page.evaluate(() => {
       const ev = { id: "ev_privee", title: "Sortie confidentielle", organizerId: "u_lea",
         passion: "passion-absente", visibilite: "privee", date: Date.now() + 60000 };
-      state.seed.events = [ev];
+      state.seed.events = [ev, { ...ev, id: "ev_ancienne_publique", title: "Ancienne copie publique",
+        passion: "musique", fromSupabase: true, visibilite: "publique" }];
       window._supaReal = true;
       window.supaLoadPosts = async () => [];
       window.supaLoadEvents = async () => [ev];
@@ -100,12 +101,50 @@ test.describe("Profil visité — activité publiée après le démarrage", () =
     await page.evaluate(() => openUserProfile("u_lea"));
     await page.evaluate(() => { window._visited.passionSel.add("musique"); switchVisitedSection("activite"); });
     await expect(page.locator("#visitedEvents")).toContainText("Sortie confidentielle");
+    await expect(page.locator("#visitedEvents")).not.toContainText("Ancienne copie publique");
     await page.evaluate(async () => {
       window.supaLoadEvents = async () => [];
       await openUserProfile("u_lea");
       switchVisitedSection("activite");
     });
     await expect(page.locator("#visitedEvents")).not.toContainText("Sortie confidentielle");
+    await expect(page.locator("#visitedEvents")).not.toContainText("Ancienne copie publique");
+  });
+
+  test("une sortie à venir reste sur le profil après 60 créations plus récentes déjà passées", async ({ page }) => {
+    await bootOnboarded(page);
+    await apresChargementDiffere(page);
+    const jour = 86400000, maintenant = Date.now();
+    const date = decalage => new Date(maintenant + decalage * jour).toISOString();
+    const prochaine = { id: "sortie_prevue", author_id: "u_lea", visibilite: "privee",
+      title: "Sortie prévue de longue date", created_at: date(-100), date_at: date(20) };
+    const lignes = [prochaine, ...Array.from({ length: 60 }, (_, i) => ({
+      ...prochaine, id: "ancienne_" + i, title: "Sortie passée", created_at: date(-30), date_at: date(-1 - i),
+    }))];
+    const auteurs = [];
+    await page.route("**/__profil/rest/v1/**", route => {
+      const url = new URL(route.request().url()), p = url.searchParams;
+      if (!url.pathname.endsWith("/events")) return route.fulfill({ json: [] });
+      auteurs.push(p.get("or"));
+      const ordre = p.get("order").split(",")[0].split(".");
+      const resultats = lignes.filter(e => p.getAll("date_at").every(borne =>
+        borne.startsWith("gte.") ? e.date_at >= borne.slice(4) : e.date_at < borne.slice(3)));
+      resultats.sort((a, b) => a[ordre[0]].localeCompare(b[ordre[0]]) * (ordre[1] === "asc" ? 1 : -1));
+      return route.fulfill({ json: resultats.slice(0, Number(p.get("limit"))) });
+    });
+    await page.route("**/js/vendor/supabase-js-*", route => route.continue());
+    await page.addScriptTag({ url: "/js/vendor/supabase-js-2.116.0.js" });
+    await page.evaluate(() => {
+      supa = window.supabase.createClient(location.origin + "/__profil", "cle-test-locale", {
+        auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      });
+      window._supaReal = true;
+      window.supaLoadPosts = async () => [];
+      return openUserProfile("u_lea");
+    });
+    await page.locator('#visitedSections [data-v9-vtab="activite"]').click();
+    await expect(page.locator("#visitedEvents")).toContainText("Sortie prévue de longue date");
+    expect(auteurs).toEqual(Array(2).fill("(author_id.eq.u_lea,organizer_id.eq.u_lea)"));
   });
 });
 
