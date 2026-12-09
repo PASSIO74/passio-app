@@ -11710,14 +11710,16 @@ function renderFeed() {
   const followingIds = (state.user && state.user.following) || [];
   const suitQuelquun = followingIds.length > 0;
 
-  let combinedPosts = [];
+  // « Republier dans mon fil » ajoute ma carte aux sources du fil, même si
+  // la passion de l'original est décochée. Les filtres d'envie restent actifs.
+  let combinedPosts = allPosts.filter(p => p.sharedReel && MY_UID && p.authorId === MY_UID);
 
   // ⚠️ DEUX NOTIONS DISTINCTES, et les confondre change ce que l'écran vide
   // PROPOSE. Elles ne coïncident que dans un cas : « Suivis » coché alors qu'on
   // ne suit personne.
   //
-  //   · `aucuneSource`    — rien de coché ne peut produire du contenu. C'est ce
-  //                         qui décide s'il faut seulement calculer l'union.
+  //   · `aucuneSource`    — rien de coché ne peut ajouter de contenu aux
+  //                         republications du compte.
   //   · `aucuneSelection` — l'utilisateur n'a coché AUCUN critère. C'est ce que
   //                         `nothingSelected` a toujours voulu dire : l'écran
   //                         qui invite à choisir, et son action « Explorer ».
