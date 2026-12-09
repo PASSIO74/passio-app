@@ -124,7 +124,7 @@ test("⑤ ENT-C11 / C19 : onglets, sorties et champs du compte", async ({ page }
   expect(r.oublie, "« Mot de passe oublié ? » atteignable au clavier").toBe("BUTTON");
   expect(r.renvoi).toBe("BUTTON");
   expect(r.annee).toEqual(["numeric", "bday-year"]);
-  expect(r.libelleNom).toBe("Nom d'utilisateur");
+  expect(r.libelleNom).toBe("Nom affiché");
 });
 
 test("⑥ ENT-C18 : hors ligne, le formulaire dit « pas de connexion »", async ({ page, context }) => {

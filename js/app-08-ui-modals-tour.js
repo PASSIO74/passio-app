@@ -8715,7 +8715,7 @@ async function supaEnsureProfileExists() {
 
 // Champs qu'une action utilisateur peut publier. Liste BLANCHE : un champ
 // inconnu est refusé et signalé, jamais écrit « au cas où ».
-const _CHAMPS_PROFIL_PUBLIABLES = ["username", "bio", "emoji", "color", "avatar_url", "cover_url", "rs_links", "is_private"];
+const _CHAMPS_PROFIL_PUBLIABLES = ["username", "handle", "bio", "emoji", "color", "avatar_url", "cover_url", "rs_links", "is_private"];
 
 // ⚠️ L'AUTORITÉ EST AUSSI CHAMP PAR CHAMP. Qu'une action soit explicite ne rend
 // pas tous ses champs autoritaires : `onbFinish` est une sauvegarde délibérée du
@@ -8733,7 +8733,7 @@ function _choixConfidentialiteProuve() {
 // Écrit UNIQUEMENT les champs passés, et seulement ceux de la liste blanche.
 // La ligne est garantie d'exister d'abord : un `update` sur une ligne absente
 // toucherait 0 ligne, et le SDK ne lève pas.
-async function supaSavePublicProfile(champs) {
+async function supaSavePublicProfile(champs, refus) {
   try {
     if (!champs || typeof champs !== "object") return true;
     let charge = {};
@@ -8765,6 +8765,7 @@ async function supaSavePublicProfile(champs) {
     // ⚠️ CONFIDENTIALITÉ : `is_private` peut voyager ici. Un refus RLS ne lève
     // pas — sans verdict, un compte resterait PUBLIC en base pendant que
     // l'utilisateur voit le cadenas à l'écran.
+    if (refus && res?.error) refus.code = res.error.code;
     return _writeVerdict(res, { expectRows: true, label: "profil (enregistrement)" }).ok;
   } catch (e) { console.warn("profil (enregistrement) :", e && e.message); return false; }
 }
@@ -11955,33 +11956,29 @@ async function supaSearchUsers(query) {
     // jokers `ilike`. Sans ça, chercher « a,b » ou « (x) » cassait la requête
     // (0 résultat) — voire injectait une condition. On retire , ( ) et on
     // échappe les jokers ; on borne aussi la longueur.
+    const avecArobase = cleanQuery.startsWith("@");
+    const prefixe = (avecArobase ? cleanQuery.slice(1) : cleanQuery).toLowerCase();
+    const parHandle = /^[a-z0-9._]{1,30}$/.test(prefixe) && (avecArobase || prefixe.length >= 3);
     const safe = cleanQuery.slice(0, 60).replace(/[,()*]/g, " ").replace(/[%_]/g, "").trim();
-    if (!safe) return [];
-    // Lot 4 du 2026-11-15 (capacité) : SOUS TROIS CARACTÈRES, ON NE DEMANDE RIEN
-    // AU SERVEUR — même plancher que les passions (passions-flat.js). Une ou deux
-    // lettres retiennent presque toute la table, et l'index trigramme de
-    // `profiles` (username, bio) ne sert qu'à partir de trois.
-    if (!recherchePersonnesAssezLongue(safe)) return [];
-    // 🔍 1 ligne par compte dans profiles, colonne passions = jsonb [{id,emoji,label}]
-    const searchPattern = `%${safe}%`;
-    // ⚠️ BORNE. Cette requête n'avait AUCUNE limite : chercher « a » ramenait
-    // toute ligne de `profiles` dont le pseudo ou la bio contient un « a » —
-    // avec bio et avatar_url, à chaque frappe. Invisible à trente comptes de
-    // beta, ruineux à dix mille. Les appelants n'affichent au mieux que 8
-    // résultats ; 30 laisse de la marge pour leur filtrage local.
-    // LOT-22 (audit UX/UI du 2026-11-10, MSG-C06, côté serveur) : « lea » ne
-    // trouvait pas « Léa » — `ilike` compare les lettres exactes. Sans migration
-    // (`unaccent` n'est pas installé), le motif accepte les variantes accentuées
-    // de chaque lettre (`imatch`, regex insensible à la casse) ; il est BÂTI ICI
-    // à partir de la saisie réduite à des lettres, chiffres, espaces, ' et -.
-    // Le filtrage local fin (`plierRecherche`) reste celui d'avant.
+    const parNom = !avecArobase && recherchePersonnesAssezLongue(safe);
+    if (!parHandle && !parNom) return [];
+
+    const colonnes = "id, username, handle, emoji, color, passion_id, passions, bio, avatar_url";
     const motif = _motifSansAccents(safe);
-    const { data, error } = await supa.from("profiles")
-      .select("id, username, emoji, color, passion_id, passions, bio, avatar_url")
-      .or(motif
+    const vide = { data: [] };
+    // ASCII en collation C : le préfixe exact précède ses prolongements.
+    // Les points et les tirets bas sont littéraux. L'index borne les résultats avant le transfert.
+    const [identifiants, noms] = await Promise.all([
+      parHandle ? supa.from("profiles").select(colonnes).gte("handle", prefixe)
+        .lt("handle", prefixe + "{").order("handle").limit(30) : vide,
+      parNom ? supa.from("profiles").select(colonnes).or(motif
         ? `username.imatch.${motif},bio.imatch.${motif}`
-        : `username.ilike.${searchPattern},bio.ilike.${searchPattern}`)
-      .limit(30);
+        : `username.ilike.%${safe}%,bio.ilike.%${safe}%`).limit(30) : vide
+    ]);
+    const error = identifiants.error || noms.error;
+    const parId = new Map();
+    for (const ligne of [...(identifiants.data || []), ...(noms.data || [])]) parId.set(ligne.id, ligne);
+    const data = [...parId.values()];
 
     // LOT-28 (audit UX/UI du 2026-11-10, MSG-C23) : une panne n'est pas une
     // absence. Le tableau vide porte `echec` : l'appelant dit « Pas de connexion »
@@ -12000,10 +11997,11 @@ async function supaSearchUsers(query) {
       } else if (profile.passion_id) {
         passions = [{ id: profile.passion_id, emoji: profile.emoji || "✨", label: "" }];
       }
-      try { if (typeof cacheRemoteProfile === "function") cacheRemoteProfile({ id: profile.id, username: profile.username, emoji: profile.emoji, color: profile.color, avatar_url: profile.avatar_url, passion_id: profile.passion_id, bio: profile.bio }); } catch(e) {}
+      try { if (typeof cacheRemoteProfile === "function") cacheRemoteProfile({ id: profile.id, username: profile.username, handle: profile.handle, emoji: profile.emoji, color: profile.color, avatar_url: profile.avatar_url, passion_id: profile.passion_id, bio: profile.bio }); } catch(e) {}
       return {
         id: profile.id,
         username: profile.username || "Passionné",
+        handle: profile.handle || "",
         emoji: profile.emoji || "✨",
         color: profile.color || "#8b5cf6",
         photoUrl: profile.avatar_url || null,
@@ -12018,8 +12016,15 @@ async function supaSearchUsers(query) {
     const _pli = (x) => (typeof plierRecherche === "function") ? plierRecherche(x || "") : String(x || "").toLowerCase();
     const _parPseudo = (r) => _pli(r.username).includes(_q);
     const _parBio = (r) => _q.length >= 4 ? _pli(r.bio).includes(_q) : _pli(r.bio).split(/[^a-z0-9]+/).some((mot) => mot.startsWith(_q));
-    return results.filter((r) => _parPseudo(r) || _parBio(r))
-      .sort((a, b) => (_parPseudo(b) ? 1 : 0) - (_parPseudo(a) ? 1 : 0))
+    const rang = (r) => {
+      if (parHandle && r.handle === prefixe) return 4;
+      if (parHandle && r.handle.startsWith(prefixe)) return 3;
+      if (parNom && _parPseudo(r)) return 2;
+      if (parNom && _parBio(r)) return 1;
+      return 0;
+    };
+    return results.filter((r) => rang(r) > 0)
+      .sort((a, b) => rang(b) - rang(a))
       .slice(0, 8);
   } catch(e) {
     console.error("[SEARCH] Error:", e);
@@ -12032,24 +12037,6 @@ function _rechercheEchouee() {
   vide.echec = true;
   return vide;
 }
-
-// Unicité des pseudos : un même pseudo ne doit jamais être porté par deux comptes
-// (sinon impossible de distinguer les conversations / on a l'impression d'écrire
-// au mauvais compte). Renvoie l'id du compte qui détient déjà ce pseudo (autre
-// que le mien), ou null. Insensible à la casse. En cas de souci réseau → null
-// (on n'empêche pas l'utilisateur de continuer hors-ligne).
-async function supaUsernameTaken(name) {
-  try {
-    const clean = (name || "").trim();
-    if (!clean || typeof supa === "undefined" || !supa || !window._supaReal) return null;
-    const { data, error } = await supa.from("profiles")
-      .select("id, username").ilike("username", clean).limit(10);
-    if (error || !data) return null;
-    const hit = data.find(p => p.id !== MY_UID && (p.username || "").trim().toLowerCase() === clean.toLowerCase());
-    return hit ? hit.id : null;
-  } catch(e) { return null; }
-}
-window.supaUsernameTaken = supaUsernameTaken;
 
 // LOT-43 (audit UX/UI du 2026-11-10, MSG-C22) : `idImpose` (facultatif) crée la
 // conversation sous l'identifiant d'un BROUILLON local — celui que le fil affiche

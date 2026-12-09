@@ -32,7 +32,7 @@ test("① FIL-C22 : aucune chaîne visible du fil ou du profil ne dit « post »
   expect([r.menu, r.alt].some((x) => x !== null), "au moins une surface mesurée").toBe(true);
 });
 
-test("② MSG-C27 : « Chercher une personne… » dans les deux recherches", async ({ page }) => {
+test("② MSG-C27 : les champs indiquent comment chercher une personne", async ({ page }) => {
   await bootOnboarded(page);
   const r = await page.evaluate(async () => {
     openNewMessage();
@@ -46,6 +46,6 @@ test("② MSG-C27 : « Chercher une personne… » dans les deux recherches", as
     closeModal();
     return { nm, grp };
   });
-  expect(r.nm).toBe("Chercher une personne…");
+  expect(r.nm).toBe("Nom ou @identifiant…");
   expect(r.grp).toBe("Chercher une personne…");
 });

@@ -27,7 +27,7 @@ test.describe("Recherche de comptes", () => {
       supa = { from: function () {
         const chaine = { _limite: null };
         chaine.select = function () { return chaine; };
-        chaine.or = function () { return chaine; };
+        chaine.or = chaine.gte = chaine.lt = chaine.order = function () { return chaine; };
         chaine.limit = function (n) { chaine._limite = n; vus.push(n); return Promise.resolve({ data: [], error: null }); };
         chaine.then = function (r) { vus.push(null); return Promise.resolve({ data: [], error: null }).then(r); };
         return chaine;
@@ -36,9 +36,11 @@ test.describe("Recherche de comptes", () => {
       return vus;
     });
 
-    expect(appels.length, "la requête doit passer par .limit()").toBeGreaterThan(0);
-    expect(appels[0], "une borne, et raisonnable").toBeGreaterThan(0);
-    expect(appels[0]).toBeLessThanOrEqual(50);
+    expect(appels, "le nom et l’identifiant doivent chacun avoir une limite").toHaveLength(2);
+    for (const limite of appels) {
+      expect(limite).toBeGreaterThan(0);
+      expect(limite).toBeLessThanOrEqual(50);
+    }
   });
 
   // Lot 4 du 2026-11-15 (capacité) : une ou deux lettres retiennent presque

@@ -2094,6 +2094,8 @@
       align-items: center;
       gap: 4px;
     }
+    .profil-identifiant { display: block; color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; }
+    .profil-identifiant[hidden] { display: none; }
     .main-profile-username {
       font-size: 18px;
       font-weight: 800;

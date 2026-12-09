@@ -4160,6 +4160,7 @@ function cacheRemoteProfile(p) {
   const entry = {
     id: p.id,
     name: p.username || "Passionné",
+    handle: p.handle,
     avatar: p.color || "#8b5cf6",
     profileEmoji: p.emoji || "✨",
     photoUrl: p.avatar_url || null,
@@ -4184,7 +4185,7 @@ function cacheRemoteProfile(p) {
   };
   const i = state.seed.users.findIndex(u => u.id === p.id);
   if (i >= 0) {
-    const champs = { username: "name", color: "avatar", emoji: "profileEmoji", avatar_url: "photoUrl", passion_id: "passion", passions: "passions", bio: "bio" };
+    const champs = { username: "name", handle: "handle", color: "avatar", emoji: "profileEmoji", avatar_url: "photoUrl", passion_id: "passion", passions: "passions", bio: "bio" };
     Object.keys(champs).forEach(function (champ) {
       if (!Object.prototype.hasOwnProperty.call(p, champ)) entry[champs[champ]] = state.seed.users[i][champs[champ]];
     });
@@ -7692,6 +7693,10 @@ function _showAuthMsg(text, type) {
 // compte s'appelait donc « Passionné », nom de repli de `supaEnsureProfileExists`.
 // La correction ne déplace pas l'étape : elle pose la question au SEUL écran que
 // tout compte traverse, le formulaire de création.
+function identifiantHTML(handle) {
+  return handle ? '<span class="profil-identifiant">@' + escapeHtml(handle) + '</span>' : "";
+}
+
 const NOM_COMPTE_MIN = 2, NOM_COMPTE_MAX = 40;
 
 // Rend le nom NORMALISÉ, ou "" s'il est refusé. Un seul point de vérité :

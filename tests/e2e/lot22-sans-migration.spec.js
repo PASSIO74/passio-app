@@ -23,7 +23,7 @@ test("① MSG-C06 : motif sans accents, sûr, et réellement envoyé", async ({ 
     };
     // Ce que la requête envoie vraiment.
     let envoye = null;
-    const fauxSupa = { from() { const q = { select() { return q; }, or(f) { envoye = f; return q; }, limit() { return Promise.resolve({ data: [], error: null }); } }; return q; } };
+    const fauxSupa = { from() { const q = { select() { return q; }, gte() { return q; }, lt() { return q; }, order() { return q; }, or(f) { envoye = f; return q; }, limit() { return Promise.resolve({ data: [], error: null }); } }; return q; } };
     const ancien = window.supa;
     try { supa = fauxSupa; } catch (e) {}
     window.supa = fauxSupa;

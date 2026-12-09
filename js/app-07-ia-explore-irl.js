@@ -209,6 +209,7 @@ function filterExplore() {
   if (croix) croix.hidden = !query;
 
   if (_exSearchTimer) { clearTimeout(_exSearchTimer); _exSearchTimer = null; }
+  _exSearchJeton++;
 
   if (!query || query.trim().length < 1) {
     _exSearchJeton++;                       // toute réponse en vol devient caduque
@@ -284,7 +285,7 @@ function _exSearchLancer(query) {
   var q = query.toLowerCase();
   var jeton = ++_exSearchJeton;
 
-  var pPassions = _exChercherPassions(query);
+  var pPassions = query.startsWith("@") ? Promise.resolve([]) : _exChercherPassions(query);
   var pUsers = (typeof supa !== "undefined" && supa && typeof supaSearchUsers === "function")
     ? supaSearchUsers(query).catch(function () { return []; })
     : Promise.resolve([]);
@@ -304,6 +305,7 @@ function _exSearchLancer(query) {
       return {
         id: u.id,
         name: u.username || "Passionné",
+        handle: u.handle,
         profileEmoji: u.emoji || "✨",
         avatar: u.color || "#8b5cf6",
         photoUrl: u.photoUrl || u.avatar_url || null,
@@ -371,6 +373,7 @@ function _exSearchLancer(query) {
           "<div style='width:44px;height:44px;border-radius:50%;background:" + _avBgColor + ";display:flex;align-items:center;justify-content:center;flex-shrink:0;overflow:hidden;border:2px solid rgba(124,58,237,0.15);'>" + _avContent + "</div>" +
           "<div style='flex:1;min-width:0;overflow:hidden;'>" +
             "<div style='font-weight:700;font-size:13px;color:var(--text);margin-bottom:3px;'>" + escapeHtml(u.name||"") + "</div>" +
+            identifiantHTML(u.handle) +
             (u.bio ? "<div style='font-size:11px;color:var(--muted);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;'>" + escapeHtml(u.bio) + "</div>" : "") +
           "</div>" +
           "<div style='font-size:11px;font-weight:700;color:var(--accent);flex-shrink:0;margin-left:6px;'>Voir →</div>" +

@@ -501,9 +501,9 @@
         <div id="authInvite" role="status" style="display:none;margin:0 0 14px;padding:10px 12px;border-radius:12px;background:var(--accent-tile, #f1ebff);border:1px solid var(--accent-tile-line, #d9c8ff);font-size:13px;line-height:1.45;font-weight:600;color:var(--text, #1f1235);"></div>
 
         <label class="field" id="authNameWrap" style="display:none;">
-          <span>Nom d'utilisateur</span>
+          <span>Nom affiché</span>
           <input type="text" class="input" id="authName" placeholder="Benjamin" maxlength="40" autocomplete="nickname" style="font-size:16px;"/>
-          <span style="display:block;font-size:11px;line-height:1.4;color:var(--muted);margin-top:4px;">C'est ton nom public sur PASSIO. Tu pourras le changer plus tard.</span>
+          <span style="display:block;font-size:11px;line-height:1.4;color:var(--muted);margin-top:4px;">Ton profil aura aussi un @identifiant unique, personnalisable dans « Modifier mon profil ».</span>
         </label>
         <label class="field" id="authBirthYearWrap" style="display:none;">
           <span>Année de naissance</span>
@@ -579,7 +579,7 @@
       <div class="onb-title" style="font-size:22px;">Comment t'appelles-tu ?</div>
       <p class="onb-text">C'est ton nom public, le même partout. Tu pourras ajouter d'autres passions ensuite.</p>
       <label class="field">
-        <span>Nom d'utilisateur</span>
+        <span>Nom affiché</span>
         <input type="text" class="input" id="userName" placeholder="Benjamin" maxlength="40" autocomplete="nickname" style="font-size:16px;" />
         <span style="display:block;font-size:11px;line-height:1.4;color:var(--muted);margin-top:4px;">C'est ton nom public sur PASSIO. Tu pourras le changer plus tard.</span>
       </label>
@@ -842,6 +842,7 @@
                  crayon → « Inviter des amis » (`inviterDesAmis`, app-06). -->
           </div>
           <div class="main-profile-username" id="mainProfileUsername">Mon profil</div>
+          <div class="profil-identifiant" id="mainProfileHandle" hidden></div>
           <!-- ⚠️ 2026-08-31 : plus AUCUNE pastille sous le pseudo. ADR-009 avait
                retiré le score, le rang et le solde Passia et laissé la médaille
                des badges d'assiduité ; Benjamin l'a retirée à son tour — « l'app
@@ -1145,7 +1146,7 @@
           <div style="position:relative;">
             <div style="display:flex;align-items:center;gap:8px;background:var(--bg-card);border:1.5px solid var(--border);border-radius:14px;padding:10px 14px;">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" style="width:15px;height:15px;color:var(--muted);flex-shrink:0;"><circle cx="11" cy="11" r="7"/><path d="M20 20 L16.4 16.4"/></svg>
-              <input type="search" id="explorerSearch" enterkeyhint="search" aria-label="Chercher une passion ou une personne" placeholder="Une passion, une personne…" oninput="filterExplore()" onkeypress="if(event.key==='Enter')filterExplore()" onfocus="exRouvrirResultats()" autocomplete="off" style="flex:1;min-width:0;border:none;background:transparent;font-size:16px;color:var(--text);outline:none;"/>
+              <input type="search" id="explorerSearch" enterkeyhint="search" aria-label="Chercher par passion, nom ou @identifiant" placeholder="Passion, nom ou @identifiant…" oninput="filterExplore()" onkeypress="if(event.key==='Enter')filterExplore()" onfocus="exRouvrirResultats()" autocomplete="off" style="flex:1;min-width:0;border:none;background:transparent;font-size:16px;color:var(--text);outline:none;"/>
               <button type="button" id="explorerClear" class="explorer-clear" onclick="exEffacerRecherche()" aria-label="Effacer la recherche" hidden>×</button><!-- ⚠️ `min-width:0` : un élément flex a un `min-width: auto`, et un `<input>`
      a une largeur intrinsèque d'environ 20 caractères (204 px ici). Il refusait
      donc de rétrécir et poussait le bouton « OK » hors de l'écran à 320 px —
