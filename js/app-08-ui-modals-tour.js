@@ -2425,6 +2425,53 @@ function _meDemanderToucher(relancer) {
 }
 function _meHideProgress() { var d = document.getElementById("meProgressOv"); if (d) d.remove(); }
 
+// Le son peut aller au bout alors que le MP4 prolonge sa dernière image
+// pendant des dizaines de secondes. Vérifier les horodatages des images du
+// résultat encodé, avant de le proposer à la publication.
+function verifierImagesEncodees(blob, duree, signal, apercu) {
+  return new Promise(function (resolve, reject) {
+    var lecteur = document.createElement("video");
+    var url = URL.createObjectURL(blob);
+    var derniere = null, rappel, termine = false;
+    var tolerance = Math.min(2, duree / 2);
+    function finir(ok) {
+      if (termine) return;
+      termine = true;
+      clearTimeout(delai);
+      signal.removeEventListener("abort", interrompre);
+      if (rappel !== undefined) lecteur.cancelVideoFrameCallback(rappel);
+      lecteur.onerror = lecteur.onended = null;
+      lecteur.pause();
+      lecteur.removeAttribute("src");
+      lecteur.load();
+      lecteur.remove();
+      URL.revokeObjectURL(url);
+      if (ok) resolve(); else reject(new Error("video-images-incompletes"));
+    }
+    function interrompre() { finir(false); }
+    function image(_maintenant, meta) {
+      if (meta.mediaTime - (derniere || 0) > 2) { interrompre(); return; }
+      derniere = meta.mediaTime;
+      rappel = lecteur.requestVideoFrameCallback(image);
+    }
+    var delai = setTimeout(interrompre, duree * 1000 + 5000);
+    signal.addEventListener("abort", interrompre);
+    if (signal.aborted || !lecteur.requestVideoFrameCallback) { interrompre(); return; }
+    lecteur.muted = lecteur.playsInline = true;
+    if (apercu && apercu.isConnected) {
+      lecteur.style.cssText = apercu.style.cssText;
+      lecteur.setAttribute("aria-hidden", "true");
+      apercu.replaceWith(lecteur);
+    }
+    lecteur.onerror = interrompre;
+    lecteur.onended = function () { finir(derniere !== null && derniere >= duree - tolerance); };
+    lecteur.src = url;
+    lecteur.playbackRate = Math.min(4, Math.max(1, duree / 5));
+    rappel = lecteur.requestVideoFrameCallback(image);
+    lecteur.play().catch(interrompre);
+  });
+}
+
 // Compresse/ré-encode une vidéo côté client (canvas + MediaRecorder), avec
 // dimensions réduites et débit cible : l'encodeur ne garantit pas ce débit.
 // Rejette si le navigateur ne supporte pas ; le routage WebAudio préserve le son.
@@ -2437,9 +2484,22 @@ function passioCompressVideo(file, opts, onProgress, ctl) {
     if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) { reject(new Error("unsupported")); return; }
     var url = URL.createObjectURL(file);
     var actx = null; // AudioContext du routage audio (fermé au cleanup)
-    function cleanup() { try { URL.revokeObjectURL(url); } catch (e) {} try { if (actx) { var a = actx; actx = null; var pc = a.close(); if (pc && pc.catch) pc.catch(function () {}); } } catch (e) {} }
+    function cleanup() {
+      video.onerror = video.onended = video.ontimeupdate = video.onloadedmetadata = null;
+      video.remove();
+      if (video.hasAttribute("src")) { video.removeAttribute("src"); video.load(); }
+      URL.revokeObjectURL(url);
+      if (actx) { var a = actx; actx = null; a.close().catch(function () {}); }
+    }
     var video = document.createElement("video");
     video.playsInline = true; video.preload = "auto"; video.src = url; video.volume = 0;
+    var progression = document.getElementById("meProgressOv");
+    if (progression) {
+      // Garder le décodeur source visible pendant la recapture sur mobile.
+      video.style.cssText = "width:min(260px,70vw);height:min(24vh,180px);object-fit:contain;pointer-events:none;";
+      video.setAttribute("aria-hidden", "true");
+      progression.prepend(video);
+    }
     video.onerror = function() { cleanup(); reject(new Error("video load failed")); };
     video.onloadedmetadata = function() {
       var dur = video.duration;
@@ -2509,23 +2569,39 @@ function passioCompressVideo(file, opts, onProgress, ctl) {
       if (mime) recOpts.mimeType = mime;
       var rec;
       try { rec = new MediaRecorder(cstream, recOpts); } catch (e) { cleanup(); reject(e); return; }
-      var chunks = [], raf = 0;
+      var chunks = [], rappel = 0;
+      var verification = new AbortController();
+      function annulerDessin() {
+        if (video.requestVideoFrameCallback) video.cancelVideoFrameCallback(rappel);
+        else cancelAnimationFrame(rappel);
+      }
       rec.ondataavailable = function(ev) { if (ev.data && ev.data.size) chunks.push(ev.data); };
-      rec.onstop = function() {
-        cancelAnimationFrame(raf);
+      rec.onstop = async function() {
+        annulerDessin();
+        cstream.getTracks().forEach(function (piste) { piste.stop(); });
+        if (abandonne) return;
         // Type sans paramètres codecs (virgule interdite dans une data URL — cf. _meOnRecordingStop).
         var blob = new Blob(chunks, { type: ((chunks[0] && chunks[0].type) || "video/webm").split(";")[0] });
+        var statut = progression && progression.querySelector("#meProgressPct");
+        if (statut) statut.textContent = "Vérification des images…";
+        try { await verifierImagesEncodees(blob, durEff, verification.signal, video); }
+        catch (e) { cleanup(); reject(e); return; }
         var r = new FileReader();
         r.onload = function() { cleanup(); if (coupee && ctl.surCoupe) { try { ctl.surCoupe(durMax); } catch (_) {} } resolve(r.result); };
         r.onerror = function() { cleanup(); reject(r.error); };
         r.readAsDataURL(blob);
       };
       function draw() {
-        try { ctx.drawImage(video, 0, 0, w, h); } catch (e) {}
+        try { ctx.drawImage(video, 0, 0, w, h); } catch (e) { echec(e); return; }
         if (onProgress) onProgress(Math.max(0, Math.min(1, (video.currentTime - debut) / durEff)));
-        if (arretA && video.currentTime >= arretA) { try { video.pause(); } catch (_) {} try { if (rec.state !== "inactive") rec.stop(); } catch (_) {} return; }
-        if (!video.ended) raf = requestAnimationFrame(draw);
+        if (finDePassage()) return;
+        if (!video.ended) rappel = video.requestVideoFrameCallback ? video.requestVideoFrameCallback(draw) : requestAnimationFrame(draw);
       }
+      function finDePassage() {
+        if (!arretA || video.currentTime < arretA || rec.state === "inactive") return false;
+        video.pause(); rec.stop(); return true;
+      }
+      video.ontimeupdate = finDePassage;
       video.onended = function() { try { if (rec.state !== "inactive") rec.stop(); } catch (e) {} };
       // ⚠️ iOS REFUSE `play()` D'UN ÉLÉMENT SONORE HORS D'UN TOUCHER
       // (NotAllowedError, mesuré le 2026-11-22 : 4 refus de suite sur une vidéo
@@ -2554,7 +2630,7 @@ function passioCompressVideo(file, opts, onProgress, ctl) {
       // L'appelant qui renonce (annulation, expiration) LIBÈRE tout : sinon
       // l'AudioContext survit, et iOS en plafonne le nombre — la vidéo suivante
       // partirait sans son.
-      if (ctl.abandon) ctl.abandon(function () { cancelAnimationFrame(raf); echec(new Error("abandon")); });
+      if (ctl.abandon) ctl.abandon(function () { annulerDessin(); verification.abort(); echec(new Error("abandon")); });
       // Début du passage (montage) : on se place AVANT de lire. Un appareil qui
       // ne sait pas s'y placer (vidéo filmée sans index) refuse le montage —
       // jamais un passage encodé depuis 0 s présenté comme celui choisi.
@@ -2716,6 +2792,9 @@ async function passioVideoPourEnvoi(file, montage) {
     // Un MONTAGE n'a pas de repli brut : la vidéo entière n'est pas le passage choisi.
     // Une préparation sans verdict, c'est le plus souvent l'app passée en
     // arrière-plan (la lecture s'y suspend) : on le dit, l'appareil sait encoder.
+    if (e && e.message === "video-images-incompletes" && (avecMontage || file.size > VIDEO_BRUT_MAX)) {
+      throw _erreurVideo("La préparation n’a pas conservé les images jusqu’au bout. Garde PASSIO au premier plan et réessaie.");
+    }
     if (avecMontage) throw _erreurVideo((e && e.message === "compression-sans-verdict")
       ? "Montage interrompu — garde l'app ouverte pendant la préparation, puis réessaie."
       : "Montage impossible sur cet appareil — ta vidéo n'a pas été modifiée.");
