@@ -14,6 +14,20 @@ const { bootOnboarded } = require("./app-helper");
 
 const FIXTURE = fs.readFileSync(path.join(__dirname, "fixtures", "medias-proteges-video.webm")).toString("base64");
 
+test("un fichier de six secondes dont les images s’arrêtent à une seconde est refusé", async ({ page }) => {
+  await bootOnboarded(page);
+  // Source synthétique VP8 + Opus : 10 images dans la première seconde,
+  // six secondes de son. La durée du conteneur seule donnerait un faux vert.
+  const source = fs.readFileSync(path.join(__dirname, "fixtures", "video-image-interrompue.webm"));
+  const resultat = await page.evaluate(async b64 => {
+    const blob = new Blob([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], { type: "video/webm" });
+    try { await verifierImagesEncodees(blob, 6, new AbortController().signal); }
+    catch (e) { return e.message; }
+    return "acceptee";
+  }, source.toString("base64"));
+  expect(resultat).toBe("video-images-incompletes");
+});
+
 test("une vidéo plus longue que la durée maximale est COUPÉE, pas refusée", async ({ page }) => {
   await bootOnboarded(page);
   const r = await page.evaluate(async (b64) => {
