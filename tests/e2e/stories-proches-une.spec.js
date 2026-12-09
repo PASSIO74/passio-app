@@ -155,13 +155,14 @@ test("③ publier « proches » : audience dans l'INSERT, mentions bornées à l
 
 test("④ lecteur : anneau vert et pastille sur une story « proches » seulement", async ({ page }) => {
   await banc(page);
-  await page.evaluate(({ lea }) => {
+  await page.evaluate(async ({ lea }) => {
     state.user.seenStories = [];
-    state.seed.stories = [
-      { id: "s_pr", authorId: lea, authorName: "Léa Martin", text: "proches", audience: "proches", createdAt: Date.now() - 1000, fromSupabase: true },
-      { id: "s_tous", authorId: "a1b2c3d4-0000-4000-8000-00000000e003", authorName: "Tom", text: "tous", audience: "tous", createdAt: Date.now() - 2000, fromSupabase: true },
-    ];
-    goTo("feed"); renderStories();
+    window.__tables.stories = { rows: [
+      { id: "s_pr", author_id: lea, content: "proches", audience: "proches", created_at: new Date(Date.now() - 1000).toISOString() },
+      { id: "s_tous", author_id: "a1b2c3d4-0000-4000-8000-00000000e003", content: "tous", audience: "tous", created_at: new Date(Date.now() - 2000).toISOString() },
+    ] };
+    goTo("feed");
+    await rafraichirBandeauStories();
   }, { lea: LEA });
   const anneaux = await page.evaluate(() => Array.from(document.querySelectorAll("#storiesRowFeed .story-item .story-ring")).map((r) => r.className));
   expect(anneaux.filter((c) => /proches/.test(c)).length).toBe(1);

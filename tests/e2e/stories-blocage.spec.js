@@ -38,6 +38,28 @@ const viewerOuvert = (page) => page.evaluate(() => {
 });
 
 test.describe("Stories et blocage", () => {
+  test("le fil déjà ouvert reçoit la story d'une homonyme et ouvre le bon compte", async ({ page }) => {
+    await bootOnboarded(page);
+    const lectures = await page.evaluate(async () => {
+      const premiere = { id: "story-a", authorId: "compte-a", authorName: "Léa", fromSupabase: true };
+      const nouvelle = { id: "story-b", authorId: "compte-b", authorName: "Léa", fromSupabase: true };
+      state.seed.stories = [premiere];
+      renderStories();
+      let lectures = 0;
+      supaLoadStories = async () => { lectures++; return [nouvelle, premiere]; };
+      supaLoadPosts = async () => [];
+      startFeedRefreshLoop();
+      await _feedRefreshTour();
+      return lectures;
+    });
+    expect(lectures).toBe(1);
+    const bulles = page.locator("#storiesRowFeed .story-label").filter({ hasText: /^Léa$/ });
+    await expect(bulles).toHaveCount(2);
+    await bulles.first().click();
+    await expect(page.locator("#storyViewer")).toHaveClass(/active/);
+    expect(await page.evaluate(() => storyGroups[storyGroupIdx].stories[0].id)).toBe("story-b");
+  });
+
   test("une story arrivée après le premier rendu apparaît sans interaction", async ({ page }) => {
     await bootOnboarded(page);
     const rail = page.locator("#storiesRowFeed").getByText("Alice969", { exact: true });
@@ -52,6 +74,24 @@ test.describe("Stories et blocage", () => {
       } finally { supaLoadStories = lire; }
     });
     await expect(rail).toHaveCount(1);
+  });
+
+  test("une réponse ancienne ne rétablit pas une story retirée et préserve mon envoi", async ({ page }) => {
+    await bootOnboarded(page);
+    const ids = await page.evaluate(async () => {
+      const retiree = { id: "retiree", authorId: "autre", fromSupabase: true };
+      state.seed.stories = [retiree];
+      let terminer;
+      supaLoadStories = () => new Promise(resolve => { terminer = resolve; });
+      const ancienne = rafraichirBandeauStories();
+      state.seed.stories.unshift({ id: "envoi", authorId: _myStoryAuthorId(), createdAt: Date.now() });
+      supaLoadStories = async () => [];
+      await rafraichirBandeauStories();
+      terminer([retiree]);
+      await ancienne;
+      return state.seed.stories.map(s => s.id);
+    });
+    expect(ids).toEqual(["envoi"]);
   });
 
   test("un compte bloqué disparaît des groupes de stories", async ({ page }) => {
