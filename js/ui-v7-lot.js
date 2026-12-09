@@ -303,6 +303,7 @@
 
   function choisirOnglet(cle) {
     ongletActif = cle;
+    if (cle === "activites") relirePriveesProfil();
     var barre = el(BARRE_ID);
     if (barre) {
       var btns = barre.querySelectorAll("[data-v7-tab]");

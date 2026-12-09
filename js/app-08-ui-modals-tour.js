@@ -11425,7 +11425,7 @@ function requetePageAgenda(q, filtre, apres) {
   }
   return q.order("date_at", { ascending: true }).order("id", { ascending: true }).limit(TAILLE_PAGE_AGENDA + 1);
 }
-async function supaLoadEvents(authorId, eventId, signalerErreur = false, pageAgenda = null) {
+async function supaLoadEvents(authorId, eventId, signalerErreur = false, pageAgenda = null, priveesProfil = false) {
   const lecture = ++_numeroLectureSorties;
   const etat = state, compte = MY_UID;
   if (eventId != null && !LIEN_COURT_ID_RE.test(eventId)) return [];
@@ -11446,12 +11446,16 @@ async function supaLoadEvents(authorId, eventId, signalerErreur = false, pageAge
     const borneVenir = new Date(Date.now() - 86400000).toISOString();
     const lire = (cols, recentes) => {
       let q = supa.from("events").select(cols);
+      if (priveesProfil) q = q.eq("visibilite", "privee");
       if (pageAgenda) return requetePageAgenda(q, pageAgenda.filtre, pageAgenda.apres);
       if (eventId != null) return q.eq("id", eventId).limit(1);
       if (authorId) return q.or("author_id.eq." + authorId + ",organizer_id.eq." + authorId)
         .order("created_at", { ascending: false }).limit(60);
-      if (recentes) return q.lt("date_at", borneVenir).gte("date_at", new Date(Date.now() - 30 * 86400000).toISOString())
-        .order("date_at", { ascending: false }).order("id", { ascending: true }).limit(30);
+      if (recentes) {
+        q = q.lt("date_at", borneVenir);
+        if (!priveesProfil) q = q.gte("date_at", new Date(Date.now() - 30 * 86400000).toISOString());
+        return q.order("date_at", { ascending: false }).order("id", { ascending: true }).limit(30);
+      }
       return q.gte("date_at", borneVenir)
         .order("date_at", { ascending: true }).order("id", { ascending: true }).limit(60);
     };

@@ -57,6 +57,56 @@ test.describe("Profil visité — activité publiée après le démarrage", () =
     expect(r.virgule).toEqual([]);
     expect(r.parenthese).toEqual([]);
   });
+
+  test("une sortie privée hors passion apparaît pour son auteur et sur invitation, même avant réponse", async ({ page }) => {
+    await bootOnboarded(page);
+    await apresChargementDiffere(page);
+    await page.evaluate(() => {
+      MY_UID = "10000000-0000-4000-8000-000000000001";
+      state.user.profilePassionIds = [state.user.profiles[0].id];
+      const base = { passion: "passion-absente", date: Date.now() + 60000, visibilite: "privee" };
+      state.userEvents = [{ ...base, id: "ev_organise", organizerId: MY_UID, title: "Sortie organisée" }];
+      const invitation = { ...base, id: "ev_invite", organizerId: "u_lea", title: "Sortie sur invitation" };
+      const publique = { ...invitation, visibilite: "publique", id: "ev_publique" };
+      state.seed.events = [invitation, publique];
+      state.user.eventRsvp = { ev_publique: "going" };
+      window._supaReal = true;
+      window.supaLoadEvents = async (a, id, erreur, agenda, privees) => privees ? [invitation] : [];
+      goTo("profiles");
+    });
+    await page.locator('[data-v7-tab="activites"]').click();
+    const liste = page.locator("#profileEvents");
+    await expect(liste.locator('[data-profile-event="ev_organise"]')).toContainText("Tu organises");
+    await expect(liste.locator('[data-profile-event="ev_invite"]')).toContainText("Sur invitation");
+    await expect(liste.locator('[data-profile-event="ev_publique"]')).toHaveCount(0);
+    // L'événement reste en cache après retrait : il faut une lecture autorisée.
+    await page.evaluate(() => { window.supaLoadEvents = async () => []; });
+    await page.locator('[data-v7-tab="publications"]').click();
+    await page.locator('[data-v7-tab="activites"]').click();
+    await expect(liste.locator('[data-profile-event="ev_invite"]')).toHaveCount(0);
+  });
+
+  test("profil visité filtré : seule une lecture autorisée affiche la sortie privée", async ({ page }) => {
+    await bootOnboarded(page);
+    await apresChargementDiffere(page);
+    await page.evaluate(() => {
+      const ev = { id: "ev_privee", title: "Sortie confidentielle", organizerId: "u_lea",
+        passion: "passion-absente", visibilite: "privee", date: Date.now() + 60000 };
+      state.seed.events = [ev];
+      window._supaReal = true;
+      window.supaLoadPosts = async () => [];
+      window.supaLoadEvents = async () => [ev];
+    });
+    await page.evaluate(() => openUserProfile("u_lea"));
+    await page.evaluate(() => { window._visited.passionSel.add("musique"); switchVisitedSection("activite"); });
+    await expect(page.locator("#visitedEvents")).toContainText("Sortie confidentielle");
+    await page.evaluate(async () => {
+      window.supaLoadEvents = async () => [];
+      await openUserProfile("u_lea");
+      switchVisitedSection("activite");
+    });
+    await expect(page.locator("#visitedEvents")).not.toContainText("Sortie confidentielle");
+  });
 });
 
 // « Rencontrer » — même défaut, autre écran (2026-10-24) : les activités
