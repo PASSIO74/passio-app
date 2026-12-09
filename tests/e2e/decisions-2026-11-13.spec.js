@@ -74,6 +74,56 @@ test("① CRE-C16 / FIL-C24 : corriger le texte — après confirmation seulemen
   expect(refus.toast).toContain("non enregistrée");
 });
 
+test("La légende se corrige depuis Plus, sur la même bobine et seulement par son auteur", async ({ page }) => {
+  await bootOnboarded(page);
+  const id = "reel_legende";
+  await fauxSupa(page, { update: { data: [], error: null } });
+  const auteur = await page.evaluate((id) => {
+    const p = { id, isReel: true, authorId: MY_UID, passion: "musique", type: "photo",
+      image: "icon-192.png", caption: "Répétiton", likes: 3, comments: [], createdAt: Date.now() };
+    state.userPosts = [p]; // Une bobine fraîchement publiée garde sa copie du Studio.
+    state.supabasePosts = [];
+    openReelById(id);
+    return MY_UID;
+  }, id);
+  const carte = page.locator('#reelsList [data-post-id="reel_legende"]');
+  const plus = carte.getByRole("button", { name: "Plus d'actions sur cette bobine" });
+  const modifier = page.getByRole("button", { name: "Modifier la légende" });
+  const champ = page.getByRole("textbox", { name: "Légende de la bobine" });
+  const enregistrer = page.getByRole("button", { name: "Enregistrer", exact: true });
+  await plus.click();
+  await modifier.click();
+  await expect(champ).toHaveValue("Répétiton");
+  await champ.fill("Répétition <à Lyon>");
+  await enregistrer.click();
+  await expect(enregistrer).toBeEnabled();
+  await expect(champ).toHaveValue("Répétition <à Lyon>");
+  await expect(carte.locator(".reel-caption")).toHaveText("Répétiton");
+  await fauxSupa(page, { update: { data: [{ id }], error: null } });
+  await enregistrer.click();
+  await expect(carte.locator(".reel-caption")).toHaveText("Répétition <à Lyon>");
+  expect(await page.evaluate(() => window.__ecritures)).toEqual([
+    { table: "posts", champs: { content: "Répétition <à Lyon>" }, filtres: [["id", id], ["author_id", auteur]] },
+  ]);
+  await page.evaluate((id) => { closeReels(); openReelById(id); }, id);
+  await expect(carte.locator(".reel-caption")).toHaveText("Répétition <à Lyon>");
+  await plus.click();
+  await modifier.click();
+  await champ.fill("");
+  await enregistrer.click();
+  await expect(carte.locator(".reel-caption")).toBeEmpty();
+  await page.evaluate(({ id, autre }) => {
+    closeReels();
+    const p = state.userPosts[0];
+    state.userPosts = [];
+    state.supabasePosts = [{ ...p, authorId: autre, fromSupabase: true }];
+    openReelById(id);
+  }, { id, autre: AUTRE });
+  await plus.click();
+  await expect(page.getByRole("button", { name: "Signaler cette bobine" })).toBeVisible();
+  await expect(modifier).toHaveCount(0);
+});
+
 test("② CRE-C13 : la bobine dit « Publier dans » et ouvre le sélecteur du Studio", async ({ page }) => {
   await bootOnboarded(page);
   const r = await page.evaluate(async () => {
