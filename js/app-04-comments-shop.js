@@ -5358,9 +5358,13 @@ async function openUserProfile(authorId, source) {
   // jusqu'à la relance (Jerem, 2026-10-23). On recharge donc ses activités,
   // comme ses publications plus haut, puis on repeint si la vue est la même.
   if (canSeeContent && window._supaReal && typeof supaLoadEvents === "function") {
+    const visite = window._visited, compte = MY_UID;
     supaLoadEvents(authorId).then(function (evs) {
-      if (!fusionnerEvenementsServeur(evs)) return;
-      if (window._visited && window._visited.authorId === authorId) _renderVisitedEvents();
+      if (window._visited !== visite || MY_UID !== compte) return;
+      visite.compteLecture = compte;
+      visite.activitesLues = new Set(evs.map(e => e.id));
+      fusionnerEvenementsServeur(evs);
+      _renderVisitedEvents();
     }).catch(function (e) {
       if (typeof diagLog === "function") diagLog("profil_visite_activites_serveur " + (e && e.message));
     });
@@ -5458,7 +5462,15 @@ function _visitedEvents(authorId, passions) {
     return [];
   }
   var _p = Array.isArray(passions) ? passions : (passions ? [passions] : []);
-  if (_p.length) out = out.filter(function (e) { return e && _p.indexOf(e.passion) > -1; });
+  out = out.filter(function (e) {
+    var privee = activiteEstPrivee(e);
+    // Une ancienne copie publique peut être devenue privée depuis la visite.
+    if (e.fromSupabase || privee) {
+      var visite = window._visited;
+      if (!visite || visite.authorId !== authorId || visite.compteLecture !== MY_UID || !visite.activitesLues?.has(e.id)) return false;
+    }
+    return privee || !_p.length || _p.indexOf(e.passion) > -1;
+  });
   var maintenant = Date.now();
   out.sort(function (a, b) {
     var fa = a.date >= maintenant, fb = b.date >= maintenant;

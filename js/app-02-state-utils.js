@@ -4900,7 +4900,10 @@ function goTo(screen) {
     renderFeed();
     try { feedWindowRestoreScroll(); } catch (e) {}
   }
-  if (screen === "profiles") renderProfilesScreen();
+  if (screen === "profiles") {
+    renderProfilesScreen();
+    if (!document.getElementById("profileEvents")?.closest("[hidden]")) relirePriveesProfil();
+  }
   if (screen === "studio")   renderStudio();
   // LOT-11 (REC-C19) : l'assistant IA a quitté l'écran le 2026-11-02 ; plus d'appel
   // à son historique, qui n'a plus de nœud où s'écrire.

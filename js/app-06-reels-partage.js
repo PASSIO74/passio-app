@@ -1439,6 +1439,27 @@ function _syncProfileTabButtons() {
 // proche au plus lointain, puis les passées de la plus récente à la plus
 // ancienne — l'écran de profil sert d'abord à retrouver ce qui arrive.
 // Aucun moteur nouveau : `allEvents`, `_isMyEvent` et `myRsvp` sont ceux d'IRL.
+// La lecture privée est propre au compte et à cette ouverture de l'onglet.
+// Une invitation retirée ne doit pas revenir depuis le catalogue en cache.
+let lecturePriveesProfil = null;
+async function relirePriveesProfil() {
+  const lecture = { etat: state, compte: MY_UID, ids: new Set() };
+  lecturePriveesProfil = lecture;
+  const box = document.getElementById("profileEvents");
+  if (!box) return;
+  box.innerHTML = _myProfileEventsHTML();
+  if (!window._supaReal || !_compteAuthReel()) return;
+  try {
+    const evs = await supaLoadEvents(null, null, true, null, true);
+    if (lecture !== lecturePriveesProfil || state !== lecture.etat || MY_UID !== lecture.compte) return;
+    fusionnerEvenementsServeur(evs);
+    lecture.ids = new Set(evs.filter(activiteEstPrivee).map(e => e.id));
+    box.innerHTML = _myProfileEventsHTML();
+  } catch (e) {
+    if (typeof diagLog === "function") diagLog("profil_activites_privees " + (e && e.message));
+  }
+}
+
 function _myProfileEvents(limit) {
   var out = [];
   try {
@@ -1447,6 +1468,10 @@ function _myProfileEvents(limit) {
       if (!e) return false;
       var mien = (typeof _isMyEvent === "function") ? _isMyEvent(e) : false;
       var rep = (typeof myRsvp === "function") ? myRsvp(e.id) : null;
+      if (activiteEstPrivee(e) && !mien) {
+        return rep !== "declined" && lecturePriveesProfil && lecturePriveesProfil.etat === state
+          && lecturePriveesProfil.compte === MY_UID && lecturePriveesProfil.ids.has(e.id);
+      }
       return mien || (rep && rep !== "declined");
     });
   } catch (e) {
@@ -1462,7 +1487,7 @@ function _myProfileEvents(limit) {
   // de passion : il ne doit jamais être restreint par le filtre d'affichage.
   if (limit !== 9999 && typeof passionsUnifieesActives === "function" && passionsUnifieesActives()) {
     try {
-      out = out.filter(function (e) { return _evtDansFiltreProfil(e); });
+      out = out.filter(function (e) { return activiteEstPrivee(e) || _evtDansFiltreProfil(e); });
     } catch (x) {}
   }
   var maintenant = Date.now();
@@ -1503,6 +1528,7 @@ function _myProfileEventsHTML() {
     } catch (x) {}
     var bas = [quand, e.city ? String(e.city) : ""].filter(Boolean).join(" · ");
     var role = ((typeof _isMyEvent === "function") && _isMyEvent(e)) ? "Tu organises" : "";
+    if (!role && activiteEstPrivee(e) && !myRsvp(e.id)) role = "Sur invitation";
     return '<div data-profile-event="' + escapeHtml(String(e.id)) + '" '
       + 'onclick="openEventDetails(\'' + escapeJsArg(String(e.id)) + '\')" '
       + 'style="display:flex;align-items:center;gap:10px;padding:8px 10px;background:var(--bg-card);'
