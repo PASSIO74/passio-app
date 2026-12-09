@@ -10752,24 +10752,37 @@ async function _envoyerStory(story) {
   } catch(e) { console.warn("publication de story :", e && e.message); try { window.tel && tel.settle(_cid, "saved", false, e); } catch (_) {} return false; }
 }
 
+let _lectureBandeauStories = 0;
 async function rafraichirBandeauStories() {
+  const lecture = ++_lectureBandeauStories;
   const lecteur = MY_UID;
   const generation = _profileCacheGeneration;
-  const stories = await supaLoadStories();
-  if (!stories.length || lecteur !== MY_UID || generation !== _profileCacheGeneration) return;
-  state.seed.stories = stories;
+  const stories = await supaLoadStories({ propagerErreur: true });
+  if (lecture !== _lectureBandeauStories || lecteur !== MY_UID || generation !== _profileCacheGeneration) return;
+  const actuelles = state.seed.stories || [];
+  // Le mode découverte garde ses exemples tant qu'aucune story distante n'est arrivée.
+  if (!stories.length && !_compteAuthReel() && !actuelles.some(s => s.fromSupabase)) return;
+  const ids = new Set(stories.map(s => s.id));
+  // L'envoi optimiste peut encore être en cours lorsque la lecture revient.
+  const locales = actuelles.filter(s => !s.fromSupabase && s.authorId === _myStoryAuthorId()
+    && s.createdAt > Date.now() - 24 * 3600000 && !ids.has(s.id));
+  state.seed.stories = locales.concat(stories);
   renderStories();
 }
 
-async function supaLoadStories() {
+async function supaLoadStories(options = {}) {
   try {
     const since = new Date(Date.now() - 24*3600*1000).toISOString();
     const { data, error } = await supa.from("stories").select("*").gte("created_at", since).order("created_at", { ascending: false }).limit(30);
-    if (error) { console.warn("supaLoadStories:", error.message); return []; }
+    if (error) throw error;
     const rows = data || [];
     const profs = await _resolveProfilesByIds(rows.map(r => r.author_id));
     return rows.map(r => { const p = profs[r.author_id] || {}; return { id: r.id, authorId: r.author_id, authorName: p.username || "Passionné", authorEmoji: p.emoji || "✨", authorColor: p.color || "#8b5cf6", passion: r.passion_id, content: r.content || "", text: r.content || "", emoji: r.emoji || "✨", media: r.media_url || null, mediaType: r.media_type || null, overlays: r.overlays || null, audience: r.audience === "proches" ? "proches" : "tous", createdAt: supaTs(r.created_at), fromSupabase: true }; });
-  } catch(e) { return []; }
+  } catch(e) {
+    if (options.propagerErreur) throw e;
+    console.warn("supaLoadStories:", e && e.message);
+    return [];
+  }
 }
 
 // ---- EVENTS IRL ----
@@ -15844,6 +15857,8 @@ function startFeedRefreshLoop() {
       if (window._rechargementImminent === true) return; // rechargement décidé : la requête serait coupée
       const feedEl = document.getElementById("screen-feed");
       if (!feedEl || !feedEl.classList.contains("active")) return;
+      // Une story peut arriver même quand aucune publication du fil n'a changé.
+      rafraichirBandeauStories().catch(() => console.warn("Actualisation du bandeau des stories indisponible"));
       const degradesAvant = window._filComplementsDegradesSeq || 0;
       const reculAvant = window._filComplementsReculSeq || 0;
       let teteServie = 0;
