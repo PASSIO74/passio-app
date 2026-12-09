@@ -20,30 +20,20 @@ const { bootOnboarded } = require("./app-helper");
 
 test.use({ viewport: { width: 390, height: 780 }, hasTouch: true });
 
-// Fabrique une vidéo webm de `secondes` dans la page (canvas + MediaRecorder) :
-// aucun fichier binaire dans le dépôt. L'encodeur est forcé en webm, le seul que
-// Chromium de banc sait RELIRE (pas de décodeur H.264).
-async function preparer(page, mode, secondes) {
+// Source WebM sans index, comme une capture navigateur, avec 15 images/s
+// sur tout le passage. Un canvas fabriqué sous charge avait produit zéro
+// image entre 0,35 et 3,03 s, juste sur le passage choisi par le test.
+const videoMontage = require("fs").readFileSync(require("path").join(__dirname, "fixtures", "montage-anime-4s.webm")).toString("base64");
+async function preparer(page, mode) {
   await bootOnboarded(page);
-  await page.evaluate(async ({ m, s }) => {
+  await page.evaluate(({ mode, b64 }) => {
     window.requireAuthentication = () => true;
     window._passioBestVideoMime = () => "video/webm";
     try { navigator.mediaDevices.getUserMedia = () => Promise.reject(new Error("banc")); } catch (e) {}
-    const c = document.createElement("canvas"); c.width = 160; c.height = 120;
-    const ctx = c.getContext("2d");
-    const flux = c.captureStream(30);
-    const rec = new MediaRecorder(flux, { mimeType: "video/webm" });
-    const morceaux = [];
-    rec.ondataavailable = (e) => { if (e.data && e.data.size) morceaux.push(e.data); };
-    let f = 0;
-    const t = setInterval(() => { ctx.fillStyle = "hsl(" + ((f++ * 12) % 360) + ",80%,50%)"; ctx.fillRect(0, 0, 160, 120); }, 33);
-    rec.start(200);
-    await new Promise((r) => setTimeout(r, s * 1000));
-    await new Promise((r) => { rec.onstop = r; rec.stop(); });
-    clearInterval(t);
-    window.__video = new File(morceaux, "banc.webm", { type: "video/webm" });
-    meOpen(m);
-  }, { m: mode, s: secondes });
+    const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+    window.__video = new File([bytes], "banc.webm", { type: "video/webm" });
+    meOpen(mode);
+  }, { mode, b64: videoMontage });
 }
 
 async function importer(page) {
@@ -56,7 +46,7 @@ async function importer(page) {
 
 test("① ✂️ seulement pour une vidéo ; le passage choisi est réellement encodé", async ({ page }) => {
   test.setTimeout(60000);
-  await preparer(page, "bobine", 4);
+  await preparer(page, "bobine");
   await expect(page.locator("#meMontageBtn")).toBeHidden();
   await importer(page);
   await expect(page.locator("#mediaEditor")).toHaveClass(/phase-edit/);
@@ -103,7 +93,7 @@ test("① ✂️ seulement pour une vidéo ; le passage choisi est réellement e
 
 test("② son coupé transmis ; annuler et geste retour rendent le média intact", async ({ page }) => {
   test.setTimeout(45000);
-  await preparer(page, "story", 3);
+  await preparer(page, "story");
   await importer(page);
   const avant = await page.evaluate(() => meState.media.length);
   await page.evaluate(() => {
@@ -143,7 +133,7 @@ test("② son coupé transmis ; annuler et geste retour rendent le média intact
 
 test("③ vidéo de galerie trop longue : on CHOISIT le passage avant d'encoder", async ({ page }) => {
   test.setTimeout(45000);
-  await preparer(page, "bobine", 4);
+  await preparer(page, "bobine");
   await page.evaluate(() => {
     VIDEO_DUREE_MAX = 2;
     window.__appels = [];
@@ -236,7 +226,7 @@ test("⑤ ❓ Question en bobine : proposée, rendue, réponse à l'auteur de la
 
 test("⑥ annuler l'import d'une vidéo longue garde le travail en cours (photo + calques)", async ({ page }) => {
   test.setTimeout(45000);
-  await preparer(page, "story", 3);
+  await preparer(page, "story");
   await page.evaluate(() => {
     VIDEO_DUREE_MAX = 1;
     const c = document.createElement("canvas"); c.width = 4; c.height = 4;
