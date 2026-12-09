@@ -620,9 +620,9 @@ for (const [largeur, nb] of [[320, 3], [320, 10], [390, 10]]) {
         id: "pp_" + i, name: "Benjamin", passion: p, emoji: "✨", color: "#7c3aed", createdAt: i + 1,
       })),
     });
-    // Le rail, lui, ne porte plus que les passions possédées.
     const rail = await page.evaluate(mesurerRail);
-    expect(rail.nb, nb + " passions, et rien d'autre, dans le rail").toBe(nb);
+    expect(rail.nb, "les passions du profil et le bouton Ajouter").toBe(nb + 1);
+    expect(rail.libelles[0]).toBe("Ajouter");
     expect(rail.chevauche, "et rien ne se recouvre").toBe(false);
 
     // Repliée, la porte existe mais n'est pas peinte : c'est le comportement

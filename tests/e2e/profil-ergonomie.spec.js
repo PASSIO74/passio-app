@@ -240,7 +240,7 @@ test("④ sept passions : le rail va jusqu'au bord et laisse voir une 5e bulle E
       libelleMax: parseFloat(getComputedStyle(rail.querySelector(".profile-tile-label")).maxWidth),
     };
   });
-  expect(r.n).toBe(7);
+  expect(r.n, "sept passions et le bouton Ajouter").toBe(8);
   expect(r.railG, "le rail part du bord gauche de l'écran").toBeLessThanOrEqual(1);
   expect(r.railD, "et va jusqu'au bord droit").toBeGreaterThanOrEqual(r.larg - 1);
   expect(r.railD).toBeLessThanOrEqual(r.larg + 1);
