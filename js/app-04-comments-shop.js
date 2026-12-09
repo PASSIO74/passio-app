@@ -67,6 +67,7 @@ function openPostOptions(postId) {
 // n'ouvre que la colonne `content`, à l'auteur ; `edited_at` est posé par le
 // serveur. Une publication qui n'existe que sur cet appareil se corrige ici.
 var TEXTE_PUBLICATION_MAX = 5000;
+const legendesEnCours = new Set();
 function publicationPourEdition(postId) {
   const post = findPostAnywhere(postId);
   if (post && !post.isReel) return post;
@@ -82,6 +83,7 @@ function texteCourantPublication(p) {
 function modifierTextePublication(postId) {
   var p = publicationPourEdition(postId);
   if (!p) { toast("Cette publication n'est plus disponible."); return; }
+  if (legendesEnCours.has(postId)) { toast("Enregistrement de la légende en cours…"); return; }
   const texte = texteCourantPublication(p);
   const limite = p.isReel ? Math.max(600, texte.length) : TEXTE_PUBLICATION_MAX;
   openModal(`
@@ -113,9 +115,11 @@ async function enregistrerTextePublication(postId) {
   var editedAt = Date.now();
   if (serveur) {
     var r = null;
+    if (p.isReel) legendesEnCours.add(postId);
     try {
       r = await supa.from("posts").update({ content: texte }).eq("id", postId).eq("author_id", MY_UID).select("id, edited_at");
     } catch (e) { r = { error: e }; }
+    finally { if (p.isReel) legendesEnCours.delete(postId); }
     if (MY_UID !== auteur) return;
     var ok = r && !r.error && Array.isArray(r.data) && r.data.length === 1;
     if (!ok) {

@@ -124,6 +124,31 @@ test("La légende se corrige depuis Plus, sur la même bobine et seulement par s
   await expect(modifier).toHaveCount(0);
 });
 
+test("Refermer l’éditeur pendant l’envoi attend sa réponse avant une nouvelle correction", async ({ page }) => {
+  await bootOnboarded(page);
+  const resultat = await page.evaluate(async () => {
+    const id = "reel_en_cours";
+    state.userPosts = [{ id, authorId: MY_UID, isReel: true, text: "Ancienne légende" }];
+    let confirmer;
+    const reponse = new Promise(resolve => { confirmer = resolve; });
+    const requete = { update() { return this; }, eq() { return this; }, select() { return reponse; } };
+    supa = { from() { return requete; } };
+    window._supaReal = true;
+    window._uidEstUnCompte = () => true;
+    modifierTextePublication(id);
+    document.getElementById("pubTexteEdit").value = "Légende corrigée";
+    const envoi = enregistrerTextePublication(id);
+    closeModal();
+    modifierTextePublication(id);
+    const rouvertPendantEnvoi = document.getElementById("modalBackdrop").classList.contains("active");
+    confirmer({ data: [{ id }], error: null });
+    await envoi;
+    modifierTextePublication(id);
+    return { rouvertPendantEnvoi, legende: document.getElementById("pubTexteEdit").value };
+  });
+  expect(resultat).toEqual({ rouvertPendantEnvoi: false, legende: "Légende corrigée" });
+});
+
 test("② CRE-C13 : la bobine dit « Publier dans » et ouvre le sélecteur du Studio", async ({ page }) => {
   await bootOnboarded(page);
   const r = await page.evaluate(async () => {
