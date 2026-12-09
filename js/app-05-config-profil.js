@@ -2309,15 +2309,14 @@ function _renderGroupMembersModal(convId) {
     var u = seedUsers.find(function(x) { return x.id === uid; });
     var p = (!u && typeof _profileCache !== "undefined" && _profileCache && _profileCache.get) ? _profileCache.get(uid) : null;
     var nom = (u && u.name) || (p && p.username) || "Membre";
-    var avatar = u ? '<div style="width:40px;height:40px;border-radius:50%;background:' + avatarBg(u) + ';display:flex;align-items:center;justify-content:center;font-size:18px;">' + avatarInner(u) + '</div>'
-      : '<div style="width:40px;height:40px;border-radius:50%;background:' + escapeHtml((p && p.color) || "#8b5cf6") + ';display:flex;align-items:center;justify-content:center;font-size:18px;">' + escapeHtml((p && p.emoji) || "👤") + '</div>';
+    var avatar = u ? '<span style="width:40px;height:40px;border-radius:50%;background:' + avatarBg(u) + ';display:flex;align-items:center;justify-content:center;font-size:18px;">' + avatarInner(u) + '</span>'
+      : '<span style="width:40px;height:40px;border-radius:50%;background:' + escapeHtml((p && p.color) || "#8b5cf6") + ';display:flex;align-items:center;justify-content:center;font-size:18px;">' + escapeHtml((p && p.emoji) || "👤") + '</span>';
     var estCreateur = !!(c.createdBy && c.createdBy === uid);
     return '<div class="grp-membre" data-membre="' + escapeHtml(uid) + '" style="display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border);">' +
-      avatar +
-      '<div style="flex:1;min-width:0;">' +
-        '<div style="font-weight:700;font-size:13px;">' + escapeHtml(nom) + '</div>' +
-        (estCreateur ? '<div style="font-size:11px;color:var(--muted);">A créé le groupe</div>' : '') +
-      '</div>' +
+      `<button type="button" class="grp-membre-profil" aria-label="Voir le profil de ${escapeHtml(nom)}" onclick="openUserProfile('${escapeJsArg(uid)}','seed')">` +
+        avatar + '<span><strong>' + escapeHtml(nom) + '</strong>' +
+        (estCreateur ? '<small>A créé le groupe</small>' : '') +
+      '</span></button>' +
       ((jeCree && !estCreateur) ? '<button class="btn ghost grp-retirer" style="min-height:44px;font-size:13px;padding:0 14px;color:#b91c1c;border-color:rgba(185,28,28,0.35);" onclick="confirmerRetraitMembre(\'' + escapeJsArg(convId) + '\',\'' + escapeJsArg(uid) + '\',\'' + escapeJsArg(nom) + '\')">Retirer</button>' : '') +
     '</div>';
   }).join("");

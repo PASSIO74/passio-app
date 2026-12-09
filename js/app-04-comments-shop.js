@@ -6464,8 +6464,11 @@ function renderMessages() {
 
     const _demo = _estConvDemo(c);
     const _nonLus = _demo ? 0 : (c.unread || 0);
+    const avatarCarte = !c.isGroup && c.userId
+      ? `<button type="button" class="msg-avatar" style="${avatarStyle}" aria-label="Voir le profil de ${escapeHtml(displayName)}" onclick="event.stopPropagation();openUserProfile('${escapeJsArg(c.userId)}','seed')">${_convAvInner}</button>`
+      : `<div class="msg-avatar" style="${avatarStyle}">${_convAvInner}</div>`;
     return `<div class="msg-card ${_nonLus > 0 ? "unread" : ""}" data-conv-id="${escapeHtml(c.id)}" ${_demo ? 'data-conv-demo="1"' : ""} onclick="openConversation('${escapeJsArg(c.id)}')">
-      <div class="msg-avatar" style="${avatarStyle}">${_convAvInner}</div>
+      ${avatarCarte}
       <div class="msg-body">
         <div class="msg-head">
           <span class="msg-name">${c.pinned ? "📌 " : ""}${escapeHtml(displayName)}${(c._muted || c.muted) ? ' <span class="msg-sourdine" title="Notifications coupées" aria-label="Notifications coupées">🔕</span>' : ""}</span>
@@ -7009,7 +7012,9 @@ function renderConvFpThread(c, displayName) {
     // Nom de l'expéditeur (groupes uniquement, 1ère bulle du groupe)
     var senderLine = "";
     if (!isMe && c.isGroup && isNewSender && m.fromName) {
-      senderLine = '<span class="conv-sender-name">' + escapeHtml(m.fromName) + '</span>';
+      senderLine = m.from && m.from !== "them"
+        ? `<button type="button" class="conv-sender-name" aria-label="Voir le profil de ${escapeHtml(m.fromName)}" onclick="openUserProfile('${escapeJsArg(m.from)}','seed')">${escapeHtml(m.fromName)}</button>`
+        : `<span class="conv-sender-name">${escapeHtml(m.fromName)}</span>`;
     }
 
     // Read receipt — ✓✓ si l'autre a lu (last_read_at >= heure du message), sinon ✓.
