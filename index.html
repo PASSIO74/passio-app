@@ -825,6 +825,7 @@
              point d'édition (⋯ → openMainProfileMenu). L'input reste pour
              que la modale puisse le déclencher. -->
         <div class="main-profile-cover" id="mainProfileCover">
+          <button type="button" class="profile-photo-open" id="mainCoverOpen" aria-label="Agrandir la photo de couverture" hidden></button>
           <input type="file" id="coverPhotoInput" accept="image/*" style="display:none;" onchange="changeCoverPhoto(event)"/>
           <button class="profile-dots-btn on-cover" onclick="openMainProfileMenu(event)" title="Options du profil" aria-label="Options du profil" aria-haspopup="menu">⋯</button>
         </div>
@@ -833,8 +834,8 @@
             <div class="main-profile-avatar" id="mainProfileAvatar" role="button" tabindex="0" aria-label="Changer ma photo de profil" onclick="document.getElementById('avatarPhotoInput').click()">
               ✨
               <div class="main-profile-avatar-badge">📷</div>
-              <input type="file" id="avatarPhotoInput" accept="image/*" style="display:none;" onchange="changeAvatarPhoto(event)"/>
             </div>
+            <input type="file" id="avatarPhotoInput" accept="image/*" style="display:none;" onchange="changeAvatarPhoto(event)"/>
             <!-- ⚠️ PLUS DE BOUTON « Partager mon profil » (retiré le 2026-11-14 sur
                  demande de Benjamin : « supprime "partager profil", il sert à
                  rien »). Il venait de LOT-12 (PAR-C14) ; `partagerMonProfil` et ses
