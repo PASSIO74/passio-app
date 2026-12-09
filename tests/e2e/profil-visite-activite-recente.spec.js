@@ -18,6 +18,8 @@ async function apresChargementDiffere(page) {
 }
 
 test.describe("Profil visité — activité publiée après le démarrage", () => {
+  test.use({ serviceWorkers: "block" });
+
   test("l'onglet Activité montre l'activité chargée à l'ouverture du profil", async ({ page }) => {
     await bootOnboarded(page);
     await apresChargementDiffere(page);
