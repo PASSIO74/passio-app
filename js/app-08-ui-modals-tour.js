@@ -2404,6 +2404,7 @@ function _meUpdateProgress(p) {
   var bar = document.getElementById("meProgressBar");
   var pct = document.getElementById("meProgressPct");
   var v = Math.max(0, Math.min(100, Math.round((p || 0) * 100)));
+  if (pct && pct.textContent === v + " %") return;
   if (bar) bar.style.width = v + "%";
   if (pct) pct.textContent = v + " %";
 }
@@ -2464,7 +2465,9 @@ function verifierImagesEncodees(blob, duree, signal, apercu) {
       apercu.replaceWith(lecteur);
     }
     lecteur.onerror = interrompre;
-    lecteur.onended = function () { finir(derniere !== null && derniere >= duree - tolerance); };
+    lecteur.onended = function () {
+      finir(derniere !== null && derniere >= Math.max(duree, lecteur.currentTime) - tolerance);
+    };
     lecteur.src = url;
     lecteur.playbackRate = Math.min(4, Math.max(1, duree / 5));
     rappel = lecteur.requestVideoFrameCallback(image);
@@ -2532,6 +2535,7 @@ function passioCompressVideo(file, opts, onProgress, ctl) {
       var ctx = canvas.getContext("2d");
       var cstream;
       try { cstream = canvas.captureStream(30); } catch (e) { cleanup(); reject(e); return; }
+      var pisteCanvas = cstream.getVideoTracks()[0];
       // AUDIO GARANTI : l'élément est routé via WebAudio vers un
       // MediaStreamDestination dont la piste est ajoutée à l'enregistrement.
       // createMediaElementSource DÉTOURNE la sortie de l'élément vers le graphe
@@ -2569,15 +2573,11 @@ function passioCompressVideo(file, opts, onProgress, ctl) {
       if (mime) recOpts.mimeType = mime;
       var rec;
       try { rec = new MediaRecorder(cstream, recOpts); } catch (e) { cleanup(); reject(e); return; }
-      var chunks = [], rappel = 0;
+      var chunks = [], raf = 0, imageDessinee = -1;
       var verification = new AbortController();
-      function annulerDessin() {
-        if (video.requestVideoFrameCallback) video.cancelVideoFrameCallback(rappel);
-        else cancelAnimationFrame(rappel);
-      }
       rec.ondataavailable = function(ev) { if (ev.data && ev.data.size) chunks.push(ev.data); };
       rec.onstop = async function() {
-        annulerDessin();
+        cancelAnimationFrame(raf);
         cstream.getTracks().forEach(function (piste) { piste.stop(); });
         if (abandonne) return;
         // Type sans paramètres codecs (virgule interdite dans une data URL — cf. _meOnRecordingStop).
@@ -2591,17 +2591,30 @@ function passioCompressVideo(file, opts, onProgress, ctl) {
         r.onerror = function() { cleanup(); reject(r.error); };
         r.readAsDataURL(blob);
       };
+      function dessinerImage() {
+        if (rec.state !== "recording" || video.readyState < 2) return;
+        // Une horloge audio qui avance ne crée pas une nouvelle image.
+        var qualite = video.getVideoPlaybackQuality && video.getVideoPlaybackQuality();
+        var image = qualite && qualite.totalVideoFrames - qualite.droppedVideoFrames;
+        if (image > 0 && image === imageDessinee) return;
+        try {
+          ctx.drawImage(video, 0, 0, w, h);
+          if (pisteCanvas && pisteCanvas.requestFrame) pisteCanvas.requestFrame();
+          imageDessinee = image;
+        } catch (e) { echec(e); }
+      }
       function draw() {
-        try { ctx.drawImage(video, 0, 0, w, h); } catch (e) { echec(e); return; }
+        dessinerImage();
+        if (abandonne) return;
         if (onProgress) onProgress(Math.max(0, Math.min(1, (video.currentTime - debut) / durEff)));
         if (finDePassage()) return;
-        if (!video.ended) rappel = video.requestVideoFrameCallback ? video.requestVideoFrameCallback(draw) : requestAnimationFrame(draw);
+        if (!video.ended) raf = requestAnimationFrame(draw);
       }
       function finDePassage() {
         if (!arretA || video.currentTime < arretA || rec.state === "inactive") return false;
         video.pause(); rec.stop(); return true;
       }
-      video.ontimeupdate = finDePassage;
+      video.ontimeupdate = function () { if (!finDePassage()) dessinerImage(); };
       video.onended = function() { try { if (rec.state !== "inactive") rec.stop(); } catch (e) {} };
       // ⚠️ iOS REFUSE `play()` D'UN ÉLÉMENT SONORE HORS D'UN TOUCHER
       // (NotAllowedError, mesuré le 2026-11-22 : 4 refus de suite sur une vidéo
@@ -2630,7 +2643,7 @@ function passioCompressVideo(file, opts, onProgress, ctl) {
       // L'appelant qui renonce (annulation, expiration) LIBÈRE tout : sinon
       // l'AudioContext survit, et iOS en plafonne le nombre — la vidéo suivante
       // partirait sans son.
-      if (ctl.abandon) ctl.abandon(function () { annulerDessin(); verification.abort(); echec(new Error("abandon")); });
+      if (ctl.abandon) ctl.abandon(function () { cancelAnimationFrame(raf); verification.abort(); echec(new Error("abandon")); });
       // Début du passage (montage) : on se place AVANT de lire. Un appareil qui
       // ne sait pas s'y placer (vidéo filmée sans index) refuse le montage —
       // jamais un passage encodé depuis 0 s présenté comme celui choisi.
