@@ -65,6 +65,47 @@ async function preparerBobine(page) {
 }
 
 test.describe("partage d'une bobine dans le Fil", () => {
+  test("republier depuis un compte suivi affiche ma carte même si sa passion est décochée", async ({ page }) => {
+    await bootOnboarded(page);
+    await page.evaluate(() => {
+      const source = { id: "post_lea", authorId: "u_lea", authorName: "Léa", passion: "cuisine",
+        type: "text", text: "La recette de Léa", mood: "all", createdAt: Date.now() - 60000,
+        likes: 0, comments: [] };
+      state.seed.posts = [];
+      state.userPosts = [];
+      state.supabasePosts = [source];
+      state.user.following = [source.authorId];
+      state.feedFollowingOn = true;
+      state.feedIntents = [];
+      state.selectedFeedPassions = [];
+      _activeFeedPassions = new Set();
+      goTo("feed");
+      renderFeed();
+      sharePost(source.id);
+    });
+    await page.getByRole("button", { name: "Republier dans mon fil" }).click();
+    const id = await page.evaluate(() => state.userPosts.find(p => p.sharedReel === "post_lea").id);
+    const carte = page.locator('#feedList .post[data-postid="' + id + '"]');
+    await expect(carte).toBeVisible();
+    await expect(carte).toContainText("La recette de Léa");
+
+    // Au retour sur un autre appareil, seule la copie du fil serveur est présente.
+    const partage = await page.evaluate(() => {
+      const [p] = state.userPosts.splice(0);
+      renderFeed();
+      return p;
+    });
+    await expect(carte).toHaveCount(0);
+    await page.evaluate(p => {
+      state.supabasePosts.push({ ...p, fromSupabase: true },
+        { ...p, id: "partage_tiers", authorId: "u_tiers", fromSupabase: true });
+      renderFeed();
+    }, partage);
+    await expect(carte).toHaveCount(1);
+    await expect(carte).toBeVisible();
+    await expect(page.locator('#feedList .post[data-postid="partage_tiers"]')).toHaveCount(0);
+  });
+
   test("le post partagé est daté, et il atteint Supabase", async ({ page }) => {
     await bootOnboarded(page);
     await preparerBobine(page);
