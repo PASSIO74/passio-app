@@ -91,7 +91,7 @@ async function poser(page, opts = {}) {
   // Les titres viennent du référentiel, chargé APRÈS le premier rendu : tant
   // qu'il n'est pas là, la bulle dit « Passion ». Attendre la chose, jamais un délai.
   await page.waitForFunction((n) => {
-    const l = [...document.querySelectorAll("#v9ProfilePassions .profile-tile-label")].map((x) => x.textContent);
+    const l = [...document.querySelectorAll("#v9ProfilePassions [data-passion-tile] .profile-tile-label")].map((x) => x.textContent);
     return l.length === n && !l.includes("Passion");
   }, passions.length, { timeout: 15000 });
   await railMesure(page);

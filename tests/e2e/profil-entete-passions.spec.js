@@ -185,31 +185,21 @@ test("③ aucune ligne de passions sous le pseudo — les bulles du rail les por
   });
   expect(vu.ligneIdent, "la ligne sous le pseudo ne doit pas revenir").toBe(false);
   expect(vu.dansLaCarte, "aucune passion nommée dans la carte d'identité").toBe(0);
-  // ⚠️ LA PORTE D'AJOUT A QUITTÉ CE RAIL LE 2026-09-03 (demande de Benjamin :
-  // « enlever la bulle + sur le profil passion et la mettre dans Gérer mes
-  // passions »). Elle était en tête depuis le 2026-09-02 ; elle vit désormais
-  // dans `#passionManager`. Ce rail ne contient plus QUE des passions possédées
-  // — une commande de lecture, comme celui du Fil.
   expect(vu.bulles).toEqual(["pp_moto", "pp_pod", "pp_voy"]);
-  expect(vu.vignettes, "des bulles rondes, pas une rangée ovale").toBe(3);
+  expect(vu.vignettes, "des bulles rondes, pas une rangée ovale").toBe(4);
 });
 
-// ⚠️ LE VERROU DU DÉMÉNAGEMENT, DANS LES DEUX SENS. Vérifier seulement l'absence
-// laisserait passer le pire des deux résultats : une porte retirée du rail et
-// jamais reposée ailleurs. C'est exactement ce qui est arrivé à la gestion des
-// passions quand l'onglet « À propos » a disparu. On exige donc les deux moitiés
-// dans le même cas.
-test("③ bis bis — la porte d'ajout a quitté le rail pour « Gérer mes passions »", async ({ page }) => {
+test("③ bis bis — ajouter depuis le rail ou depuis Mes passions", async ({ page }) => {
   await poser(page);
   const avant = await page.evaluate(() => ({
-    dansLeRail: document.querySelectorAll('#v9ProfilePassions [data-passion-tile="__ajouter__"]').length,
+    dansLeRail: document.querySelectorAll('#v9ProfilePassions > button.profile-passion-add:first-child').length,
     dansLeFil: document.querySelectorAll('#profileStrip [data-passion-tile="__ajouter__"]').length,
     // Elle EXISTE dans le panneau, mais celui-ci est replié : invisible tant
     // qu'on ne l'ouvre pas, ce qui est le comportement voulu.
     dansLePanneau: document.querySelectorAll('#passionManager [data-passion-tile="__ajouter__"]').length,
     panneauReplie: !!document.getElementById("passionManager").hidden,
   }));
-  expect(avant.dansLeRail, "plus aucune bulle « + » dans le rail du profil").toBe(0);
+  expect(avant.dansLeRail, "le bouton « + » ouvre la rangée du profil").toBe(1);
   expect(avant.dansLeFil, "ni dans le Fil, qui ne l'a jamais reprise").toBe(0);
   expect(avant.dansLePanneau, "mais elle existe dans le panneau de gestion").toBe(1);
   expect(avant.panneauReplie).toBe(true);
@@ -568,7 +558,7 @@ test("③ quater — six passions : la rangée COULISSE, elle ne se comprime pas
     })),
   });
   const vu = await page.evaluate(mesurerRail);
-  expect(vu.nb, "six passions, et plus aucune porte d'ajout dans le rail").toBe(6);
+  expect(vu.nb, "six passions et le bouton Ajouter").toBe(7);
   expect(vu.chevauche, "aucune paire de bulles ne se recouvre").toBe(false);
   expect(vu.lignes, "une seule rangée : elles coulissent, elles ne s'empilent pas").toBe(1);
   expect(vu.largeurMin, "une bulle garde la largeur de son libellé").toBeGreaterThanOrEqual(60);
@@ -588,13 +578,13 @@ test("③ quater bis — DIX passions : les bulles gardent leur taille et leur n
     })),
   });
   const vu = await page.evaluate(mesurerRail);
-  expect(vu.nb, "dix passions, et plus aucune porte d'ajout dans le rail").toBe(10);
+  expect(vu.nb, "dix passions et le bouton Ajouter").toBe(11);
   expect(vu.chevauche, "AUCUNE bulle n'en recouvre une autre — le défaut d'origine").toBe(false);
   expect(vu.lignes, "toujours une seule rangée").toBe(1);
   expect(vu.largeurMin, "à dix, une bulle fait la même largeur qu'à trois").toBeGreaterThanOrEqual(60);
   expect(vu.largeurMax - vu.largeurMin, "toutes les bulles ont la MÊME largeur").toBeLessThanOrEqual(1);
   expect(vu.libelles, "chaque bulle nomme sa passion").toEqual(
-    ["Moto", "Podcast", "Voyage", "Cuisine", "Musique",
+    ["Ajouter", "Moto", "Podcast", "Voyage", "Cuisine", "Musique",
      "Sport", "Photo", "Littérature", "Jardinage", "Danse"]);
   expect(vu.coulisse, "la rangée se fait défiler à gauche et à droite").toBe(true);
   expect(vu.hauteur, "et elle reste une rangée").toBeLessThan(120);
@@ -747,7 +737,7 @@ test("③ decies — trois passions : la rangée est CENTRÉE, elle ne colle plu
   await poser(page);
   const vu = await equilibreRail(page, "#v9ProfilePassions");
   expect(vu.existe, "le rail du profil porte bien ses trois bulles").toBe(true);
-  expect(vu.nb, "trois passions").toBe(3);
+  expect(vu.nb, "trois passions et Ajouter").toBe(4);
   expect(vu.deborde, "à trois passions la rangée TIENT dans la largeur").toBe(false);
   expect(Math.abs(vu.videGauche - vu.videDroite),
     "le vide est réparti à égalité des deux côtés").toBeLessThanOrEqual(1);
@@ -768,7 +758,7 @@ test("③ decies bis — DIX passions : la rangée déborde, et la PREMIÈRE bul
     })),
   });
   const vu = await equilibreRail(page, "#v9ProfilePassions");
-  expect(vu.nb, "dix passions").toBe(10);
+  expect(vu.nb, "dix passions et Ajouter").toBe(11);
   expect(vu.deborde, "à dix passions la rangée DÉBORDE : c'est le cas coulissant").toBe(true);
   expect(vu.videGauche,
     "au débordement les marges auto retombent à 0 : la rangée part du vrai début").toBe(0);
@@ -784,7 +774,7 @@ test("③ decies ter — une SEULE passion se centre aussi", async ({ page }) =>
     profiles: [{ id: "pp_moto", name: "Benjamin", passion: "moto", emoji: "🏍", color: "#7c3aed", createdAt: 1 }],
   });
   const vu = await equilibreRail(page, "#v9ProfilePassions");
-  expect(vu.nb, "une passion").toBe(1);
+  expect(vu.nb, "une passion et Ajouter").toBe(2);
   expect(Math.abs(vu.videGauche - vu.videDroite),
     "la bulle unique est au milieu, pas dans le coin").toBeLessThanOrEqual(1);
   expect(vu.videGauche, "et largement entourée").toBeGreaterThan(50);
