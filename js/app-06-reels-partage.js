@@ -1103,6 +1103,28 @@ function _suivreRailProfil(rail) {
   }
 }
 
+// Une seule lecture en vol par compte. Une réponse ancienne ne remplace jamais un choix enregistré.
+let identifiantPersonnel = { uid: null, valeur: "", lecture: null };
+function afficherIdentifiantPersonnel() {
+  const uid = typeof MY_UID !== "undefined" && _compteAuthReel() ? MY_UID : null;
+  if (identifiantPersonnel.uid !== uid) identifiantPersonnel = { uid, valeur: "", lecture: null };
+  const profil = identifiantPersonnel;
+  const ligne = document.getElementById("mainProfileHandle");
+  if (ligne) {
+    ligne.hidden = !profil.valeur;
+    ligne.textContent = profil.valeur ? "@" + profil.valeur : "";
+  }
+  if (!uid || profil.valeur || profil.lecture || !supa) return;
+  profil.lecture = (async function () {
+    const { data } = await supa.from("profiles").select("handle").eq("id", uid).maybeSingle();
+    if (!data?.handle || profil !== identifiantPersonnel || MY_UID !== uid || profil.valeur) return;
+    profil.valeur = data.handle;
+    const champ = document.getElementById("editHandle");
+    if (champ && !champ.value) champ.value = data.handle;
+    afficherIdentifiantPersonnel();
+  })().catch(function () {}).finally(function () { profil.lecture = null; });
+}
+
 function renderMainProfile() {
   _suivreCorpsCarteProfil();
   var g = state.user.general || {};
@@ -1143,6 +1165,7 @@ function renderMainProfile() {
       + '<div class="main-profile-avatar-badge" aria-hidden="true">📷</div><input type="file" id="avatarPhotoInput" accept="image/*" style="display:none;" onchange="changeAvatarPhoto(event)"/>';
   }
 
+  afficherIdentifiantPersonnel();
   usernameEl.textContent = g.username || state.user.name || "Mon profil";
   // ⚠️ PLUS DE LIGNE DE PASSIONS SOUS LE PSEUDO, et c'est un choix de Benjamin du
   // 2026-09-02 : « on va supprimer les titres de passion dans le profil sous le
@@ -2293,10 +2316,17 @@ function openEditMainProfile() {
     </div>
 
     <label class="field">
-      <span>Pseudo</span>
+      <span>Nom affiché</span>
       <input type="text" class="input" id="editUsername" value="${escapeHtml(g.username || state.user.name || "")}" maxlength="40" placeholder="Ton nom sur PASSIO" aria-describedby="editUsernameErreur"/>
       <span class="champ-erreur" id="editUsernameErreur" role="alert" hidden></span>
     </label>
+
+    ${_compteAuthReel() ? `<label class="field">
+      <span>Nom d’utilisateur</span>
+      <input type="text" class="input" id="editHandle" value="${escapeHtml(identifiantPersonnel.uid === MY_UID ? identifiantPersonnel.valeur : "")}" placeholder="@lea.rando" maxlength="31" autocapitalize="none" spellcheck="false" aria-describedby="editHandleAide editHandleErreur"/>
+      <small id="editHandleAide">3 à 30 caractères. Lettres de a à z, chiffres, points et tirets bas.</small>
+      <span class="champ-erreur" id="editHandleErreur" role="alert" hidden></span>
+    </label>` : ""}
 
     <label class="field">
       <span>Biographie <span style="font-weight:400;color:var(--muted);" id="bioCount">${(g.bio||"").length}/200</span></span>
@@ -2348,6 +2378,7 @@ function openEditMainProfile() {
     </div>`;
 
   openModal(html);
+  afficherIdentifiantPersonnel();
   const bioTa = document.getElementById("editBio");
   const bioCount = document.getElementById("bioCount");
   if (bioTa && bioCount) bioTa.addEventListener("input", () => bioCount.textContent = `${bioTa.value.length}/200`);
@@ -2358,6 +2389,7 @@ function openEditMainProfile() {
   if (draft) {
     window._editProfileDraft = null;
     const u = document.getElementById("editUsername"); if (u) u.value = draft.username || "";
+    const h = document.getElementById("editHandle"); if (h && draft.handle) h.value = draft.handle;
     if (bioTa) { bioTa.value = draft.bio || ""; if (bioCount) bioCount.textContent = `${bioTa.value.length}/200`; }
     const pv = document.getElementById("editIsPrivate"); if (pv) pv.checked = !!draft.isPrivate;
     // Un aller-retour par le recadreur ne doit pas effacer la preuve du geste.
@@ -2374,6 +2406,7 @@ function openEditMainProfile() {
 // rouvre la modale une fois l'opération terminée (cf. changeCoverPhoto).
 function editCoverFromModal() {
   window._editProfileDraft = {
+    handle: document.getElementById("editHandle")?.value,
     username: document.getElementById("editUsername")?.value || "",
     bio: document.getElementById("editBio")?.value || "",
     isPrivate: !!document.getElementById("editIsPrivate")?.checked,
@@ -2423,10 +2456,24 @@ async function saveMainProfile() {
     _erreurPseudo("Ton pseudo ne peut contenir ni guillemet droit, ni chevron, ni accent grave, ni barre oblique inverse.");
     return;
   }
-  // Unicité du pseudo : refuse un pseudo déjà porté par un autre compte.
-  if (username && typeof supaUsernameTaken === "function") {
-    const takenBy = await supaUsernameTaken(username);
-    if (takenBy) { _erreurPseudo("Ce pseudo est déjà utilisé, choisis-en un autre."); return; }
+  const champ = document.getElementById("editHandle");
+  const handle = champ ? champ.value.trim().replace(/^@/, "").toLowerCase() : "";
+  const changerHandle = !!champ && handle !== identifiantPersonnel.valeur;
+  function erreurIdentifiant(message) {
+    const erreur = document.getElementById("editHandleErreur");
+    erreur.textContent = message;
+    erreur.hidden = !message;
+    champ.setAttribute("aria-invalid", String(!!message));
+    if (message) champ.focus();
+  }
+  if (champ) erreurIdentifiant("");
+  if (changerHandle && (!/^[a-z0-9._]{3,30}$/.test(handle) || !/[a-z0-9]/.test(handle))) {
+    erreurIdentifiant("Utilise 3 à 30 caractères, dont au moins une lettre ou un chiffre.");
+    return;
+  }
+  if (changerHandle && nomCompteReserve(handle)) {
+    erreurIdentifiant("Cet identifiant est réservé. Essaie une autre variante.");
+    return;
   }
 
   if (!state.user.general) state.user.general = {};
@@ -2487,8 +2534,10 @@ async function saveMainProfile() {
       rs_links: Array.isArray(state.user.general.rsLinks) ? state.user.general.rsLinks : [],
     };
     if (window._privacyTouched === true) champs.is_private = state.user.general.isPrivate;
+    if (changerHandle) champs.handle = handle;
+    const refus = {};
     let enregistre = false;
-    try { enregistre = (await supaSavePublicProfile(champs)) !== false; } catch (e) { enregistre = false; }
+    try { enregistre = (await supaSavePublicProfile(champs, refus)) !== false; } catch (e) { enregistre = false; }
     // ⚠️ LE VERDICT SE LIT (ETAT-03). L'ancien appel l'avalait dans un `catch` vide et
     // disait toujours « Profil mis à jour » : hors ligne ou sur un refus, la personne
     // se croyait en compte privé pendant que sa ligne restait publique.
@@ -2500,10 +2549,15 @@ async function saveMainProfile() {
       state.user.name = _avantNom;
       (state.user.profiles || []).forEach(function (pr, i) { if (pr) pr.name = _avantNomsPassions[i]; });
       saveState();
+      if (changerHandle && refus.code === "23505") {
+        erreurIdentifiant("Cet identifiant est déjà pris. Essaie une autre variante.");
+        return;
+      }
       toast("Profil non enregistré — vérifie ta connexion et réessaie", "warning");
       return;   // l'écran reste ouvert : la saisie n'est pas perdue
     }
   }
+  if (changerHandle) identifiantPersonnel.valeur = handle;
   // Flush user_state immédiat (username/bio/rsLinks doivent être dans le blob sync).
   if (typeof supaSaveUserState === "function") { try { supaSaveUserState(); } catch(e) {} }
   closeModal();

@@ -31,5 +31,5 @@ test("② ENT-C19 : les champs d'après Google sont ceux du formulaire e-mail", 
   });
   expect(r.annee).toEqual(r.anneeEmail);
   expect(r.annee).toEqual({ mode: "numeric", auto: "bday-year" });
-  if (r.nom !== null) expect(r.nom).toBe("Nom d'utilisateur");
+  if (r.nom !== null) expect(r.nom).toBe("Nom affiché");
 });

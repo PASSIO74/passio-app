@@ -1980,7 +1980,7 @@ function _grpOptionHTML(u, coche) {
   return '<div class="group-user-option' + (coche ? ' selected' : '') + '" role="checkbox" tabindex="0" aria-checked="' + (coche ? 'true' : 'false') + '" data-uid="' + escapeHtml(u.id) + '" data-nom="' + escapeHtml(u.name || "") + '" onclick="toggleGroupUser(this)" onkeydown="_caseClavier(event,this)">' +
     '<input type="checkbox" value="' + escapeHtml(u.id) + '"' + (coche ? ' checked' : '') + ' />' +
     '<span class="msg-avatar" style="background:' + avatarBg(u) + ';width:36px;height:36px;font-size:18px;flex-shrink:0;">' + avatarInner(u) + '</span>' +
-    '<span style="flex:1;font-size:13px;">' + escapeHtml(u.name || "Passionné") + '</span>' +
+    '<span style="flex:1;font-size:13px;">' + escapeHtml(u.name || "Passionné") + identifiantHTML(u.handle) + '</span>' +
     '<span class="grp-check">' + (coche ? '✓' : '') + '</span>' +
   '</div>';
 }
@@ -2011,17 +2011,17 @@ function _grpPeindreCandidats(liste, vide) {
 function grpChercherMembres(q) {
   var brut = String(q || "").trim();
   var plie = plierRecherche(brut);
-  var contacts = _grpContactsReels();
+  var contacts = _grpContactsReels().filter(u => !isBlocked(u.id));
   var locaux = plie ? contacts.filter(function (u) { return plierRecherche(u.name).includes(plie); }) : contacts;
   _grpPeindreCandidats(locaux, plie ? "Aucune personne trouvée." : "Écris le nom d'une personne pour l'inviter.");
-  if (!plie || typeof supaSearchUsers !== "function") return;
   window._grpRequete = plie;
+  if (!plie || typeof supaSearchUsers !== "function") return;
   supaSearchUsers(brut).then(function (res) {
     if (window._grpRequete !== plie) return;   // une réponse ancienne n'écrase pas la courante
-    var vus = {}; locaux.forEach(function (u) { vus[u.id] = true; });
-    var serveur = (res || []).filter(function (u) { return u && u.id && u.id !== MY_UID && !vus[u.id] && !estPersonneExemple(u.id); })
-      .map(function (u) { return { id: u.id, name: u.username || "Passionné", profileEmoji: u.emoji || "✨", avatar: u.color || "#8b5cf6", photoUrl: u.photoUrl || null }; });
-    _grpPeindreCandidats(locaux.concat(serveur).slice(0, 12), "Aucune personne trouvée.");
+    var serveur = (res || []).filter(function (u) { return u && u.id && u.id !== MY_UID && !estPersonneExemple(u.id) && !isBlocked(u.id); })
+      .map(function (u) { return { id: u.id, name: u.username || "Passionné", handle: u.handle, profileEmoji: u.emoji || "✨", avatar: u.color || "#8b5cf6", photoUrl: u.photoUrl || null }; });
+    const ids = new Set(serveur.map(u => u.id));
+    _grpPeindreCandidats(serveur.concat(locaux.filter(u => !ids.has(u.id))).slice(0, 12), "Aucune personne trouvée.");
   }).catch(function () {});
 }
 function toggleGroupPassion(el) {
@@ -2124,7 +2124,7 @@ function openCreateGroup() {
   // Sans compte, rien ne part en base : l'aperçu d'avant reste (exemples).
   const userOptions = compte ? "" : seedUsers.slice(0, 10).map(u => _grpOptionHTML(u, false)).join("");
   const recherche = compte
-    ? `<input type="search" class="input" id="grpNewSearch" placeholder="Rechercher une personne…" oninput="grpChercherMembres(this.value)" style="margin-bottom:8px;" />`
+    ? `<input type="search" class="input" id="grpNewSearch" placeholder="Nom ou @identifiant…" oninput="grpChercherMembres(this.value)" style="margin-bottom:8px;" />`
     : "";
   const passionOptions = _groupePassionsHTML();
 

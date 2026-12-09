@@ -19,7 +19,7 @@ test("REC-C13 / C07 : le champ est nommé, a sa croix ; Échap et un toucher deh
   await ouvrir(page);
   const champ = page.locator("#explorerSearch");
   await expect(champ).toHaveAttribute("type", "search");
-  await expect(champ).toHaveAttribute("aria-label", "Chercher une passion ou une personne");
+  await expect(champ).toHaveAttribute("aria-label", "Chercher par passion, nom ou @identifiant");
   await expect(page.locator("#explorerClear")).toBeHidden();
   await champ.fill("gui");
   await expect(page.locator("#explorerClear")).toBeVisible();
@@ -135,7 +135,7 @@ test("REC-C16 : la bio ne compte qu'en début de mot sur une requête courte ; l
       { id: "b1", username: "Ana", bio: "tomates du jardin" },
     ];
     window._supaReal = true;
-    const faux = { from: () => ({ select: () => ({ or: () => ({ limit: async () => ({ data: lignes, error: null }) }) }) }) };
+    const faux = { from: () => ({ select: () => ({ gte() { return this; }, lt() { return this; }, order() { return this; }, limit: async () => ({ data: [] }), or: () => ({ limit: async () => ({ data: lignes, error: null }) }) }) }) };
     try { supa = faux; } catch (e) {}
     return (await supaSearchUsers("tom")).map((u) => u.id);
   });

@@ -4479,7 +4479,7 @@ function openNewMessage() {
     
     <div style="font-weight:800;font-size:16px;margin-bottom:14px;">Nouveau message</div>
     <div style="position:relative;">
-      <input id="_nmSearch" type="text" class="input" placeholder="Chercher une personne…" aria-label="Chercher une personne à qui écrire" enterkeyhint="search" autocomplete="off"
+      <input id="_nmSearch" type="text" class="input" placeholder="Nom ou @identifiant…" aria-label="Chercher une personne à qui écrire" enterkeyhint="search" autocomplete="off"
         style="width:100%;box-sizing:border-box;padding-right:40px;"
         oninput="_nmDoSearch(this.value)" />
     </div>
@@ -4511,11 +4511,11 @@ function _nmDoSearch(q) {
   // Contacts récents (conversations existantes)
   var convs = getConversations();
   var recentUsers = convs.filter(function(c) { return !c.isGroup && c.userId; })
-    .map(function(c) { return { id: c.userId, name: c.userName || "Passionné", emoji: c.userEmoji || "✨", color: c.userColor || "#8b5cf6", photoUrl: c.userPhoto || (userById(c.userId) || {}).photoUrl || null, src: "conv" }; });
+    .map(function(c) { return { id: c.userId, name: c.userName || "Passionné", handle: (userById(c.userId) || {}).handle, emoji: c.userEmoji || "✨", color: c.userColor || "#8b5cf6", photoUrl: c.userPhoto || (userById(c.userId) || {}).photoUrl || null, src: "conv" }; });
 
   // Seed users
   var seedUsers = ((state.seed && state.seed.users) ? state.seed.users : []).map(function(u) {
-    return { id: u.id, name: u.name || "Passionné", emoji: u.profileEmoji || "✨", color: u.avatar || "#8b5cf6", photoUrl: u.photoUrl || null, passion: u.passion, src: "seed" };
+    return { id: u.id, name: u.name || "Passionné", handle: u.handle, emoji: u.profileEmoji || "✨", color: u.avatar || "#8b5cf6", photoUrl: u.photoUrl || null, passion: u.passion, src: "seed" };
   });
 
   var all = recentUsers.concat(seedUsers.filter(function(su) {
@@ -4556,13 +4556,13 @@ function _nmDoSearch(q) {
         if (res && res.echec) { box.innerHTML = _nmMessage("Pas de connexion — réessaie quand le réseau revient.", "hors-ligne"); return; }
         var trouves = (res || []).filter(_nmPasMoi).filter(function (u) { return !(typeof isBlocked === "function" && isBlocked(u.id)); });
         if (!trouves.length) { box.innerHTML = _nmMessage("Aucune personne trouvée", "vide"); return; }
-        box.innerHTML = trouves.slice(0,8).map(function(u) { return _nmUserRow(u.id, u.username||"Passionné", u.emoji||"✨", u.color||"#8b5cf6", u.photoUrl); }).join("");
+        box.innerHTML = trouves.slice(0,8).map(function(u) { return _nmUserRow(u.id, u.username||"Passionné", u.emoji||"✨", u.color||"#8b5cf6", u.photoUrl, u.handle); }).join("");
       }).catch(function(){ if (box && _nmRequeteCourante() === _qA) box.innerHTML = _nmMessage("Pas de connexion — réessaie quand le réseau revient.", "hors-ligne"); });
     }
     return;
   }
 
-  box.innerHTML = matches.map(function(u) { return _nmUserRow(u.id, u.name, u.emoji, u.color, u.photoUrl); }).join("");
+  box.innerHTML = matches.map(function(u) { return _nmUserRow(u.id, u.name, u.emoji, u.color, u.photoUrl, u.handle); }).join("");
 
   // Compléter avec Supabase en arrière-plan si query
   if (q && typeof supaSearchUsers === "function" && supa && MY_UID) {
@@ -4570,8 +4570,12 @@ function _nmDoSearch(q) {
     supaSearchUsers(brut).then(function(res) {
       if (_nmRequeteCourante() !== _qB) return;   // cf. garde d'obsolescence
       if (!res || !box) return;
-      var extra = res.filter(_nmPasMoi).filter(function(u) { return !matches.find(function(m) { return m.id === u.id; }) && !(typeof isBlocked === "function" && isBlocked(u.id)); }).slice(0,5);
-      if (extra.length) box.innerHTML += extra.map(function(u) { return _nmUserRow(u.id, u.username||"Passionné", u.emoji||"✨", u.color||"#8b5cf6", u.photoUrl); }).join("");
+      const serveur = res.filter(_nmPasMoi).filter(u => !isBlocked(u.id));
+      if (!serveur.length) return;
+      const ids = new Set(serveur.map(u => u.id));
+      const lignes = serveur.map(u => _nmUserRow(u.id, u.username, u.emoji, u.color, u.photoUrl, u.handle));
+      const contacts = matches.filter(u => !ids.has(u.id)).map(u => _nmUserRow(u.id, u.name, u.emoji, u.color, u.photoUrl, u.handle));
+      box.innerHTML = lignes.concat(contacts).slice(0, 10).join("");
     }).catch(function(){});
   }
 }
@@ -4584,14 +4588,14 @@ function _nmMessage(texte, etat) {
   return '<div class="nm-etat" data-etat="' + escapeHtml(etat) + '" role="status" style="padding:20px;text-align:center;color:var(--muted);font-size:13px;">' + escapeHtml(texte) + '</div>';
 }
 
-function _nmUserRow(id, name, emoji, color, photoUrl) {
+function _nmUserRow(id, name, emoji, color, photoUrl, handle) {
   var esc = escapeHtml(name || "Passionné");
   var _u = { avatar: color, profileEmoji: emoji, photoUrl: photoUrl || null };
   // data-* attributes pour éviter les problèmes de quotes dans onclick
   return `<div class="_nm-row" data-uid="${escapeHtml(id)}" data-name="${escapeHtml(esc)}" data-emoji="${escapeHtml(emoji)}" data-color="${escapeHtml(color)}" data-photo="${escapeHtml(photoUrl || '')}"
     style="display:flex;align-items:center;gap:12px;padding:11px 4px;cursor:pointer;border-bottom:1px solid var(--border);">
     <div style="width:40px;height:40px;border-radius:14px;background:${avatarBg(_u)};display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0;">${avatarInner(_u)}</div>
-    <div style="font-weight:700;font-size:14px;color:var(--text);flex:1;">${esc}</div>
+    <div style="font-weight:700;font-size:14px;color:var(--text);flex:1;">${esc}${identifiantHTML(handle)}</div>
     <div style="font-size:12px;color:var(--accent);font-weight:700;">Message →</div>
   </div>`;
 }
@@ -4641,6 +4645,7 @@ function searchUsers(query) {
       return {
         id: u.id,
         name: u.username || "Passionné",
+        handle: u.handle,
         profileEmoji: u.emoji || "✨",
         avatar: u.color || "#8b5cf6",
         photoUrl: u.photoUrl || null,
@@ -4681,7 +4686,7 @@ function searchUsers(query) {
         '<div style="width:38px;height:38px;border-radius:50%;background:' + avatarBg(u) + ';display:flex;align-items:center;justify-content:center;font-size:18px;flex-shrink:0;">'
          + avatarInner(u) + "</div>" +
         "<div style='flex:1;min-width:0;'>" +
-          "<div style='font-weight:700;font-size:13px;color:var(--text);'>" + nameEsc + "</div>" +
+          "<div style='font-weight:700;font-size:13px;color:var(--text);'>" + nameEsc + identifiantHTML(u.handle) + "</div>" +
         "</div>" +
         "<div style='font-size:11px;font-weight:700;color:var(--accent);flex-shrink:0;'>Message →</div>" +
       "</div>";
@@ -4990,7 +4995,7 @@ async function openUserProfile(authorId, source) {
 
       if (data && data.length > 0) {
         const profile = data[0];
-        user = { id: profile.id, name: profile.username || "Passionné", profileEmoji: profile.emoji || "✨", avatar: profile.color || "#8b5cf6", passion: profile.passion_id || "", passions: Array.isArray(profile.passions) ? ((typeof passionsPubliques === "function") ? passionsPubliques(profile.passions) : profile.passions) : undefined, bio: profile.bio || "", photoUrl: profile.avatar_url || null, coverUrl: profile.cover_url || null, isPrivate: !!profile.is_private, rsLinks: Array.isArray(profile.rs_links) ? profile.rs_links : [] };
+        user = { id: profile.id, handle: profile.handle, name: profile.username || "Passionné", profileEmoji: profile.emoji || "✨", avatar: profile.color || "#8b5cf6", passion: profile.passion_id || "", passions: Array.isArray(profile.passions) ? ((typeof passionsPubliques === "function") ? passionsPubliques(profile.passions) : profile.passions) : undefined, bio: profile.bio || "", photoUrl: profile.avatar_url || null, coverUrl: profile.cover_url || null, isPrivate: !!profile.is_private, rsLinks: Array.isArray(profile.rs_links) ? profile.rs_links : [] };
         try { cacheRemoteProfile(profile); } catch(e) {}
         // Profil RÉEL : `distant` — sinon `_estConvDemo` le prendrait pour un
         // personnage du socle et refuserait de lui écrire (2026-09-15).
@@ -5052,6 +5057,7 @@ async function openUserProfile(authorId, source) {
           userPassions = [{ id: data.passion_id, emoji: data.emoji || "✨" }];
         }
         // Enrichir le user avec les données fraîches de Supabase
+        user.handle = data.handle;
         if (data.bio && !user.bio) user.bio = data.bio;
         if (data.avatar_url && !user.photoUrl) user.photoUrl = data.avatar_url;
         if (data.cover_url) user.coverUrl = data.cover_url;
@@ -5285,7 +5291,7 @@ async function openUserProfile(authorId, source) {
         <div class="main-profile-avatar-wrap">\
           <div class="main-profile-avatar" style="background:' + avatarBg(user, 352) + ';background-size:cover;background-position:center;cursor:default;">' + avatarInner(user) + '</div>\
         </div>\
-        <div class="main-profile-username">' + escapeHtml(user.name || "Passionné") + (user.isPrivate ? ' <span title="Compte privé" style="font-size:13px;">🔒</span>' : '') + '</div>\
+        <div class="main-profile-username">' + escapeHtml(user.name || "Passionné") + (user.isPrivate ? ' <span title="Compte privé" style="font-size:13px;">🔒</span>' : '') + '</div>' + identifiantHTML(user.handle) + '\
         ' + (_bioVisiteHtml ? '<div class="main-profile-bio">' + _bioVisiteHtml + '</div>' : '') + '\
         ' + (rsLinks.length ? '<div class="main-profile-rs">' + rsLinks.map(function(l) { return '<a class="main-profile-rs-link" href="' + safeUrlAttr(l.url || "") + '" target="_blank" rel="noopener">' + (RS_ICONS[l.platform] || "🔗") + ' ' + escapeHtml(l.platform || "lien") + '</a>'; }).join("") + '</div>' : '') + '\
         <div class="main-profile-stats">\
@@ -5616,7 +5622,7 @@ function _renderVisitedContent() {
 // Colonnes chargées pour un profil VISITÉ — tout ce qu'il faut pour reproduire
 // le visuel du profil personnel (couverture, passions enrichies, réseaux
 // sociaux, mode privé). Partagé par les 3 requêtes d'openUserProfile.
-var VISITED_PROFILE_COLS = "id,username,emoji,color,passion_id,passions,bio,avatar_url,cover_url,is_private,rs_links";
+var VISITED_PROFILE_COLS = "id,username,handle,emoji,color,passion_id,passions,bio,avatar_url,cover_url,is_private,rs_links";
 
 // ⚠️ TOUS LES BOUTONS DE CE COMPTE, PAS « LE » BOUTON (2026-09-03).
 // `document.getElementById("followBtn_" + userId)` rend le PREMIER dans l'ordre
