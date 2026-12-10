@@ -99,7 +99,7 @@ test("⑥ PAR-C06 : un repartage montre l'originale (vignette, auteur) et y mèn
     window.openPost = (id) => { window.__ouvert = id; };
     window.openFeedPost = (id) => { window.__ouvert = id; };
     if (c) c.click();
-    return { citee: !!c, image: !!(c && c.querySelector("img.post-citee-media")), auteur: c ? c.textContent : "", emojiBrut: div.textContent.includes("📤"), ouvert: window.__ouvert };
+    return { citee: !!c, image: !!(c && c.querySelector(".post-media img")), auteur: c ? c.textContent : "", emojiBrut: div.textContent.includes("📤"), ouvert: window.__ouvert };
   });
   expect(r.citee).toBe(true);
   expect(r.image, "la photo de l'originale").toBe(true);

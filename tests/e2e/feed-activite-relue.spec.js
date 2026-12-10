@@ -55,7 +55,9 @@ async function poserSupa(page, opts) {
             }
             const ligne = Object.assign({}, o.ligne);
             if (!nomme) delete ligne.event_id;
-            return chaine({ data: [ligne], error: null });
+            const page = chaine({ data: [ligne], error: null });
+            page.in = (col, ids) => col === "id" ? chaine({ data: (o.sources || []).filter(r => ids.includes(r.id)), error: null }) : page;
+            return page;
           },
         };
       },
@@ -219,4 +221,56 @@ test("la republication ordinaire conserve sa source et son snapshot", async ({ p
     return { source: p.sharedReel, snapshot: p.sharedReelData };
   });
   expect(relu).toEqual({ source: "source", snapshot });
+});
+
+test("une republication existante retrouve la carte orange de sa source hors page", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await bootOnboarded(page);
+  const activite = { ...ACTIVITE, title: "Atelier céramique autour d’un thé", city: "Annecy",
+    desc: "On façonne une tasse ensemble.", date: new Date(2026, 11, 20, 14).getTime() };
+  const source = { ...LIGNE, id: "original_atelier", content: TEXTE_ACTIVITE, mood: "irl", passion_id: "art",
+    profiles: { ...LIGNE.profiles, username: "Léa", emoji: "🎨" }, shared_data: JSON.stringify(activite) };
+  await poserSupa(page, { ligne: { ...LIGNE, id: "republication_atelier", author_id: "u_ben",
+    profiles: { ...LIGNE.profiles, username: "Ben" }, shared_from_post_id: source.id,
+    shared_data: JSON.stringify({ id: source.id, authorName: "Léa", text: TEXTE_ACTIVITE }) }, sources: [source] });
+  await page.route(activite.coverUrl, route => route.fulfill({ contentType: "image/webp",
+    path: require("path").join(__dirname, "../../img/passions/art-ceramique.webp") }));
+  const ids = await page.evaluate(async () => {
+    state.seed.posts = []; state.userPosts = []; state.supabasePosts = [];
+    const posts = await supaLoadPosts(0);
+    document.getElementById("feedList").innerHTML = posts.map(renderPostHTML).join("");
+    window.openEventDetails = id => { window.__sortieOuverte = id; };
+    return posts.map(p => p.id);
+  });
+  expect(ids).toEqual(["republication_atelier"]);
+  const carte = page.locator('#feedList [data-postid="republication_atelier"]');
+  await expect(carte.locator(".post-author-name")).toHaveText("Ben a partagé");
+  await expect(carte.locator(".post-citee-auteur")).toHaveText("Léa");
+  await expect(carte.locator(".post-activite-titre")).toHaveText(activite.title);
+  await expect(carte.locator(".post-activite-desc")).toHaveText(activite.desc);
+  await expect(carte.locator(".post-activite-photo")).toBeVisible();
+  await expect(carte.locator(".post-activite-rdv")).toContainText("Annecy");
+  await expect(carte.locator(".post-activite-jour")).toHaveText("20");
+  await expect(carte.locator(".post-activite-quand")).toContainText("14:00");
+  await expect(carte.locator(".post-activite-tuile")).toHaveCSS("background-color", "rgb(193, 61, 40)");
+  await expect(carte).not.toContainText("📍 A partagé une activité");
+  await carte.screenshot({ style: ".passio-hint, #appNav { visibility: hidden }", path: test.info().outputPath("republication-activite.png") });
+  await carte.locator(".post-activite-rdv").click();
+  expect(await page.evaluate(() => window.__sortieOuverte)).toBe(activite.id);
+});
+
+test("une source inaccessible ne réapparaît pas via une ancienne copie", async ({ page }) => {
+  await bootOnboarded(page);
+  await poserSupa(page, { ligne: { ...LIGNE, shared_from_post_id: "source_privee",
+    shared_data: { text: "Ancienne citation" } }, sources: [{ ...LIGNE, id: "source_privee",
+    profiles: { ...LIGNE.profiles, is_private: true } }] });
+  const texte = await page.evaluate(async () => {
+    state.user.following = [];
+    state.supabasePosts = [{ id: "source_privee", text: "Ancienne copie locale" }];
+    const [rep] = await supaLoadPosts(0);
+    const el = document.createElement("div");
+    el.innerHTML = carteCiteeHTML(rep);
+    return el.textContent;
+  });
+  expect(texte).toBe("Publication indisponible");
 });

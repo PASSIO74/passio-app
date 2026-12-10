@@ -13200,15 +13200,14 @@ button, a, label, select, summary,
 
 /* LOT-10 (audit UX/UI du 2026-11-10, PAR-C06) : la carte citée d'un repartage —
    l'originale (vignette, auteur, passion, extrait), qui mène à elle. */
-.post-citee { margin-top: 8px; border: 1px solid var(--border, #e4defa); border-radius: 14px; padding: 10px 12px; background: var(--bg-soft, #f7f5fc); cursor: pointer; }
-.post-citee:focus-visible { outline: 2px solid #7c3aed; outline-offset: 2px; }
-.post-citee-tete { font-size: 12px; font-weight: 700; color: var(--muted, #6b6280); margin-bottom: 6px; }
-.post-citee-corps { display: flex; gap: 10px; align-items: flex-start; }
-.post-citee-media { width: 72px; height: 72px; flex: 0 0 72px; object-fit: cover; border-radius: 10px; background: #e9e4f7; }
-.post-citee-texte { min-width: 0; }
-.post-citee-auteur { font-size: 13.5px; font-weight: 700; color: var(--text, #1f1235); }
-.post-citee-passion { font-weight: 600; color: var(--muted, #6b6280); }
-.post-citee-extrait { margin-top: 4px; font-size: 13.5px; line-height: 1.4; color: var(--text, #1f1235); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.post-citee { margin-top: 8px; border: 1px solid var(--border); border-radius: 14px; padding: 12px; background: var(--bg-card); cursor: pointer; }
+.post-citee-entete { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; width: 100%; padding: 0; border: 0; background: transparent; color: var(--text); text-align: left; font: inherit; cursor: pointer; }
+.post-citee-entete .post-mood-tag { margin-left: auto; }
+.post-citee-entete:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.post-citee-entete .avatar { width: 36px; height: 36px; flex: 0 0 36px; }
+.post-citee-auteur, .post-citee-passion { display: block; overflow-wrap: anywhere; }
+.post-citee-passion { font-size: 12px; font-weight: 600; color: var(--muted); }
+.post-citee-media { display: block; width: 100%; height: auto; }
 
 /* LOT-11 (audit UX/UI du 2026-11-10) — l'écran Rechercher.
    REC-C07 / C13 : une croix d'effacement de 44 px dans le champ. */

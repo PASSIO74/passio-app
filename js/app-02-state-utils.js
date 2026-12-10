@@ -10475,29 +10475,45 @@ function seulementAbonnementsAcceptes(q) {
 // la vignette passe par `safeUrlAttr`. L'originale encore en mémoire fait foi
 // (vignette, auteur à jour) ; la copie sert de repli. Toucher la carte ouvre
 // l'ORIGINALE (`sharedReel` = son identifiant), plus le repartage lui-même.
+async function ouvrirPublicationCitee(carte) {
+  const id = carte.dataset.citee;
+  if (!findPostAnywhere(id)) await _lienPartageChercherPost(id);
+  if (carte.dataset.bobine === "1") return openReelById(id);
+  return feedIntentsEnabled() ? openFeedPost(id) : openPost(id);
+}
+
 function carteCiteeHTML(p) {
   if (!p || !p.sharedReel) return "";
-  var d = p.sharedReelData || {};
-  var vrai = (typeof findPostAnywhere === "function") ? findPostAnywhere(p.sharedReel) : null;
-  var auteur = (vrai && vrai.authorName) || d.authorName || "Passionné";
-  var emoji = (vrai && vrai.authorEmoji) || d.authorEmoji || "✨";
-  var pid = (vrai && vrai.passion) || d.passion || "";
-  var pa = pid && typeof passionById === "function" ? passionById(pid) : null;
-  var texte = String((vrai && (vrai.text || vrai.caption)) || d.text || "");
-  var extrait = texte.length > 160 ? texte.slice(0, 160) + "…" : texte;
-  var media = (vrai && (vrai.image || vrai.photo || vrai.poster || vrai.coverPhotoUrl)) || d.media || "";
-  if (/^data:/.test(String(media))) media = "";
-  var vignette = media ? ((typeof passioThumb === "function") ? passioThumb(media, 192) : media) : "";
-  var bobine = !!((vrai && vrai.isReel) || d.isReel || d.type === "bobine");
-  return '<div class="post-citee" role="link" tabindex="0" data-citee="' + escapeHtml(p.sharedReel) + '"'
-    + ' onclick="event.stopPropagation();' + (bobine ? "openReelById" : ((typeof feedIntentsEnabled === "function" && feedIntentsEnabled()) ? "openFeedPost" : "openPost")) + '(\'' + escapeJsArg(p.sharedReel) + '\')">'
-    + '<div class="post-citee-tete">A partagé ' + (bobine ? "une bobine" : "une publication") + '</div>'
-    + '<div class="post-citee-corps">'
-    + (vignette ? '<img class="post-citee-media" ' + passioMediaProteges.attributImage(vignette) + '="' + safeUrlAttr(vignette) + '" alt="" loading="lazy" onerror="this.remove()">' : "")
-    + '<div class="post-citee-texte">'
-    + '<div class="post-citee-auteur">' + escapeHtml(emoji) + " " + escapeHtml(auteur) + (pa ? ' · <span class="post-citee-passion">' + escapeHtml(pa.emoji || "") + " " + escapeHtml(pa.label || "") + "</span>" : "") + '</div>'
-    + (extrait ? '<div class="post-citee-extrait">' + escapeHtml(extrait) + '</div>' : "")
-    + '</div></div></div>';
+  const id = p.sharedReel;
+  const relu = p.fromSupabase ? p : (state.supabasePosts || []).find(q => q.id === p.id && q.sharedReel === id) || p;
+  const source = relu._originalCite === undefined ? findPostAnywhere(id) : relu._originalCite;
+  if (postSupprime(id) || relu._originalCite === null || (source && (source.type === "vlog"
+      || (state.user.blocked || []).includes(source.authorId)
+      || (source.authorPrive && source.authorId !== MY_UID && !(state.user.following || []).includes(source.authorId))))) {
+    return '<div class="post-citee">Publication indisponible</div>';
+  }
+  const copie = p.sharedReelData || {};
+  const original = source ? passioMediaProteges.contextualiser(source, { type: "posts", id: id }) : null;
+  const auteur = original?.authorName || copie.authorName || "Passionné";
+  const profil = { id: original?.authorId, photoUrl: original?.authorAvatar, profileEmoji: original?.authorEmoji || copie.authorEmoji || "✨",
+    avatar: original?.authorColor || copie.authorColor };
+  const passion = passionById(original?.passion || copie.passion);
+  const bobine = !!(original?.isReel || copie.isReel || copie.type === "bobine");
+  const activite = original?.sharedReelData?.kind === "event";
+  const texte = original ? (activite ? "" : original.text || original.caption) : copie.text;
+  const visuel = original ? mediaPublicationFilHTML(original, passion) : "";
+  const image = !visuel && (original?.poster || original?.photo || original?.coverPhotoUrl || copie.media);
+  const media = visuel || (image && !/^data:/i.test(image) ? '<div class="post-media"><img class="post-citee-media" '
+    + passioMediaProteges.attributImage(image) + '="' + safeUrlAttr(image) + '" alt="" loading="lazy" decoding="async" onerror="imageFilIndisponible(this)"></div>' : "");
+  return '<div class="post-citee" data-citee="' + escapeHtml(id) + '" data-bobine="' + (bobine ? "1" : "0") + '"'
+    + ' onclick="event.stopPropagation();if(!event.target.closest(\'button,a,audio,video,[role=button]\'))ouvrirPublicationCitee(this)">'
+    + '<button type="button" class="post-citee-entete" onclick="event.stopPropagation();ouvrirPublicationCitee(this.parentElement)">'
+    + '<span class="avatar" style="background:' + avatarBg(profil) + '">' + avatarInner(profil) + '</span>'
+    + '<span><strong class="post-citee-auteur">' + escapeHtml(auteur) + '</strong>'
+    + '<span class="post-citee-passion">' + (passion?.id ? escapeHtml(passion.emoji || "") + " " + escapeHtml(passion.label) : "")
+    + (original?.createdAt ? (passion?.id ? " · " : "") + fmtTime(original.createdAt) : "") + '</span></span>'
+    + _moodTagHTML(original?.mood || p.mood) + '</button>'
+    + (texte ? '<div class="post-body">' + escapeHtml(texte) + '</div>' : "") + media + '</div>';
 }
 
 // LOT-11 (audit UX/UI du 2026-11-10, REC-C09) — LE COMPTE D'UNE PASSION. La tuile
@@ -11151,7 +11167,14 @@ function feedWindowEnabled() {
 function _feedWindowCardSig(p) {
   return p.id + ":" + (p.likes || 0) + ":" + nbCommentairesPost(p)
        + ":" + (Array.isArray(p.reactions) ? p.reactions.length : 0)
-       + (p.eventId ? ":event:" + p.eventId : "");
+       + (p.eventId ? ":event:" + p.eventId : "") + signaturePublicationCitee(p);
+}
+
+function signaturePublicationCitee(p) {
+  if (!p.sharedReel || p._originalCite === undefined) return "";
+  const s = p._originalCite;
+  return s ? JSON.stringify([s.id, s.authorName, s.authorAvatar, s.editedAt, s.text, s.mood,
+    s.passion, s.image, s.video, s.audio, s.sharedReelData]) : ":source-indisponible";
 }
 
 // Marge d'hydratation, réglable pour les tests et pour un éventuel ajustement
@@ -12510,45 +12533,7 @@ function _ouvrirPassionDepuisPost(ev, pid, label, authorId) {
   openPassionExplorer(pid, retour, label);
 }
 
-function renderPostHTML(p) {
-  p = passioMediaProteges.contextualiser(p,{type:"posts",id:p.id});
-  // ✅ AFFICHER TOUJOURS LE VRAI NOM DU PROFIL!
-  let authorName = p.authorName;
-
-  // Si source est "me", utiliser le profil courant
-  if (p._source === "me") {
-    authorName = p.authorName || currentProfile()?.name || state.user.name;
-  }
-  // Si pas de nom et c'est un post Supabase, chercher dans les posts Supabase
-  else if (!authorName && p._source === "supabase") {
-    const supaPost = state.supabasePosts?.find(sp => sp.id === p.id);
-    authorName = supaPost?.authorName || p.authorName;
-  }
-  // Si toujours pas de nom, chercher dans tous les posts
-  if (!authorName) {
-    const anyPost = [...(state.seed.posts || []), ...(state.supabasePosts || []), ...(state.userPosts || [])].find(post => post.id === p.id);
-    authorName = anyPost?.authorName;
-  }
-
-  const _cuAuthor = userById(p.authorId) || {};
-  const author = {
-    // ⚠️ `id`, `passions` et `passion` DOIVENT être recopiés ici. Cet objet est
-    // reconstruit de zéro à partir de quatre champs d'affichage, et il est passé
-    // tel quel à des lecteurs qui ont besoin de savoir DE QUI ils parlent
-    // (`userById`, `avatarBg`, la passion de repli). Sans eux, ces lecteurs
-    // rendent "" sans erreur ni test rouge ailleurs.
-    id: p.authorId,
-    passions: _cuAuthor.passions,
-    passion: _cuAuthor.passion || p.passion,
-    name: authorName || _cuAuthor.name || "Profil",  // Fallback minimal au lieu de "Utilisateur"
-    profileEmoji: p.authorEmoji || _cuAuthor.profileEmoji || "✨",
-    avatar: p.authorColor || _cuAuthor.avatar || "#8b5cf6",
-    photoUrl: _cuAuthor.photoUrl || p.authorAvatar || null,  // 📷 photo de profil (live > snapshot)
-  };
-  const passion = passionById(p.passion);
-  const liked = postAimeParMoi(p);
-  const likeClass = liked ? "liked" : "";
-
+function mediaPublicationFilHTML(p, passion) {
   let media = "";
   // ⚠️ La carte « Carnet de voyage » du fil a été RETIRÉE (§6). Les
   // publications de type `vlog` n'entrent plus dans aucun fil (`allFeedPosts`),
@@ -12603,6 +12588,49 @@ function renderPostHTML(p) {
       media = renderPostCover(p, passion);
     }
   }
+  return media;
+}
+
+function renderPostHTML(p) {
+  p = passioMediaProteges.contextualiser(p,{type:"posts",id:p.id});
+  // ✅ AFFICHER TOUJOURS LE VRAI NOM DU PROFIL!
+  let authorName = p.authorName;
+
+  // Si source est "me", utiliser le profil courant
+  if (p._source === "me") {
+    authorName = p.authorName || currentProfile()?.name || state.user.name;
+  }
+  // Si pas de nom et c'est un post Supabase, chercher dans les posts Supabase
+  else if (!authorName && p._source === "supabase") {
+    const supaPost = state.supabasePosts?.find(sp => sp.id === p.id);
+    authorName = supaPost?.authorName || p.authorName;
+  }
+  // Si toujours pas de nom, chercher dans tous les posts
+  if (!authorName) {
+    const anyPost = [...(state.seed.posts || []), ...(state.supabasePosts || []), ...(state.userPosts || [])].find(post => post.id === p.id);
+    authorName = anyPost?.authorName;
+  }
+
+  const _cuAuthor = userById(p.authorId) || {};
+  const author = {
+    // ⚠️ `id`, `passions` et `passion` DOIVENT être recopiés ici. Cet objet est
+    // reconstruit de zéro à partir de quatre champs d'affichage, et il est passé
+    // tel quel à des lecteurs qui ont besoin de savoir DE QUI ils parlent
+    // (`userById`, `avatarBg`, la passion de repli). Sans eux, ces lecteurs
+    // rendent "" sans erreur ni test rouge ailleurs.
+    id: p.authorId,
+    passions: _cuAuthor.passions,
+    passion: _cuAuthor.passion || p.passion,
+    name: authorName || _cuAuthor.name || "Profil",  // Fallback minimal au lieu de "Utilisateur"
+    profileEmoji: p.authorEmoji || _cuAuthor.profileEmoji || "✨",
+    avatar: p.authorColor || _cuAuthor.avatar || "#8b5cf6",
+    photoUrl: _cuAuthor.photoUrl || p.authorAvatar || null,  // 📷 photo de profil (live > snapshot)
+  };
+  const passion = passionById(p.passion);
+  const liked = postAimeParMoi(p);
+  const likeClass = liked ? "liked" : "";
+
+  const media = mediaPublicationFilHTML(p, passion);
 
   const commentsPreview = (p.comments || []).slice(0, 2).map(c => {
     // Le pseudo que le serveur a rendu avec le commentaire (`authorName`) prime,
@@ -12709,9 +12737,9 @@ function renderPostHTML(p) {
     <div class="post-header">
       <div class="avatar" role="button" tabindex="0" aria-label="Profil de ${escapeHtml(author.name || "Moi")}" style="background:${avatarBg(author)};cursor:pointer;" onclick="_contexteDepuisPublication('${escapeJsArg(p.id)}');openUserProfile('${escapeJsArg(p.authorId)}','${escapeJsArg(p._source)}')">${avatarInner(author)}</div>
       <div class="post-author" ${_roleAuteurPost(p.passion, passion)} tabindex="0" style="cursor:pointer;" onclick="_contexteDepuisPublication('${escapeJsArg(p.id)}');openUserProfile('${escapeJsArg(p.authorId)}','${escapeJsArg(p._source)}')">
-        <div class="post-author-name">${escapeHtml(author.name || "Moi")}</div>
+        <div class="post-author-name">${escapeHtml(author.name || "Moi")}${_citee ? " a partagé" : ""}</div>
         <div class="post-author-meta">
-          ${_passionTagPostHTML(p.passion, passion, p.authorId)} · ${fmtTime(p.createdAt)}${p.editedAt ? ' · <span class="post-modifie">modifié</span>' : ""}
+          ${_citee ? "" : _passionTagPostHTML(p.passion, passion, p.authorId) + " · "}${fmtTime(p.createdAt)}${p.editedAt ? ' · <span class="post-modifie">modifié</span>' : ""}
           ${p._source === "me" && p.syncStatus ? `
             ${/* LOT-1 (CRE-C04) : 12 px et couleurs AA sur blanc (#0f5c3d 7,8:1, #7a4c05 7,3:1, #8f1d18 8,9:1) — l'ancien vert #22c55e en 10 px tombait à 2,3:1. */ ""}
             ${p.syncStatus === "syncing" ? '<span class="post-sync" style="margin-left:8px;font-size:12px;color:var(--muted);">Envoi…</span>' : ""}
@@ -12724,7 +12752,7 @@ function renderPostHTML(p) {
       </div>
       ${_boutonOptionsPost(p)}
       ${_firstRunDemoTag(p)}
-      ${_moodTagHTML(p.mood)}
+      ${_citee ? "" : _moodTagHTML(p.mood)}
     </div>
 
     ${_citee ? "" : `<div class="post-body" onclick="${FEED_POST_OPEN_FN}('${escapeJsArg(p.id)}')" style="cursor:pointer;">${escapeHtml(displayText)}${truncated ? ` <span class="post-lire-suite" role="button" tabindex="0" onclick="return deplierTextePost(event, '${escapeJsArg(p.id)}', this);" style="color:var(--accent);font-weight:700;white-space:nowrap;cursor:pointer;">Lire la suite</span>` : ""}</div>`}
@@ -12832,18 +12860,19 @@ async function openPost(id) {
   const allComments = (post.comments && post.comments.length)
     ? _renderCommentsList(post.comments, id) : "";
 
+  const citation = post.sharedReel ? carteCiteeHTML(post) : "";
   content.innerHTML = `
     <div class="post" data-postid="${escapeHtml(id)}" style="cursor:default;">
       <div class="post-header">
         <div class="avatar" role="button" tabindex="0" aria-label="Profil de ${escapeHtml(author.name || "Utilisateur")}" style="background:${avatarBg(author)};cursor:pointer;" onclick="openUserProfile('${escapeJsArg(post.authorId)}','${escapeJsArg(post._source || "seed")}')">${avatarInner(author)}</div>
         <div class="post-author" ${_roleAuteurPost(post.passion, passion)} tabindex="0" style="cursor:pointer;" onclick="openUserProfile('${escapeJsArg(post.authorId)}','${escapeJsArg(post._source || "seed")}')">
-          <div class="post-author-name">${escapeHtml(author.name || "Utilisateur")}</div>
-          <div class="post-author-meta">${_passionTagPostHTML(post.passion, passion, post.authorId)} · ${fmtTime(post.createdAt)}${post.editedAt ? ' · <span class="post-modifie">modifié</span>' : ""}</div>
+          <div class="post-author-name">${escapeHtml(author.name || "Utilisateur")}${citation ? " a partagé" : ""}</div>
+          <div class="post-author-meta">${citation ? "" : _passionTagPostHTML(post.passion, passion, post.authorId) + " · "}${fmtTime(post.createdAt)}${post.editedAt ? ' · <span class="post-modifie">modifié</span>' : ""}</div>
         </div>
         ${_boutonOptionsPost(post)}
-        ${_moodTagHTML(post.mood)}
+        ${citation ? "" : _moodTagHTML(post.mood)}
       </div>
-      <div class="post-body" style="white-space:pre-wrap;">${escapeHtml(post.text || "")}</div>
+      ${citation || `<div class="post-body" style="white-space:pre-wrap;">${escapeHtml(post.text || "")}</div>`}
       ${media ? `<div class="dbl-like" ondblclick="_dblLikeDetail('${escapeJsArg(id)}', event)" title="Double-clic pour aimer ❤️">${media}</div>` : ""}
       <div class="post-actions">
         <span class="post-action ${liked ? "liked" : ""}"${attrsLikePost(liked, post.likes || 0)} onclick="event.stopPropagation(); likePostDetail('${escapeJsArg(id)}', this);">
