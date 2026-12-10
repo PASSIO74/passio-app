@@ -8462,13 +8462,13 @@ async function _insertProfilMinimalSiAbsent(uname, g) {
       if (typeof choix === "string" && !refusIdentifiant(choix)) {
         ligne.handle = choix;
       } else if (user?.app_metadata?.provider === "google") {
-        const propre = await supa.from("profiles").select("id").eq("id", ligne.id).maybeSingle();
-        if (propre.error || MY_UID !== ligne.id) return false;
-        if (propre.data) return true;
         if (!user.user_metadata?.cgu_accepted_at || consentementRequis()) {
           _identifiantApresConsentementUid = ligne.id;
           return false;
         }
+        const propre = await supa.from("profiles").select("id").eq("id", ligne.id).maybeSingle();
+        if (propre.error || MY_UID !== ligne.id) return false;
+        if (propre.data) return true;
         const handle = await choisirIdentifiantProfil("Ton @identifiant permettra aux autres de te retrouver. Utilise 3 à 30 lettres, chiffres, points ou tirets bas.");
         if (MY_UID !== ligne.id) return false;
         if (handle) ligne.handle = handle;
