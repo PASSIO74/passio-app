@@ -255,3 +255,66 @@ test("⑦ configuration et CSP : KLIPY appelé, Tenor parti, Giphy en réserve",
     expect(csp, f).toMatch(/connect-src[^;"]*https:\/\/api\.giphy\.com/);
   }
 });
+
+
+// Régression : le commentaire GIF était une URL brute dans le fil, alors
+// que la discussion le rendait en image. Même contrat sur l'aperçu d'activité.
+test("un commentaire GIF s'affiche dans le fil et sur la carte d'activité, sans URL brute", async ({ page }) => {
+  const gif = "https://static.klipy.com/ii/banc/commentaire.gif";
+  const gifSansExtension = "https://static2.klipy.com/ii/banc/commentaire";
+  const ancienGif = "https://media.giphy.com/media/banc/giphy.gif";
+  const texte = "Merci <b>beaucoup</b> !";
+  await page.route(/https:\/\/(static\d*\.klipy\.com|media\d*\.giphy\.com)\//, route =>
+    route.fulfill({ contentType: "image/gif", body: Buffer.from("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==", "base64") }));
+  await bootOnboarded(page);
+  await page.evaluate(({ gif, gifSansExtension, ancienGif, texte }) => {
+    const auteur = { authorId: "u_gif_banc", authorName: "Ben", createdAt: Date.now() };
+    const c1 = { ...auteur, id: "c_gif", text: gif };
+    const c2 = { ...auteur, id: "c_texte", text: texte };
+    const post = { ...auteur, id: "p_gif_banc", passion: "art", mood: "all",
+      type: "text", text: "Atelier de céramique", comments: [c1, c2] };
+    const conteneur = document.createElement("div");
+    conteneur.id = "banc-gif-apercu";
+    conteneur.style.cssText = "position:fixed;inset:0;z-index:99999;background:white;overflow:auto;";
+    conteneur.innerHTML = renderPostHTML(post);
+    const activite = document.createElement("div");
+    activite.id = "banc-gif-activite";
+    window._eventCommentsCache = window._eventCommentsCache || {};
+    window._eventCommentsCache.e_gif_banc = [{ ...c1, text: gifSansExtension }, { ...c2, text: ancienGif }];
+    activite.innerHTML = _evCommentsInlineHtml("e_gif_banc");
+    conteneur.appendChild(activite);
+    document.body.appendChild(conteneur);
+  }, { gif, gifSansExtension, ancienGif, texte });
+  const fil = page.locator('#banc-gif-apercu [data-commentid="c_gif"] .comment-text');
+  await expect(fil.locator('img[alt="GIF"]')).toHaveAttribute("src", gif);
+  await expect(fil).not.toContainText("static.klipy.com");
+  await expect(fil.locator('img')).toHaveAttribute("loading", "lazy");
+  await expect(page.locator('#banc-gif-apercu [data-commentid="c_texte"] .comment-text')).toHaveText(texte);
+  await expect(page.locator('#banc-gif-apercu [data-commentid="c_texte"] .comment-text b')).toHaveCount(0);
+  const activite = page.locator("#banc-gif-activite");
+  await expect(activite.locator('img[alt="GIF"]')).toHaveCount(2);
+  await expect(activite.locator('img[src="' + gifSansExtension + '"]')).toHaveCount(1);
+  await expect(activite.locator('img[src="' + ancienGif + '"]')).toHaveCount(1);
+  await expect(activite).not.toContainText("static2.klipy.com");
+  await expect(activite).not.toContainText("media.giphy.com");
+  await fil.scrollIntoViewIfNeeded();
+  await expect.poll(() => fil.locator("img").evaluate(img => img.complete && img.naturalWidth > 0)).toBe(true);
+});
+
+test("l'aperçu ne charge pas de GIF depuis un hôte arbitraire ou un faux domaine KLIPY", async ({ page }) => {
+  await bootOnboarded(page);
+  const r = await page.evaluate(() => {
+    const urls = ["https://example.invalid/pixel.gif", "https://static.klipy.com.example.invalid/pixel.gif",
+      "https://example.invalid/static.klipy.com", "https://static.klipy.com@example.invalid/pixel.gif",
+      "javascript:alert(1)", "<img src=x onerror=alert(1)>"];
+    return urls.map(url => {
+      const div = document.createElement("div");
+      div.innerHTML = _commentPreviewBodyHtml(url);
+      return { texte: div.textContent, image: !!div.querySelector("img"), url };
+    });
+  });
+  for (const x of r) {
+    expect(x.image).toBe(false);
+    expect(x.texte).toBe(x.url);
+  }
+});

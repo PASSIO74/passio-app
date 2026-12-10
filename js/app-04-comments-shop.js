@@ -511,6 +511,24 @@ function _commentBodyHtml(txt) {
     ? '<img loading="lazy" decoding="async" ' + passioMediaProteges.attributImage(txt) + '="' + safeUrlAttr(txt) + '" style="max-width:160px;border-radius:10px;margin-top:2px;display:block;" alt="GIF" />'
     : _linkifyText(escapeHtml(txt || ""));
 }
+// Le fil ne doit pas télécharger une image sur un hôte arbitraire au simple
+// défilement. Les GIF du sélecteur (KLIPY et Giphy en réserve) sont rendus
+// avec le même renderer que la discussion ; les autres textes restent échappés.
+function _commentPreviewBodyHtml(txt) {
+  const s = typeof txt === "string" ? txt.trim() : "";
+  if (s && !/\s/.test(s) && _looksLikeMediaUrl(s)) {
+    try {
+      const u = new URL(s);
+      if (u.protocol === "https:" && !u.username && !u.password && !u.port &&
+          (/^static\d*\.klipy\.com$/i.test(u.hostname) ||
+           /^media\d*\.giphy\.com$/i.test(u.hostname) ||
+           /^media\d*\.tenor\.com$/i.test(u.hostname))) {
+        return _commentBodyHtml(s);
+      }
+    } catch (e) { /* Un texte qui n'est pas une URL valide reste du texte. */ }
+  }
+  return escapeHtml(txt || "");
+}
 // Ouvre le profil d'un pseudo @mentionné (recherche insensible à la casse dans
 // les utilisateurs connus) — best-effort.
 function _openMentionProfile(name, event) {
