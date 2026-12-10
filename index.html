@@ -503,7 +503,13 @@
         <label class="field" id="authNameWrap" style="display:none;">
           <span>Nom affiché</span>
           <input type="text" class="input" id="authName" placeholder="Benjamin" maxlength="40" autocomplete="nickname" style="font-size:16px;"/>
-          <span style="display:block;font-size:11px;line-height:1.4;color:var(--muted);margin-top:4px;">Ton profil aura aussi un @identifiant unique, personnalisable dans « Modifier mon profil ».</span>
+          <span style="display:block;font-size:11px;line-height:1.4;color:var(--muted);margin-top:4px;">Plusieurs personnes peuvent avoir le même nom affiché.</span>
+        </label>
+        <label class="field" id="authHandleWrap" style="display:none;">
+          <span>Nom d’utilisateur <small>(facultatif)</small></span>
+          <input id="authHandle" class="input" type="text" placeholder="@benjamin.rando" maxlength="31" autocapitalize="none" spellcheck="false" autocomplete="off" aria-describedby="authHandleAide authHandleErreur" oninput="erreurIdentifiantInscription('')" />
+          <small id="authHandleAide">3 à 30 caractères : lettres de a à z, chiffres, points ou tirets bas. Laisse vide pour recevoir un identifiant.</small>
+          <span id="authHandleErreur" class="champ-erreur" role="alert" hidden></span>
         </label>
         <label class="field" id="authBirthYearWrap" style="display:none;">
           <span>Année de naissance</span>

@@ -2490,7 +2490,7 @@ async function saveMainProfile() {
     return;
   }
   const champ = document.getElementById("editHandle");
-  const handle = champ ? champ.value.trim().replace(/^@/, "").toLowerCase() : "";
+  const handle = champ ? normaliserIdentifiant(champ.value) : "";
   const changerHandle = !!champ && handle !== identifiantPersonnel.valeur;
   function erreurIdentifiant(message) {
     const erreur = document.getElementById("editHandleErreur");
@@ -2500,12 +2500,9 @@ async function saveMainProfile() {
     if (message) champ.focus();
   }
   if (champ) erreurIdentifiant("");
-  if (changerHandle && (!/^[a-z0-9._]{3,30}$/.test(handle) || !/[a-z0-9]/.test(handle))) {
-    erreurIdentifiant("Utilise 3 à 30 caractères, dont au moins une lettre ou un chiffre.");
-    return;
-  }
-  if (changerHandle && nomCompteReserve(handle)) {
-    erreurIdentifiant("Cet identifiant est réservé. Essaie une autre variante.");
+  const refusHandle = changerHandle && refusIdentifiant(handle);
+  if (refusHandle) {
+    erreurIdentifiant(refusHandle);
     return;
   }
 

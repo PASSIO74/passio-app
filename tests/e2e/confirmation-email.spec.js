@@ -268,3 +268,27 @@ test("⑩ les DEUX sorties obéissent à la même autorité : un changement d'on
   await expect(page.locator("#authResendTop")).toBeHidden();
   await expect(page.locator("#authResendLink")).toBeHidden();
 });
+
+test("l’inscription par e-mail vérifie le @ avant l’envoi et conserve le choix à confirmer", async ({ page }) => {
+  await ouvrirAuth(page, { signUp: { data: { user: { identities: [{}] }, session: null }, error: null } });
+  await page.route("**/rest/v1/profiles?**", route => {
+    const pris = new URL(route.request().url()).searchParams.get("handle") === "eq.lea.rando";
+    return route.fulfill({ json: pris ? [{ handle: "lea.rando" }] : [] });
+  });
+  const champ = page.locator("#authHandle");
+  await expect(champ).toBeVisible();
+  await champ.fill("@admin");
+  await remplirInscription(page);
+  await expect(page.locator("#authHandleErreur")).toContainText("réservé");
+  await champ.fill("@lea.rando");
+  await page.locator("#authSubmitBtn").click();
+  await expect(page.locator("#authHandleErreur")).toContainText("déjà pris");
+  expect(await page.evaluate(() => window.__auth.signUp.length)).toBe(0);
+  await champ.fill("@Lea.Rando74");
+  await page.locator("#authSubmitBtn").click();
+  await expect(page.locator("#authMsg")).toContainText("Compte créé");
+  await expect(champ).toBeHidden();
+  const demande = await page.evaluate(() => window.__auth.signUp[0].options.data);
+  expect(demande.passio_signup_handle).toBe("lea.rando74");
+  expect(demande.display_name).toBe("Camille");
+});
