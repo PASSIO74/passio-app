@@ -229,7 +229,7 @@ for (const [nom, event, outcome, attendu] of cas) test(nom, () => {
   assert.ok(!r.logs.includes(resultat.result));
 });
 test("JSONL et dernier résultat terminal uniquement", () => {
-  assert.equal(jouer([resultat], "failure", true).sortie, "capacite=QUOTA_EPUISE\n");
+  assert.equal(jouer([{ type: "system", subtype: "init" }, resultat], "failure", true).sortie, "capacite=QUOTA_EPUISE\n");
   assert.equal(jouer([resultat, { ...resultat, result: "Erreur inconnue" }], "failure").sortie, "");
 });
 test("liaison réelle avec le statut de la marche Claude et la sortie du diagnostic", () => {
