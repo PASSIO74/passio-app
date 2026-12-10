@@ -56,7 +56,7 @@ async function poserSupa(page, opts) {
             const ligne = Object.assign({}, o.ligne);
             if (!nomme) delete ligne.event_id;
             const page = chaine({ data: [ligne], error: null });
-            page.in = (col, ids) => col === "id" ? chaine({ data: (o.sources || []).filter(r => ids.includes(r.id)), error: null }) : page;
+            page.in = (col, ids) => col === "id" ? chaine(o.refusSources || { data: (o.sources || []).filter(r => ids.includes(r.id)), error: null }) : page;
             return page;
           },
         };
@@ -254,17 +254,17 @@ test("une republication existante retrouve la carte orange de sa source hors pag
   await expect(carte.locator(".post-activite-quand")).toContainText("14:00");
   await expect(carte.locator(".post-activite-tuile")).toHaveCSS("background-color", "rgb(193, 61, 40)");
   await expect(carte).not.toContainText("📍 A partagé une activité");
-  await carte.screenshot({ style: ".passio-hint, #appNav { visibility: hidden }", path: test.info().outputPath("republication-activite.png") });
+  await carte.screenshot({ style: ".passio-hint, .app-nav { visibility: hidden }", path: test.info().outputPath("republication-activite.png") });
   await carte.locator(".post-activite-rdv").click();
   expect(await page.evaluate(() => window.__sortieOuverte)).toBe(activite.id);
 });
 
 test("une source inaccessible ne réapparaît pas via une ancienne copie", async ({ page }) => {
   await bootOnboarded(page);
-  await poserSupa(page, { ligne: { ...LIGNE, shared_from_post_id: "source_privee",
+  const lecture = { ligne: { ...LIGNE, shared_from_post_id: "source_privee",
     shared_data: { text: "Ancienne citation" } }, sources: [{ ...LIGNE, id: "source_privee",
-    profiles: { ...LIGNE.profiles, is_private: true } }] });
-  const texte = await page.evaluate(async () => {
+    profiles: { ...LIGNE.profiles, is_private: true } }] };
+  const lireCitation = () => page.evaluate(async () => {
     state.user.following = [];
     state.supabasePosts = [{ id: "source_privee", text: "Ancienne copie locale" }];
     const [rep] = await supaLoadPosts(0);
@@ -272,5 +272,28 @@ test("une source inaccessible ne réapparaît pas via une ancienne copie", async
     el.innerHTML = carteCiteeHTML(rep);
     return el.textContent;
   });
-  expect(texte).toBe("Publication indisponible");
+  await poserSupa(page, lecture);
+  expect(await lireCitation()).toBe("Publication indisponible");
+  await poserSupa(page, { ...lecture, refusSources: { status: 403, data: null, error: { code: "42501" } } });
+  expect(await lireCitation()).toBe("Publication indisponible");
+});
+
+test("le fil et le détail attendent la projection d'une ancienne photo citée", async ({ page }) => {
+  await bootOnboarded(page);
+  const resultat = await page.evaluate(async () => {
+    const ancienne = "/media/content/posts/exemple.jpg";
+    const source = { id: "original_photo", authorId: "u_lea", authorName: "Léa",
+      passion: "art", text: "Ma poterie", type: "photo", image: ancienne, comments: [] };
+    const rep = { id: "partage_photo", authorId: MY_UID, authorName: "Ben", passion: "art",
+      type: "text", sharedReel: source.id, sharedReelData: { text: source.text, media: ancienne }, comments: [] };
+    state.userPosts = [rep]; state.supabasePosts = [source];
+    const fil = renderPostHTML(rep);
+    await openPost(rep.id);
+    const detail = document.querySelector("#postDetailContent .post-citee");
+    state.supabasePosts = [];
+    return { fil: fil.includes(ancienne), detail: detail?.innerHTML.includes(ancienne),
+      texte: detail?.textContent, vignette: carteCiteeHTML(rep).includes(ancienne) };
+  });
+  expect(resultat).toMatchObject({ fil: false, detail: false, vignette: false });
+  expect(resultat.texte).toContain("Ma poterie");
 });

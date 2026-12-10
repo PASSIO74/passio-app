@@ -9796,6 +9796,8 @@ async function supaLoadPosts(offset = 0, authorId = null, options = {}) {
     let sources = [];
     let sourcesLues = false;
     if (idsCites.length) {
+      const refusAcces = (erreur, statut) => [401, 403].includes(Number(statut || erreur?.status))
+        || erreur?.code === "42501";
       try {
         const reponse = await _interroger(COLONNES, idsCites);
         if (!reponse.error && Array.isArray(reponse.data)) {
@@ -9803,8 +9805,13 @@ async function supaLoadPosts(offset = 0, authorId = null, options = {}) {
             && !postSupprime(r.id) && !(state.user.blocked || []).includes(r.author_id));
           sources = await passioMediaProteges.projeterHeritageLignes(lignes);
           sourcesLues = true;
+        } else if (refusAcces(reponse.error, reponse.status)) {
+          sourcesLues = true;
         }
-      } catch (e) { diagLog("lecture des publications citées", e && e.message); }
+      } catch (e) {
+        sourcesLues = refusAcces(e);
+        diagLog("lecture des publications citées", e && e.message);
+      }
       if (!lectureValide()) return [];
     }
     const likeReadTokens = new Map(postIds.map(id => [id, _postLikeReadToken(id)]));

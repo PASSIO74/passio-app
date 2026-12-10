@@ -10494,6 +10494,14 @@ function carteCiteeHTML(p) {
   }
   const copie = p.sharedReelData || {};
   const original = source ? passioMediaProteges.contextualiser(source, { type: "posts", id: id }) : null;
+  const heritage = projectionHeritageLecture();
+  // Les sources réseau ont déjà été projetées. Une copie locale ancienne ou
+  // une vignette historique attend sa référence protégée avant affichage.
+  if (original) {
+    for (const champ of ["image", "photo", "poster", "coverPhotoUrl", "video", "audio"]) {
+      if (heritage.candidat(original[champ])) original[champ] = null;
+    }
+  }
   const auteur = original?.authorName || copie.authorName || "Passionné";
   const profil = { id: original?.authorId, photoUrl: original?.authorAvatar, profileEmoji: original?.authorEmoji || copie.authorEmoji || "✨",
     avatar: original?.authorColor || copie.authorColor };
@@ -10502,8 +10510,8 @@ function carteCiteeHTML(p) {
   const activite = original?.sharedReelData?.kind === "event";
   const texte = original ? (activite ? "" : original.text || original.caption) : copie.text;
   const visuel = original ? mediaPublicationFilHTML(original, passion) : "";
-  const image = !visuel && (original?.poster || original?.photo || original?.coverPhotoUrl || copie.media);
-  const media = visuel || (image && !/^data:/i.test(image) ? '<div class="post-media"><img class="post-citee-media" '
+  const image = !visuel && (original ? original.poster || original.photo || original.coverPhotoUrl : copie.media);
+  const media = visuel || (image && !heritage.candidat(image) && !/^data:/i.test(image) ? '<div class="post-media"><img class="post-citee-media" '
     + passioMediaProteges.attributImage(image) + '="' + safeUrlAttr(image) + '" alt="" loading="lazy" decoding="async" onerror="imageFilIndisponible(this)"></div>' : "");
   return '<div class="post-citee" data-citee="' + escapeHtml(id) + '" data-bobine="' + (bobine ? "1" : "0") + '"'
     + ' onclick="event.stopPropagation();if(!event.target.closest(\'button,a,audio,video,[role=button]\'))ouvrirPublicationCitee(this)">'
@@ -12447,6 +12455,7 @@ function carteActiviteFilHTML(p) {
   // partagé sinon ; elle est d'autrui → échappée, et bornée à 3 lignes en CSS.
   const desc = String((ev && ev.desc) || se.desc || "").replace(/\s+/g, " ").trim();
   let photo = (ev && ev.coverUrl) || se.coverUrl || "";
+  if (projectionHeritageLecture().candidat(photo)) photo = "";
   if (/^data:/.test(String(photo))) photo = (ev && ev.coverUrl) ? photo : "";
   let jour = "📍", mois = "", quand = "";
   const d = date ? new Date(date) : null;
