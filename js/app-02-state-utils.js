@@ -7089,6 +7089,9 @@ function switchAuthTab(mode) {
   // la case de consentement, elle, a besoin d'une rangée, d'où son cas à part.
   const nameWrap = document.getElementById("authNameWrap");
   if (nameWrap) nameWrap.style.display = mode === "signup" ? "" : "none";
+  const handleWrap = document.getElementById("authHandleWrap");
+  if (handleWrap) handleWrap.style.display = mode === "signup" ? "" : "none";
+  erreurIdentifiantInscription("");
   const anneeWrap = document.getElementById("authBirthYearWrap");
   if (anneeWrap) anneeWrap.style.display = mode === "signup" ? "" : "none";
   // ⚠️ `flex`, PAS `""` : `label.field` est `display:block` en CSS, et la case
@@ -7589,6 +7592,10 @@ async function accepterConsentementRequis() {
     saveState();
   } catch (e) {}
   try { localStorage.removeItem(CONSENTEMENT_REQUIS_KEY); } catch (e) {}
+  if (typeof _identifiantApresConsentementUid !== "undefined" && _identifiantApresConsentementUid === compteAccord) {
+    _identifiantApresConsentementUid = null;
+    setTimeout(() => { if (MY_UID === compteAccord) supaEnsureProfileExists(); }, 0);
+  }
   if (!caseAccord.closest("#modalBackdrop.active")) {
     if (typeof oublierQrDeConsentement === "function") oublierQrDeConsentement();
     return true;
@@ -7693,6 +7700,48 @@ function _showAuthMsg(text, type) {
 // compte s'appelait donc « Passionné », nom de repli de `supaEnsureProfileExists`.
 // La correction ne déplace pas l'étape : elle pose la question au SEUL écran que
 // tout compte traverse, le formulaire de création.
+function normaliserIdentifiant(v) {
+  return String(v || "").trim().replace(/^@/, "").toLowerCase();
+}
+
+function refusIdentifiant(handle) {
+  if (!/^[a-z0-9._]{3,30}$/.test(handle) || !/[a-z0-9]/.test(handle)) {
+    return "Utilise 3 à 30 caractères, dont au moins une lettre ou un chiffre.";
+  }
+  return nomCompteReserve(handle) ? "Cet identifiant est réservé. Essaie une autre variante." : "";
+}
+
+function erreurIdentifiantInscription(message) {
+  const champ = document.getElementById("authHandle");
+  const erreur = document.getElementById("authHandleErreur");
+  if (!champ || !erreur) return;
+  erreur.hidden = !message;
+  erreur.textContent = message;
+  if (message) { champ.setAttribute("aria-invalid", "true"); champ.focus(); }
+  else champ.removeAttribute("aria-invalid");
+}
+
+// Le contrôle avant de quitter le formulaire est indicatif. L'index unique
+// tranche à la création du profil, y compris si un autre compte vient de choisir le même.
+async function lireIdentifiantInscription() {
+  const champ = document.getElementById("authHandle");
+  const brut = champ?.value.trim() || "";
+  if (!brut) return "";
+  const handle = normaliserIdentifiant(brut);
+  let erreur = refusIdentifiant(handle);
+  if (!erreur) {
+    try {
+      const rep = await supa.from("profiles").select("handle").eq("handle", handle).limit(1);
+      if (rep.error) throw rep.error;
+      if (rep.data?.length) erreur = "Cet identifiant est déjà pris. Essaie une autre variante.";
+    } catch (e) { erreur = "Impossible de vérifier cet identifiant. Réessaie dans un instant."; }
+  }
+  if (_authMode !== "signup" || champ.value.trim() !== brut) return null;
+  if (erreur) { erreurIdentifiantInscription(erreur); return null; }
+  champ.value = handle;
+  return handle;
+}
+
 function identifiantHTML(handle) {
   return handle ? '<span class="profil-identifiant">@' + escapeHtml(handle) + '</span>' : "";
 }
@@ -8019,7 +8068,16 @@ async function onbDoAuth() {
   try {
     let result;
     // Jeton anti-robots : `undefined` tant que le captcha est inactif (appel inchangé).
+    const handle = _mode === "signup" ? await lireIdentifiantInscription() : "";
+    if (handle === null || _authMode !== _mode) {
+      if (btn) { btn.disabled = false; btn.textContent = _authMode === "signup" ? "Créer mon compte" : "Se connecter"; }
+      return;
+    }
     const captchaToken = await captchaJeton();
+    if (_authMode !== _mode || (_mode === "signup" && normaliserIdentifiant(document.getElementById("authHandle")?.value) !== handle)) {
+      if (btn) { btn.disabled = false; btn.textContent = _authMode === "signup" ? "Créer mon compte" : "Se connecter"; }
+      return;
+    }
     if (_authMode === "signin") {
       result = await supa.auth.signInWithPassword(Object.assign({ email, password: pwd }, captchaToken !== undefined ? { options: { captchaToken } } : {}));
     } else {
@@ -8061,6 +8119,7 @@ async function onbDoAuth() {
       const _invitation = (typeof invitationPourInscription === "function") ? invitationPourInscription() : {};
       result = await supa.auth.signUp({ email, password: pwd, options: Object.assign({ data: Object.assign({
         name: nom, display_name: nom,
+        ...(handle ? { passio_signup_handle: handle } : {}),
         // Relue par `admissionRappelServeur` (app-07) à la première session,
         // qui la déclare enfin au serveur (`declare_birth_year`).
         birth_year: _anneeNaissance,

@@ -8423,7 +8423,22 @@ function _confidentialiteDeLaLigneMinimale(g) {
 // du SDK chargée, l'option peut être ignorée et l'en-tête
 // `Prefer: resolution=merge-duplicates` partir à sa place — donc un ÉCRASEMENT,
 // exactement ce qu'on interdit ici. `insert` a la même sémantique partout.
+// Un choix concurrent et la première création avec Google partagent le même formulaire.
+async function choisirIdentifiantProfil(message) {
+  do {
+    const saisie = await demanderTexte({ titre: "Choisir mon nom d’utilisateur", texte: message,
+      placeholder: "@benjamin.rando", max: 31, libelle: "Enregistrer", annuler: "Recevoir un identifiant automatique" });
+    if (saisie === null) return "";
+    const handle = normaliserIdentifiant(saisie);
+    message = refusIdentifiant(handle);
+    if (!message) return handle;
+  } while (true);
+}
+
+let _identifiantApresConsentementUid = null;
+
 async function _insertProfilMinimalSiAbsent(uname, g) {
+  if (window._recuperationMotDePasse) return false;
   var ligne = {
     id: MY_UID,
     username: uname || "Profil",
@@ -8436,6 +8451,29 @@ async function _insertProfilMinimalSiAbsent(uname, g) {
     rs_links: [],
   };
   try {
+    // La métadonnée suit le compte qui confirme son e-mail, même sur un autre appareil.
+    // On ne l'utilise qu'à l'INSERT, jamais pour renommer un profil existant.
+    if (typeof supa.auth?.getSession === "function") {
+      const session = await supa.auth.getSession();
+      if (session?.error || MY_UID !== ligne.id) return false;
+      const user = session?.data?.session?.user;
+      if (user && user.id !== ligne.id) return false;
+      const choix = user?.user_metadata?.passio_signup_handle;
+      if (typeof choix === "string" && !refusIdentifiant(choix)) {
+        ligne.handle = choix;
+      } else if (user?.app_metadata?.provider === "google") {
+        if (!user.user_metadata?.cgu_accepted_at || consentementRequis()) {
+          _identifiantApresConsentementUid = ligne.id;
+          return false;
+        }
+        const propre = await supa.from("profiles").select("id").eq("id", ligne.id).maybeSingle();
+        if (propre.error || MY_UID !== ligne.id) return false;
+        if (propre.data) return true;
+        const handle = await choisirIdentifiantProfil("Ton @identifiant permettra aux autres de te retrouver. Utilise 3 à 30 lettres, chiffres, points ou tirets bas.");
+        if (MY_UID !== ligne.id) return false;
+        if (handle) ligne.handle = handle;
+      }
+    }
     var r = await supa.from("profiles").insert(ligne);
     // Même filet que le chemin normal : une colonne absente (migration non
     // appliquée sur ce projet) est retirée, et l'insert retenté.
@@ -8444,6 +8482,18 @@ async function _insertProfilMinimalSiAbsent(uname, g) {
       if (!r || !r.error || _conflitClePrimaireProfiles(r.error)) break;
       if (String(r.error.message || "").indexOf(col) === -1) continue;
       delete ligne[col];
+      r = await supa.from("profiles").insert(ligne);
+    }
+    while (ligne.handle && String(r?.error?.code) === "23505" && /profiles_handle_unique|Key\s*\(handle\)/i.test((r.error.message || "") + " " + (r.error.details || ""))) {
+      // Un profil créé dans un autre onglet fait foi, même si son ancien choix a été repris.
+      if (MY_UID !== ligne.id) return false;
+      const propre = await supa.from("profiles").select("id").eq("id", ligne.id).maybeSingle();
+      if (propre.error || MY_UID !== ligne.id) return false;
+      if (propre.data) return true;
+      const handle = await choisirIdentifiantProfil("@" + ligne.handle + " vient d’être pris. Choisis un autre nom d’utilisateur.");
+      if (MY_UID !== ligne.id) return false;
+      if (handle) ligne.handle = handle;
+      else delete ligne.handle;
       r = await supa.from("profiles").insert(ligne);
     }
     if (!r.error) return true;
@@ -8653,7 +8703,7 @@ let _profilAssureUid = null;        // UID dont la ligne est CONFIRMÉE en base
 let _profilAssureEnCours = null;    // { uid, p } — promesse partagée par les appels simultanés
 
 // Appelée à la purge du compte et à tout changement d'utilisateur.
-function _resetProfilAssure() { _profilAssureUid = null; _profilAssureEnCours = null; }
+function _resetProfilAssure() { _profilAssureUid = null; _profilAssureEnCours = null; _identifiantApresConsentementUid = null; }
 window._resetProfilAssure = _resetProfilAssure;
 
 // ── LA PREUVE PEUT VENIR D'AILLEURS QUE D'UN INSERT (2026-09-09) ──────────
