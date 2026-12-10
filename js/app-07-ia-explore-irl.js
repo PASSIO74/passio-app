@@ -5733,11 +5733,13 @@ function openEventDetails(id, remplaceModale = false) {
     // cumule trois contextes (attribut, chaîne JS, innerHTML) : `escapeJsArg` protégeait
     // les deux premiers, et le décodage de l'attribut rendait la balise au troisième
     // (audit 2026-11-06). Le repli passe donc par le DOM, en texte.
-    coverEl.innerHTML = `<img loading="lazy" decoding="async" class="event-detail-cover" ${passioMediaProteges.attributImage(urlMediaDirecte(ev.coverUrl))}="${safeUrlAttr(urlMediaDirecte(ev.coverUrl))}" alt=""/>`;
+    coverEl.innerHTML = `<img loading="eager" decoding="async" class="event-detail-cover" ${passioMediaProteges.attributImage(urlMediaDirecte(ev.coverUrl))}="${safeUrlAttr(urlMediaDirecte(ev.coverUrl))}" alt=""/>`;
     const coverImg = coverEl.querySelector("img");
     if (coverImg) {
       const coverFb = ev.emoji || passion.emoji || "✨";
       coverImg.addEventListener("error", function () {
+        // Une ancienne image peut echouer apres une autre ouverture ou relecture.
+        if (coverImg.parentNode !== coverEl) return;
         const repli = document.createElement("div");
         repli.className = "event-detail-cover-placeholder";
         repli.textContent = coverFb;

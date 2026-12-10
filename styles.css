@@ -2406,6 +2406,12 @@
       flex-shrink: 0;
       overflow: hidden;
     }
+    /* Dimensionner le parent intermediaire : le 100% de l'image doit
+       correspondre au heros, pas a sa hauteur intrinseque. */
+    #eventDetailCover {
+      position: absolute;
+      inset: 0;
+    }
     .event-detail-cover {
       width: 100%; height: 100%;
       object-fit: cover; display: block;
