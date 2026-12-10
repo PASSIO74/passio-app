@@ -9646,9 +9646,14 @@ async function supaLoadPosts(offset = 0, authorId = null, options = {}) {
     // Une PWA peut encore servir l'ancien module de cartes pendant la mise à jour.
     var COLONNES = "id, author_id, passion_id, mood, content, media_url, created_at, edited_at, is_reel, overlays, vlog, shared_from_post_id, shared_data, event_id, profiles!author_id(username,emoji,color,avatar_url,is_private)";
     if (compacte) COLONNES = PassioCartesFil.colonnesDirectes;
-    async function _interroger(cols) {
+    async function _interroger(cols, idsCites) {
       let q = supa.from("posts").select(cols);
       if (compacte && typeof q.setHeader === "function") q = q.setHeader("Accept", PassioCartesFil.acceptDirect);
+      if (idsCites) {
+        const resultat = await q.in("id", idsCites).limit(idsCites.length);
+        if (compacte && Array.isArray(resultat.data)) resultat.data = resultat.data.map(PassioCartesFil.normaliserLigneDirecte);
+        return resultat;
+      }
       if (authorId) q = q.eq("author_id", authorId);
       if (options.pagePassions) q = q.in("passion_id", options.pagePassions.ids);
       if (options.postId) q = q.eq("id", options.postId);
@@ -9689,7 +9694,8 @@ async function supaLoadPosts(offset = 0, authorId = null, options = {}) {
     // IRL v2 n'est pas appliquée, un SELECT nommant `event_id` échoue en bloc
     // et VIDERAIT le fil. On réessaie sans la colonne plutôt que de tout perdre.
     if (error && /event_id/.test(error.message || "")) {
-      ({ data, error, status } = await _interroger(COLONNES.replace(", event_id,", ",")));
+      COLONNES = COLONNES.replace(", event_id,", ",");
+      ({ data, error, status } = await _interroger(COLONNES));
     }
     if (error) {
       diagLog("feed_lecture: " + error.message);
@@ -9766,8 +9772,9 @@ async function supaLoadPosts(offset = 0, authorId = null, options = {}) {
     // eux-mêmes). Filtré côté client (le feed/bobines/profil visité passent tous
     // par ici) — filet visuel de beta, pas une barrière RLS.
     const _following = (state.user && state.user.following) || [];
-    data = (data || []).filter(r =>
-      !r.profiles?.is_private || r.author_id === MY_UID || _following.includes(r.author_id));
+    const auteurVisible = r =>
+      !r.profiles?.is_private || r.author_id === MY_UID || _following.includes(r.author_id);
+    data = (data || []).filter(auteurVisible);
     // 🪦 Publications supprimées : elles ne doivent JAMAIS revenir par une page
     // serveur. C'est le point d'étranglement de TOUTES les lectures de posts
     // (fil, rafraîchissement 60 s, pull-to-refresh, retour d'arrière-plan,
@@ -9782,6 +9789,31 @@ async function supaLoadPosts(offset = 0, authorId = null, options = {}) {
     // page (`fil_compteurs`), et les quatre lectures d'avant en repli tant que
     // la fonction n'est pas en base.
     const postIds = data.map(r => r.id);
+    const idsPage = new Set(postIds);
+    const idsCites = [...new Set(data.map(r => r.shared_from_post_id).filter(id => id && !idsPage.has(id)))];
+    // Une lecture groupée retrouve aussi la source d'une ancienne republication.
+    // Ces lignes ne changent ni la page du fil, ni son curseur, ni ses compteurs.
+    let sources = [];
+    let sourcesLues = false;
+    if (idsCites.length) {
+      const refusAcces = (erreur, statut) => [401, 403].includes(Number(statut || erreur?.status))
+        || erreur?.code === "42501";
+      try {
+        const reponse = await _interroger(COLONNES, idsCites);
+        if (!reponse.error && Array.isArray(reponse.data)) {
+          const lignes = reponse.data.filter(r => idsCites.includes(r.id) && auteurVisible(r)
+            && !postSupprime(r.id) && !(state.user.blocked || []).includes(r.author_id));
+          sources = await passioMediaProteges.projeterHeritageLignes(lignes);
+          sourcesLues = true;
+        } else if (refusAcces(reponse.error, reponse.status)) {
+          sourcesLues = true;
+        }
+      } catch (e) {
+        sourcesLues = refusAcces(e);
+        diagLog("lecture des publications citées", e && e.message);
+      }
+      if (!lectureValide()) return [];
+    }
     const likeReadTokens = new Map(postIds.map(id => [id, _postLikeReadToken(id)]));
     // RV-39 : les réactions d'autrui déjà sur MES copies avant la lecture — les
     // seules que sa réponse a le droit de retirer (`_recopierReactionsAutrui`, app-04).
@@ -9806,7 +9838,7 @@ async function supaLoadPosts(offset = 0, authorId = null, options = {}) {
     if (!lectureValide()) return [];
     memoriserPage();
     servir();
-    return data.map((r, idx) => {
+    const cartes = data.concat(sources).map((r, idx) => {
       // Compléments en échec (D14-01) : la copie précédente fait foi, rien n'est
       // remis à zéro ; une publication jamais vue retombe sur le vide.
       const cpl = complements.parPost.get(r.id)
@@ -9972,6 +10004,7 @@ async function supaLoadPosts(offset = 0, authorId = null, options = {}) {
           }
         })() }),
       };
+      if (idx >= data.length) return loadedPost;
       // Mes publications vivent AUSSI dans `userPosts`, que `findPostAnywhere`
       // préfère : le total exact s'y écrit, sinon la discussion s'ouvre sur un
       // total recalé à la page (30) au lieu du compte serveur.
@@ -9997,6 +10030,20 @@ async function supaLoadPosts(offset = 0, authorId = null, options = {}) {
       _feedRevisionsAffichees.set(carte, [r.xmin, r.profiles?.xmin, _pmpRef && _pmpPresentation ? r.media_url : ""].join(":"));
       return carte;
     });
+    const parId = new Map(cartes.map(p => [p.id, p]));
+    const page = cartes.slice(0, data.length);
+    for (const p of page) {
+      const source = p.sharedReel && parId.get(p.sharedReel);
+      if (!p.sharedReel) continue;
+      if (source && source !== p) {
+        // Une référence circulaire ne doit jamais entrer dans l'état client.
+        const { _originalCite, ...original } = source;
+        p._originalCite = original;
+      } else if (sourcesLues) {
+        p._originalCite = null;
+      }
+    }
+    return page;
   } catch(e) {
     if (options.propagerErreur) throw e;
     // Une exception qui n'est pas réseau ne dit rien du réseau : verdict inchangé.
@@ -15749,7 +15796,7 @@ function _feedPostsSig(posts) {
     return (posts || []).map(function(p) {
       // Signature = ce qui change l'affichage : le compte affiché (le total
       // serveur, pas la longueur des deux aperçus) et l'aperçu de tête.
-      return p.id + ":" + (_feedRevisionsAffichees.get(p) || "") + ":" + (p.likes || 0) + ":" + nbCommentairesPost(p) + ":" + (((p.comments || [])[0] || {}).id || "") + ":" + ((p.reactions || []).length || 0);
+      return p.id + ":" + (_feedRevisionsAffichees.get(p) || "") + ":" + (p.likes || 0) + ":" + nbCommentairesPost(p) + ":" + (((p.comments || [])[0] || {}).id || "") + ":" + ((p.reactions || []).length || 0) + signaturePublicationCitee(p);
     }).join("|");
   } catch (e) { return "err" + Date.now(); }
 }
