@@ -508,7 +508,7 @@ function _liensMessage(safe) {
 }
 function _commentBodyHtml(txt) {
   return _looksLikeMediaUrl(txt)
-    ? '<img loading="lazy" decoding="async" ' + passioMediaProteges.attributImage(txt) + '="' + safeUrlAttr(txt) + '" style="max-width:160px;border-radius:10px;margin-top:2px;display:block;" alt="GIF" />'
+    ? '<img loading="lazy" decoding="async" ' + passioMediaProteges.attributImage(txt) + '="' + safeUrlAttr(txt) + '" style="max-width:160px;max-height:200px;object-fit:contain;border-radius:10px;margin-top:2px;display:block;" alt="GIF" />'
     : _linkifyText(escapeHtml(txt || ""));
 }
 // Ouvre le profil d'un pseudo @mentionné (recherche insensible à la casse dans

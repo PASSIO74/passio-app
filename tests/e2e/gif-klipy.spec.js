@@ -271,6 +271,11 @@ test("⑥ bis l'aperçu des commentaires (fil, activité) peint le GIF, jamais s
       gif: lire("c_gif_apercu"), txt: lire("c_txt_apercu"),
       evImg: !!ev.querySelector(".ev-cmt-preview img"), evTexte: ev.querySelector(".ev-cmt-preview").textContent,
       hostile: _texteApercuCommentaire('https://media.giphy.com/a" onerror="window.__pwn()'),
+      // Un aperçu se charge sans geste : seul l'HÔTE d'un fournisseur de GIF y est admis.
+      tiers: _estGifApercu("https://traceur.example/p.png"),
+      chemin: _estGifApercu("https://traceur.example/giphy.com/x.gif"),
+      suivi: _estGifApercu(gif + " regarde ça"),
+      src: (boite.querySelector('[data-commentid="c_gif_apercu"] .comment-text img') || {}).outerHTML || "",
     };
   }, GIF);
   expect(r.gif.img, "le GIF est une image dans l'aperçu du fil").toBeTruthy();
@@ -281,6 +286,10 @@ test("⑥ bis l'aperçu des commentaires (fil, activité) peint le GIF, jamais s
   expect(r.evImg, "le GIF est une image dans l'aperçu d'une activité").toBe(true);
   expect(r.evTexte).not.toContain("klipy");
   expect(r.hostile).not.toMatch(/"\s*onerror=/);
+  expect(r.src).toContain(GIF);
+  expect(r.tiers, "une image d'un hôte quelconque reste du texte dans l'aperçu").toBe(false);
+  expect(r.chemin, "le nom du fournisseur dans le CHEMIN ne suffit pas").toBe(false);
+  expect(r.suivi, "une adresse suivie de texte reste du texte").toBe(false);
 });
 
 test("⑦ configuration et CSP : KLIPY appelé, Tenor parti, Giphy en réserve", async () => {

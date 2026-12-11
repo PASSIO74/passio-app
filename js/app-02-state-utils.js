@@ -12659,12 +12659,24 @@ function mediaPublicationFilHTML(p, passion) {
   return media;
 }
 
-// Le texte d'un commentaire dans un APERÇU (carte du fil, carte d'activité) : un
-// commentaire dont le texte EST une URL de GIF se peint en image, comme dans la
-// discussion (`_commentBodyHtml`, app-04) — l'aperçu écrivait l'adresse en clair
-// (2026-12-11). Tout le reste demeure du texte échappé, sans lien.
+// Le texte d'un commentaire dans un APERÇU (carte du fil, carte d'activité, bobine) :
+// un commentaire dont le texte EST l'adresse d'un GIF se peint en image, comme dans
+// la discussion (`_commentBodyHtml`, app-04) — l'aperçu écrivait l'adresse en clair
+// (2026-12-11). Plus strict que la discussion, parce qu'un aperçu se charge sans
+// aucun geste du lecteur : l'adresse seule, sans espace, et sur l'HÔTE d'un
+// fournisseur de GIF (jamais « n'importe où dans la chaîne ») — sinon un commentaire
+// ferait requêter un serveur tiers à tout appareil qui affiche la carte. Tout le
+// reste demeure du texte échappé, sans lien.
+function _estGifApercu(txt) {
+  var t = String(txt == null ? "" : txt).trim();
+  if (!/^https:\/\/\S+$/i.test(t)) return false;
+  var hote = "";
+  try { hote = new URL(t).hostname.toLowerCase(); } catch (e) { return false; }
+  return /(^|\.)(klipy\.com|giphy\.com|tenor\.com)$/.test(hote)
+    && typeof _looksLikeMediaUrl === "function" && _looksLikeMediaUrl(t);
+}
 function _texteApercuCommentaire(txt) {
-  if (typeof _looksLikeMediaUrl === "function" && typeof _commentBodyHtml === "function" && _looksLikeMediaUrl(txt)) {
+  if (typeof _commentBodyHtml === "function" && _estGifApercu(txt)) {
     return _commentBodyHtml(String(txt).trim());
   }
   return escapeHtml(txt || "");

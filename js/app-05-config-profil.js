@@ -4082,7 +4082,7 @@ function loadReelComments(postId) {
             <span class="reel-comment-name" onclick="openUserProfile('${escapeJsArg(c.authorId)}')">${escapeHtml(commenter.name)}</span>
             <span class="reel-comment-badge">${timeStr}</span>
           </div>
-          <div class="reel-comment-text">${escapeHtml(c.text || c.content || "")}</div>
+          <div class="reel-comment-text">${_texteApercuCommentaire(c.text || c.content || "")}</div>
           <div class="reel-comment-footer">
             <button type="button" class="reel-comment-like ${isLiked ? 'liked' : ''}" aria-pressed="${isLiked ? 'true' : 'false'}" aria-label="J'aime ce commentaire — ${likesCount}" onclick="likeReelComment('${escapeJsArg(postId)}', ${idx})">${coeurCommentaire(isLiked, likesCount)} ${likesCount}</button>
             <button type="button" class="reel-comment-reply" aria-label="Répondre à ${escapeHtml(commenter.name)}" onclick="replyToReelCommentBox('${escapeJsArg(postId)}', ${idx}, '${escapeJsArg(commenter.name)}')">💬 Répondre</button>
