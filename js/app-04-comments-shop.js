@@ -5206,6 +5206,10 @@ async function openUserProfile(authorId, source) {
   var seenIds = new Set();
   var userPosts = localPosts.filter(function(p) {
     if (!p || !p.id || seenIds.has(p.id)) return false;
+    // Un repartage dont l'original m'est illisible (compte privé que je ne
+    // suis pas, supprimé, masqué) n'a rien à montrer : même règle que le fil
+    // (`repartageMasquePourMoi`, app-02, 2026-12-11).
+    if (typeof repartageMasquePourMoi === "function" && repartageMasquePourMoi(p)) return false;
     seenIds.add(p.id);
     return true;
   }).sort(function(a,b) { return (b.createdAt||0) - (a.createdAt||0); });
