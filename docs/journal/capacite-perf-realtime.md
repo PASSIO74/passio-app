@@ -3545,18 +3545,20 @@ jamais le compte de « j'aime », qui n'allait que sur la copie serveur. Le file
 (`_postLikeRefreshTour`) écrit bien toutes les copies, mais il ne retient qu'une carte qui a une copie serveur
 dans `_postLikeCopies` : une publication à moi absente du fil n'en avait aucune, car la relecture de mes
 publications (`rapatrierMesPublications`, app-06) range les siennes dans `window._mesPublicationsServeur`, que
-`_postLikeCopies` ignorait. Et `userPosts` voyage dans `user_state` : tous les appareils du compte portaient le
-même 0.
+`_postLikeVisibleIds` ignorait. Et `userPosts` voyage dans `user_state` : tous les appareils du compte portaient
+le même 0.
 
-**Le remède (client seul : aucune migration, aucune RLS, aucune requête de plus).**
+**Le remède (client seul : aucune migration, aucune RLS, aucune requête de plus à l'ouverture).**
 - `_postLikeRecopierMesCopies` (app-03), appelée par `_postLikeReconcileLoaded` dans sa seule branche RETENUE :
   compte lu par la fonction (`likesLusLe`, ni repli ni échec), aucun geste en vol, réponse la plus fraîche
   (`filLuLe`). MON `liked` reste local, comme dans `_postLikeAppliquerCompte`. Un état déjà juste ne réécrit
   rien ; un changement sauvegarde (le blob se corrige au passage) et repeint en place (`_paintPostLike` : la
   page de la publication, la ligne « Aimé par », le profil).
-- `_postLikeCopies` compte `window._mesPublicationsServeur` : la page d'une publication à moi absente du fil
-  suit le compteur relu à l'écran, comme celle d'une publication d'autrui. Le budget du filet ne change pas
-  (trois cartes visibles par tour au plus).
+- `_postLikeVisibleIds` reconnaît `window._mesPublicationsServeur` (`_maPublicationRelue`) comme la preuve
+  qu'une publication à moi existe en base, dès qu'elle a une copie que le filet écrit (ma copie `userPosts`) :
+  la page d'une publication à moi absente du fil suit le compteur relu à l'écran, comme celle d'une
+  publication d'autrui. Le budget du filet ne change pas (trois cartes visibles par tour au plus), mais mes
+  publications à l'écran (page, mon profil) le partagent désormais avec le fil.
 
 ⚠️ **LE PIÈGE DU LOT : recopier comme `commentsTotal`, à côté de lui, AVANT la réconciliation.** C'est la
 correction qui vient d'abord, et elle est fausse deux fois. Une lecture partie avant mon j'aime défaisait mon geste
@@ -3564,10 +3566,17 @@ en vol, puis la réconciliation recopiait ce compte périmé sur la copie serveu
 copie). Et un instantané plus vieux, arrivé le dernier (le profil et une relance croisés), ramenait l'ancien
 compte. Les verrous ③ et ④ rougissent sur cette version.
 
+⚠️ **ET `_mesPublicationsServeur` HORS DE `_postLikeCopies` (contre-revue de la PR, 2026-12-11).** La première
+version l'y ajoutait. Or cette relecture n'a lieu qu'au DÉMARRAGE, et `postAimeParMoi` adopte le `liked` de toute
+copie `fromSupabase` : un j'aime posé sur ma propre publication puis retiré depuis un autre appareil se
+rallumait pour toute la session, et repartait dans `likedPosts`, donc dans `user_state`. Elle ne sert plus que de
+preuve d'existence au filet des cartes ; le compte lu s'écrit sur les copies de `_postLikeCopies`. Verrou ⑥.
+
 **Ce que le lot ne fait pas, dit tel quel.** Une publication à moi plus ancienne que les 60 que relit
 `rapatrierMesPublications`, et absente du fil, garde le compte de sa dernière lecture jusqu'à ce qu'une page qui
 la contient soit relue. Le repli (`fil_compteurs` absente) ne pose pas `likesLusLe` : il ne recopie pas.
 
-**Verrous.** `tests/e2e/likes-mes-publications.spec.js` (5 cas, navigateur, rien n'est écrit), éprouvé par
+**Verrous.** `tests/e2e/likes-mes-publications.spec.js` (6 cas, navigateur, rien n'est écrit), éprouvé par
 RÉINJECTION : sans la recopie, ① ② ④ ⑤ ; sans comparer à l'état présent, ② ; recopie naïve avant la
-réconciliation, ③ ④ ; sans `_mesPublicationsServeur` dans `_postLikeCopies`, ⑤.
+réconciliation, ③ ④ ; sans le repli de `_postLikeVisibleIds` sur `_mesPublicationsServeur`, ⑤ ;
+`_mesPublicationsServeur` dans `_postLikeCopies`, ⑥.

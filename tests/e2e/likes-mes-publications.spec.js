@@ -10,7 +10,8 @@
 // `supaLoadPosts` (app-08) n'y recopiait que `commentsTotal` : le compte lu par
 // `fil_compteurs` n'allait que sur la copie serveur. Et une publication à moi
 // absente du fil n'avait aucune copie serveur visible des compteurs relus à
-// l'écran : `_postLikeCopies` (app-03) ignorait `window._mesPublicationsServeur`.
+// l'écran : `_postLikeVisibleIds` (app-03) ne reconnaissait pas
+// `window._mesPublicationsServeur` comme la preuve qu'elle existe en base.
 // Mesuré en production le 2026-12-11 (canal ①) : `post_likes` portait la ligne,
 // le blob `user_state` du compte portait `likes: 0` pour la même publication.
 //
@@ -25,12 +26,16 @@
 //   ③ mon geste EN VOL n'est pas écrasé par une lecture partie avant lui ;
 //   ④ une réponse plus VIEILLE arrivée après une plus fraîche ne défait rien ;
 //   ⑤ la page d'une publication à moi absente du fil suit le compteur relu à
-//     l'écran (`fil_likes_visibles`), sans rechargement.
+//     l'écran (`fil_likes_visibles`), sans rechargement ;
+//   ⑥ le `liked` de cette relecture, qui n'a lieu qu'au démarrage, n'est jamais
+//     réadopté : un j'aime retiré depuis un autre appareil ne se rallume pas
+//     (contre-revue de la PR : `_mesPublicationsServeur` hors de `_postLikeCopies`).
 // Éprouvée par RÉINJECTION (2026-12-11) — chaque mutation rougit le cas qui la
 // vise : sans la recopie, ①, ②, ④ et ⑤ ; recopie sans comparer à l'état
 // présent, ② ; recopie naïve dans `supaLoadPosts`, AVANT la réconciliation
-// (hors de la branche retenue de `_postLikeReconcileLoaded`), ③ et ④ ; sans
-// `_mesPublicationsServeur` dans `_postLikeCopies`, ⑤.
+// (hors de la branche retenue de `_postLikeReconcileLoaded`), ③ et ④ ; sans le
+// repli sur `_mesPublicationsServeur` dans `_postLikeVisibleIds`, ⑤ ; avec
+// `_mesPublicationsServeur` dans `_postLikeCopies` (la première version), ⑥.
 // Fiche : `docs/journal/capacite-perf-realtime.md`, « ❤️ MES PUBLICATIONS ».
 // ═══════════════════════════════════════════════════════════════════════════
 const { test, expect } = require("@playwright/test");
@@ -73,6 +78,7 @@ async function preparer(page, opts = {}) {
 
     // ── Le « serveur » : le compte de `post_likes`, des lectures journalisées ──
     window.__likes = { [o.P]: o.likesServeur };
+    window.__aime = {};                      // mon j'aime, tel que la base le connaît
     window.__lectures = [];
     window.__rpcMode = "ok";
     window.__rpcDelais = [];
@@ -89,7 +95,7 @@ async function preparer(page, opts = {}) {
       if (__rpcMode === "erreur") return Promise.resolve({ data: null, error: { code: "57014", message: "canceling statement due to statement timeout" }, status: 500 });
       const reponse = { data: (args._post_ids || []).map((id) => fn === "fil_likes_visibles"
         ? { post_id: id, likes: __likes[id] || 0 }
-        : { post_id: id, likes: __likes[id] || 0, aime: false, commentaires: 0, apercus: [], reactions: [] }), error: null, status: 200 };
+        : { post_id: id, likes: __likes[id] || 0, aime: !!__aime[id], commentaires: 0, apercus: [], reactions: [] }), error: null, status: 200 };
       const delai = fn === "fil_compteurs" && __rpcDelais.length ? __rpcDelais.shift() : 0;
       const promesse = delai ? new Promise((ok) => setTimeout(() => ok(reponse), delai)) : Promise.resolve(reponse);
       // `fil_likes_visibles` passe par `.abortSignal(…)` (`_postLikeLireGroupe`).
@@ -262,5 +268,24 @@ test.describe("Le j'aime d'autrui sur mes publications arrive sur la page de la 
     expect(fin.lues.some((ids) => ids.includes(P))).toBe(true);
     expect(fin.likes, "et ma copie le garde pour la prochaine ouverture").toBe(2);
     await page.evaluate(() => stopPostLikeRefresh());
+  });
+
+  test("⑥ le j'aime de la relecture du démarrage n'est jamais réadopté : retiré depuis un autre appareil, il ne se rallume pas", async ({ page }) => {
+    await preparer(page, { likesLocaux: 1, likesServeur: 1 });
+    const r = await page.evaluate(async (p) => {
+      // Au démarrage, j'avais aimé ma propre publication : la relecture le dit.
+      __aime[p] = true;
+      await rapatrierMesPublications();
+      const relue = (window._mesPublicationsServeur || []).find((x) => x.id === p);
+      // Puis je le retire depuis un autre appareil : la synchronisation de
+      // l'état vide ma liste, la relecture du démarrage n'est pas refaite.
+      state.user.likedPosts = [];
+      __aime[p] = false;
+      const aime = postAimeParMoi(__maCopie());
+      return { relueAime: !!(relue && relue.liked), aime, liste: state.user.likedPosts.slice() };
+    }, P);
+    expect(r.relueAime, "prémisse : la relecture du démarrage porte encore liked").toBe(true);
+    expect(r.aime, "le cœur ne se rallume pas sur une relecture périmée").toBe(false);
+    expect(r.liste, "et la liste locale n'est pas remplie à nouveau (elle voyage dans user_state)").toEqual([]);
   });
 });

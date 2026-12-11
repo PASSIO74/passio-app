@@ -252,12 +252,7 @@ function _postLikeCopies(id) {
   return Array.from(new Set(allPostCopies(id).concat(
     (window._feedExtraPosts || []).filter(p => p.id === id),
     (window._visited && window._visited.posts || []).filter(p => p.id === id),
-    (typeof reelsState === "undefined" ? [] : reelsState.items || []).filter(p => p.id === id),
-    // La relecture de MES publications (`rapatrierMesPublications`, app-06) :
-    // sans elle, une publication à moi absente du fil n'avait aucune copie
-    // serveur ici, et sa carte (page de la publication, mon profil) sortait des
-    // compteurs relus à l'écran (2026-12-11).
-    (window._mesPublicationsServeur || []).filter(p => p && p.id === id)
+    (typeof reelsState === "undefined" ? [] : reelsState.items || []).filter(p => p.id === id)
   )));
 }
 // Le chargement complet du fil reste utile, mais sa réponse peut précéder un
@@ -302,7 +297,8 @@ function _postLikeRecopierMesCopies(id, n) {
     copie = copie || u;
   });
   if (!copie) return false;
-  try { saveState(); } catch (e) {}
+  try { saveState(); }
+  catch (e) { try { diagLog("likes_mes_copies : sauvegarde " + (e && e.message)); } catch (_e) {} }
   try { _paintPostLike(id, postAimeParMoi(copie), n, null, false); }
   catch (e) { try { diagLog("likes_mes_copies : " + (e && e.message)); } catch (_e) {} }
   return true;
@@ -342,6 +338,17 @@ function _postLikeCardVisible(card) {
     return hit && card.contains(hit);
   });
 }
+// ⚠️ UNE PUBLICATION À MOI ABSENTE DU FIL (2026-12-11). Sa seule copie serveur
+// est dans la relecture de MES publications (`rapatrierMesPublications`, app-06),
+// `window._mesPublicationsServeur` : elle prouve que la publication existe en base,
+// et sa carte (page de la publication, mon profil) entre donc dans les compteurs
+// relus à l'écran — le compte lu s'écrit sur ma copie `userPosts`, qui est dans
+// `_postLikeCopies`. Elle n'y entre PAS elle-même : cette relecture n'a lieu qu'au
+// démarrage, et son `liked` périmé serait réadopté par `postAimeParMoi` (un
+// j'aime retiré depuis un autre appareil se rallumerait). Contre-revue de la PR.
+function _maPublicationRelue(id) {
+  return (window._mesPublicationsServeur || []).find(function (p) { return p && p.id === id && p.fromSupabase; }) || null;
+}
 function _postLikeVisibleIds() {
   if (document.hidden || window._rechargementImminent === true) return [];
   // Les visiteurs n'avaient déjà aucun CDC : leur ajouter ces HEAD coûterait
@@ -350,7 +357,8 @@ function _postLikeVisibleIds() {
   const ids = new Set();
   document.querySelectorAll('.post[data-postid], .reel-item[data-post-id]').forEach(function (card) {
     const id = card.getAttribute("data-postid") || card.getAttribute("data-post-id");
-    const post = id && _postLikeCopies(id).find(p => p.fromSupabase);
+    const copies = id ? _postLikeCopies(id) : [];
+    const post = copies.find(p => p.fromSupabase) || (copies.length ? _maPublicationRelue(id) : null);
     if (!post || (typeof isBlocked === "function" && isBlocked(post.authorId))) return;
     if (card.closest("#visitedContent") && window._visited && window._visited.locked) return;
     if (!(typeof postSupprime === "function" && postSupprime(id)) && _postLikeCardVisible(card)) ids.add(id);
