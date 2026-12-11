@@ -270,8 +270,38 @@ function _postLikeReconcileLoaded(post, token, likesLusLe) {
     entry.filLuLe = likesLusLe;
     entry.likesFil = post.likes;
     entry.versionFil = entry.version;
+    _postLikeRecopierMesCopies(post.id, post.likes);
   }
   return post;
+}
+// ⚠️ MES PUBLICATIONS ONT DEUX COPIES — LE COMPTE DE « J'AIME » AUSSI (2026-12-11,
+// même défaut que RV-39 pour les réactions, `docs/journal/capacite-perf-realtime.md`).
+// `findPostAnywhere` rend ma copie `userPosts`, et c'est elle que lisent la page
+// de la publication (`openPost`), la ligne « Aimé par » et mon profil
+// (`mesPublicationsConnues`). `supaLoadPosts` n'y recopiait que `commentsTotal` :
+// le « j'aime » d'un autre compte n'y arrivait jamais. Vécu par Benjamin : la
+// notification « … a aimé ton post » ouvrait une page à 0, alors que la
+// ligne était en base. Et `userPosts` voyage dans `user_state` : tous les
+// appareils du compte portaient le même 0.
+// N'arrive ici que le compte RETENU par `_postLikeReconcileLoaded` : lu par la
+// fonction (`likesLusLe`, ni repli ni échec), aucun geste en vol, aucune réponse
+// plus vieille que la dernière appliquée. MON `liked` reste local, comme dans
+// `_postLikeAppliquerCompte`. Un état déjà juste ne réécrit rien : ce chemin
+// tourne à chaque tour du filet.
+function _postLikeRecopierMesCopies(id, n) {
+  if (!id || !Number.isSafeInteger(n) || n < 0 || !Array.isArray(state.userPosts)) return false;
+  let copie = null;
+  state.userPosts.forEach(function (u) {
+    if (!u || u.id !== id || u.likes === n) return;
+    u.likes = n;
+    copie = copie || u;
+  });
+  if (!copie) return false;
+  try { saveState(); }
+  catch (e) { try { diagLog("likes_mes_copies : sauvegarde " + (e && e.message)); } catch (_e) {} }
+  try { _paintPostLike(id, postAimeParMoi(copie), n, null, false); }
+  catch (e) { try { diagLog("likes_mes_copies : " + (e && e.message)); } catch (_e) {} }
+  return true;
 }
 
 // Le compteur du fil ne vaut que pour ce compte et cette version de la carte.
@@ -308,6 +338,17 @@ function _postLikeCardVisible(card) {
     return hit && card.contains(hit);
   });
 }
+// ⚠️ UNE PUBLICATION À MOI ABSENTE DU FIL (2026-12-11). Sa seule copie serveur
+// est dans la relecture de MES publications (`rapatrierMesPublications`, app-06),
+// `window._mesPublicationsServeur` : elle prouve que la publication existe en base,
+// et sa carte (page de la publication, mon profil) entre donc dans les compteurs
+// relus à l'écran — le compte lu s'écrit sur ma copie `userPosts`, qui est dans
+// `_postLikeCopies`. Elle n'y entre PAS elle-même : cette relecture n'a lieu qu'au
+// démarrage, et son `liked` périmé serait réadopté par `postAimeParMoi` (un
+// j'aime retiré depuis un autre appareil se rallumerait). Contre-revue de la PR.
+function _maPublicationRelue(id) {
+  return (window._mesPublicationsServeur || []).find(function (p) { return p && p.id === id && p.fromSupabase; }) || null;
+}
 function _postLikeVisibleIds() {
   if (document.hidden || window._rechargementImminent === true) return [];
   // Les visiteurs n'avaient déjà aucun CDC : leur ajouter ces HEAD coûterait
@@ -316,7 +357,8 @@ function _postLikeVisibleIds() {
   const ids = new Set();
   document.querySelectorAll('.post[data-postid], .reel-item[data-post-id]').forEach(function (card) {
     const id = card.getAttribute("data-postid") || card.getAttribute("data-post-id");
-    const post = id && _postLikeCopies(id).find(p => p.fromSupabase);
+    const copies = id ? _postLikeCopies(id) : [];
+    const post = copies.find(p => p.fromSupabase) || (copies.length ? _maPublicationRelue(id) : null);
     if (!post || (typeof isBlocked === "function" && isBlocked(post.authorId))) return;
     if (card.closest("#visitedContent") && window._visited && window._visited.locked) return;
     if (!(typeof postSupprime === "function" && postSupprime(id)) && _postLikeCardVisible(card)) ids.add(id);

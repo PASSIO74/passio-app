@@ -42,6 +42,7 @@
 - 🪦 UN CACHE SUPPRIMÉ REVIENT PAR `caches.open` : ④ ROUGISSAIT SUR UN CACHE DE A RECRÉÉ VIDE (2026-11-22)
 - 🏘️ LE VILLAGE À 100, EN HYBRIDE : LA CAPACITÉ TIENT, L'ANNULATION NE PRÉVIENT QUE 60 PERSONNES (2026-11-22)
 - 💤 UN ONGLET VISIBLE QUE PERSONNE NE TOUCHE SE TAIT APRÈS 15 MIN — ET REPREND AU PREMIER GESTE (2026-11-23)
+- ❤️ MES PUBLICATIONS : LE COMPTE DE « J'AIME » LU EN BASE S'ÉCRIT AUSSI SUR MA COPIE (2026-12-11)
 
 ---
 
@@ -3525,3 +3526,57 @@ Sur le staging, six GET anonymes alternés ont relu les mêmes vingt publication
 Cette page de texte gagne 18,0 % d’octets applicatifs. Le gain après recompression locale est de 7,9 %. L’essai couvre la réponse des publications. Le poids dépend du contenu et la compression réellement appliquée sur le réseau peut varier. Six lectures ne permettent pas d’établir le p95 sous charge.
 
 Au retour du réseau, le filet du fil prend en charge la relecture. Le bandeau conserve une lecture de secours pour les premières visites qui démarrent sans ce filet. Le banc Chromium compte une lecture de publications et un appel de compteurs lors de la reconnexion sur le fil visible.
+
+## ❤️ MES PUBLICATIONS : LE COMPTE DE « J'AIME » LU EN BASE S'ÉCRIT AUSSI SUR MA COPIE (2026-12-11)
+
+Signalé par Benjamin, capture à l'appui : la notification « … a aimé ton post » ouvrait la page « Publication »
+sur 0 j'aime. **Préexistant**, même famille que RV-39 (fiche « 🪞 RV-39 » ci-dessus).
+
+**Mesuré au canal ① le jour même.** La ligne `post_likes` de l'autre compte existait bien, sur la publication que
+visait la notification (un repartage de Benjamin). Le blob `user_state` du compte portait, pour cette même
+publication, `likes: 0` dans `userPosts` — et le portait encore vingt minutes après l'ouverture de la page. Les
+journaux d'accès montrent, à l'ouverture, la lecture des commentaires de la publication et aucune lecture de son
+compte : la page peignait la copie qu'elle avait.
+
+**Le défaut.** `openPost` peint `findPostAnywhere(id).likes`. Pour une publication À MOI, c'est la copie
+`userPosts` gardée à la publication, que lisent aussi la ligne « Aimé par » et mon profil
+(`mesPublicationsConnues`). `supaLoadPosts` y recopiait `commentsTotal` et, depuis RV-39, les réactions d'autrui —
+jamais le compte de « j'aime », qui n'allait que sur la copie serveur. Le filet des cartes à l'écran
+(`_postLikeRefreshTour`) écrit bien toutes les copies, mais il ne retient qu'une carte qui a une copie serveur
+dans `_postLikeCopies` : une publication à moi absente du fil n'en avait aucune, car la relecture de mes
+publications (`rapatrierMesPublications`, app-06) range les siennes dans `window._mesPublicationsServeur`, que
+`_postLikeVisibleIds` ignorait. Et `userPosts` voyage dans `user_state` : tous les appareils du compte portaient
+le même 0.
+
+**Le remède (client seul : aucune migration, aucune RLS, aucune requête de plus à l'ouverture).**
+- `_postLikeRecopierMesCopies` (app-03), appelée par `_postLikeReconcileLoaded` dans sa seule branche RETENUE :
+  compte lu par la fonction (`likesLusLe`, ni repli ni échec), aucun geste en vol, réponse la plus fraîche
+  (`filLuLe`). MON `liked` reste local, comme dans `_postLikeAppliquerCompte`. Un état déjà juste ne réécrit
+  rien ; un changement sauvegarde (le blob se corrige au passage) et repeint en place (`_paintPostLike` : la
+  page de la publication, la ligne « Aimé par », le profil).
+- `_postLikeVisibleIds` reconnaît `window._mesPublicationsServeur` (`_maPublicationRelue`) comme la preuve
+  qu'une publication à moi existe en base, dès qu'elle a une copie que le filet écrit (ma copie `userPosts`) :
+  la page d'une publication à moi absente du fil suit le compteur relu à l'écran, comme celle d'une
+  publication d'autrui. Le budget du filet ne change pas (trois cartes visibles par tour au plus), mais mes
+  publications à l'écran (page, mon profil) le partagent désormais avec le fil.
+
+⚠️ **LE PIÈGE DU LOT : recopier comme `commentsTotal`, à côté de lui, AVANT la réconciliation.** C'est la
+correction qui vient d'abord, et elle est fausse deux fois. Une lecture partie avant mon j'aime défaisait mon geste
+en vol, puis la réconciliation recopiait ce compte périmé sur la copie serveur (`_postLikeCopies(id)[0]` est ma
+copie). Et un instantané plus vieux, arrivé le dernier (le profil et une relance croisés), ramenait l'ancien
+compte. Les verrous ③ et ④ rougissent sur cette version.
+
+⚠️ **ET `_mesPublicationsServeur` HORS DE `_postLikeCopies` (contre-revue de la PR, 2026-12-11).** La première
+version l'y ajoutait. Or cette relecture n'a lieu qu'au DÉMARRAGE, et `postAimeParMoi` adopte le `liked` de toute
+copie `fromSupabase` : un j'aime posé sur ma propre publication puis retiré depuis un autre appareil se
+rallumait pour toute la session, et repartait dans `likedPosts`, donc dans `user_state`. Elle ne sert plus que de
+preuve d'existence au filet des cartes ; le compte lu s'écrit sur les copies de `_postLikeCopies`. Verrou ⑥.
+
+**Ce que le lot ne fait pas, dit tel quel.** Une publication à moi plus ancienne que les 60 que relit
+`rapatrierMesPublications`, et absente du fil, garde le compte de sa dernière lecture jusqu'à ce qu'une page qui
+la contient soit relue. Le repli (`fil_compteurs` absente) ne pose pas `likesLusLe` : il ne recopie pas.
+
+**Verrous.** `tests/e2e/likes-mes-publications.spec.js` (6 cas, navigateur, rien n'est écrit), éprouvé par
+RÉINJECTION : sans la recopie, ① ② ④ ⑤ ; sans comparer à l'état présent, ② ; recopie naïve avant la
+réconciliation, ③ ④ ; sans le repli de `_postLikeVisibleIds` sur `_mesPublicationsServeur`, ⑤ ;
+`_mesPublicationsServeur` dans `_postLikeCopies`, ⑥.
