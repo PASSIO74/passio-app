@@ -36,10 +36,10 @@ test('chemins, verbes, JWT et Range invalides ne font aucun appel amont',async()
 test('transmet seulement JWT/clé publique/Range et filtre tous les en-têtes amont',async()=>{
   const relay=createPrivateMediaRelay({target,fetchImpl:async(url,options)=>{
     assert.equal(url,target.url+'/functions/v1'+route);assert.equal(options.redirect,'error');assert.equal(options.credentials,'omit');
-    assert.deepEqual([...options.headers.keys()],['accept','apikey','authorization']);assert.equal(options.headers.get('authorization'),'Bearer a.b.c');assert.equal(options.headers.get('apikey'),target.anon);
+    assert.deepEqual([...options.headers.keys()],['accept','apikey','authorization','x-region']);assert.equal(options.headers.get('x-region'),target.region); // constante du relais, jamais l'en-tête du clientassert.equal(options.headers.get('authorization'),'Bearer a.b.c');assert.equal(options.headers.get('apikey'),target.anon);
     return media('abc',200,{'Set-Cookie':'session=secret',Location:'https://bad.test',ETag:'x','Cache-Control':'public,max-age=31536000'});
   }});
-  const response=await relay(req('',{headers:{Authorization:'Bearer a.b.c',Cookie:'session=secret','If-None-Match':'x','X-Forwarded-Host':'bad.test'}}));safe(response);assert.equal(await response.text(),'abc');
+  const response=await relay(req('',{headers:{Authorization:'Bearer a.b.c',Cookie:'session=secret','If-None-Match':'x','X-Forwarded-Host':'bad.test','X-Region':'us-east-1'}}));safe(response);assert.equal(await response.text(),'abc');
 });
 test('visiteur sans JWT reste visiteur, refus et redirections ne révèlent aucun corps',async()=>{
   for(const status of [401,403,404,429,302,304,500]) {
@@ -136,4 +136,23 @@ test('en-têtes bornés séparément : refus avant réponse lente, corps autoris
     const bodyTimedOut=createPrivateMediaRelay({target,deadlineMs:30,headersDeadlineMs:10,fetchImpl:async()=>media(new ReadableStream({}))});
     const pending=await bodyTimedOut(req());await assert.rejects(pending.text(),/media_unavailable/);
   } finally {clearTimeout(intermediate);clearTimeout(keepAlive);}
+});
+
+// 2026-12-11 (fluidité) : le courtier s'exécute dans la région du PROJET, pas près du relais.
+test('invocation régionale : x-region = région du projet, sur l image comme sur les capacités, et rien d autre ne change',async()=>{
+  for(const t of [target,cibleMedias({deploy:{context:'deploy-preview',published:false}})]) assert.equal(t.region,'eu-west-1');
+  const vus=[];
+  const relay=createPrivateMediaRelay({target,fetchImpl:async(url,init)=>{vus.push({url,headers:new Headers(init.headers)});
+    return url.endsWith('/capabilities')?new Response(JSON.stringify(caps),{headers:{'Content-Type':'application/json'}}):media();}});
+  assert.equal((await relay(req('',{headers:{Authorization:'Bearer a.b.c'}}))).status,200);
+  assert.equal((await relay(capreq())).status,200);
+  assert.deepEqual(vus.map(v=>v.headers.get('x-region')),['eu-west-1','eu-west-1']);
+  // La région ne déplace ni la cible ni l'identité transmise.
+  assert.equal(vus[0].url,target.url+'/functions/v1'+route);assert.equal(vus[0].headers.get('Authorization'),'Bearer a.b.c');assert.equal(vus[0].headers.get('apikey'),target.anon);
+  // Région absente ou mal formée : aucun en-tête, donc le comportement d'avant — jamais une valeur libre vers l'amont.
+  for(const region of [undefined,null,'','EU-WEST-1','eu-west-1\r\nx-evil: 1','eu-west-1, us-east-1','https://evil.test',42]) {
+    let entete='absent';
+    const r=createPrivateMediaRelay({target:{url:target.url,anon:target.anon,region},fetchImpl:async(url,init)=>{entete=new Headers(init.headers).get('x-region');return media();}});
+    assert.equal((await r(req())).status,200);assert.equal(entete,null,String(region));
+  }
 });
