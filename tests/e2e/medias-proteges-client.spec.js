@@ -85,6 +85,66 @@ test.describe('medias proteges client synthetique',()=>{
     expect(await page.evaluate(()=>passioMediaProteges.etat().imageBytes)).toBe(0);
   });
 
+  // FLUIDITE 2026-12-11 : une photo protegee coute 0,7 a 2,5 s (courtier mesure en
+  // production) et n'est gardee nulle part. Chargee seulement a l'ecran, la carte
+  // restait vide sous les yeux : elle part maintenant moins d'un ecran en avance.
+  test('image juste sous l ecran : chargee en avance sans defilement, y compris dans un conteneur defilant',async({page})=>{
+    const haut=page.viewportSize().height;
+    await page.evaluate(({url,haut})=>{
+      const image=document.createElement('img');image.id='avance-page';image.style.cssText='position:absolute;top:'+(haut+250)+'px;width:100px;height:100px';
+      passioMediaProteges.poserImage(image,url);document.querySelector('#content').append(image);
+      // Le fil de l'application defile dans un conteneur (#appMain), pas dans la page.
+      const boite=document.createElement('div');boite.id='boite';boite.style.cssText='position:absolute;top:0;left:150px;width:200px;height:300px;overflow:auto';
+      const cale=document.createElement('div');cale.style.height='450px';
+      const dedans=document.createElement('img');dedans.id='avance-boite';dedans.style.cssText='display:block;width:100px;height:100px';
+      passioMediaProteges.poserImage(dedans,url.replace('/original','/v720'));boite.append(cale,dedans);document.querySelector('#content').append(boite);
+    },{url:path(srv.A),haut});
+    await page.waitForFunction(()=>['avance-page','avance-boite'].every(id=>document.getElementById(id).src.startsWith('blob:')));
+    // Elles n'ont jamais ete a l'ecran : ni defilement de page, ni defilement de la boite.
+    expect(await page.evaluate(()=>({page:scrollY,boite:document.getElementById('boite').scrollTop,
+      sousEcran:document.getElementById('avance-page').getBoundingClientRect().top>innerHeight,
+      sousBoite:document.getElementById('avance-boite').getBoundingClientRect().top>document.getElementById('boite').getBoundingClientRect().bottom}))).toEqual({page:0,boite:0,sousEcran:true,sousBoite:true});
+  });
+
+  // Contre-revue du 2026-12-11 : au-dela des 24 places du LRU, chaque rechargement evincait
+  // une image proche, rechargee 150 ms plus tard par le passage d'avance — sans fin.
+  test('plus d images proches que de places : le nombre de demandes est FINI',async({page})=>{
+    await page.evaluate(id=>{
+      for(let i=0;i<40;i++){const image=document.createElement('img');image.className='grille';image.style.cssText='display:inline-block;width:60px;height:60px';
+        passioMediaProteges.poserImage(image,'/private-media/posts/g'+i+'/'+id+'/original');document.querySelector('#content').append(image);}
+    },srv.A);
+    const octets=()=>srv.events.filter(e=>e.kind==='bytes').length;
+    await expect.poll(octets,{timeout:8000}).toBeGreaterThanOrEqual(40);
+    await page.waitForTimeout(1200);const apres=octets();
+    await page.waitForTimeout(1500);
+    expect(octets()).toBe(apres);expect(apres).toBeLessThanOrEqual(44);
+    expect(await page.evaluate(()=>passioMediaProteges.etat().images)).toBe(24);
+  });
+
+  test('echec passager du courtier : l image visible est redemandee seule, sans defilement',async({browser})=>{
+    const context=await browser.newContext({serviceWorkers:'block'});
+    try{
+      let refus=1;
+      await context.route('**/*',route=>{const r=route.request();
+        if(new URL(r.url()).origin!==srv.origin)return route.abort();
+        if(r.method()==='POST'&&r.url().includes('/private-media/posts/')&&refus>0){refus--;return route.abort('connectionreset');}
+        return route.continue();});
+      const page=await context.newPage();await page.goto(srv.origin);await page.evaluate(id=>login(id),srv.A);
+      await page.evaluate(url=>{const img=document.createElement('img');img.id='reprise';img.style.cssText='width:100px;height:100px';passioMediaProteges.poserImage(img,url);document.querySelector('#content').append(img);},path(srv.A));
+      await page.waitForFunction(()=>document.getElementById('reprise').getAttribute('aria-label')==='Média indisponible');
+      await page.waitForFunction(()=>document.getElementById('reprise').src.startsWith('blob:'),null,{timeout:8000});
+      expect(await page.evaluate(()=>document.getElementById('reprise').getAttribute('aria-label'))).toBeNull();
+      expect(srv.events.filter(e=>e.kind==='bytes').length).toBe(1);
+      // Un média REFUSÉ pour de bon n'est pas martelé : la demande et deux reprises, pas une de plus,
+      // même en défilant (le passage d'avance, lui, ne redemande jamais un visuel en échec).
+      refus=Infinity;let demandes=0;page.on('request',r=>{if(r.method()==='POST'&&r.url().includes('/posts/refuse/'))demandes++;});
+      await page.evaluate(url=>{const img=document.createElement('img');img.id='refuse';img.style.cssText='width:100px;height:100px';passioMediaProteges.poserImage(img,url);document.querySelector('#content').append(img);
+        const cale=document.createElement('div');cale.style.height='3000px';document.querySelector('#content').append(cale);},path(srv.A,'refuse'));
+      for(let i=0;i<12;i++){await page.evaluate(i=>scrollTo(0,i%2?40:0),i);await page.waitForTimeout(600);}
+      expect(demandes).toBe(3);
+    }finally{await context.close();}
+  });
+
   test('meme image sur deux surfaces visibles : un seul flux et deux images conservees',async({page})=>{
     await page.evaluate(url=>{
       for(const id of ['image-fil','image-fiche']){
