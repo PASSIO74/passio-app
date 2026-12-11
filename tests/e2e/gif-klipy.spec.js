@@ -13,6 +13,7 @@
 // ④ API en échec ou vide : la liste locale, et l'échec n'est pas gardé en cache ;
 // ⑤ le champ de recherche dit « Rechercher sur KLIPY » (exigence de KLIPY), partout ;
 // ⑥ une URL de média KLIPY s'affiche en image dans un commentaire ;
+// ⑥ bis l'aperçu des commentaires (carte du fil, carte d'activité) peint le GIF aussi ;
 // ⑦ la configuration et la CSP : KLIPY appelé, Tenor parti, Giphy en réserve ;
 // ⑧ sur un téléphone de 390 px, le panneau tient dans l'écran (il débordait à gauche,
 //    vu sur la vidéo de démonstration : « Rechercher sur KLIPY » était coupé).
@@ -241,6 +242,54 @@ test("⑧ sur un téléphone de 390 px, le panneau GIF tient dans l'écran — m
     expect(b.champGauche, nom).toBeGreaterThanOrEqual(8);
     expect(b.champDroite, nom).toBeLessThanOrEqual(r.largeur - 8);
   }
+});
+
+// ⑥ bis (2026-12-11) — sur la CARTE DU FIL et la carte d'activité, l'aperçu des
+// commentaires écrivait l'adresse du GIF en clair (« https://static.klipy.com/ii/35ccce… »)
+// alors que la discussion le peignait en image. Vu sur téléphone par Benjamin.
+test("⑥ bis l'aperçu des commentaires (fil, activité) peint le GIF, jamais son adresse", async ({ page }) => {
+  await bootOnboarded(page);
+  const GIF = "https://static.klipy.com/ii/35ccce3d852f7995dd2da/aa/bb/Nyw5JNwc";
+  const r = await page.evaluate((gif) => {
+    const post = Object.assign({}, state.seed.posts[0], {
+      comments: [
+        { id: "c_gif_apercu", authorId: "me", text: gif, createdAt: Date.now(), likes: 0, likedBy: [], replies: [] },
+        { id: "c_txt_apercu", authorId: "me", text: "Super <b>atelier</b> " + gif, createdAt: Date.now(), likes: 0, likedBy: [], replies: [] },
+      ],
+    });
+    const boite = document.createElement("div");
+    boite.innerHTML = renderPostHTML(post);
+    const lire = (id) => {
+      const n = boite.querySelector('[data-commentid="' + id + '"] .comment-text');
+      return { texte: n.textContent.trim(), img: n.querySelector("img") ? (n.querySelector("img").getAttribute("src") || n.querySelector("img").getAttribute("data-pj") || "x") : null, gras: !!n.querySelector("b") };
+    };
+    window._eventCommentsCache = window._eventCommentsCache || {};
+    window._eventCommentsCache.ev_gif_apercu = [{ id: "ec_1", authorId: "me", author: "Ben", text: gif, at: Date.now() }];
+    const ev = document.createElement("div");
+    ev.innerHTML = _evCommentsInlineHtml("ev_gif_apercu");
+    return {
+      gif: lire("c_gif_apercu"), txt: lire("c_txt_apercu"),
+      evImg: !!ev.querySelector(".ev-cmt-preview img"), evTexte: ev.querySelector(".ev-cmt-preview").textContent,
+      hostile: _texteApercuCommentaire('https://media.giphy.com/a" onerror="window.__pwn()'),
+      // Un aperçu se charge sans geste : seul l'HÔTE d'un fournisseur de GIF y est admis.
+      tiers: _estGifApercu("https://traceur.example/p.png"),
+      chemin: _estGifApercu("https://traceur.example/giphy.com/x.gif"),
+      suivi: _estGifApercu(gif + " regarde ça"),
+      src: (boite.querySelector('[data-commentid="c_gif_apercu"] .comment-text img') || {}).outerHTML || "",
+    };
+  }, GIF);
+  expect(r.gif.img, "le GIF est une image dans l'aperçu du fil").toBeTruthy();
+  expect(r.gif.texte).toBe("");
+  // Un texte qui CONTIENT une adresse reste du texte, échappé.
+  expect(r.txt.img).toBeNull();
+  expect(r.txt.gras).toBe(false);
+  expect(r.evImg, "le GIF est une image dans l'aperçu d'une activité").toBe(true);
+  expect(r.evTexte).not.toContain("klipy");
+  expect(r.hostile).not.toMatch(/"\s*onerror=/);
+  expect(r.src).toContain(GIF);
+  expect(r.tiers, "une image d'un hôte quelconque reste du texte dans l'aperçu").toBe(false);
+  expect(r.chemin, "le nom du fournisseur dans le CHEMIN ne suffit pas").toBe(false);
+  expect(r.suivi, "une adresse suivie de texte reste du texte").toBe(false);
 });
 
 test("⑦ configuration et CSP : KLIPY appelé, Tenor parti, Giphy en réserve", async () => {

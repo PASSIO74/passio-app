@@ -12659,6 +12659,29 @@ function mediaPublicationFilHTML(p, passion) {
   return media;
 }
 
+// Le texte d'un commentaire dans un APERÇU (carte du fil, carte d'activité, bobine) :
+// un commentaire dont le texte EST l'adresse d'un GIF se peint en image, comme dans
+// la discussion (`_commentBodyHtml`, app-04) — l'aperçu écrivait l'adresse en clair
+// (2026-12-11). Plus strict que la discussion, parce qu'un aperçu se charge sans
+// aucun geste du lecteur : l'adresse seule, sans espace, et sur l'HÔTE d'un
+// fournisseur de GIF (jamais « n'importe où dans la chaîne ») — sinon un commentaire
+// ferait requêter un serveur tiers à tout appareil qui affiche la carte. Tout le
+// reste demeure du texte échappé, sans lien.
+function _estGifApercu(txt) {
+  var t = String(txt == null ? "" : txt).trim();
+  if (!/^https:\/\/\S+$/i.test(t)) return false;
+  var hote = "";
+  try { hote = new URL(t).hostname.toLowerCase(); } catch (e) { return false; }
+  return /(^|\.)(klipy\.com|giphy\.com|tenor\.com)$/.test(hote)
+    && typeof _looksLikeMediaUrl === "function" && _looksLikeMediaUrl(t);
+}
+function _texteApercuCommentaire(txt) {
+  if (typeof _commentBodyHtml === "function" && _estGifApercu(txt)) {
+    return _commentBodyHtml(String(txt).trim());
+  }
+  return escapeHtml(txt || "");
+}
+
 function renderPostHTML(p) {
   p = passioMediaProteges.contextualiser(p,{type:"posts",id:p.id});
   // ✅ AFFICHER TOUJOURS LE VRAI NOM DU PROFIL!
@@ -12729,7 +12752,7 @@ function renderPostHTML(p) {
       <div class="avatar sm" role="link" aria-label="Profil de ${escapeHtml(cu.name)}" style="background:${avatarBg(cu)};cursor:pointer;" onclick="event.stopPropagation();openUserProfile('${escapeJsArg(c.authorId)}','${escapeJsArg(cSrc)}')">${avatarInner(cu)}</div>
       <div class="comment-body">
         <div class="comment-author" style="cursor:pointer;" onclick="event.stopPropagation();openUserProfile('${escapeJsArg(c.authorId)}','${escapeJsArg(cSrc)}')">${escapeHtml(cu.name)}</div>
-        <div class="comment-text">${escapeHtml(c.text)}</div>
+        <div class="comment-text">${_texteApercuCommentaire(c.text)}</div>
         <div class="comment-meta">${fmtTime(c.createdAt)}</div>
         <div class="comment-actions">
           <span class="comment-action ${cLiked ? "liked" : ""}" role="button" aria-label="J'aime ce commentaire${cLikes > 0 ? " — " + cLikes : ""}" data-cmtlike="${escapeHtml(c.id)}" onclick="return likeComment('${escapeJsArg(p.id)}','${escapeJsArg(c.id)}', event);">

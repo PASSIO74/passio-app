@@ -4447,7 +4447,7 @@ function _evCommentsInlineHtml(eventId) {
   var items = show.map(function(c){
     var u = (typeof userById === "function" && userById(c.authorId)) || {};
     var nm = c.author || c.authorName || u.name || "?";
-    return '<div class="ev-cmt-preview"><b>' + escapeHtml(nm) + '</b> ' + escapeHtml(c.text || "") + '</div>';
+    return '<div class="ev-cmt-preview"><b>' + escapeHtml(nm) + '</b> ' + _texteApercuCommentaire(c.text) + '</div>';
   }).join("");
   var links = "";
   if (arr.length > 2) {
