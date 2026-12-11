@@ -12659,6 +12659,17 @@ function mediaPublicationFilHTML(p, passion) {
   return media;
 }
 
+// Le texte d'un commentaire dans un APERÇU (carte du fil, carte d'activité) : un
+// commentaire dont le texte EST une URL de GIF se peint en image, comme dans la
+// discussion (`_commentBodyHtml`, app-04) — l'aperçu écrivait l'adresse en clair
+// (2026-12-11). Tout le reste demeure du texte échappé, sans lien.
+function _texteApercuCommentaire(txt) {
+  if (typeof _looksLikeMediaUrl === "function" && typeof _commentBodyHtml === "function" && _looksLikeMediaUrl(txt)) {
+    return _commentBodyHtml(String(txt).trim());
+  }
+  return escapeHtml(txt || "");
+}
+
 function renderPostHTML(p) {
   p = passioMediaProteges.contextualiser(p,{type:"posts",id:p.id});
   // ✅ AFFICHER TOUJOURS LE VRAI NOM DU PROFIL!
@@ -12729,7 +12740,7 @@ function renderPostHTML(p) {
       <div class="avatar sm" role="link" aria-label="Profil de ${escapeHtml(cu.name)}" style="background:${avatarBg(cu)};cursor:pointer;" onclick="event.stopPropagation();openUserProfile('${escapeJsArg(c.authorId)}','${escapeJsArg(cSrc)}')">${avatarInner(cu)}</div>
       <div class="comment-body">
         <div class="comment-author" style="cursor:pointer;" onclick="event.stopPropagation();openUserProfile('${escapeJsArg(c.authorId)}','${escapeJsArg(cSrc)}')">${escapeHtml(cu.name)}</div>
-        <div class="comment-text">${escapeHtml(c.text)}</div>
+        <div class="comment-text">${_texteApercuCommentaire(c.text)}</div>
         <div class="comment-meta">${fmtTime(c.createdAt)}</div>
         <div class="comment-actions">
           <span class="comment-action ${cLiked ? "liked" : ""}" role="button" aria-label="J'aime ce commentaire${cLikes > 0 ? " — " + cLikes : ""}" data-cmtlike="${escapeHtml(c.id)}" onclick="return likeComment('${escapeJsArg(p.id)}','${escapeJsArg(c.id)}', event);">
