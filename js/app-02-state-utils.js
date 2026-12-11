@@ -9613,7 +9613,9 @@ function onbFinish() {
 // Pour ÉCRIRE, passer par allPostCopies(id). Pour LIRE, c'est sans importance
 // TANT QUE ce que le serveur rend est aussi recopié sur ma copie : `supaLoadPosts`
 // y écrit `commentsTotal` et les réactions d'autrui (RV-39, 2026-11-05 — avant, la
-// pastille d'une publication à moi ne montrait jamais une réaction lue du serveur).
+// pastille d'une publication à moi ne montrait jamais une réaction lue du serveur),
+// et le compte de « j'aime » (`_postLikeRecopierMesCopies`, app-03, 2026-12-11 —
+// avant, la page d'une publication à moi restait à 0 malgré le « j'aime » d'autrui).
 function findPostAnywhere(id) {
   return (state.seed.posts || []).find(p => p.id === id)
       || (state.userPosts || []).find(p => p.id === id)

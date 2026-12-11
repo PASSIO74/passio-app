@@ -252,7 +252,12 @@ function _postLikeCopies(id) {
   return Array.from(new Set(allPostCopies(id).concat(
     (window._feedExtraPosts || []).filter(p => p.id === id),
     (window._visited && window._visited.posts || []).filter(p => p.id === id),
-    (typeof reelsState === "undefined" ? [] : reelsState.items || []).filter(p => p.id === id)
+    (typeof reelsState === "undefined" ? [] : reelsState.items || []).filter(p => p.id === id),
+    // La relecture de MES publications (`rapatrierMesPublications`, app-06) :
+    // sans elle, une publication à moi absente du fil n'avait aucune copie
+    // serveur ici, et sa carte (page de la publication, mon profil) sortait des
+    // compteurs relus à l'écran (2026-12-11).
+    (window._mesPublicationsServeur || []).filter(p => p && p.id === id)
   )));
 }
 // Le chargement complet du fil reste utile, mais sa réponse peut précéder un
@@ -270,8 +275,37 @@ function _postLikeReconcileLoaded(post, token, likesLusLe) {
     entry.filLuLe = likesLusLe;
     entry.likesFil = post.likes;
     entry.versionFil = entry.version;
+    _postLikeRecopierMesCopies(post.id, post.likes);
   }
   return post;
+}
+// ⚠️ MES PUBLICATIONS ONT DEUX COPIES — LE COMPTE DE « J'AIME » AUSSI (2026-12-11,
+// même défaut que RV-39 pour les réactions, `docs/journal/capacite-perf-realtime.md`).
+// `findPostAnywhere` rend ma copie `userPosts`, et c'est elle que lisent la page
+// de la publication (`openPost`), la ligne « Aimé par » et mon profil
+// (`mesPublicationsConnues`). `supaLoadPosts` n'y recopiait que `commentsTotal` :
+// le « j'aime » d'un autre compte n'y arrivait jamais. Vécu par Benjamin : la
+// notification « … a aimé ton post » ouvrait une page à 0, alors que la
+// ligne était en base. Et `userPosts` voyage dans `user_state` : tous les
+// appareils du compte portaient le même 0.
+// N'arrive ici que le compte RETENU par `_postLikeReconcileLoaded` : lu par la
+// fonction (`likesLusLe`, ni repli ni échec), aucun geste en vol, aucune réponse
+// plus vieille que la dernière appliquée. MON `liked` reste local, comme dans
+// `_postLikeAppliquerCompte`. Un état déjà juste ne réécrit rien : ce chemin
+// tourne à chaque tour du filet.
+function _postLikeRecopierMesCopies(id, n) {
+  if (!id || !Number.isSafeInteger(n) || n < 0 || !Array.isArray(state.userPosts)) return false;
+  let copie = null;
+  state.userPosts.forEach(function (u) {
+    if (!u || u.id !== id || u.likes === n) return;
+    u.likes = n;
+    copie = copie || u;
+  });
+  if (!copie) return false;
+  try { saveState(); } catch (e) {}
+  try { _paintPostLike(id, postAimeParMoi(copie), n, null, false); }
+  catch (e) { try { diagLog("likes_mes_copies : " + (e && e.message)); } catch (_e) {} }
+  return true;
 }
 
 // Le compteur du fil ne vaut que pour ce compte et cette version de la carte.

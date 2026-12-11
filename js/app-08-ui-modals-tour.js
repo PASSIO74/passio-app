@@ -10057,7 +10057,9 @@ async function supaLoadPosts(offset = 0, authorId = null, options = {}) {
       if (idx >= data.length) return loadedPost;
       // Mes publications vivent AUSSI dans `userPosts`, que `findPostAnywhere`
       // préfère : le total exact s'y écrit, sinon la discussion s'ouvre sur un
-      // total recalé à la page (30) au lieu du compte serveur.
+      // total recalé à la page (30) au lieu du compte serveur. Le compte de
+      // « j'aime » s'y écrit plus bas, par `_postLikeReconcileLoaded` (app-03),
+      // et seulement s'il est retenu (aucun geste en vol, réponse la plus fraîche).
       if (Number.isSafeInteger(loadedPost.commentsTotal) && state.userPosts) {
         state.userPosts.forEach(function (u) { if (u && u.id === r.id) u.commentsTotal = loadedPost.commentsTotal; });
       }
