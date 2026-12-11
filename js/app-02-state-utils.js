@@ -2595,7 +2595,7 @@ var passioMediaProteges = (function () {
     if (typeof document !== "undefined") document.querySelectorAll("[data-pmp-epoch]").forEach(function (el) {
       if (el.pause) el.pause(); el.removeAttribute("src"); el.removeAttribute("poster"); el.removeAttribute("data-pmp-epoch");
       el.removeAttribute("data-video-public-src");
-      el.removeAttribute("data-pmp-src");el.removeAttribute("data-pmp-poster");delete el._pmpChargements;delete el._pmpObservation;delete el._pmpEssais;enAttente.delete(el);
+      el.removeAttribute("data-pmp-src");el.removeAttribute("data-pmp-poster");delete el._pmpChargements;delete el._pmpObservation;delete el._pmpEssais;delete el._pmpEvince;enAttente.delete(el);
       if(observateurImages)observateurImages.unobserve(el);
       if (el.load) el.load();
       delete el._pmpReferences;
@@ -2706,7 +2706,16 @@ var passioMediaProteges = (function () {
       cible(entry, element, attribut);
       if (kind === "image") {
         while (images.size && (images.size >= 24 || imageOctets + bytes > IMAGES)) {
-          var key = images.keys().next().value, ancien = images.get(key); images.delete(key); imageOctets -= ancien.bytes; retirer(ancien);
+          // On évince d'abord une image que personne ne regarde. Et une cible vidée par
+          // éviction ne repart PAS par le passage d'avance (`_pmpEvince`) : au-delà de 24
+          // images proches (grille du profil), chaque rechargement en évinçait une autre,
+          // rechargée 150 ms plus tard — une boucle sans fin, trouvée en contre-revue.
+          var key = null;
+          images.forEach(function (e, k) { if (key === null && !e.cibles.some(function (c) { return visible(c.element); })) key = k; });
+          if (key === null) key = images.keys().next().value;
+          var ancien = images.get(key); images.delete(key); imageOctets -= ancien.bytes;
+          ancien.cibles.forEach(function (c) { if (c.element.getAttribute(c.attribut) === ancien.url) c.element._pmpEvince = true; });
+          retirer(ancien);
         }
         var precedent = images.get(path); if (precedent) { imageOctets -= precedent.bytes; retirer(precedent); images.delete(path); }
         images.set(path, entry); imageOctets += bytes;
@@ -2773,7 +2782,7 @@ var passioMediaProteges = (function () {
     if(el._pmpChargements[attribut]===cle)return;el._pmpChargements[attribut]=cle;
     charger(src,"image",el,attribut).then(function(u){
       if(el.isConnected&&capture===epoch&&el._pmpReferences&&el._pmpReferences[attribut]===src){
-        el.setAttribute(attribut,u);if(el._pmpEssais)delete el._pmpEssais[attribut];
+        el.setAttribute(attribut,u);if(el._pmpEssais)delete el._pmpEssais[attribut];delete el._pmpEvince;enAttente.delete(el);
         if(el.getAttribute("aria-label")==="Média indisponible")el.removeAttribute("aria-label");
       }
     },function(){
@@ -2784,7 +2793,13 @@ var passioMediaProteges = (function () {
       el._pmpEssais=el._pmpEssais||{};var rang=el._pmpEssais[attribut]||0;
       if(rang>=ESSAIS_VISUEL.length||capture!==epoch)return;
       el._pmpEssais[attribut]=rang+1;
-      setTimeout(function(){if(capture===epoch&&el.isConnected&&el._pmpReferences&&el._pmpReferences[attribut]===src)chargerVisuel(el,attribut);},ESSAIS_VISUEL[rang]);
+      setTimeout(function(){
+        if(capture!==epoch||!el.isConnected||!el._pmpReferences||el._pmpReferences[attribut]!==src)return;
+        // Plus attendu (on a défilé plus loin) : la reprise ne part pas, et le compteur
+        // s'efface — sinon le passage d'avance ignorerait ce visuel pour de bon.
+        if(!proche(el)){if(el._pmpEssais)delete el._pmpEssais[attribut];return;}
+        chargerVisuel(el,attribut);
+      },ESSAIS_VISUEL[rang]);
     })
       .finally(function(){if(el._pmpChargements&&el._pmpChargements[attribut]===cle)delete el._pmpChargements[attribut];});
   }
@@ -2799,6 +2814,7 @@ var passioMediaProteges = (function () {
       // cette garde, chaque passage (tous les 150 ms en défilant) redemandait au
       // courtier un média refusé.
       var e=el._pmpEssais||{};
+      if(el._pmpEvince)return;
       if(el.tagName==="IMG"&&!e.src)chargerVisuel(el,"src");if(!e.poster)chargerVisuel(el,"poster");
     });
   }
@@ -2814,7 +2830,7 @@ var passioMediaProteges = (function () {
       var attente=el.getAttribute("data-pmp-src"),src=attente?route(attente):el.getAttribute("src"),path=local(src||""),differe=el.getAttribute("data-video-public-src");
       var capture = epoch;
       if (path || local(el.getAttribute("data-video-public-src") || "")) el.setAttribute("data-pmp-epoch",String(epoch));
-      if(path){el._pmpReferences=el._pmpReferences||{};el._pmpReferences.src=src;}
+      if(path){el._pmpReferences=el._pmpReferences||{};if(el._pmpReferences.src!==src){delete el._pmpEssais;delete el._pmpEvince;}el._pmpReferences.src=src;}
       if (path && el.tagName === "IMG") {
         if(!pret(el)&&el.getAttribute("src")!==IMAGE_NEUTRE)el.setAttribute("src",IMAGE_NEUTRE);
         observerVisuel(el);

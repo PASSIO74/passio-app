@@ -106,6 +106,21 @@ test.describe('medias proteges client synthetique',()=>{
       sousBoite:document.getElementById('avance-boite').getBoundingClientRect().top>document.getElementById('boite').getBoundingClientRect().bottom}))).toEqual({page:0,boite:0,sousEcran:true,sousBoite:true});
   });
 
+  // Contre-revue du 2026-12-11 : au-dela des 24 places du LRU, chaque rechargement evincait
+  // une image proche, rechargee 150 ms plus tard par le passage d'avance — sans fin.
+  test('plus d images proches que de places : le nombre de demandes est FINI',async({page})=>{
+    await page.evaluate(id=>{
+      for(let i=0;i<40;i++){const image=document.createElement('img');image.className='grille';image.style.cssText='display:inline-block;width:60px;height:60px';
+        passioMediaProteges.poserImage(image,'/private-media/posts/g'+i+'/'+id+'/original');document.querySelector('#content').append(image);}
+    },srv.A);
+    const octets=()=>srv.events.filter(e=>e.kind==='bytes').length;
+    await expect.poll(octets,{timeout:8000}).toBeGreaterThanOrEqual(40);
+    await page.waitForTimeout(1200);const apres=octets();
+    await page.waitForTimeout(1500);
+    expect(octets()).toBe(apres);expect(apres).toBeLessThanOrEqual(44);
+    expect(await page.evaluate(()=>passioMediaProteges.etat().images)).toBe(24);
+  });
+
   test('echec passager du courtier : l image visible est redemandee seule, sans defilement',async({browser})=>{
     const context=await browser.newContext({serviceWorkers:'block'});
     try{

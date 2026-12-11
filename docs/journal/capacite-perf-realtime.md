@@ -3618,6 +3618,19 @@ attendait les deux premières.
   laissait la carte vide jusqu'au prochain défilement. ⚠️ Le passage d'avance ne redemande JAMAIS un visuel en
   échec — premier jet : 15 demandes en 7 s sur un média refusé, vu par le test, pas par la relecture.
 
+**Contre-revue (`audit-passio`, le jour même) — deux défauts RÉELS du premier jet, corrigés avant fusion.**
+① **Une boucle sans fin au-delà de 24 images proches** (grille du profil : ~48 vignettes dans la zone pour 24
+places dans le LRU) : chaque téléchargement évinçait une image, `retirer` vidait son `src`, le MutationObserver
+la remontait, et le passage d'avance la redemandait 150 ms plus tard — qui en évinçait une autre. Réinjecté :
+316 demandes en quelques secondes pour 40 images, et ça ne s'arrête pas. Désormais on évince d'abord une image
+que personne ne regarde, et une cible vidée par éviction porte `_pmpEvince` : le passage d'avance la laisse, elle
+ne repart qu'en rentrant dans le champ de l'observateur (le comportement d'avant). ② **Un compteur de reprises
+resté posé sans minuteur vivant** : si la reprise tombait après qu'on a défilé plus loin, `_pmpEssais` restait
+à 1 et le passage d'avance ignorait ce visuel pour de bon (visible après une rotation d'écran). La reprise qui
+ne part pas efface son compteur ; les marques suivent la SOURCE (remises à zéro quand `data-pmp-src` change),
+et un visuel chargé sort de `enAttente`. Vérifié sans rien trouver : époques et identité (logout, autre compte,
+relève du SW), `volImages` et `actifs` sur tous les chemins d'erreur, pire cas d'un média refusé (3 demandes).
+
 **Ce qui n'a PAS été fait, et pourquoi.** Garder les images d'une ouverture à l'autre : interdit par ADR-014
 (révocation). Paralléliser `verify` / `sessionActive` / `resolve` dans l'Edge Function (≈ deux allers-retours
 de moins par image pour un compte connecté) : changement à risque sur un contrôle d'accès, il demande sa revue
@@ -3627,7 +3640,7 @@ de la suivante.
 
 **Verrous.** `tests/e2e/medias-proteges-client.spec.js` : « image juste sous l'écran » (page ET conteneur
 défilant, sans aucun défilement) et « échec passager » (une reprise aboutit ; un refus définitif = 3 demandes,
-pas une de plus, même en défilant) — éprouvés par RÉINJECTION (sans `proche()` : rouge ; sans la garde du
+pas une de plus, même en défilant), « plus d'images proches que de places : nombre de demandes FINI » — éprouvés par RÉINJECTION (sans `proche()` : rouge ; sans la garde du
 passage d'avance : 15 au lieu de 3). `tests/unit/medias-proteges-client.test.mjs` : quatre de front, borne en
 vol. « Image hors vue : zéro requête » (4 000 px) et « hors vue : aucun fetch » (un écran entier plus bas)
 restent verts, inchangés. Les 12 suites navigateur qui touchent aux médias : 137 verts.
