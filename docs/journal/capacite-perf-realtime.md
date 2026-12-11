@@ -44,6 +44,7 @@
 - 💤 UN ONGLET VISIBLE QUE PERSONNE NE TOUCHE SE TAIT APRÈS 15 MIN — ET REPREND AU PREMIER GESTE (2026-11-23)
 - ❤️ MES PUBLICATIONS : LE COMPTE DE « J'AIME » LU EN BASE S'ÉCRIT AUSSI SUR MA COPIE (2026-12-11)
 - 🖼️ « LE CONTENU MET DU TEMPS À S'AFFICHER » — L'INTERFACE ÉTAIT FLUIDE, C'ÉTAIENT LES PHOTOS PROTÉGÉES (2026-12-11)
+- 🌍 LE COURTIER DES MÉDIAS S'EXÉCUTE PRÈS DE LA BASE, PLUS PRÈS DU RELAIS — ET POURQUOI RIEN N'A ÉTÉ PARALLÉLISÉ (2026-12-11)
 
 ---
 
@@ -3644,3 +3645,52 @@ pas une de plus, même en défilant), « plus d'images proches que de places : n
 passage d'avance : 15 au lieu de 3). `tests/unit/medias-proteges-client.test.mjs` : quatre de front, borne en
 vol. « Image hors vue : zéro requête » (4 000 px) et « hors vue : aucun fetch » (un écran entier plus bas)
 restent verts, inchangés. Les 12 suites navigateur qui touchent aux médias : 137 verts.
+
+---
+
+## 🌍 LE COURTIER DES MÉDIAS S'EXÉCUTE PRÈS DE LA BASE, PLUS PRÈS DU RELAIS — ET POURQUOI RIEN N'A ÉTÉ PARALLÉLISÉ (2026-12-11)
+
+**La demande (Benjamin, à la suite de la fiche précédente).** « Optimise aussi le courtier côté serveur. »
+
+**La mesure.** Journaux de la fonction `private-media` en production (24 h, lectures RÉELLES, hors mes propres
+essais) : 55 images servies, toutes exécutées en **`eu-central-1`** (Francfort, la région la plus proche du relais
+Netlify), `execution_time_ms` **p50 693 ms, p90 1 627 ms, max 6,4 s**. Or le projet — base, Auth, Storage — est en
+**`eu-west-1`** (Irlande), et le courtier lui fait jusqu'à QUATRE appels en série par image (`getUser`,
+`media_session_active`, `media_resoudre`, lecture Storage), chacun sur une connexion neuve entre deux régions.
+⚠️ Mes mesures `curl` de la fiche précédente partaient d'un bac aux États-Unis (fonction en `us-east-1`) : elles
+situaient le problème, pas sa taille pour un utilisateur français — ce sont les journaux qui font foi.
+
+**Ce qui change.** Le relais (`netlify/lib/private-media-relay.js`) envoie `x-region: eu-west-1` — l'« invocation
+régionale » documentée par Supabase pour les fonctions à plusieurs allers-retours vers la base. La région est une
+constante de `netlify/lib/cibles-medias.js` (les deux projets sont en `eu-west-1`), validée par une forme stricte ;
+absente ou mal formée, aucun en-tête ne part et le comportement est celui d'avant. Aucun contrôle ne change : le
+même code, les mêmes vérifications, dans un autre centre de données. Coût : un saut relais → Irlande au lieu de
+relais → Francfort ; gain attendu : quatre traversées Francfort ↔ Irlande en moins. ⚠️ Gain NON mesuré avant la
+mise en ligne (l'hôte Supabase est fermé depuis la session de travail) : il se lit après, voir plus bas.
+
+**Ce qui n'a PAS été fait — et que la suite de tests interdit, à raison.** Le premier jet lançait `verify` et
+`sessionActive` ensemble : `tests/unit/private-media-chemins.test.mjs` (« JWT fourni invalide : … vérification
+utilisateur requise ») exige **zéro RPC** tant que le jeton n'est pas vérifié, et `medias-proteges-http.test.mjs`
+**zéro résolution** sur une session révoquée. Ces verrous disent qu'un jeton non vérifié ne déclenche AUCUN appel
+à la base : paralléliser revenait à retirer cette règle pour gagner un aller-retour. Retiré, non livré. Reste
+possible, sous revue et migration : fondre `media_session_active` et `media_resoudre` en une seule RPC.
+
+**Verrous.** `tests/unit/private-media-relay.test.mjs` : la liste blanche des en-têtes amont devient
+`accept, apikey, authorization, x-region`, la valeur vient de la cible et jamais du client (un `X-Region` envoyé
+par le navigateur n'est pas transmis, avec ou sans région de cible), huit valeurs absentes ou mal formées ne
+produisent aucun en-tête.
+
+**Contre-revue (`audit-passio`).** Deux constats réels. ① Le premier commit réécrivait les lignes des clés
+publiques pour y ajouter `region` : le détecteur de secrets lit toute ligne MODIFIÉE, et la clé de staging n'est
+couverte que par des empreintes liées à un commit — job rouge. La région vit donc dans une constante à part, et
+la branche a été refaite sans ce commit (une empreinte ajoutée à `.gitleaksignore` aurait été un contournement).
+② Mon commentaire `//`, glissé au milieu d'une ligne à plusieurs instructions, mettait en commentaire les deux
+assertions qui suivaient (valeur d'`authorization` et d'`apikey`) : un verrou de sécurité affaibli en silence,
+tests toujours verts. Corrigé (`/* … */`).
+
+**Retour arrière.** La région est une constante, sans interrupteur : revenir en arrière = revert de ce commit
+(le relais échoue FERMÉ si l'amont refuse — 502, jamais de repli public — donc un refus se voit tout de suite).
+
+**À lire après la mise en ligne** (canal ①, `query_logs`, source `function_edge_logs`) :
+`response.headers.x_sb_edge_region` doit valoir `eu-west-1` sur les lectures passées par le relais, et la médiane
+d'`execution_time_ms` se compare aux 693 ms ci-dessus.
