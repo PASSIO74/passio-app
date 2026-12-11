@@ -91,6 +91,14 @@ export function createPrivateMediaRelay({target, fetchImpl=fetch, deadlineMs=600
       if(request.method==='POST'&&!await emptyReadBody(request,abort.signal)){cleanup();return empty(400);}
       if(abort.signal.aborted){cleanup();return empty(request.signal.aborted?408:503);}
       const headers=new Headers({apikey:target.anon,Accept:cap?'application/json':'*/*'});
+      // FLUIDITÉ (2026-12-11). Le courtier fait jusqu'à quatre appels EN SÉRIE vers le
+      // projet (Auth, session, résolution, Storage) : exécuté près du relais (Francfort)
+      // et non près de la base (Irlande), il payait quatre traversées — 693 ms de médiane
+      // mesurés sur 55 lectures réelles. `x-region` le fait tourner dans la région du
+      // projet (invocation régionale documentée par Supabase). Aucun contrôle ne change :
+      // seul l'ENDROIT où le même code s'exécute. Région inconnue ou mal formée = pas
+      // d'en-tête, donc le comportement d'avant.
+      if (typeof target.region === 'string' && /^[a-z]{2}-[a-z]{4,9}-[1-9]$/.test(target.region)) headers.set('x-region',target.region);
       if (!cap && auth !== null) headers.set('Authorization',auth);
       if (range !== null) headers.set('Range',range);
       upstream=await fetchImpl(target.url+'/functions/v1'+url.pathname,{
