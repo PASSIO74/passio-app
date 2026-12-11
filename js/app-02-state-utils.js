@@ -9815,6 +9815,12 @@ function allFeedPosts() {
     // synchronisation périmé ou d'une page serveur en vol s'arrête ici. Testé à
     // l'ID, jamais à la source — les trois copies portent le même.
     if (postSupprime(p.id)) return false;
+    // Un repartage d'autrui dont l'original m'est illisible (compte privé que
+    // je ne suis pas, original supprimé ou masqué) : rien à montrer, il ne
+    // passe pas (`repartageMasquePourMoi`, 2026-12-11). Toutes les copies d'un
+    // même id rendent le même verdict : la relecture serveur (`_originalCite`)
+    // est lue sur la copie de `supabasePosts`, quelle que soit celle testée.
+    if (repartageMasquePourMoi(p)) return false;
     // ⚠️ LES CARNETS SONT RETIRÉS (§6), ET C'EST AUSSI UNE GARANTIE DE
     // CONFIDENTIALITÉ. La visibilité d'un carnet vivait dans le blob jsonb
     // `vlog` (pas de colonne), donc la RLS ne pouvait PAS la faire respecter :
@@ -10541,14 +10547,46 @@ async function ouvrirPublicationCitee(carte) {
   return feedIntentsEnabled() ? openFeedPost(id) : openPost(id);
 }
 
+// La carte citée n'a RIEN à montrer : l'original est supprimé, absent de la
+// relecture serveur (`_originalCite === null` : compte privé non suivi, masqué,
+// bloqué), carnet retiré, auteur bloqué, ou compte privé que je ne suis pas.
+// UNE définition pour la carte (« Publication indisponible ») et pour le fil
+// (`repartageMasquePourMoi`) : les deux ne peuvent pas diverger.
+function citationIndisponible(p) {
+  if (!p || !p.sharedReel) return false;
+  const id = p.sharedReel;
+  const relu = p.fromSupabase ? p : (state.supabasePosts || []).find(q => q.id === p.id && q.sharedReel === id) || p;
+  const source = relu._originalCite === undefined ? findPostAnywhere(id) : relu._originalCite;
+  return !!(postSupprime(id) || relu._originalCite === null || (source && (source.type === "vlog"
+      || (state.user.blocked || []).includes(source.authorId)
+      || (source.authorPrive && source.authorId !== MY_UID && !(state.user.following || []).includes(source.authorId)))));
+}
+
+// UN REPARTAGE ILLISIBLE N'ENTRE PAS DANS LE FIL (2026-12-11). Capture de
+// Benjamin : « Ben - fondateur a partagé » au-dessus d'une carte vide
+// « Publication indisponible », dans le fil d'un compte qui ne suivait pas
+// l'auteur — PRIVÉ — de l'original. Sa décision : « il ne faut même pas
+// afficher dans le fil le post pour les gens qui ne suivent pas la personne ».
+// Un repartage ne porte rien d'autre que son original (`sharePostInFeed`
+// n'ajoute aucun texte) : sans lui, il n'y a rien à montrer. La base ne sert
+// plus un tel repartage à un non-abonné (`migration_repartage_compte_prive_2026-12-11.sql`) ;
+// ce filet couvre ce qu'un appareil a déjà en mémoire et un original
+// supprimé ou masqué. Le fil et le profil visité le retirent ; l'ouverture
+// directe (lien, détail) garde la carte « Publication indisponible ».
+// ⚠️ MES repartages restent visibles pour moi : c'est ma publication, je dois
+// pouvoir la retrouver pour la supprimer.
+function repartageMasquePourMoi(p) {
+  if (!p || !p.sharedReel) return false;
+  if (typeof MY_UID !== "undefined" && MY_UID && p.authorId === MY_UID) return false;
+  return citationIndisponible(p);
+}
+
 function carteCiteeHTML(p) {
   if (!p || !p.sharedReel) return "";
   const id = p.sharedReel;
   const relu = p.fromSupabase ? p : (state.supabasePosts || []).find(q => q.id === p.id && q.sharedReel === id) || p;
   const source = relu._originalCite === undefined ? findPostAnywhere(id) : relu._originalCite;
-  if (postSupprime(id) || relu._originalCite === null || (source && (source.type === "vlog"
-      || (state.user.blocked || []).includes(source.authorId)
-      || (source.authorPrive && source.authorId !== MY_UID && !(state.user.following || []).includes(source.authorId))))) {
+  if (citationIndisponible(p)) {
     return '<div class="post-citee">Publication indisponible</div>';
   }
   const copie = p.sharedReelData || {};

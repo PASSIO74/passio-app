@@ -38,6 +38,7 @@
 - 📣 PRÉVENIR 99 INSCRITS : LA BASE ÉCRIT, LE PLAFOND NE COMPTE PLUS UNE DIFFUSION (village à 100, A3 — 2026-11-22)
 - 🔒 ACTIVITÉS PRIVÉES, SUR INVITATION — UNE INVITATION CIBLÉE N'EST PLUS UNE ANNONCE PUBLIQUE (2026-11-26)
 - ⭐ STORIES « AMIS PROCHES » ET « À LA UNE » — RESSERRER SANS TOUCHER LA POLICY FIGÉE (2026-11-26)
+- 🔁 UN REPARTAGE D'UN COMPTE PRIVÉ NE SE LIT QUE PAR SES ABONNÉS (2026-12-11)
 
 ---
 
@@ -2578,3 +2579,35 @@ Signalé par Benjamin : demande envoyée à une activité, pas encore acceptée,
   demandes attendent (un nombre, jamais une identité).
 - **Piège** : `going` = places TENUES, `confirmes` = personnes ATTENDUES. Ne jamais calculer des places
   restantes sur `confirmes` (on vendrait la place d'une demande en attente).
+
+## 🔁 UN REPARTAGE D'UN COMPTE PRIVÉ NE SE LIT QUE PAR SES ABONNÉS (2026-12-11)
+
+Capture envoyée par Benjamin : dans le fil d'un compte, « Ben - fondateur a partagé » au-dessus d'une carte vide
+« Publication indisponible ». Ben avait republié la photo d'un compte PRIVÉ, que seuls trois abonnés acceptés
+pouvaient lire. La RLS cachait l'ORIGINAL, pas le REPARTAGE : il partait à tous ceux qui lisent Ben, visiteurs
+compris, avec la légende et le pseudo de l'original recopiés dans `shared_data` au moment du partage
+(`sharePostInFeed`, app-03) — l'écran les cachait, l'API les servait. Décision de Benjamin : « il ne faut même pas
+afficher dans le fil le post pour les gens qui ne suivent pas la personne ».
+
+- **Serveur, `migration_repartage_compte_prive_2026-12-11.sql`** (canal ③, attestation de revue requise) : les deux
+  portes que la RLS de `posts` et `post_is_visible` appliquent DÉJÀ aux repartages prennent une règle de plus —
+  `publication_masquee_pour_moi` (l'original est d'un compte privé dont l'appelant n'est ni l'auteur ni un abonné
+  accepté non bloqué) et `publication_privee_pour_visiteur` (l'original est d'un compte privé). Par elles : la
+  publication, ses commentaires, « j'aime », réactions, compteurs et son canal temps réel. L'auteur du repartage et
+  celui de l'original le lisent toujours ; un compte qui devient privé après coup ferme ses repartages à la lecture
+  suivante. Garde par empreinte md5 de `prosrc` (production du 2026-12-11 ou état écrit : rejouable), retour arrière
+  gardé dans l'en-tête. Banc : `tests/sql/migration-repartage-compte-prive.test.sh` (50 contrôles ; la fixture des
+  définitions de production est vérifiée par empreinte avant toute assertion).
+- **Client** : `repartageMasquePourMoi` (app-02) retire du fil (`allFeedPosts`) et du profil visité
+  (`openUserProfile`) un repartage d'AUTRUI dont la carte citée n'a rien à montrer — `citationIndisponible`, UNE
+  définition pour la carte et le fil : original absent de la relecture serveur (`_originalCite === null`), supprimé,
+  bloqué, carnet, ou d'un compte privé que je ne suis pas. Il couvre aussi la base pas encore migrée et ce qu'un
+  appareil a déjà en mémoire. MES repartages restent devant moi (pour les supprimer) ; l'ouverture directe (lien,
+  détail) garde « Publication indisponible ». Suite : `tests/e2e/repartage-illisible-fil.spec.js` (8).
+- **Republier un compte privé reste possible** : le repartage n'atteint que des personnes qui voient déjà l'original.
+- **Restes assumés** : appelées seules en RPC, les deux portes disent, pour un identifiant déjà connu, « repartage
+  d'un compte privé que tu ne suis pas » — ni l'auteur, ni le contenu (elles disaient déjà le blocage). Un repartage
+  de repartage n'est jugé qu'au premier niveau, comme le blocage (aucun en base le 2026-12-11). Un original MASQUÉ par
+  la modération n'entre pas dans la règle serveur ; le client retire le repartage.
+- **Piège** : un repartage ne porte AUCUN texte propre. Juger sa visibilité, c'est juger celle de son original — et
+  `shared_data` en est une COPIE, lisible par quiconque lit le repartage.
