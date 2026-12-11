@@ -2496,7 +2496,18 @@ var passioMediaProteges = (function () {
   var RE = new RegExp("^/private-media/(posts|stories)/([A-Za-z0-9_-]{1,120})/(" + UUID + ")/(original|v720|poster)$");
   var MAX = 27262976, IMAGES = 33554432, epoch = 0, epochIdentite = 0, attendu, bloque = null;
   var controles = new Set(), controlesEcriture = new Set(), canaux=new Map(), images = new Map(), imageOctets = 0, media = null, mediaSeq = 0;
-  var file = [], actifs = 0, imagesEnCours = new Map(), installe = false, invalidations=[],annulations=0,repriseTransport=null,registrationsVues=new WeakSet(),workersVus=new WeakSet(),observateurImages=null;
+  var file = [], actifs = 0, imagesEnCours = new Map(), installe = false, invalidations=[],annulations=0,repriseTransport=null,registrationsVues=new WeakSet(),workersVus=new WeakSet(),observateurImages=null,enAttente=new Set(),tickAvance=null;
+  // FLUIDITÉ (2026-12-11) — une photo protégée coûte 0,7 s (courtier chaud) à 2,5 s
+  // (froid), mesuré en production, et rien n'en est gardé d'une ouverture à l'autre
+  // (ADR-014 : `no-store`). La charger seulement une fois À L'ÉCRAN, deux à la fois,
+  // laissait donc chaque carte du fil vide pendant qu'on la regardait. Elle part
+  // désormais EN AVANCE (moins d'un écran avant d'entrer), quatre à la fois, et ce
+  // qui est réellement sous les yeux passe devant ce qui est préchargé. Une image
+  // LOINTAINE ne charge toujours rien : la marge est bornée, jamais « tout le fil ».
+  // Quatre de front ne change PAS la borne mémoire d'avant (deux fichiers de 26 Mio en
+  // vol) : elle se compte désormais en OCTETS reçus, le courtier ne déclarant pas
+  // toujours `Content-Length` — le téléchargement qui la franchit est refusé.
+  var IMAGES_DE_FRONT=4,ESSAIS_VISUEL=[1500,5000],volImages=0;
   var IMAGE_NEUTRE="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
   var cacheGate=Promise.resolve();
   function erreur() { return new Error("media_protege_indisponible"); }
@@ -2584,7 +2595,7 @@ var passioMediaProteges = (function () {
     if (typeof document !== "undefined") document.querySelectorAll("[data-pmp-epoch]").forEach(function (el) {
       if (el.pause) el.pause(); el.removeAttribute("src"); el.removeAttribute("poster"); el.removeAttribute("data-pmp-epoch");
       el.removeAttribute("data-video-public-src");
-      el.removeAttribute("data-pmp-src");el.removeAttribute("data-pmp-poster");delete el._pmpChargements;delete el._pmpObservation;
+      el.removeAttribute("data-pmp-src");el.removeAttribute("data-pmp-poster");delete el._pmpChargements;delete el._pmpObservation;delete el._pmpEssais;enAttente.delete(el);
       if(observateurImages)observateurImages.unobserve(el);
       if (el.load) el.load();
       delete el._pmpReferences;
@@ -2635,6 +2646,17 @@ var passioMediaProteges = (function () {
     var r=element.getBoundingClientRect();
     return r.right>0&&r.bottom>=0&&r.left<(window.innerWidth||document.documentElement.clientWidth)&&r.top<(window.innerHeight||document.documentElement.clientHeight)&&(r.width>0||r.height>0);
   }
+  function margeAvance(){
+    var h=window.innerHeight||document.documentElement.clientHeight||0;
+    return Math.max(0,Math.min(900,Math.round(h*0.75)));
+  }
+  // Sous les yeux, OU à moins de trois quarts d'écran au-dessus/au-dessous.
+  function proche(element){
+    if(!element||!element.isConnected||document.hidden)return false;
+    if(typeof element.getBoundingClientRect!=="function")return true;
+    var r=element.getBoundingClientRect(),m=margeAvance();
+    return r.right>0&&r.bottom>=-m&&r.left<(window.innerWidth||document.documentElement.clientWidth)&&r.top<(window.innerHeight||document.documentElement.clientHeight)+m&&(r.width>0||r.height>0);
+  }
   async function avecSession(operation) {
     var capture=epochIdentite,auteur=compte(),abort=new AbortController();controlesEcriture.add(abort);
     var timer=setTimeout(function(){abort.abort();},180000);
@@ -2655,7 +2677,7 @@ var passioMediaProteges = (function () {
   }
   async function telecharger(path, kind, element, attribut, imageAdmise) {
     if (!local(path)) throw erreur();
-    var capture = epoch, abort = new AbortController(), seq = mediaSeq;
+    var capture = epoch, abort = new AbortController(), seq = mediaSeq, bytes = 0;
     controles.add(abort);
     if (kind !== "image") {
       if (media) { media.abort.abort(); retirer(media.entry); }
@@ -2664,19 +2686,20 @@ var passioMediaProteges = (function () {
     var timer = setTimeout(function () { abort.abort(); }, 120000);
     try {
       var auth = await session();
-      if (capture !== epoch || abort.signal.aborted || (kind==="image"&&element&&!visible(element)) || (imageAdmise&&!imageAdmise())) throw erreur();
+      if (capture !== epoch || abort.signal.aborted || (kind==="image"&&element&&!proche(element)) || (imageAdmise&&!imageAdmise())) throw erreur();
       var response = await fetch(path, {method:"POST", headers: Object.assign({"X-Passio-Media-Read":"1"},auth.mode === "user" ? { Authorization: "Bearer " + auth.token } : {}), credentials: "omit", cache: "no-store", redirect: "error", signal: abort.signal });
       var mime = (response.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
       var longueur = response.headers.get("Content-Length");
       if (!response.ok || !/no-store/i.test(response.headers.get("Cache-Control") || "") || !/^(image\/(jpeg|png|webp|gif)|video\/(mp4|webm)|audio\/(mp4|webm|ogg|mpeg))$/.test(mime)
         || (kind === "image" && mime.indexOf("image/") !== 0) || (longueur !== null && (!/^\d{1,9}$/.test(longueur) || Number(longueur) > MAX)) || !response.body) throw erreur();
-      var reader = response.body.getReader(), chunks = [], bytes = 0;
+      var reader = response.body.getReader(), chunks = [];
       for (;;) {
         var item = await reader.read();
         if (capture !== epoch || abort.signal.aborted || (kind !== "image" && seq !== mediaSeq)) throw erreur();
         if (item.done) break;
         if (bytes + item.value.byteLength > MAX) throw erreur();
         chunks.push(item.value); bytes += item.value.byteLength;
+        if (kind === "image") { volImages += item.value.byteLength; if (volImages > 2 * MAX) throw erreur(); }
       }
       if (!bytes || (longueur !== null && bytes !== Number(longueur)) || (element && !element.isConnected)) throw erreur();
       var entry = { url: URL.createObjectURL(new Blob(chunks, { type: mime })), bytes: bytes, path:path, cibles: [] };
@@ -2690,11 +2713,14 @@ var passioMediaProteges = (function () {
       } else media.entry = entry;
       return entry.url;
     } catch (_) { abort.abort(); if(reader)reader.cancel().catch(function () {});else if(response&&response.body)response.body.cancel().catch(function () {}); throw erreur(); }
-    finally { controles.delete(abort); clearTimeout(timer); }
+    finally { controles.delete(abort); clearTimeout(timer); if (kind === "image") volImages -= bytes; }
   }
   function pompe() {
-    while (actifs < 2 && file.length) {
-      var t = file.shift(); actifs++;
+    while (actifs < IMAGES_DE_FRONT && file.length) {
+      // Ce qui est à l'écran passe devant ce qui n'est que préchargé.
+      var rang = 0;
+      for (var i = 0; i < file.length; i++) { if (file[i].urgent && file[i].urgent()) { rang = i; break; } }
+      var t = file.splice(rang, 1)[0]; actifs++;
       (function (travail) { telecharger.apply(null, travail.args).then(travail.resoudre, travail.rejeter).finally(function () { actifs--; pompe(); }); })(t);
     }
   }
@@ -2716,7 +2742,8 @@ var passioMediaProteges = (function () {
       travail.promise = travail.promise.finally(function () { if (imagesEnCours.get(path)===courant) imagesEnCours.delete(path); });
       imagesEnCours.set(path, travail);
       travail.demarrer = function () {
-        file.push({ args:[path,kind,null,null,function () { return courant.autonome || courant.cibles.some(function (c) { return visible(c.element); }); }], resoudre:resoudre, rejeter:rejeter });
+        file.push({ args:[path,kind,null,null,function () { return courant.autonome || courant.cibles.some(function (c) { return proche(c.element); }); }], resoudre:resoudre, rejeter:rejeter,
+          urgent:function () { return courant.autonome || courant.cibles.some(function (c) { return visible(c.element); }); } });
         pompe();
       };
     }
@@ -2740,15 +2767,43 @@ var passioMediaProteges = (function () {
   function pret(element) { return element && element.getAttribute("data-pmp-epoch") === String(epoch) && /^blob:/.test(element.getAttribute("src") || ""); }
   function chargerVisuel(el,attribut){
     var src=el._pmpReferences&&el._pmpReferences[attribut],capture=epoch;
-    if(!src||!local(src)||!visible(el))return;
+    if(!src||!local(src)||!proche(el))return;
     if(el.getAttribute("data-pmp-epoch")===String(epoch)&&/^blob:/.test(el.getAttribute(attribut)||""))return;
     var cle=String(epoch)+":"+src;el._pmpChargements=el._pmpChargements||{};
     if(el._pmpChargements[attribut]===cle)return;el._pmpChargements[attribut]=cle;
-    charger(src,"image",el,attribut).then(function(u){if(el.isConnected&&capture===epoch&&el._pmpReferences&&el._pmpReferences[attribut]===src)el.setAttribute(attribut,u);},function(){el.setAttribute("aria-label","Média indisponible");})
+    charger(src,"image",el,attribut).then(function(u){
+      if(el.isConnected&&capture===epoch&&el._pmpReferences&&el._pmpReferences[attribut]===src){
+        el.setAttribute(attribut,u);if(el._pmpEssais)delete el._pmpEssais[attribut];
+        if(el.getAttribute("aria-label")==="Média indisponible")el.removeAttribute("aria-label");
+      }
+    },function(){
+      el.setAttribute("aria-label","Média indisponible");
+      // Un échec passager (courtier froid, réseau qui décroche) laissait la carte vide
+      // jusqu'au prochain défilement. Deux reprises bornées, seulement si l'image est
+      // toujours là, toujours attendue, et dans la même époque d'identité.
+      el._pmpEssais=el._pmpEssais||{};var rang=el._pmpEssais[attribut]||0;
+      if(rang>=ESSAIS_VISUEL.length||capture!==epoch)return;
+      el._pmpEssais[attribut]=rang+1;
+      setTimeout(function(){if(capture===epoch&&el.isConnected&&el._pmpReferences&&el._pmpReferences[attribut]===src)chargerVisuel(el,attribut);},ESSAIS_VISUEL[rang]);
+    })
       .finally(function(){if(el._pmpChargements&&el._pmpChargements[attribut]===cle)delete el._pmpChargements[attribut];});
   }
+  // Le fil défile dans un conteneur : la marge d'un IntersectionObserver ne s'y
+  // applique que là où `scrollMargin` existe. Ce passage, borné à un par 150 ms et
+  // aux seuls visuels encore attendus, donne la même avance partout (WebKit compris).
+  function avancer(){
+    tickAvance=null;
+    enAttente.forEach(function(el){
+      if(!el.isConnected||!el._pmpReferences){enAttente.delete(el);return;}
+      // Un visuel qui vient d'échouer ne repart QUE par ses reprises bornées : sans
+      // cette garde, chaque passage (tous les 150 ms en défilant) redemandait au
+      // courtier un média refusé.
+      var e=el._pmpEssais||{};
+      if(el.tagName==="IMG"&&!e.src)chargerVisuel(el,"src");if(!e.poster)chargerVisuel(el,"poster");
+    });
+  }
   function observerVisuel(el){
-    if(observateurImages){var cle=String(epoch)+":"+JSON.stringify(el._pmpReferences||{});if(el._pmpObservation!==cle){el._pmpObservation=cle;observateurImages.unobserve(el);observateurImages.observe(el);}}
+    if(observateurImages){var cle=String(epoch)+":"+JSON.stringify(el._pmpReferences||{});if(el._pmpObservation!==cle){el._pmpObservation=cle;observateurImages.unobserve(el);observateurImages.observe(el);}enAttente.add(el);if(tickAvance===null)tickAvance=setTimeout(avancer,150);}
     else{if(el.tagName==="IMG")chargerVisuel(el,"src");chargerVisuel(el,"poster");}
   }
   function monter(root) {
@@ -2787,7 +2842,8 @@ var passioMediaProteges = (function () {
   function installer() {
     if (installe) return; installe = true;
     purgerCaches();
-    if(typeof IntersectionObserver==="function")observateurImages=new IntersectionObserver(function(entries){entries.forEach(function(entry){entry.target._pmpDansVue=entry.isIntersecting;if(entry.isIntersecting){if(entry.target.tagName==="IMG")chargerVisuel(entry.target,"src");chargerVisuel(entry.target,"poster");}});},{rootMargin:"0px"});
+    if(typeof IntersectionObserver==="function")observateurImages=new IntersectionObserver(function(entries){entries.forEach(function(entry){entry.target._pmpDansVue=entry.isIntersecting;if(entry.isIntersecting){if(entry.target.tagName==="IMG")chargerVisuel(entry.target,"src");chargerVisuel(entry.target,"poster");}});},(function(){var m=margeAvance()+"px 0px";return {rootMargin:m,scrollMargin:m};})());
+    if(observateurImages)window.addEventListener("scroll",function(){if(tickAvance===null)tickAvance=setTimeout(avancer,150);},{passive:true,capture:true});
     document.addEventListener("visibilitychange",function(){if(!document.hidden)document.querySelectorAll("[data-pmp-epoch]").forEach(function(el){if(el.tagName==="IMG")chargerVisuel(el,"src");chargerVisuel(el,"poster");});});
     if(!observateurImages){var raf=null;window.addEventListener("scroll",function(){if(raf!==null)return;raf=requestAnimationFrame(function(){raf=null;monter(document);});},{passive:true,capture:true});}
     window.addEventListener("passio:medias-proteges",function(event){if(event.detail&&event.detail.actif===false)invalider(compte());});
@@ -2848,7 +2904,7 @@ var passioMediaProteges = (function () {
         s.token=undefined;s=null; // Le canal ne garde que nonce/timer, jamais le bearer remis.
       } catch (_) { port.postMessage({ type:"PASSIO_PRIVATE_MEDIA_DENIED",nonce:nonce });port.close(); }
     });
-    new MutationObserver(function (records) { records.forEach(function (r) { if(r.type==="attributes")monter(r.target);else{if(observateurImages)r.removedNodes.forEach(function(n){if(!n.querySelectorAll)return;if(n.matches&&n.matches("img,video"))observateurImages.unobserve(n);n.querySelectorAll("img,video").forEach(function(el){observateurImages.unobserve(el);});});r.addedNodes.forEach(monter);} }); }).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:["src","poster","data-video-public-src","data-pmp-src","data-pmp-poster"]});
+    new MutationObserver(function (records) { records.forEach(function (r) { if(r.type==="attributes")monter(r.target);else{if(observateurImages)r.removedNodes.forEach(function(n){if(!n.querySelectorAll)return;if(n.matches&&n.matches("img,video")){observateurImages.unobserve(n);enAttente.delete(n);}n.querySelectorAll("img,video").forEach(function(el){observateurImages.unobserve(el);enAttente.delete(el);});});r.addedNodes.forEach(monter);} }); }).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:["src","poster","data-video-public-src","data-pmp-src","data-pmp-poster"]});
     monter(document);
   }
   return { parser:parser, local:local, route:route, contextualiser:contextualiser, invalider:invalider, authChanged:authChanged, session:session,

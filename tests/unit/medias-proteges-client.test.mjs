@@ -109,11 +109,21 @@ test('une residence video/audio partagee et nettoyage au switch', async () => {
   assert.ok(f.revoked.includes(two)); assert.equal(second.src,undefined); assert.equal(f.api.etat().mediaResident,false);
 });
 
-test('LRU images borne 32MiB/24 objets et deux telechargements maximum', async () => {
+// 2026-12-11 (fluidité) : quatre images de front au lieu de deux — la borne mémoire
+// d'avant (deux fichiers de 26 Mio en vol) reste tenue, comptée en octets reçus.
+test('LRU images borne 32MiB/24 objets, quatre telechargements de front et jamais plus de 2x26MiB en vol', async () => {
   let active=0, peak=0;
-  const f=fixture({fetch:async()=>{active++;peak=Math.max(peak,active);await new Promise(r=>setTimeout(r,2));active--;return new Response(new Uint8Array(20000000),{headers:{'Content-Type':'image/webp','Cache-Control':'no-store'}});}});
-  await Promise.all(Array.from({length:3},(_,i)=>f.api.charger(reference.replace('/source/',`/source${i}/`),'image')));
-  assert.equal(peak,2); assert.equal(f.api.etat().images,1); assert.ok(f.api.etat().imageBytes<=33554432);
+  const petit=fixture({fetch:async()=>{active++;peak=Math.max(peak,active);await new Promise(r=>setTimeout(r,2));active--;return new Response(new Uint8Array(1000),{headers:{'Content-Type':'image/webp','Cache-Control':'no-store'}});}});
+  await Promise.all(Array.from({length:7},(_,i)=>petit.api.charger(reference.replace('/source/',`/source${i}/`),'image')));
+  assert.equal(peak,4); assert.equal(petit.api.etat().images,7); assert.equal(petit.api.etat().activeImages,0);
+  const f=fixture({fetch:async()=>new Response(new Uint8Array(20000000),{headers:{'Content-Type':'image/webp','Cache-Control':'no-store'}})});
+  const verdicts=await Promise.allSettled(Array.from({length:3},(_,i)=>f.api.charger(reference.replace('/source/',`/source${i}/`),'image')));
+  // 3 x 20 Mo = 60 Mo > 2 x 26 Mio : celui qui franchit la borne est refuse. (Un autre peut
+  // l'etre aussi : 2 x 20 Mo depassent le budget LRU de 32 Mio, l'un evince l'autre.)
+  assert.ok(verdicts.filter(v=>v.status==='rejected').length>=1); assert.ok(verdicts.filter(v=>v.status==='fulfilled').length>=1);
+  assert.equal(f.api.etat().images,1); assert.ok(f.api.etat().imageBytes<=33554432);
+  // La borne se libere : un telechargement suivant passe.
+  await f.api.charger(reference.replace('/source/','/suivant/'),'image'); assert.equal(f.api.etat().images,1);
   f.api.invalider(); assert.equal(f.api.etat().imageBytes,0);
 });
 

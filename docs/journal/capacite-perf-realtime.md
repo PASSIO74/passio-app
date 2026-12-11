@@ -43,6 +43,7 @@
 - 🏘️ LE VILLAGE À 100, EN HYBRIDE : LA CAPACITÉ TIENT, L'ANNULATION NE PRÉVIENT QUE 60 PERSONNES (2026-11-22)
 - 💤 UN ONGLET VISIBLE QUE PERSONNE NE TOUCHE SE TAIT APRÈS 15 MIN — ET REPREND AU PREMIER GESTE (2026-11-23)
 - ❤️ MES PUBLICATIONS : LE COMPTE DE « J'AIME » LU EN BASE S'ÉCRIT AUSSI SUR MA COPIE (2026-12-11)
+- 🖼️ « LE CONTENU MET DU TEMPS À S'AFFICHER » — L'INTERFACE ÉTAIT FLUIDE, C'ÉTAIENT LES PHOTOS PROTÉGÉES (2026-12-11)
 
 ---
 
@@ -3580,3 +3581,53 @@ la contient soit relue. Le repli (`fil_compteurs` absente) ne pose pas `likesLus
 RÉINJECTION : sans la recopie, ① ② ④ ⑤ ; sans comparer à l'état présent, ② ; recopie naïve avant la
 réconciliation, ③ ④ ; sans le repli de `_postLikeVisibleIds` sur `_mesPublicationsServeur`, ⑤ ;
 `_mesPublicationsServeur` dans `_postLikeCopies`, ⑥.
+
+---
+
+## 🖼️ « LE CONTENU MET DU TEMPS À S'AFFICHER » — L'INTERFACE ÉTAIT FLUIDE, C'ÉTAIENT LES PHOTOS PROTÉGÉES (2026-12-11)
+
+**Le signalement (Benjamin).** « Quand j'ouvre l'app et l'utilise je trouve que ce n'est pas assez fluide ! Le
+contenu met du temps à s'afficher. »
+
+**Ce que la mesure a ÉCARTÉ, avant de toucher au code.** Télémétrie des vrais appareils (7 jours, `meta.trafic`
+exclu) : défilement 60 images/s (Android, iOS, Windows), un toucher d'onglet en 30 ms (p75 45), une navigation
+en 30 à 70 ms, `boot_feed` p50 0,7 s (Android) / 1,2 s (iOS), LCP p50 1,6 s. L'interface n'était pas lente.
+Les requêtes non plus : p50 ≈ 200 ms partout. ⚠️ Le p90 brut « 5 à 10 s » est un MIRAGE d'échantillonnage — les
+`api` en 200 sont gardées à 1 sur 10 (`meta.ech`), les lentes toutes : repondéré, ≈ 2 % d'appels lents, groupés
+dans des épisodes de réseau mort (rafales de 30 s en `http 0`). Et les lignes en double ou triple portent le
+MÊME `event_id` : un renvoi de télémétrie, pas trois requêtes.
+
+**La cause.** Depuis ADR-014, la photo d'une publication passe par le courtier `private-media` (relais Netlify →
+Edge Function → RPC → Storage), en `no-store`. Mesuré en production, en visiteur, sur des publications
+publiques : **0,65 à 0,7 s courtier chaud, 1,4 à 2,5 s froid**, contre 0,23 s pour un fichier statique — et rien
+n'en est gardé d'une ouverture à l'autre, par conception. Or le client ne demandait une image qu'une fois
+STRICTEMENT à l'écran (`rootMargin: 0`, trois gardes `visible()`), deux à la fois. Chaque carte du fil arrivait
+donc vide sous les yeux, et le restait le temps d'un aller-retour complet ; trois photos à l'écran, la troisième
+attendait les deux premières.
+
+**Ce qui change** (`passioMediaProteges`, app-02 — client seul, aucune règle d'accès touchée) :
+- **En avance** : un visuel part dès qu'il est à moins de trois quarts d'écran (borné à 900 px) au-dessus ou
+  au-dessous (`proche()`). Une image LOINTAINE ne charge toujours rien — c'est la marge qui est bornée.
+- **Le fil défile dans `#appMain`**, pas dans la page : la `rootMargin` d'un IntersectionObserver ne s'applique
+  pas à travers un conteneur défilant (il faut `scrollMargin`, absent d'anciens WebKit). Un passage `avancer()`,
+  borné à un par 150 ms et aux seuls visuels encore attendus (`enAttente`), donne la même avance partout.
+- **Quatre de front**, et ce qui est réellement à l'écran passe devant ce qui n'est que préchargé (`urgent`).
+  La borne mémoire d'avant (deux fichiers de 26 Mio en vol) est TENUE, comptée en octets reçus (`volImages`) :
+  le relais ne transmet pas `Content-Length`, on ne peut donc pas trier avant de lire.
+- **Deux reprises bornées** (1,5 s puis 5 s) quand un visuel encore attendu échoue : avant, un échec passager
+  laissait la carte vide jusqu'au prochain défilement. ⚠️ Le passage d'avance ne redemande JAMAIS un visuel en
+  échec — premier jet : 15 demandes en 7 s sur un média refusé, vu par le test, pas par la relecture.
+
+**Ce qui n'a PAS été fait, et pourquoi.** Garder les images d'une ouverture à l'autre : interdit par ADR-014
+(révocation). Paralléliser `verify` / `sessionActive` / `resolve` dans l'Edge Function (≈ deux allers-retours
+de moins par image pour un compte connecté) : changement à risque sur un contrôle d'accès, il demande sa revue
+indépendante — c'est le levier suivant si le fil paraît encore lent à l'ouverture. La PREMIÈRE photo d'une
+ouverture paie toujours son aller-retour (et le démarrage à froid du courtier) : l'avance ne joue qu'à partir
+de la suivante.
+
+**Verrous.** `tests/e2e/medias-proteges-client.spec.js` : « image juste sous l'écran » (page ET conteneur
+défilant, sans aucun défilement) et « échec passager » (une reprise aboutit ; un refus définitif = 3 demandes,
+pas une de plus, même en défilant) — éprouvés par RÉINJECTION (sans `proche()` : rouge ; sans la garde du
+passage d'avance : 15 au lieu de 3). `tests/unit/medias-proteges-client.test.mjs` : quatre de front, borne en
+vol. « Image hors vue : zéro requête » (4 000 px) et « hors vue : aucun fetch » (un écran entier plus bas)
+restent verts, inchangés. Les 12 suites navigateur qui touchent aux médias : 137 verts.
