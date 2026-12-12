@@ -2,11 +2,13 @@
 -- DÉFINITIONS DE PRODUCTION lues le 2026-12-12 (pg_get_functiondef, canal ①),
 -- pour le banc tests/sql/migration-mentions-publication.test.sh. Empreintes
 -- (md5 de `prosrc`, CR retirés) vérifiées par le banc :
---   notifier_mentions(text, text, text[])  e25e1d910ffc058ebeb19aa7a69330f6
---   is_blocked_with(text)                  25b7ca8e81031951cb241316f7cfdd64
---   post_masque(text)                      be243eac44c940255ffe18e77c37162f
---   activite_de_partage(text)              d170b6d880e77cc5882d43c491240a3d
---   notifications_origine()                883171b001c35710c95436285b376e1d
+--   notifier_mentions(text, text, text[])     e25e1d910ffc058ebeb19aa7a69330f6
+--   is_blocked_with(text)                     25b7ca8e81031951cb241316f7cfdd64
+--   post_masque(text)                         be243eac44c940255ffe18e77c37162f
+--   activite_de_partage(text)                 d170b6d880e77cc5882d43c491240a3d
+--   activite_masquee_pour_moi(text)           02a2d18279a547ca6fee389b57ffdf35
+--   activite_privee_fermee_pour_moi(text)     da1c6bec324db6ea577f463505e630e1
+--   notifications_origine()                   883171b001c35710c95436285b376e1d
 -- Recopiées à l'octet : ne pas les reformater.
 -- ═══════════════════════════════════════════════════════════════════════════
 
@@ -53,6 +55,49 @@ AS $function$
     when p_shared_data is null or p_shared_data !~ '"kind"\s*:\s*"event"' then null
     else substring(p_shared_data from '"id"\s*:\s*"([^"\\]{1,200})"')
   end
+$function$;
+
+CREATE OR REPLACE FUNCTION public.activite_privee_fermee_pour_moi(p_event_id text)
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  select p_event_id is not null and exists (
+    select 1 from public.events e
+     where e.id = p_event_id
+       and e.visibilite = 'privee'
+       and not coalesce((select auth.uid()) is not null and (
+             e.author_id = (select auth.uid())::text
+          or e.organizer_id = (select auth.uid())::text
+          or (e.co_organizers is not null and jsonb_typeof(e.co_organizers) = 'array'
+              and e.co_organizers ? (select auth.uid())::text)
+          or exists (select 1 from public.event_invites i
+                      where i.event_id = e.id and i.user_id = (select auth.uid())::text)
+          or exists (select 1 from public.event_attendees a
+                      where a.event_id = e.id and a.user_id = (select auth.uid())::text)
+       ), false)
+  )
+$function$;
+
+CREATE OR REPLACE FUNCTION public.activite_masquee_pour_moi(p_event_id text)
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  select p_event_id is not null and (
+    exists (
+      select 1 from public.events e
+       where e.id = p_event_id
+         and e.author_id is distinct from (select auth.uid())::text
+         and e.organizer_id is distinct from (select auth.uid())::text
+         and (public.is_blocked_with(e.author_id)
+              or (e.organizer_id is not null and e.organizer_id is distinct from e.author_id
+                  and public.is_blocked_with(e.organizer_id)))
+    )
+    or public.activite_privee_fermee_pour_moi(p_event_id)
+  )
 $function$;
 
 CREATE OR REPLACE FUNCTION public.notifications_origine()

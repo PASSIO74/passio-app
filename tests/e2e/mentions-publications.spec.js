@@ -20,6 +20,14 @@
 //  ⑨ une correction ne prévient que les comptes NOUVELLEMENT nommés
 //  ⑩ toucher une notification de mention : publication absente de l'appareil →
 //     cherchée puis ouverte ; groupe → la conversation
+//  Relecture indépendante du 2026-12-12 :
+//  ⑪ un nom COURT connu n'avale pas un nom plus long : « @Marc Dupont » avec
+//     seul « Marc » en mémoire prévient Marc Dupont, pas Marc ; et un appareil
+//     qui n'a croisé personne (file rejouée après un rechargement) prévient
+//     quand même, la base ayant résolu les noms AVANT l'envoi
+//  ⑫ la carte tronquée lie exactement ce que le texte entier lie
+//  ⑬ une composition en cours (IME) garde Entrée
+//  ⑭ un nom trouvé en base n'est pas redemandé en boucle (mon propre compte)
 // ============================================================================
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
@@ -238,6 +246,7 @@ async function bootServeur(page) {
   await page.evaluate(installerSessionPublication, UID_PUBLICATION);
   await page.evaluate(() => {
     window.__rpc = []; window.__pushes = []; window.__inserts = []; window.__refuserInsert = false;
+    window.__profilsBase = []; window.__lecturesNoms = 0;
     window.supabase = {
       createClient: () => ({
         auth: window.__publicationSDK.auth,
@@ -245,10 +254,20 @@ async function bootServeur(page) {
         functions: { invoke: (nom, opts) => { window.__pushes.push({ nom, body: opts && opts.body }); return Promise.resolve({ data: { ok: true }, error: null }); } },
         from: (t) => ({
           select: () => {
+            let noms = null;
             const q = {
-              eq: () => q, in: () => q, order: () => q, limit: () => q, neq: () => q, or: () => q, gte: () => q, lt: () => q,
+              eq: () => q, in: () => q, order: () => q, limit: () => q, neq: () => q, gte: () => q, lt: () => q,
+              // La résolution des noms (`username.ilike."…"`) : la petite base répond.
+              or: (f) => {
+                const m = [...String(f).matchAll(/username\.ilike\."([^"]*)"/g)].map((x) => x[1]);
+                if (t === "profiles" && m.length) { noms = m; window.__lecturesNoms++; }
+                return q;
+              },
               maybeSingle: async () => ({ data: null, error: null }),
-              then: (f) => Promise.resolve({ data: [], error: null }).then(f),
+              then: (f, r) => Promise.resolve({
+                data: noms ? window.__profilsBase.filter((p) => noms.includes(String(p.username).toLowerCase())) : [],
+                error: null,
+              }).then(f, r),
             };
             return q;
           },
@@ -347,5 +366,79 @@ test.describe("Mentions @ — prévenir les comptes nommés", () => {
       return window.__ouverts;
     }, MARC);
     expect(vu).toEqual([["cherche", "p_loin"], ["post", "p_loin"], ["conv", "grp_mp"]]);
+  });
+
+  test("⑪ un nom court connu n'avale pas un nom plus long ; un appareil vierge prévient quand même", async ({ page }) => {
+    await bootServeur(page);
+    const DUPONT = "66666666-6666-4666-8666-666666666666";
+    const vu = await page.evaluate(async ([lea, dupont]) => {
+      window.__profilsBase = [
+        { id: dupont, username: "Marc Dupont", handle: "membre.aaaaaaaaaaaaaaaaaa", emoji: "🧗", color: "#0ea5e9", avatar_url: null },
+        { id: lea, username: "Léa Vulliet", handle: "lea.vulliet", emoji: "🌿", color: "#22c55e", avatar_url: null },
+      ];
+      // L'appareil ne connaît que « Marc » (le compte court), pas Léa : comme après un rechargement.
+      state.seed.users = state.seed.users.filter((u) => u.id !== lea);
+      const ok = await supaPublishPostWithRetry({ id: "p_long_nom", passion: "musique", mood: "all", text: "Grimpe avec @Marc Dupont et @Léa Vulliet", type: "text", createdAt: Date.now() });
+      await new Promise((r) => setTimeout(r, 120));
+      return { ok, rpc: window.__rpc.filter((x) => x.nom === "notifier_mentions") };
+    }, [LEA, DUPONT]);
+    expect(vu.ok).toBe(true);
+    expect(vu.rpc.length).toBe(1);
+    expect(vu.rpc[0].args.p_mentionnes.sort(), "Marc Dupont et Léa — jamais Marc").toEqual([LEA, DUPONT].sort());
+    // Le texte, lui, lie Marc Dupont (le nom le plus long qui existe).
+    const html = await rendrePost(page, POST("Grimpe avec @Marc Dupont", { id: "p_lien_long" }));
+    expect(html).toContain('data-mention="' + DUPONT + '"');
+    expect(html).not.toContain('data-mention="' + MARC + '"');
+  });
+
+  test("⑫ la carte tronquée lie exactement ce que le texte entier lie", async ({ page }) => {
+    await bootOnboarded(page);
+    const N1 = "77777777-7777-4777-8777-777777777777", N2 = "88888888-8888-4888-8888-888888888888";
+    await page.evaluate(([n1, n2]) => {
+      cacheRemoteProfile({ id: n1, username: "Nina", handle: "nina", emoji: "🌸", color: "#ec4899", avatar_url: null });
+      cacheRemoteProfile({ id: n2, username: "Nina Costa", handle: "nina.costa", emoji: "🌊", color: "#0ea5e9", avatar_url: null });
+    }, [N1, N2]);
+    // « Nina Costa » se termine pile à la coupe (220), mais le texte continue : « Costanza ».
+    const texte = "x".repeat(208) + " @Nina Costanza est là, et la suite continue encore un peu";
+    const post = POST(texte, { id: "p_coupe" });
+    await page.evaluate((p) => { state.supabasePosts = state.supabasePosts || []; state.supabasePosts.push(p); }, post);
+    await rendrePost(page, post);
+    const corps = page.locator("#__mp .post-body");
+    await expect(corps.locator(".post-mention")).toHaveText(["@Nina"]);
+    await expect(corps.locator(".post-mention")).toHaveAttribute("data-mention", N1);
+    await corps.locator(".post-lire-suite").click();
+    await expect(corps.locator(".post-mention")).toHaveText(["@Nina"]);
+  });
+
+  test("⑬ une composition en cours (IME) garde Entrée : la boîte ne choisit rien", async ({ page }) => {
+    await bootOnboarded(page);
+    await poserComptes(page);
+    await ouvrirStudio(page);
+    await page.locator("#postText").fill("Merci @ma");
+    await expect(page.locator("#mentionBoxPublication .mention-row")).toHaveCount(1);
+    await page.locator("#postText").evaluate((el) => {
+      el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true }));
+    });
+    await expect(page.locator("#postText")).toHaveValue("Merci @ma");
+    await expect(page.locator("#mentionBoxPublication")).toBeVisible();
+  });
+
+  test("⑭ un nom trouvé en base n'est pas redemandé en boucle (mon propre compte)", async ({ page }) => {
+    await bootServeur(page);
+    const vu = await page.evaluate(async (moi) => {
+      // En base, mon compte s'appelle « Ben Serveur » ; ici, « Audit QA ».
+      window.__profilsBase = [{ id: moi, username: "Ben Serveur", handle: "ben.s", emoji: "🛠️", color: "#7c3aed", avatar_url: null }];
+      const p = { id: "p_moi", authorId: "55555555-5555-4555-8555-555555555555", passion: "musique", type: "text", text: "Merci @Ben Serveur !", createdAt: Date.now(), likes: 0, comments: [], _source: "supabase" };
+      state.supabasePosts = state.supabasePosts || [];
+      state.supabasePosts.push(p);
+      const box = document.createElement("div");
+      box.id = "__mp_moi";
+      box.innerHTML = renderPostHTML(p);
+      document.body.prepend(box);
+      await new Promise((r) => setTimeout(r, 1500));
+      return { lectures: window.__lecturesNoms, lien: (box.querySelector(".post-mention") || {}).outerHTML || "" };
+    }, UID_PUBLICATION);
+    expect(vu.lectures, "une requête, pas une boucle").toBe(1);
+    expect(vu.lien).toContain('data-mention="' + UID_PUBLICATION + '"');
   });
 });

@@ -1275,8 +1275,16 @@ marquer les utilisateurs avec le @ dans les posts ». Fiche du lot :
 - **Serveur** : `migration_mentions_publication_2026-12-12.sql` — `notifier_mentions` apprend
   `'publication'` : publication de l'appelant (du jour, ou corrigée il y a moins de 10 min), compte
   NOMMÉ (`'@' || lower(username)`), non bloqué, qui pourra l'ouvrir (compte privé → abonnés acceptés ;
-  activité privée → ceux à qui elle est ouverte ; masquée ou repartage → personne), UNE fois par
-  publication et par compte. `'commentaire'` et `'message'` inchangés.
+  activité → ceux à qui elle est ouverte, hors blocage avec son organisation ; masquée, repartage, ou
+  activité que l'AUTEUR ne lit pas → personne), UNE fois par publication et par compte.
+  `'commentaire'` et `'message'` inchangés.
+- ⚠️ **`event_id` et `shared_data` sont libres à l'écriture d'une publication** (relecture du
+  2026-12-12) : toute règle serveur qui juge une publication d'après l'activité qu'elle porte doit
+  d'abord vérifier que l'AUTEUR lit cette activité — sinon le compte rendu devient une sonde des
+  membres d'une activité privée.
+- ⚠️ **Un nom n'est pas une identité, et le cache n'est pas une base** : avant de prévenir, tous les
+  noms possibles du texte inconnus de l'appareil sont résolus par la base ; après un nom connu, les
+  noms PLUS LONGS possibles aussi (« @Marc Dupont » quand seul « Marc » est en mémoire).
 - ⚠️ **Le NOM, pas l'identifiant** : 21 comptes sur 23 ont encore l'identifiant `membre.<…>` posé
   d'office le 2026-12-09. Revoir ce choix quand les identifiants seront choisis par tous.
 - ⚠️ **Un nom inconnu de l'appareil** (le cache `state.seed.users` ne voit que les comptes croisés)
@@ -1288,6 +1296,6 @@ marquer les utilisateurs avec le @ dans les posts ». Fiche du lot :
 - **Notification touchée** : une publication que l'appareil n'a pas chargée est cherchée
   (`_lienPartageChercherPost`) puis ouverte ; une mention de groupe ouvre la conversation (avant :
   « Publication introuvable ici » dans les deux cas).
-- **Verrous** : `tests/e2e/mentions-publications.spec.js` (11) ;
-  `tests/sql/migration-mentions-publication.test.sh` (60 contrôles, trois mutations, retour arrière
+- **Verrous** : `tests/e2e/mentions-publications.spec.js` (15) ;
+  `tests/sql/migration-mentions-publication.test.sh` (69 contrôles, quatre mutations, retour arrière
   gardé, garde).

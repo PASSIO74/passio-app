@@ -23,14 +23,20 @@
 --     restée en file hors ligne arrive en retard) ou corrigée il y a moins de
 --     10 minutes (`edited_at`, posé par la base — une correction qui ajoute une
 --     mention). Sinon P0002, comme les deux autres genres ;
+--   · PERSONNE n'est prévenu pour une publication masquée par la modération,
+--     un repartage (son texte n'est peint nulle part), ou une publication qui
+--     porte ou partage une activité que l'AUTEUR lui-même ne lit pas
+--     (`activite_masquee_pour_moi` : privée sans lui, ou en blocage avec son
+--     organisation). `event_id` et `shared_data` sont libres à l'écriture :
+--     sans cette règle, n'importe qui sondait, par le compte rendu, qui est
+--     membre d'une activité privée (relecture indépendante du 2026-12-12) ;
 --   · le DESTINATAIRE : la publication le NOMME (`'@' || lower(username)`, la
 --     règle du commentaire), il existe, il n'est pas en blocage avec
 --     l'appelant — et il pourra OUVRIR la publication : un compte PRIVÉ ne
---     prévient que ses abonnés acceptés ; une publication qui porte ou partage
---     une activité PRIVÉE, que ceux à qui elle est ouverte (auteur,
---     organisation, invités, inscrits — la règle de
---     `activite_privee_fermee_pour_moi`) ; une publication MASQUÉE par la
---     modération, ou un repartage (son texte n'est peint nulle part), personne ;
+--     prévient que ses abonnés acceptés ; une activité portée ou partagée, que
+--     ceux à qui elle est ouverte (privée : auteur, organisation, invités,
+--     inscrits) et qui ne sont pas en blocage avec son auteur ou son
+--     organisation — les règles de `activite_masquee_pour_moi`, pour lui ;
 --   · UNE fois par publication et par compte : un réessai, une correction qui
 --     le nomme encore ne refont pas remonter la notification (les deux autres
 --     genres gardent leur « remonte à chaque nouvel événement ») ;
@@ -42,8 +48,12 @@
 -- jour borne un client honnête, pas un client forgé (qui ne peut de toute
 -- façon prévenir qu'une fois chaque compte que sa publication nomme). Un nom
 -- n'est pas une identité : deux comptes homonymes nommés sont prévenus tous
--- les deux, comme pour un commentaire. La règle d'activité privée ne regarde
--- que l'activité portée ou partagée, comme `publication_masquee_pour_moi`.
+-- les deux, comme pour un commentaire ; et le serveur vérifie que le nom
+-- APPARAÎT (« @marc » apparaît dans « @Marc Dupont ») — c'est le client qui
+-- choisit le plus long nom connu. Le compte rendu (`notifiees`) dit toujours,
+-- pour un seul destinataire, s'il a été écarté : c'est le contrat d'ASTRA-24,
+-- et pour ce genre il ne révèle que ce que l'auteur voit déjà (ses abonnés,
+-- les membres d'une activité qu'il lit) — ou un blocage, comme avant.
 --
 -- Banc : `tests/sql/migration-mentions-publication.test.sh` (fixture des
 -- définitions de production : `tests/sql/fixtures/mentions-publication-prod-2026-12-12.sql`).
@@ -56,7 +66,7 @@
 --| set local statement_timeout = '30s';
 --| do $retour$
 --| begin
---|   if (select md5(replace(prosrc, chr(13), '')) from pg_proc where oid = 'public.notifier_mentions(text,text,text[])'::regprocedure) <> 'c53715d5fd0547d35d1ba4bd66d0b4c8' then
+--|   if (select md5(replace(prosrc, chr(13), '')) from pg_proc where oid = 'public.notifier_mentions(text,text,text[])'::regprocedure) <> '0c1b4fd0a0bde601fba5193f2c5b7b17' then
 --|     raise exception 'retour arrière refusé : l''état en place n''est pas celui qu''écrit migration_mentions_publication_2026-12-12.sql';
 --|   end if;
 --| end
@@ -149,11 +159,12 @@ begin
   if to_regprocedure('public.notifier_mentions(text,text,text[])') is null
      or to_regprocedure('public.is_blocked_with(text)') is null
      or to_regprocedure('public.post_masque(text)') is null
-     or to_regprocedure('public.activite_de_partage(text)') is null then
-    raise exception 'mentions_publication : une fonction attendue manque (notifier_mentions, is_blocked_with, post_masque ou activite_de_partage) — relire la production';
+     or to_regprocedure('public.activite_de_partage(text)') is null
+     or to_regprocedure('public.activite_masquee_pour_moi(text)') is null then
+    raise exception 'mentions_publication : une fonction attendue manque (notifier_mentions, is_blocked_with, post_masque, activite_de_partage ou activite_masquee_pour_moi) — relire la production';
   end if;
   if (select md5(replace(prosrc, chr(13), '')) from pg_proc where oid = 'public.notifier_mentions(text,text,text[])'::regprocedure)
-       not in ('e25e1d910ffc058ebeb19aa7a69330f6', 'c53715d5fd0547d35d1ba4bd66d0b4c8') then
+       not in ('e25e1d910ffc058ebeb19aa7a69330f6', '0c1b4fd0a0bde601fba5193f2c5b7b17') then
     raise exception 'mentions_publication : notifier_mentions n''a pas la définition attendue — relire la production avant de la remplacer';
   end if;
 end
@@ -200,8 +211,14 @@ begin
     if not found then
       raise exception 'notifier_mentions : aucune publication récente de l''appelant sous cette référence' using errcode = 'P0002';
     end if;
-    -- Masquée par la modération, ou repartage (son texte n'est peint nulle part) : personne.
-    pub_muette := public.post_masque(pub.id) or pub.shared_from_post_id is not null;
+    -- Personne : masquée par la modération ; repartage (son texte n'est peint
+    -- nulle part) ; ou portant une activité que l'AUTEUR lui-même ne lit pas
+    -- (privée sans lui, ou en blocage avec son organisation). `event_id` et
+    -- `shared_data` sont libres à l'écriture : sans cette règle, n'importe qui
+    -- sondait les membres d'une activité privée (relecture du 2026-12-12).
+    pub_muette := public.post_masque(pub.id) or pub.shared_from_post_id is not null
+      or public.activite_masquee_pour_moi(pub.event_id)
+      or public.activite_masquee_pour_moi(public.activite_de_partage(pub.shared_data));
     contexte := 'une publication';
   else
     if not exists (select 1 from public.conv_messages m where m.conv_id = p_ref_id and m.from_id = moi and m.created_at > now() - interval '10 minutes') then
@@ -235,18 +252,24 @@ begin
         continue;
       end if;
       -- Il pourra l'OUVRIR : un compte privé n'est lu que par ses abonnés acceptés ;
-      -- une activité privée portée ou partagée, que par ceux à qui elle est ouverte.
+      -- une activité portée ou partagée, que par ceux à qui elle est ouverte
+      -- (privée : auteur, organisation, invités, inscrits) et qui ne sont pas en
+      -- blocage avec son auteur ou son organisation (`activite_masquee_pour_moi`).
       if exists (select 1 from public.profiles pr where pr.id = moi and pr.is_private)
          and not exists (select 1 from public.follows f where f.follower_id = cible and f.following_id = moi and f.status = 'accepted') then
         continue;
       end if;
       if exists (select 1 from public.events e
                   where e.id in (pub.event_id, public.activite_de_partage(pub.shared_data))
-                    and e.visibilite = 'privee'
-                    and not (e.author_id = cible or e.organizer_id = cible
-                             or (e.co_organizers is not null and jsonb_typeof(e.co_organizers) = 'array' and e.co_organizers ? cible)
-                             or exists (select 1 from public.event_invites i where i.event_id = e.id and i.user_id = cible)
-                             or exists (select 1 from public.event_attendees a where a.event_id = e.id and a.user_id = cible))) then
+                    and ((e.visibilite = 'privee'
+                          and not (e.author_id = cible or e.organizer_id = cible
+                                   or (e.co_organizers is not null and jsonb_typeof(e.co_organizers) = 'array' and e.co_organizers ? cible)
+                                   or exists (select 1 from public.event_invites i where i.event_id = e.id and i.user_id = cible)
+                                   or exists (select 1 from public.event_attendees a where a.event_id = e.id and a.user_id = cible)))
+                         or (cible is distinct from e.author_id and cible is distinct from e.organizer_id
+                             and exists (select 1 from public.blocks b
+                                          where (b.blocker_id = cible and b.blocked_id in (e.author_id, e.organizer_id))
+                                             or (b.blocked_id = cible and b.blocker_id in (e.author_id, e.organizer_id)))))) then
         continue;
       end if;
     end if;
@@ -305,12 +328,15 @@ select * from (values
      and (select prosrc from pg_proc where oid = 'public.notifier_mentions(text,text,text[])'::regprocedure) like '%p.created_at > now() - interval ''1 day'' or p.edited_at > now() - interval ''10 minutes''%'),
   (2, '② ''publication'' : seul un compte que la publication NOMME est prévenu',
      (select prosrc from pg_proc where oid = 'public.notifier_mentions(text,text,text[])'::regprocedure) like '%position(''@'' || lower(btrim(p.username)) in lower(coalesce(pub.content, ''''))) > 0%'),
-  (3, '③ ''publication'' : compte privé → ses abonnés acceptés ; activité privée → ceux à qui elle est ouverte',
+  (3, '③ ''publication'' : compte privé → ses abonnés acceptés ; activité → ceux à qui elle est ouverte, hors blocage avec son organisation',
      (select prosrc from pg_proc where oid = 'public.notifier_mentions(text,text,text[])'::regprocedure) like '%f.follower_id = cible and f.following_id = moi and f.status = ''accepted''%'
      and (select prosrc from pg_proc where oid = 'public.notifier_mentions(text,text,text[])'::regprocedure) like '%e.id in (pub.event_id, public.activite_de_partage(pub.shared_data))%'
-     and (select prosrc from pg_proc where oid = 'public.notifier_mentions(text,text,text[])'::regprocedure) like '%event_attendees a where a.event_id = e.id and a.user_id = cible%'),
-  (4, '④ ''publication'' : masquée par la modération ou repartage → personne',
-     (select prosrc from pg_proc where oid = 'public.notifier_mentions(text,text,text[])'::regprocedure) like '%pub_muette := public.post_masque(pub.id) or pub.shared_from_post_id is not null%'),
+     and (select prosrc from pg_proc where oid = 'public.notifier_mentions(text,text,text[])'::regprocedure) like '%event_attendees a where a.event_id = e.id and a.user_id = cible%'
+     and (select prosrc from pg_proc where oid = 'public.notifier_mentions(text,text,text[])'::regprocedure) like '%b.blocker_id = cible and b.blocked_id in (e.author_id, e.organizer_id)%'),
+  (4, '④ ''publication'' : masquée, repartage, activité que l''auteur ne lit pas → personne',
+     (select prosrc from pg_proc where oid = 'public.notifier_mentions(text,text,text[])'::regprocedure) like '%pub_muette := public.post_masque(pub.id) or pub.shared_from_post_id is not null%'
+     and (select prosrc from pg_proc where oid = 'public.notifier_mentions(text,text,text[])'::regprocedure) like '%or public.activite_masquee_pour_moi(pub.event_id)%'
+     and (select prosrc from pg_proc where oid = 'public.notifier_mentions(text,text,text[])'::regprocedure) like '%or public.activite_masquee_pour_moi(public.activite_de_partage(pub.shared_data))%'),
   (5, '⑤ ''publication'' : une seule notification par publication et par compte',
      (select prosrc from pg_proc where oid = 'public.notifier_mentions(text,text,text[])'::regprocedure) like '%if p_genre = ''publication'' and exists (select 1 from public.notifications n%where n.id = ident and n.user_id = cible and n.from_id = moi and n.kind = ''mention'')%'),
   (6, '⑥ ''commentaire'' et ''message'' inchangés',

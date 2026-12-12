@@ -5,7 +5,8 @@
 # Sur un PostgreSQL JETABLE, avec les définitions de PRODUCTION lues le
 # 2026-12-12 (fixture vérifiée par empreinte : `notifier_mentions`,
 # `is_blocked_with`, `post_masque`, `activite_de_partage` et le déclencheur
-# d'origine des notifications) :
+# d'origine des notifications, `activite_masquee_pour_moi` et
+# `activite_privee_fermee_pour_moi`) :
 #   ⓪ AVANT : le genre 'publication' est refusé (« genre inconnu », 22023)
 #   ① la migration s'applique (9 OK), se rejoue, écrit l'empreinte attendue
 #   ② une publication de Ben qui nomme Léa, Marc et Kevin : Léa et Marc sont
@@ -16,7 +17,9 @@
 #   ④ 'commentaire' et 'message' : inchangés
 #   ⑤ compte PRIVÉ : seul l'abonné accepté est prévenu (pas la demande en attente)
 #   ⑥ activité PRIVÉE (portée ou partagée) : seul l'inscrit est prévenu ;
-#      redevenue publique, tous les nommés
+#      redevenue publique, tous les nommés ; une activité que l'AUTEUR ne lit
+#      pas ne prévient personne (sinon : sonde des membres d'une activité
+#      privée) ; en blocage avec l'organisation d'une activité : écarté
 #   ⑦ publication masquée, repartage : personne
 #   ⑧ refus : publication d'un autre, publication ancienne (sauf corrigée à
 #      l'instant), sans session, plus de 20 comptes, rôle anon
@@ -142,8 +145,11 @@ Q "insert into public.profiles values ('$BEN', 'Ben - fondateur', false), ('$LEA
      ('$KEVIN', 'Kevin', false), ('$NINA', 'Nina', false), ('$PAUL', 'Paul', true);
    insert into public.blocks values ('$BEN', '$KEVIN');
    insert into public.follows values ('$LEA', '$PAUL', 'accepted'), ('$MARC', '$PAUL', 'pending');
-   insert into public.events values ('evt_prive', '$BEN', '$BEN', null, 'privee');
-   insert into public.event_attendees values ('evt_prive', '$LEA');
+   insert into public.events values ('evt_prive', '$BEN', '$BEN', null, 'privee'),
+     ('evt_paul', '$PAUL', '$PAUL', null, 'privee'), ('evt_paul2', '$PAUL', '$PAUL', null, 'privee'),
+     ('evt_public', '$PAUL', '$PAUL', null, 'publique');
+   insert into public.event_attendees values ('evt_prive', '$LEA'), ('evt_paul', '$LEA'), ('evt_paul2', '$LEA');
+   insert into public.blocks values ('$PAUL', '$NINA');
    insert into public.posts (id, author_id, content, created_at, event_id, shared_data, shared_from_post_id) values
      ('p1', '$BEN', 'Merci @Léa Vulliet, @Marc et @Kevin pour cette sortie !', now(), null, null, null),
      ('p_autrui', '$MARC', 'Coucou @Léa Vulliet', now(), null, null, null),
@@ -153,17 +159,21 @@ Q "insert into public.profiles values ('$BEN', 'Ben - fondateur', false), ('$LEA
      ('p_part', '$BEN', 'On y va ? @Léa Vulliet @Marc', now(), null, '{\"kind\":\"event\",\"id\":\"evt_prive\",\"title\":\"Soirée\"}', null),
      ('p_masque', '$BEN', 'Hey @Léa Vulliet', now(), null, null, null),
      ('p_rep', '$BEN', '@Léa Vulliet regarde', now(), null, null, 'p_autrui'),
-     ('p_corr', '$BEN', 'Belle balade', now(), null, null, null);
+     ('p_corr', '$BEN', 'Belle balade', now(), null, null, null),
+     ('p_sonde', '$BEN', 'Coucou @Léa Vulliet et @Marc', now(), 'evt_paul', null, null),
+     ('p_sonde_part', '$BEN', 'Coucou @Léa Vulliet et @Marc', now(), null, '{\"kind\":\"event\",\"id\":\"evt_paul\",\"title\":\"Secret\"}', null),
+     ('p_sonde2', '$BEN', 'Coucou @Léa Vulliet', now(), 'evt_paul2', null, null),
+     ('p_pub_bloc', '$BEN', 'Avec @Nina et @Léa Vulliet', now(), 'evt_public', null, null);
    insert into public.contenus_masques values ('post', 'p_masque', null);
    insert into public.conversations values ('c1', false, null);
    insert into public.conv_members values ('c1', '$BEN'), ('c1', '$MARC');" >/dev/null
 
 echo "── ⓪ AVANT : la définition de production ───────────────────────────────"
 verifier "fixture = production : notifier_mentions (empreinte)" "e25e1d910ffc058ebeb19aa7a69330f6" "$(EMPREINTE)"
-verifier "fixture = production : is_blocked_with, post_masque, activite_de_partage, notifications_origine (empreintes)" \
-  "25b7ca8e81031951cb241316f7cfdd64|be243eac44c940255ffe18e77c37162f|d170b6d880e77cc5882d43c491240a3d|883171b001c35710c95436285b376e1d" \
-  "$(Q "select string_agg(md5(replace(prosrc, chr(13), '')), '|' order by array_position(array['is_blocked_with','post_masque','activite_de_partage','notifications_origine'], proname::text))
-        from pg_proc where pronamespace = 'public'::regnamespace and proname in ('is_blocked_with','post_masque','activite_de_partage','notifications_origine');")"
+verifier "fixture = production : is_blocked_with, post_masque, activite_de_partage, activite_masquee_pour_moi, activite_privee_fermee_pour_moi, notifications_origine (empreintes)" \
+  "25b7ca8e81031951cb241316f7cfdd64|be243eac44c940255ffe18e77c37162f|d170b6d880e77cc5882d43c491240a3d|02a2d18279a547ca6fee389b57ffdf35|da1c6bec324db6ea577f463505e630e1|883171b001c35710c95436285b376e1d" \
+  "$(Q "select string_agg(md5(replace(prosrc, chr(13), '')), '|' order by array_position(array['is_blocked_with','post_masque','activite_de_partage','activite_masquee_pour_moi','activite_privee_fermee_pour_moi','notifications_origine'], proname::text))
+        from pg_proc where pronamespace = 'public'::regnamespace and proname in ('is_blocked_with','post_masque','activite_de_partage','activite_masquee_pour_moi','activite_privee_fermee_pour_moi','notifications_origine');")"
 verifier "le genre 'publication' est inconnu" "genre inconnu" "$(MENTIONNER $BEN publication p1 "'$LEA'")"
 
 echo "── ① la migration s'applique, se rejoue ───────────────────────────────"
@@ -172,7 +182,7 @@ verifier "9 contrôles OK au verdict" "9" "$(printf '%s\n' "$sortie" | grep -c '
 verifier "aucun ECHEC au verdict" "0" "$(printf '%s\n' "$sortie" | grep -c 'ECHEC' || true)"
 sortie2="$(APPLIQUER "$MIG")" || { echo "$sortie2"; echo "❌ le rejeu a échoué"; exit 1; }
 verifier "rejeu : 9 contrôles OK" "9" "$(printf '%s\n' "$sortie2" | grep -c '| OK$' || true)"
-verifier "empreinte écrite = celle que la migration (et son retour) attendent" "c53715d5fd0547d35d1ba4bd66d0b4c8" "$(EMPREINTE)"
+verifier "empreinte écrite = celle que la migration (et son retour) attendent" "0c1b4fd0a0bde601fba5193f2c5b7b17" "$(EMPREINTE)"
 verifier "droits : authenticated oui, anon non, PUBLIC non" "true|false|false" \
   "$(Q "select has_function_privilege('authenticated', 'public.notifier_mentions(text,text,text[])', 'EXECUTE') || '|'
         || has_function_privilege('anon', 'public.notifier_mentions(text,text,text[])', 'EXECUTE') || '|'
@@ -223,6 +233,14 @@ Q "delete from public.event_invites; update public.events set visibilite = 'publ
    insert into public.posts (id, author_id, content, event_id) values ('p_evt2', '$BEN', 'Encore @Léa Vulliet et @Marc', 'evt_prive');" >/dev/null
 verifier "activité redevenue publique : les deux" "2" "$(MENTIONNER $BEN publication p_evt2 "'$LEA','$MARC'")"
 Q "update public.events set visibilite = 'privee' where id = 'evt_prive';" >/dev/null
+verifier "SONDE : Ben n'est pas de l'activité privée de Paul — personne n'est prévenu" "0" "$(MENTIONNER $BEN publication p_sonde "'$LEA','$MARC'")"
+verifier "SONDE par shared_data : personne non plus" "0" "$(MENTIONNER $BEN publication p_sonde_part "'$LEA'")"
+verifier "… et la réponse ne distingue pas l'inscrite (Léa) du non-inscrit (Marc)" "0|0" \
+  "$(MENTIONNER $BEN publication p_sonde "'$LEA'")|$(MENTIONNER $BEN publication p_sonde "'$MARC'")"
+Q "insert into public.event_invites values ('evt_paul', '$BEN');" >/dev/null
+verifier "Ben invité : l'activité lui est ouverte, Léa (inscrite) est prévenue, pas Marc" "1" "$(MENTIONNER $BEN publication p_sonde "'$LEA','$MARC'")"
+verifier "activité publique dont l'organisateur a bloqué Nina : Léa seule" "1" "$(MENTIONNER $BEN publication p_pub_bloc "'$NINA','$LEA'")"
+verifier "… Léa" "$LEA" "$(recus p_pub_bloc)"
 
 echo "── ⑦ masquée, repartage : personne ─────────────────────────────────────"
 verifier "publication masquée par la modération : 0" "0" "$(MENTIONNER $BEN publication p_masque "'$LEA'")"
@@ -265,7 +283,13 @@ verifier "… et Nina, non nommée, serait prévenue" "1" "$(MENTIONNER $BEN pub
 REMETTRE
 Q "delete from public.notifications where ref_id = 'p1' and user_id = '$NINA' and content like '%publication';" >/dev/null
 verifier "remise : Nina n'est plus prévenue" "0" "$(MENTIONNER $BEN publication p1 "'$NINA'")"
-verifier "remise : l'empreinte de la migration" "c53715d5fd0547d35d1ba4bd66d0b4c8" "$(EMPREINTE)"
+APPLIQUER_TEXTE "$(DEFINITION_MIGRATION | sed -e '/^      or public.activite_masquee_pour_moi(pub.event_id)$/d' -e 's/^      or public.activite_masquee_pour_moi(public.activite_de_partage(pub.shared_data));$/      ;/')" >/dev/null
+verifier "sans « activité que l'auteur ne lit pas » : le verdict seul dit ECHEC sur ④ et rien d'autre" "1:OK 2:OK 3:OK 4:ECHEC 5:OK 6:OK 7:OK 8:OK 9:OK" "$(VERDICT_SEUL)"
+verifier "… et Ben sonderait l'activité privée de Paul (Léa inscrite : 1)" "1" "$(MENTIONNER $BEN publication p_sonde2 "'$LEA'")"
+REMETTRE
+Q "delete from public.notifications where ref_id = 'p_sonde2';" >/dev/null
+verifier "remise : la sonde ne répond plus" "0" "$(MENTIONNER $BEN publication p_sonde2 "'$LEA'")"
+verifier "remise : l'empreinte de la migration" "0c1b4fd0a0bde601fba5193f2c5b7b17" "$(EMPREINTE)"
 
 echo "── ⑩ RETOUR ARRIÈRE (gardé) ────────────────────────────────────────────"
 retour="$(sed -n 's/^--| \{0,1\}//p' "$MIG")"
@@ -278,7 +302,7 @@ verifier "retour : droits conservés (authenticated oui, anon non)" "true|false"
 refus="$(APPLIQUER_TEXTE "$retour" || true)"
 verifier "retour rejoué sur un état qu'il n'a pas écrit : refusé" "1" "$(printf '%s\n' "$refus" | grep -c "retour arrière refusé" || true)"
 sortie="$(APPLIQUER "$MIG")" || { echo "$sortie"; echo "❌ la réapplication a échoué"; exit 1; }
-verifier "la migration se réapplique après le retour" "c53715d5fd0547d35d1ba4bd66d0b4c8" "$(EMPREINTE)"
+verifier "la migration se réapplique après le retour" "0c1b4fd0a0bde601fba5193f2c5b7b17" "$(EMPREINTE)"
 
 echo "── ⑪ GARDE : une définition inconnue en place ──────────────────────────"
 APPLIQUER_TEXTE "$(DEFINITION_PROD | sed 's/-- Un COMPTE, jamais la liste/-- évolution — un COMPTE, jamais la liste/')" >/dev/null

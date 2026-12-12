@@ -97,12 +97,16 @@
   // ── LES COMPTES CONNUS DE CET APPAREIL ────────────────────────────────────
   // `state.seed.users` reçoit chaque profil réel croisé (`cacheRemoteProfile`) ;
   // le compte courant n'y est pas (« moi » = `state.user.general`).
-  var versionResolution = 0;
+  // Les comptes que la BASE a résolus sont gardés ici aussi : `cacheRemoteProfile`
+  // ignore le compte courant, et `state.seed.users` ne survit pas à un
+  // rechargement (`_leanState`) — une publication rejouée depuis la file hors
+  // ligne doit retrouver les mêmes noms.
+  var resolus = new Map();       // id → compte
   var cacheComptes = null;
   function comptesReels() {
     var us = [];
     try { us = (typeof state !== "undefined" && state && state.seed && state.seed.users) || []; } catch (e) { us = []; }
-    var sig = us.length + ":" + versionResolution + ":" + (moiId() || "");
+    var sig = us.length + ":" + resolus.size + ":" + (moiId() || "");
     if (cacheComptes && cacheComptes.sig === sig && cacheComptes.t > Date.now() - 3000) return cacheComptes.liste;
     var vus = {}, liste = [];
     function ajouter(u) {
@@ -115,6 +119,7 @@
       liste.push({ id: String(u.id), name: nom, handle: u.handle || "", avatar: u.avatar, profileEmoji: u.profileEmoji, photoUrl: u.photoUrl || null });
     }
     us.forEach(ajouter);
+    resolus.forEach(ajouter);
     try {
       var g = (state.user && state.user.general) || {};
       var mid = moiId();
@@ -122,6 +127,7 @@
     } catch (e) {}
     // Le plus long d'abord : « @Nina Costa » avant « @Nina ».
     liste.sort(function (a, b) { return b.name.length - a.name.length; });
+    liste.noms = new Set(liste.map(function (u) { return u.name.toLowerCase(); }));
     cacheComptes = { sig: sig, t: Date.now(), liste: liste };
     return liste;
   }
@@ -141,6 +147,10 @@
   // être suivi d'une fin de mot. Comparaison sans casse mais AVEC les accents :
   // c'est ce que le serveur vérifie (`lower()`, pas de pliage), donc un lien
   // affiché est une notification acceptée.
+  // ⚠️ Un nom COURT connu n'avale pas un nom plus long inconnu (relecture du
+  // 2026-12-12) : « @Marc Dupont » avec seul « Marc » en mémoire liait Marc et le
+  // prévenait. Les noms plus longs possibles sont rendus dans `inconnus`, à
+  // demander à la base ; le plus long qui existe gagne ensuite.
   function analyser(texte) {
     var t = String(texte == null ? "" : texte);
     var res = { mentions: [], inconnus: [] };
@@ -162,14 +172,16 @@
         if (!trouve) trouve = { nb: nb, longueur: n.length, ids: [] };
         if (trouve.ids.indexOf(comptes[k].id) < 0) trouve.ids.push(comptes[k].id);
       }
+      var plusLongQue = trouve ? trouve.longueur : 0;
+      candidats(t, i + 1).forEach(function (c) {
+        if (c.length > plusLongQue && !comptes.noms.has(c) && res.inconnus.indexOf(c) < 0) res.inconnus.push(c);
+      });
       if (trouve) {
         var choisi = choixRecents.get(trouve.nb);
         var ids = (choisi && trouve.ids.indexOf(choisi) > -1) ? [choisi] : trouve.ids;
         res.mentions.push({ debut: i, fin: i + 1 + trouve.longueur, nom: t.substr(i + 1, trouve.longueur), id: ids[0], ids: ids });
         i += trouve.longueur;
-        continue;
       }
-      candidats(t, i + 1).forEach(function (c) { if (res.inconnus.indexOf(c) < 0) res.inconnus.push(c); });
     }
     return res;
   }
@@ -198,19 +210,23 @@
   // Tout le texte passe par `escapeHtml` ; une mention est un <span> sans aucune
   // donnée dans son gestionnaire (l'identifiant est lu dans `data-mention`).
   // `options.demo` : une publication d'EXEMPLE — pas de mention.
+  // `options.longueur` : ne peindre que le DÉBUT (carte tronquée). L'analyse se
+  // fait sur le texte ENTIER : la carte lie exactement ce que la page liera.
   function corpsHTML(texte, options) {
     var t = String(texte == null ? "" : texte);
-    if (typeof escapeHtml !== "function" || !actif() || (options && options.demo) || t.indexOf("@") < 0) return echapper(t);
+    var lim = (options && typeof options.longueur === "number") ? Math.max(0, Math.min(options.longueur, t.length)) : t.length;
+    if (typeof escapeHtml !== "function" || !actif() || (options && options.demo) || t.indexOf("@") < 0) return echapper(t.slice(0, lim));
     var a;
-    try { a = analyser(t); } catch (e) { fail("analyser", e); return escapeHtml(t); }
+    try { a = analyser(t); } catch (e) { fail("analyser", e); return escapeHtml(t.slice(0, lim)); }
     var out = "", pos = 0;
     a.mentions.forEach(function (m) {
+      if (m.fin > lim) return;
       out += escapeHtml(t.slice(pos, m.debut))
         + '<span class="post-mention" role="button" tabindex="0" data-mention="' + escapeHtml(m.id) + '"'
         + ' onclick="return ouvrirMentionPublication(event, this)">' + escapeHtml(t.slice(m.debut, m.fin)) + '</span>';
       pos = m.fin;
     });
-    out += escapeHtml(t.slice(pos));
+    out += escapeHtml(t.slice(pos, lim));
     if (a.inconnus.length) demander(a.inconnus);
     return out;
   }
@@ -231,53 +247,83 @@
   // ── DEMANDER À LA BASE LES NOMS INCONNUS ──────────────────────────────────
   // Une requête groupée (24 noms au plus), égalité sans casse : `ilike` sans
   // joker de notre fait, et un tri qui ne garde que l'égalité exacte (un `_` ou
-  // un `%` dans un nom resterait un joker). Un nom absent n'est pas redemandé
-  // avant 10 minutes. Hors serveur (visiteur hors ligne, banc) : rien.
-  var inconnus = new Map();      // nom en minuscules → instant du « personne »
+  // un `%` dans un nom resterait un joker). Chaque nom demandé est DATÉ, trouvé
+  // ou non : il n'est pas redemandé avant 10 minutes (une minute après une
+  // panne) — sans quoi un nom trouvé mais absent des noms connus se redemandait
+  // à chaque repeinte. Hors serveur (visiteur hors ligne, banc) : rien.
+  var demandes = new Map();      // nom en minuscules → instant de la demande
   var aDemander = new Set();
   var enVol = false, minuteur = null;
+  function serveurDispo() {
+    return !!(window._supaReal && typeof supa !== "undefined" && supa && typeof supa.from === "function");
+  }
+  function aRedemander(n, maintenant) {
+    var vu = demandes.get(n);
+    return !(vu && maintenant - vu < INCONNU_DUREE_MS);
+  }
   function demander(noms) {
     var maintenant = Date.now();
-    noms.forEach(function (n) {
-      var vu = inconnus.get(n);
-      if (vu && maintenant - vu < INCONNU_DUREE_MS) return;
-      aDemander.add(n);
-    });
+    noms.forEach(function (n) { if (aRedemander(n, maintenant)) aDemander.add(n); });
     if (aDemander.size && !minuteur && !enVol) minuteur = setTimeout(resoudre, 250);
+  }
+  // Rend vrai si un compte NOUVEAU est connu (un nom de plus à lier).
+  function interroger(lot) {
+    var maintenant = Date.now();
+    lot.forEach(function (n) { demandes.delete(n); demandes.set(n, maintenant); });
+    while (demandes.size > 1000) demandes.delete(demandes.keys().next().value);
+    var filtre = lot.map(function (n) { return 'username.ilike."' + n.replace(/["\\]/g, "") + '"'; }).join(",");
+    var panne = function (e) {
+      fail("resoudre", e);
+      var bientot = Date.now() - INCONNU_DUREE_MS + 60 * 1000;
+      lot.forEach(function (n) { demandes.set(n, bientot); });
+      return false;
+    };
+    return Promise.resolve().then(function () {
+      return supa.from("profiles").select("id, username, handle, emoji, color, avatar_url").or(filtre).limit(60);
+    }).then(function (r) {
+      if (!r || r.error) return panne(r && r.error);
+      var nouveau = false;
+      (r.data || []).forEach(function (row) {
+        var nom = String((row && row.username) || "").trim();
+        if (!row || !estCompteReel(row.id) || !nom || nom.length > NOM_MAX || lot.indexOf(nom.toLowerCase()) < 0) return;
+        try { if (typeof cacheRemoteProfile === "function") cacheRemoteProfile(row); } catch (e) { fail("cache", e); }
+        var ancien = resolus.get(row.id);
+        if (!ancien || ancien.name !== nom) {
+          resolus.set(row.id, { id: String(row.id), name: nom, handle: row.handle || "", avatar: row.color, profileEmoji: row.emoji, photoUrl: row.avatar_url || null });
+          nouveau = true;
+        }
+      });
+      if (nouveau) cacheComptes = null;
+      return nouveau;
+    }).catch(panne);
   }
   function resoudre() {
     minuteur = null;
     if (enVol || !aDemander.size) return Promise.resolve(false);
-    if (!window._supaReal || typeof supa === "undefined" || !supa || typeof supa.from !== "function") { aDemander.clear(); return Promise.resolve(false); }
+    if (!serveurDispo()) { aDemander.clear(); return Promise.resolve(false); }
     var lot = Array.from(aDemander).slice(0, 24);
     lot.forEach(function (n) { aDemander.delete(n); });
     enVol = true;
-    var filtre = lot.map(function (n) { return 'username.ilike."' + n.replace(/["\\]/g, "") + '"'; }).join(",");
-    return Promise.resolve().then(function () {
-      return supa.from("profiles").select("id, username, handle, emoji, color, avatar_url").or(filtre).limit(60);
-    }).then(function (r) {
-      if (!r || r.error) { fail("resoudre", r && r.error); return false; }
-      var trouves = {};
-      (r.data || []).forEach(function (row) {
-        var n = String((row && row.username) || "").trim().toLowerCase();
-        if (!row || !estCompteReel(row.id) || lot.indexOf(n) < 0) return;
-        try { if (typeof cacheRemoteProfile === "function") cacheRemoteProfile(row); } catch (e) { fail("cache", e); }
-        trouves[n] = 1;
-      });
-      var maintenant = Date.now();
-      lot.forEach(function (n) { if (!trouves[n]) inconnus.set(n, maintenant); });
-      if (inconnus.size > 500) inconnus.delete(inconnus.keys().next().value);
-      if (Object.keys(trouves).length) {
-        versionResolution++;
-        cacheComptes = null;
-        repeindre();
-        return true;
-      }
-      return false;
-    }).catch(function (e) { fail("resoudre", e); return false; }).then(function (v) {
+    return interroger(lot).then(function (nouveau) {
+      if (nouveau) repeindre();
+      return nouveau;
+    }).then(function (v) {
       enVol = false;
       if (aDemander.size && !minuteur) minuteur = setTimeout(resoudre, 250);
       return v;
+    });
+  }
+  // Avant de PRÉVENIR : tous les noms possibles du texte que l'appareil ne
+  // connaît pas sont demandés à la base, attendus — la notification ne dépend
+  // pas de ce que le cache a croisé. 48 noms au plus (deux lots).
+  function resoudreTexte(texte) {
+    if (!serveurDispo()) return Promise.resolve(false);
+    var maintenant = Date.now();
+    var lot = analyser(texte).inconnus.filter(function (n) { return aRedemander(n, maintenant); }).slice(0, 48);
+    if (!lot.length) return Promise.resolve(false);
+    return interroger(lot.slice(0, 24)).then(function (a) {
+      if (lot.length <= 24) return a;
+      return interroger(lot.slice(24)).then(function (b) { return a || b; });
     });
   }
 
@@ -299,8 +345,7 @@
         var suite = corps.querySelector(".post-lire-suite");
         var html;
         if (suite) {
-          var c = coupure(texte, 220);
-          html = corpsHTML(texte.slice(0, c), { demo: demo }) + "…";
+          html = corpsHTML(texte, { demo: demo, longueur: coupure(texte, 220) }) + "…";
         } else {
           html = corpsHTML(texte, { demo: demo });
         }
@@ -375,17 +420,20 @@
     return out.slice(0, SUGGESTIONS_MAX).map(function (x) { return x.u; });
   }
 
+  // « @q » juste avant le curseur ; q peut compter jusqu'à quatre mots (« @Marc D »
+  // propose « Marc Dupont »). La recherche en base ne part que pour UN mot : les
+  // comptes qu'elle a trouvés sont déjà connus quand on tape la suite.
   function detecter(el) {
     var val = String(el.value || "");
     var pos = (typeof el.selectionStart === "number") ? el.selectionStart : val.length;
-    var m = /(^|[\s(\[«"“'])@([^\s@]{0,30})$/.exec(val.slice(0, pos));
+    var m = /(^|[\s(\[«"“'])@([^\s@]{0,30}(?: [^\s@]{1,30}){0,3})$/.exec(val.slice(0, pos));
     if (!m) { if (champActif === el) fermer(); return; }
     requete = m[2];
     longueurRequete = m[2].length;
     var q = plier(m[2]);
     afficher(el, suggestions(q));
     if (minuteurRecherche) { clearTimeout(minuteurRecherche); minuteurRecherche = null; }
-    if (q.replace(/[^a-z0-9]/g, "").length >= RECHERCHE_MIN && typeof supaSearchUsers === "function") {
+    if (q.indexOf(" ") < 0 && q.replace(/[^a-z0-9]/g, "").length >= RECHERCHE_MIN && typeof supaSearchUsers === "function") {
       var seq = ++seqRecherche;
       minuteurRecherche = setTimeout(function () {
         minuteurRecherche = null;
@@ -519,6 +567,9 @@
   });
   document.addEventListener("keydown", function (e) {
     if (!boite || !champActif || e.target !== champActif || !proposes.length) return;
+    // Une composition (clavier prédictif, IME) garde Entrée et Tab : c'est elle
+    // qui les valide, pas la boîte (même garde que la messagerie, app-04).
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       rang = (rang + (e.key === "ArrowDown" ? 1 : proposes.length - 1)) % proposes.length;
@@ -570,10 +621,11 @@
       if (!window._supaReal) return Promise.resolve(false);
       var texte = String(post.text || post.caption || "");
       if (texte.indexOf("@") < 0) return Promise.resolve(false);
-      var ids = idsMentionnes(texte);
-      if (!ids.length) return Promise.resolve(false);
       notifiees.add(post.id);
-      return envoyer(post.id, ids);
+      return resoudreTexte(texte).catch(function (e) { fail("resoudre_texte", e); }).then(function () {
+        var ids = idsMentionnes(texte);
+        return ids.length ? envoyer(post.id, ids) : false;
+      });
     } catch (e) { fail("apres_publication", e); return Promise.resolve(false); }
   }
 
@@ -582,9 +634,12 @@
   function apresModification(postId, ancien, nouveau) {
     try {
       if (!actif() || !postId || !window._supaReal) return Promise.resolve(false);
-      var avant = idsMentionnes(ancien);
-      var ids = idsMentionnes(nouveau).filter(function (id) { return avant.indexOf(id) < 0; });
-      return envoyer(postId, ids);
+      if (String(nouveau || "").indexOf("@") < 0) return Promise.resolve(false);
+      return resoudreTexte(String(ancien || "") + "\n" + String(nouveau || "")).catch(function (e) { fail("resoudre_texte", e); }).then(function () {
+        var avant = idsMentionnes(ancien);
+        var ids = idsMentionnes(nouveau).filter(function (id) { return avant.indexOf(id) < 0; });
+        return ids.length ? envoyer(postId, ids) : false;
+      });
     } catch (e) { fail("apres_modification", e); return Promise.resolve(false); }
   }
 
@@ -630,6 +685,6 @@
     ouvrirNotification: ouvrirNotification,
     // Pour les bancs : forcer la résolution en attente, lire l'état.
     _resoudre: resoudre,
-    _etat: function () { return { aDemander: Array.from(aDemander), inconnus: Array.from(inconnus.keys()), notifiees: Array.from(notifiees), boite: !!boite }; },
+    _etat: function () { return { aDemander: Array.from(aDemander), demandes: Array.from(demandes.keys()), resolus: Array.from(resolus.keys()), notifiees: Array.from(notifiees), boite: !!boite }; },
   };
 })();

@@ -12670,17 +12670,19 @@ function texteActivitePartagee(p) {
 // Le TEXTE d'une publication en HTML, ses « @Nom » de comptes réels en liens
 // vers leur profil (js/mentions-publications.js, 2026-12-12). Module coupé ou
 // absent : le texte échappé d'avant, à l'octet près. Une publication d'EXEMPLE
-// (`_source === "seed"`) n'a jamais de mention.
+// (`_source === "seed"`) n'a jamais de mention. `longueur` (carte tronquée) :
+// seul le début est peint, mais les mentions se lisent sur le texte ENTIER.
 // ⚠️ `openPost` ne l'appelle que derrière `typeof` : la fixture
 // `tests/e2e/medias-proteges-local.cjs` la reconstruit sans cette fonction.
-function corpsPublicationHTML(texte, p) {
+function corpsPublicationHTML(texte, p, longueur) {
   const t = String(texte == null ? "" : texte);
+  const lim = typeof longueur === "number" ? longueur : t.length;
   try {
     if (window.PassioMentions && typeof PassioMentions.corpsHTML === "function") {
-      return PassioMentions.corpsHTML(t, { demo: !!(p && p._source === "seed") });
+      return PassioMentions.corpsHTML(t, { demo: !!(p && p._source === "seed"), longueur: lim });
     }
   } catch (e) { try { diagLog("corpsPublicationHTML", e && e.message); } catch (_) {} }
-  return escapeHtml(t);
+  return escapeHtml(t.slice(0, lim));
 }
 // « Lire la suite » ne coupe pas une mention en deux : `n`, ou le début de la
 // mention qui le chevauche.
@@ -12919,7 +12921,8 @@ function renderPostHTML(p) {
   // L'état déplié survit aux re-rendus du fil (`_postsDeplies`, par id).
   const _deplie = !!(window._postsDeplies && window._postsDeplies.has(p.id));
   const truncated = !_deplie && fullText.length > 220;
-  const displayText = truncated ? fullText.slice(0, coupureTextePost(fullText, 220)) + "…" : fullText;
+  // La coupe ne tombe jamais dans une mention (`coupureTextePost`) ; le « … » suit.
+  const coupe = truncated ? coupureTextePost(fullText, 220) : fullText.length;
   // Le HTML historique reste littéralement identique quand le flag est OFF.
   const FEED_POST_OPEN_FN = feedIntentsEnabled() ? "openFeedPost" : "openPost";
 
@@ -12983,7 +12986,7 @@ function renderPostHTML(p) {
       ${_citee ? "" : _moodTagHTML(p.mood)}
     </div>
 
-    ${_citee ? "" : `<div class="post-body" onclick="${FEED_POST_OPEN_FN}('${escapeJsArg(p.id)}')" style="cursor:pointer;">${corpsPublicationHTML(displayText, p)}${truncated ? ` <span class="post-lire-suite" role="button" tabindex="0" onclick="return deplierTextePost(event, '${escapeJsArg(p.id)}', this);" style="color:var(--accent);font-weight:700;white-space:nowrap;cursor:pointer;">Lire la suite</span>` : ""}</div>`}
+    ${_citee ? "" : `<div class="post-body" onclick="${FEED_POST_OPEN_FN}('${escapeJsArg(p.id)}')" style="cursor:pointer;">${corpsPublicationHTML(fullText, p, coupe)}${truncated ? "…" : ""}${truncated ? ` <span class="post-lire-suite" role="button" tabindex="0" onclick="return deplierTextePost(event, '${escapeJsArg(p.id)}', this);" style="color:var(--accent);font-weight:700;white-space:nowrap;cursor:pointer;">Lire la suite</span>` : ""}</div>`}
     ${_citee}
     <div class="post-media-porte" onclick="ouvrirMediaFilPleinEcran(event,'${escapeJsArg(p.id)}','${FEED_POST_OPEN_FN}')" style="cursor:pointer;">${media}</div>
 
