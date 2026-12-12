@@ -472,8 +472,14 @@
     requete = m[2];
     longueurRequete = m[2].length;
     var q = plier(m[2]);
-    afficher(el, suggestions(q));
     if (minuteurRecherche) { clearTimeout(minuteurRecherche); minuteurRecherche = null; }
+    var liste = suggestions(q);
+    // Le nom tapé est COMPLET (celui d'un compte proposé) : la mention est
+    // faite, la boîte se ferme. Restée ouverte, elle couvrait le bouton sous le
+    // champ — « Enregistrer » de « Modifier le texte » : l'appui choisissait la
+    // suggestion et la correction ne partait jamais (Benjamin, 2026-12-12).
+    if (q && liste.some(function (u) { return plier(u.name) === q; })) { ++seqRecherche; if (champActif === el) fermer(); return; }
+    afficher(el, liste);
     if (q.indexOf(" ") < 0 && q.replace(/[^a-z0-9]/g, "").length >= RECHERCHE_MIN && typeof supaSearchUsers === "function") {
       var seq = ++seqRecherche;
       minuteurRecherche = setTimeout(function () {
