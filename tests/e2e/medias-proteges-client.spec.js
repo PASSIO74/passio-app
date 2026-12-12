@@ -45,6 +45,18 @@ test.describe('medias proteges client synthetique',()=>{
     await page.reload();await page.evaluate(()=>startWorker());await page.waitForTimeout(500);
     expect(vus.length).toBe(0);
   });
+  // Contre-revue du 2026-12-12 : chaque coupure est éprouvée SEULE (le drapeau local étant levé), et le témoin repart.
+  for(const [nom,pose] of [['window.PASSIO_REVEIL_MEDIAS=false',()=>{window.PASSIO_REVEIL_MEDIAS=false;}],['hors ligne',()=>{Object.defineProperty(Navigator.prototype,'onLine',{get:()=>false,configurable:true});}],['delestage',()=>{window.__delestageNiveau=()=>1;}]]){
+    test('reveil du courtier : rien ne part — '+nom,async({browser})=>{
+      const compter=async(script)=>{const ctx=await browser.newContext(),p=await ctx.newPage(),vus=[];await projetSupabaseVide(p);
+        await ctx.route('**/*',route=>new URL(route.request().url()).origin===srv.origin?route.continue():route.abort());
+        p.on('request',r=>{if(new URL(r.url()).pathname==='/private-media/capabilities')vus.push(r.method());});
+        if(script)await p.addInitScript(script);
+        await p.goto(srv.origin);await p.evaluate(()=>startWorker());await p.waitForTimeout(600);await ctx.close();return vus.length;};
+      expect(await compter(null)).toBe(1); // témoin : sans la coupure, le réveil part bien dans ce montage
+      expect(await compter(pose)).toBe(0);
+    });
+  }
 
   test('A retarde puis B, logout, iframe et navigation directe fermes',async({context,page})=>{
     await page.evaluate(url=>{suspendSession();window.pending=passioMediaProteges.charger(url,'image').then(()=>true,()=>false);},path(srv.A));

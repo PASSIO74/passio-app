@@ -76,6 +76,7 @@ export const COUPURES_AUTORISEES = Object.freeze([
   "passio_ui_6c",
   "passio_ui_7",
   "passio_ui_8",
+  "passio_ui_reveil_medias",
   "passio_ui_v2",
 ]);
 

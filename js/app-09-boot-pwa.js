@@ -2625,5 +2625,5 @@ function calerConvSurClavier() {
   document.addEventListener("focusout", function () { setTimeout(calerConvSurClavier, 0); });
 })();
 
-// Le pont de médias ne contacte aucun backend à l'installation ; auth seulement par requête.
+// À l'installation, le pont n'envoie qu'un réveil ANONYME du courtier (2026-12-12, voir installer()) ; auth seulement par requête.
 passioMediaProteges.installer();

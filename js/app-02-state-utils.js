@@ -2864,9 +2864,13 @@ var passioMediaProteges = (function () {
     // au banc). Une demande de capacités part donc dès le chargement de l'app, SANS
     // jeton (le relais n'en transmet jamais sur cette route) : le démarrage est payé
     // pendant que le fil se construit, pas sous les yeux. Une seule par page, réponse
-    // ignorée, aucun effet sur les lectures. Coupure : passio_ui_reveil_medias="0".
+    // ignorée, aucun effet sur les lectures. Coupure : passio_ui_reveil_medias="0" —
+    // posable À DISTANCE (liste blanche de reglages-distants.js) — et rien ne part
+    // sous délestage : c'est une requête de confort, pas le moment d'en ajouter une
+    // par chargement de page quand la charge monte (contre-revue du 2026-12-12).
     try {
-      if (navigator.onLine !== false && localStorage.getItem("passio_ui_reveil_medias") !== "0" && window.PASSIO_REVEIL_MEDIAS !== false)
+      var deleste = typeof window.__delestageNiveau === "function" ? window.__delestageNiveau() : 0;
+      if (!deleste && navigator.onLine !== false && localStorage.getItem("passio_ui_reveil_medias") !== "0" && window.PASSIO_REVEIL_MEDIAS !== false)
         fetch(location.origin + "/private-media/capabilities", { method: "POST", headers: { "X-Passio-Media-Read": "1" }, credentials: "omit", cache: "no-store", redirect: "error" })
           .then(function (r) { if (r && r.body) r.body.cancel().catch(function () {}); }, function () {});
     } catch (_) {}
