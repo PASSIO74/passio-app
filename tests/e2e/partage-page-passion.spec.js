@@ -21,10 +21,19 @@
 //   ⑤ un identifiant inconnu le DIT et n'ouvre rien ;
 //   ⑥ une passion CRÉÉE dans l'application (absente du référentiel embarqué,
 //      le cas « Metallerie ») est lue UNE fois en base, retenue, puis ouverte
-//      avec son nom ; une passion retirée par la modération ne s'ouvre pas ;
+//      avec son nom ; une passion retirée par la modération ne s'ouvre pas —
+//      même nommée par l'appareil (la base fait foi) ; une passion que personne
+//      ne connaît le DIT ;
 //   ⑦ un compte qui touche « Publier » arrive au Studio sur cette passion ;
 //   ⑧ l'ouverture PROGRAMMÉE (retour après création du compte) ouvre la page
-//      sans toucher à l'adresse, puis rappelle l'appelant.
+//      sans toucher à l'adresse, puis rappelle l'appelant ; un hash de lien
+//      resté dans l'adresse ne la remplace pas, et elle attend qu'une fenêtre
+//      ouverte entre-temps soit fermée plutôt que de passer par-dessus ;
+//   ⑨ « Créer mon compte » GARDE la page comme cible (la porte l'avait
+//      remplacée) : « ← Continuer à explorer » la rend, la fin d'inscription la
+//      rouvre avec son rappel (défaut trouvé par la contre-revue du 2026-12-12) ;
+//   ⑩ des publications arrivées APRÈS l'ouverture (réseau lent) sont repeintes
+//      dans la page, compte compris.
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
 const { bootVisiteur } = require("./first-run-helper");
@@ -128,6 +137,8 @@ test.describe("Partage de la page d'une passion", () => {
     await bootOnboarded(page, null, 1);
     await page.evaluate(() => {
       window.__lecturesPassions = [];
+      window.__toasts = [];
+      const _t = window.toast; window.toast = function (m) { window.__toasts.push(String(m)); return _t.apply(this, arguments); };
       window._supaReal = true;
       // ⑩ ne doit rien attendre ici : la lecture ciblée des publications rend vide.
       window.supaLoadPosts = async () => [];
@@ -137,6 +148,8 @@ test.describe("Partage de la page d'une passion", () => {
         // « metallerie » est un exemple du fil, d'où un autre identifiant ici).
         forge_du_lien: { id: "forge_du_lien", label: "Forge du lien", emoji: "✨", color: "#8b5cf6", status: "active" },
         retiree_moderation: { id: "retiree_moderation", label: "Retirée", emoji: "✨", color: "#8b5cf6", status: "archived" },
+        // ⑨ : l'appareil NOMME « Cuisine » (socle) — c'est la base qui dit qu'elle est retirée.
+        cuisine: { id: "cuisine", label: "Cuisine", emoji: "🍳", color: "#7c3aed", status: "archived" },
       };
       supa.from = function (table) {
         if (table !== "passions") return vraiFrom(table);
@@ -164,9 +177,20 @@ test.describe("Partage de la page d'une passion", () => {
     expect(apres.nom).toBe("Forge du lien");
     expect(apres.hash).not.toContain("passion-");
 
+    const refus = (re) => page.evaluate((src) => window.__toasts.filter((t) => new RegExp(src).test(t)).length, re);
     await page.evaluate(() => { closeModal(); location.hash = "#passion-retiree_moderation"; });
-    await page.waitForFunction(() => /plus disponible/.test(document.body.textContent || ""), null, { timeout: 20000 });
+    await page.waitForFunction(() => window.__toasts.some((t) => /plus disponible/.test(t)), null, { timeout: 20000 });
     expect(await pageAffichee(page)).toBe(null);
+    // ⑨ pour TOUTES les passions : nommée par l'appareil, retirée en base → refusée.
+    await page.evaluate(() => { location.hash = "#passion-cuisine"; });
+    await page.waitForFunction(() => window.__toasts.filter((t) => /plus disponible/.test(t)).length >= 2, null, { timeout: 20000 });
+    expect(await pageAffichee(page)).toBe(null);
+    // Absente en base et inconnue de l'appareil : « Passion introuvable ».
+    await page.evaluate(() => { location.hash = "#passion-inconnue_du_lien"; });
+    await page.waitForFunction(() => window.__toasts.some((t) => /Passion introuvable/.test(t)), null, { timeout: 30000 });
+    expect(await pageAffichee(page)).toBe(null);
+    expect(await refus("plus disponible")).toBe(2);
+    expect(await page.evaluate(() => window.__lecturesPassions.slice())).toEqual(["forge_du_lien", "retiree_moderation", "cuisine", "inconnue_du_lien"]);
   });
 
   test("⑦ un compte qui touche « Publier » arrive au Studio sur cette passion", async ({ page }) => {
@@ -205,5 +229,78 @@ test.describe("Partage de la page d'une passion", () => {
     expect(await page.evaluate(() => document.getElementById("screen-explore").classList.contains("active"))).toBe(true);
     // Une forme hors règle est refusée d'entrée.
     expect(await page.evaluate(() => ouvrirLienPassion("a b"))).toBe(false);
+
+    // Un hash de lien RESTÉ dans l'adresse (un lien d'avant, gardé par la règle ④)
+    // ne remplace pas une ouverture programmée.
+    await page.evaluate(() => {
+      history.replaceState(null, "", location.pathname + location.search + "#post-inexistant_zz9");
+      ouvrirLienPassion("cuisine");
+    });
+    await pagePassionOuverte(page, "cuisine");
+    await page.evaluate(() => { closeModal(); history.replaceState(null, "", location.pathname + location.search + "#explore"); });
+
+    // Elle ne passe jamais par-dessus ce que la personne a ouvert : elle attend.
+    await page.evaluate(() => {
+      openModal('<div class="modal-title">Autre fenêtre</div>');
+      ouvrirLienPassion("musique");
+    });
+    await page.waitForTimeout(1500);
+    expect(await pageAffichee(page)).toBe(null);
+    await expect(page.locator("#modalContent .modal-title")).toHaveText("Autre fenêtre");
+    await page.evaluate(() => closeModal());
+    await pagePassionOuverte(page, "musique");
+  });
+  test("⑨ « Créer mon compte » garde la page : « ← Continuer à explorer » la rend, la fin d'inscription la rouvre", async ({ page }) => {
+    await bootVisiteur(page, { hash: "#passion-musique", sansBienvenue: true });
+    await pagePassionOuverte(page, "musique");
+    await page.locator("#modalContent .pex-action-publier").click();
+    await expect(page.locator("#modalContent .fr-gate-title")).toHaveText("Crée ton compte pour publier ta création");
+    await page.getByRole("button", { name: "Créer mon compte" }).click();
+    await page.waitForFunction(() => document.getElementById("onboarding").classList.contains("active"), null, { timeout: 10000 });
+    // La porte avait REMPLACÉ la page : la cible survit à sa fermeture.
+    expect(await page.evaluate(() => (PassioFirstRun.prefs().retour || {}).cible || null)).toEqual({ genre: "passion", id: "musique" });
+    await page.click("#frBackToExplore");
+    await pagePassionOuverte(page, "musique");
+    // Fin d'inscription (le geste d'`onbFinish`) : la page est rouverte, avec son rappel.
+    await page.evaluate(() => {
+      window.__toasts = [];
+      const _t = window.toast; window.toast = function (m) { window.__toasts.push(String(m)); return _t.apply(this, arguments); };
+      closeModal();
+      PassioFirstRun.apresAuthentification();
+    });
+    await pagePassionOuverte(page, "musique");
+    await page.waitForFunction(() => window.__toasts.some((t) => /publier ta création/.test(t)), null, { timeout: 5000 });
+  });
+
+  test("⑩ des publications arrivées après l'ouverture (réseau lent) sont repeintes dans la page", async ({ page }) => {
+    await bootOnboarded(page, null, 1);
+    await page.evaluate(() => {
+      window._supaReal = true;
+      // Une passion SANS exemple : la page ne montre que les six premières
+      // publications, et « Cuisine » en a des dizaines d'exemples devant.
+      const modele = (state.seed.posts || []).find((p) => p && p.text && !p.vlog) || state.seed.posts[0];
+      const tardive = Object.assign({}, modele, { id: "post_tardif_lien", passion: "atelier_lent", text: "Arrivée après l'ouverture" });
+      delete tardive._source;
+      // Au-delà de la borne de 2,5 s : la page s'ouvre AVANT.
+      window.supaLoadPosts = () => new Promise((r) => setTimeout(() => r([tardive]), 3500));
+      const vraiFrom = supa.from.bind(supa);
+      supa.from = function (table) {
+        if (table !== "passions") return vraiFrom(table);
+        const q = {
+          select() { return q; }, eq() { return q; },
+          maybeSingle() { return Promise.resolve({ data: { id: "atelier_lent", label: "Atelier lent", emoji: "🔧", color: "#7c3aed", status: "active" }, error: null }); },
+        };
+        return q;
+      };
+      location.hash = "#passion-atelier_lent";
+    });
+    await pagePassionOuverte(page, "atelier_lent");
+    const carte = page.locator('#pexPublications [data-postid="post_tardif_lien"]');
+    expect(await carte.count(), "la page s'est ouverte sans attendre le réseau").toBe(0);
+    await expect(page.locator("#modalContent .pex-compte")).toHaveText("0 publication");
+    await expect(page.locator("#pexPublications .pex-publier")).toHaveCount(1);
+    await expect(carte).toHaveCount(1, { timeout: 8000 });
+    await expect(page.locator("#modalContent .pex-compte")).toHaveText("1 publication");
+    await expect(page.locator("#pexPublications .pex-publier")).toHaveCount(0);
   });
 });

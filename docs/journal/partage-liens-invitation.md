@@ -421,30 +421,47 @@ La cinquième boucle de partage n'existait pas, et c'est celle qui sert à rempl
 ① `lienPartageDe("passion", id)` (app-06) — `/passion/<id>` en production, `#passion-<id>` ailleurs. Un MOT et pas
 une lettre : posté dans un groupe, le lien dit ce qu'il ouvre avant qu'on le touche. `compacterLienPartage` (app-02)
 compacte aussi cette forme (`?s=`) ; le service worker la traite comme `/p/` (jamais en cache, hors ligne → lien profond).
-② **Le routeur `_ouvrirLienPartage` lit `#passion-<id>`** (mêmes règles ①–⑤), plus trois propres : ⑧ une passion est
-d'abord cherchée dans ce que l'appareil connaît (`passionById` — son générique n'a pas d'`id`, c'est ce qui le
-distingue d'une vraie passion) ; sinon elle est lue UNE fois en base (`passions`, lisible par tous) et retenue pour
-la session (`PassioPassions.retenirLue`, même chemin que `resoudreNomsManquants`) ; ⑨ seule une passion ACTIVE
-s'ouvre — retirée par la modération, « Cette passion n'est plus disponible » ; ⑩ une page de ses publications est
-chargée de façon CIBLÉE avant l'ouverture (`supaLoadPosts(0, null, { pagePassions })`, bornée à 2,5 s,
-`feedAddRealtimePost`) : le fil d'un visiteur ne les contient pas forcément.
+② **Le routeur `_ouvrirLienPartage` lit `#passion-<id>`** (mêmes règles ①–⑤), plus trois propres : ⑧ la passion est
+lue UNE fois en base (`passions`, lisible par tous ; une seconde lecture sur panne) et retenue pour la session
+(`PassioPassions.retenirLue`, même chemin que `resoudreNomsManquants`) — hors ligne, l'appareil tranche seul
+(`passionById` : son générique n'a pas d'`id`, c'est ce qui le distingue d'une vraie passion) ; ⑨ seule une passion
+ACTIVE s'ouvre, et c'est la BASE qui le dit, même pour une passion que l'appareil sait nommer — retirée par la
+modération, « Cette passion n'est plus disponible » ; ⑩ une page de ses publications est lue EN MÊME TEMPS
+(`supaLoadPosts(0, null, { pagePassions })`, bornée à 2,5 s, `feedAddRealtimePost`) — arrivée plus tard, elle est
+repeinte dans la page (`pexRafraichirPublications`, hôte `#pexPublications`). « Introuvable » ne vide pas l'adresse
+(règle ④), « retirée » si.
 ③ **Aperçu** : `apercuPassion` (cœur PUR) — « <emoji> <nom> sur PASSIO », la photo PARTAGÉE de la passion (seau
 public, règle ⑤), sinon l'illustration du référentiel (`/img/passions/<id>.webp`, `curated`/`legacy` seulement —
 192 px, d'où `petite` → carte `summary`) ; lecture `status=eq.active` sous anon, UNE seule.
 ④ **Le visiteur** : « Publier » → porte de compte ; la page (modale) est REMPLACÉE par la porte, d'où `data-pex-page`
 lu par `cibleOuverte` (first-run) pour la rouvrir après la création du compte (`rouvrirCible`, ou
 `ouvrirLienPassion(id, rappel)` quand l'appareil ne la nomme pas encore — poser le hash y serait écrasé par le
-`goTo` qui suit dans la même tâche) ; « Continuer à explorer » la rend (`continuerExploration`).
+`goTo` qui suit dans la même tâche) ; « Continuer à explorer » la rend (`continuerExploration`), et le
+« ← Continuer à explorer » du formulaire aussi (`retourExploration`).
+⚠️ **LA CONTRE-REVUE A TROUVÉ LE TROU APRÈS 8 TESTS VERTS** : `ouvrirAuth` (« Créer mon compte ») ferme la porte
+puis RÉÉCRIT `retour.cible = cibleOuverte()` — or la page avait été remplacée par la porte : la cible devenait
+`null`, et le compte créé retombait sur le Fil. Les cas ④ et ⑧ s'arrêtaient au bouton « Continuer », jamais à
+« Créer mon compte ». Remède : la cible passion relevée par CETTE porte (même action) est gardée
+(`passionGardee`) ; verrou ⑨ (le parcours entier, jusqu'à `apresAuthentification`).
+⚠️ **Une ouverture PROGRAMMÉE appartient au compte qui l'a demandée** : un autre `MY_UID` l'annule ; elle attend
+(20 essais) que l'écran soit libre plutôt que de passer par-dessus une fenêtre ouverte entre-temps ; un hash de
+lien RESTÉ dans l'adresse (règle ④) ne la remplace pas — seul un lien NOUVEAU (`hashchange`) le fait ; elle ne
+touche pas à l'adresse.
 ⚠️ **`#passion-<id>` est un préfixe RÉSERVÉ AU PARTAGE**, comme `#post-<id>` : la page pose « #modal ».
 ⚠️ **« metallerie » est AUSSI une passion d'exemple** (`PASSIONS_EXEMPLES`, app-01) : un banc qui veut exercer la
 lecture en base ⑧ doit prendre un identifiant que rien ne connaît — le premier jet du cas ⑥ était vert pour une
 autre raison que la sienne.
-⚠️ **Une ouverture PROGRAMMÉE ne vide pas l'adresse** (`_lienPartageNettoyer` : seulement si le hash EST un lien) —
-la mutation « nettoyage inconditionnel » n'a rougi qu'une fois le cas ⑧ mesuré APRÈS fermeture de la page.
+⚠️ **Le cas ⑧ ne mesurait pas l'adresse au bon moment** : la page pose « #modal » par-dessus, si bien que
+« l'adresse n'est pas vide » restait vrai sur le défaut. Il la mesure APRÈS fermeture (retour sur « #explore »).
+⚠️ **« Cuisine » a des dizaines d'exemples** : la page n'en montre que six, une publication réelle arrivée en retard
+y est classée loin derrière — le cas ⑩ prend une passion sans exemple.
 **Résidu nommé** : une confirmation d'e-mail ouverte dans un AUTRE navigateur (iPhone : WhatsApp ne partage pas le
 stockage de Safari) ne retrouve pas la page — la mémoire du retour est locale. Le compte arrive au Fil ; la passion
 se retrouve par la recherche.
-Verrous : `tests/unit/apercu-liens.test.mjs` ⑯ (4) et `tests/e2e/partage-page-passion.spec.js` (8), **éprouvés par
-RÉINJECTION de neuf mutations, chacune rouge** : routeur muet, lecture en base retirée, passion retirée ouverte,
-partage hors `lienPartageDe`, coupure ignorée, cible passion oubliée, « Continuer » sans rouvrir, nettoyage
-inconditionnel, visiteur sans porte. `liens-partage-post-profil.spec.js` ⑪ suit la branche du service worker.
+Verrous : `tests/unit/apercu-liens.test.mjs` ⑯ (4), `tests/e2e/partage-page-passion.spec.js` (10) et
+`tests/integration/outils-netlify-edge.test.mjs` (la route `/passion/*` au manifeste), **éprouvés par RÉINJECTION
+de quinze mutations, chacune rouge** : routeur muet, lecture en base neutralisée, passion retirée ouverte, partage
+hors `lienPartageDe`, coupure ignorée, cible passion oubliée, « Continuer » sans rouvrir, ouverture programmée qui
+vide l'adresse, visiteur sans porte, `ouvrirAuth` qui oublie la page, formulaire quitté sans la page, pas de
+repeint tardif, appareil consulté avant la base, hash resté adopté, ouverture par-dessus une fenêtre.
+`liens-partage-post-profil.spec.js` ⑪ suit la branche du service worker.

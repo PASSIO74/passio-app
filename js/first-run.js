@@ -1829,6 +1829,16 @@
   function ouvrirAuth(mode, ctx, discussionId) {
     var discussion = ctx === "commenter" && discussionId && estVisiteur();
     if (discussion) memoriserRetour(ctx);
+    // La page d'une PASSION est une MODALE (2026-12-12) : la porte qui mène ici
+    // l'a déjà REMPLACÉE, et `cibleOuverte()` ne la voit plus après la fermeture
+    // ci-dessous. Sa cible, relevée par `memoriserRetour` à l'ouverture de CETTE
+    // porte (même action), est gardée — sinon le compte créé retombait sur le
+    // Fil, la page perdue (contre-revue du 2026-12-12).
+    var passionGardee = null;
+    try {
+      var _r0 = prefs().retour;
+      if (!discussion && _r0 && _r0.cible && _r0.cible.genre === "passion" && _r0.action === (ctx || "")) passionGardee = _r0.cible;
+    } catch (e) {}
     try { closeModal(); } catch (e) {}
     var onb = document.getElementById("onboarding");
     if (!onb) return;
@@ -1845,7 +1855,7 @@
       try {
         var _p = prefs();
         if (!_p.retour) _p.retour = { screen: ecranActif() || "feed", hash: "", action: ctx || "", scroll: mesurerScroll() };
-        _p.retour.cible = discussion ? { genre: "discussion", id: discussionId } : cibleOuverte();
+        _p.retour.cible = discussion ? { genre: "discussion", id: discussionId } : (cibleOuverte() || passionGardee);
         sauverPrefs();
       } catch (e) {}
     }
@@ -1965,6 +1975,9 @@
     // LOT-2 (PAR-C01) : le contenu est resté ouvert SOUS le formulaire —
     // « continuer à explorer », c'est le retrouver tel quel, sans changer d'écran.
     if (cibleOuverte()) return;
+    // La page d'une PASSION, elle, a été remplacée par la porte (une modale) :
+    // la retrouver, c'est la rouvrir (2026-12-12).
+    if (retour && retour.cible && retour.cible.genre === "passion" && rouvrirCible(retour.cible)) return;
     try { document.body.classList.add("screen-feed-active"); } catch (e) {}
     // ⚠️ AUCUN RÉARMEMENT DE L'ACCUEIL ICI, ET C'EST DÉLIBÉRÉ. Le budget de
     // `planifierAccueil` se consomme bien pendant que le formulaire occupe

@@ -424,10 +424,6 @@ function openPassionExplorer(pid, retourUserId, libelleConnu) {
   // ce garde ne se déclenche que si quelqu'un la remplace un jour par une
   // fonction qui peut échouer. On le garde, il ne coûte rien.
   if (!p) { toast("Passion non trouvée"); return; }
-  var posts = allFeedPosts().filter(function(x) { return x.passion === pid; });
-  // LOT-11 (REC-C09) : UN compte, le même que la tuile des tendances — les
-  // publications RÉELLES (sans les exemples) ; la liste peut montrer des exemples.
-  var nbReelles = (typeof nbPublicationsPassion === "function") ? nbPublicationsPassion(pid) : posts.length;
   // ⚠️ `_parDefaut` EXCLU (même famille) : la fiche d'une passion annonçait
   // « tu as cette passion » sur le seul profil de remplissage.
   var hasProfile = (state.user.profiles || []).find(function(up) { return up.passion === pid && !up._parDefaut; });
@@ -465,14 +461,6 @@ function openPassionExplorer(pid, retourUserId, libelleConnu) {
   var vide = '<div class="empty"><div class="empty-text">Pas encore de créateurs</div></div>';
   var creatorsHTML = creators.length ? creators.map(ligne).join("") : vide;
 
-  // LOT-11 (REC-C09, REC-C17) : « 6 sur N » et un chemin vers le fil filtré ; une
-  // fiche vide propose d'être la personne qui commence.
-  var postsHTML = posts.length
-    ? posts.slice(0,6).map(renderPostHTML).join("")
-      + (posts.length > 6 ? '<div class="pex-suite"><span>6 sur ' + posts.length + '</span> <button type="button" class="btn small ghost" onclick="closeModal();setFeedPassions([\'' + escapeJsArg(pid) + '\']);goTo(\'feed\')">Voir dans le fil</button></div>' : "")
-    : '<div class="empty"><div class="empty-icon">✏️</div><div class="empty-text">Aucune publication pour l\'instant</div>'
-      + '<button type="button" class="btn primary pex-publier" onclick="closeModal();publierSurPassion(\'' + escapeJsArg(pid) + '\')">Publier sur ' + escapeHtml(p.label || pid) + '</button></div>';
-
   // Lot UI-8 : une passion ARCHIVÉE n'est pas « ta passion » — mais ce n'est pas
   // non plus une passion à créer (elle existe, rangée). On propose la
   // restauration, qui est le seul geste juste ici.
@@ -505,9 +493,7 @@ function openPassionExplorer(pid, retourUserId, libelleConnu) {
     +   '<div style="font-size:42px;">' + escapeHtml(p.emoji || "✨") + '</div>'
     +   '<div>'
     +     '<div class="modal-title" style="margin:0;">' + escapeHtml(p.label || pid) + '</div>'
-    +     '<div style="font-size:12px;color:var(--muted);">'
-    +       nbReelles + ' publication' + (nbReelles > 1 ? "s" : "")
-    +     '</div>'
+    +     '<div class="pex-compte" style="font-size:12px;color:var(--muted);">' + _pexCompteTexte(pid) + '</div>'
     +   '</div>'
     +   '<div style="margin-left:auto;">' + profileBtn + '</div>'
     + '</div>'
@@ -518,7 +504,10 @@ function openPassionExplorer(pid, retourUserId, libelleConnu) {
     + '<div id="pexCreators">' + creatorsHTML + '</div>'
     + '<div id="pexLiees"></div>'
     + '<div class="section-title" style="margin-top:14px;">Publications</div>'
-    + postsHTML
+    // Un hôte NOMMÉ (2026-12-12) : les publications chargées APRÈS l'ouverture
+    // (lien partagé sur un réseau lent, app-06 ⑩) y sont repeintes sans rouvrir
+    // la page — `pexRafraichirPublications`.
+    + '<div id="pexPublications" data-pex-pid="' + escapeHtml(String(pid)) + '">' + _pexPublicationsHTML(pid, p.label || pid) + '</div>'
     // ⚠️ EN BAS, ET DISCRET. Signaler n'est pas une action de découverte : la
     // placer en tête ferait d'une fiche de passion un formulaire de plainte.
     // `escapeJsArg` et non `escapeHtml` pour l'argument : le libellé passe dans
@@ -539,6 +528,41 @@ function openPassionExplorer(pid, retourUserId, libelleConnu) {
   _pexPeindreAgenda(pid, p.label || pid, retourUserId);
   _pexChargerCreateurs(pid, creators);
   _pexPeindreLiees(pid);
+}
+
+// LOT-11 (REC-C09) : UN compte, le même que la tuile des tendances — les
+// publications RÉELLES (sans les exemples) ; la liste peut montrer des exemples.
+function _pexCompteTexte(pid) {
+  var n = (typeof nbPublicationsPassion === "function") ? nbPublicationsPassion(pid)
+    : allFeedPosts().filter(function (x) { return x.passion === pid; }).length;
+  return n + ' publication' + (n > 1 ? "s" : "");
+}
+
+// LOT-11 (REC-C09, REC-C17) : « 6 sur N » et un chemin vers le fil filtré ; une
+// fiche vide propose d'être la personne qui commence.
+function _pexPublicationsHTML(pid, label) {
+  var posts = allFeedPosts().filter(function (x) { return x.passion === pid; });
+  return posts.length
+    ? posts.slice(0,6).map(renderPostHTML).join("")
+      + (posts.length > 6 ? '<div class="pex-suite"><span>6 sur ' + posts.length + '</span> <button type="button" class="btn small ghost" onclick="closeModal();setFeedPassions([\'' + escapeJsArg(pid) + '\']);goTo(\'feed\')">Voir dans le fil</button></div>' : "")
+    : '<div class="empty"><div class="empty-icon">✏️</div><div class="empty-text">Aucune publication pour l\'instant</div>'
+      + '<button type="button" class="btn primary pex-publier" onclick="closeModal();publierSurPassion(\'' + escapeJsArg(pid) + '\')">Publier sur ' + escapeHtml(label || pid) + '</button></div>';
+}
+
+// Repeint les publications et leur compte de la page À L'ÉCRAN, si c'est bien
+// celle de `pid` (`openModal` n'empile pas : une autre fenêtre a pu la
+// remplacer). Rend vrai si la page a été repeinte. Appelée par le routeur de
+// lien (app-06 ⑩) quand la lecture ciblée arrive après l'ouverture.
+function pexRafraichirPublications(pid) {
+  var mb = document.getElementById("modalBackdrop");
+  var hote = document.getElementById("pexPublications");
+  if (!mb || !mb.classList.contains("active") || !hote || hote.getAttribute("data-pex-pid") !== String(pid)) return false;
+  var label = "";
+  try { var t = document.querySelector("#modalContent [data-pex-page] .modal-title"); if (t) label = t.textContent || ""; } catch (e) {}
+  hote.innerHTML = _pexPublicationsHTML(pid, label || pid);
+  var compte = document.querySelector("#modalContent .pex-compte");
+  if (compte) compte.textContent = _pexCompteTexte(pid);
+  return true;
 }
 
 // ══════════════════════════════════════════════════════════════════════════
