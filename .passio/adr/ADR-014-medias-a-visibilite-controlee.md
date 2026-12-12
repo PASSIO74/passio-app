@@ -210,3 +210,18 @@ Décision : ce contrôle est retiré. Aucune règle ne demande de fermer les mé
 Ce qui ne change pas : l'autorité de coupure (`reglages_distants`, aucun droit client), la lecture du réglage à chaque résolution, réservation et INSERT Storage, « absent ou invalide vaut fermé », et le retour arrière — suspendre depuis le pilotage, jamais rouvrir le bucket public. La coupure ne retient plus le déploiement de son propre correctif.
 
 Détail, mesures et verrous : `docs/journal/telemetrie-pilotage-sentinelle.md`, fiche du 21 novembre.
+
+## Amendement du 2026-12-12 — cache d'appareil des photos PUBLIQUES
+
+Décision de Benjamin (« fais le cache des photos publiques »), qui rouvre pour les seules photos publiques la règle « aucune conservation d'un média protégé sur l'appareil ». Une photo protégée était retéléchargée à chaque ouverture de l'app.
+
+Ce qui est permis, et rien d'autre :
+
+1. **N'entre que ce que le serveur a prouvé public.** Une image n'est gardée (IndexedDB `passio_photos_publiques_v1`) qu'après qu'une lecture **sans jeton** du même chemin a répondu — la lecture elle-même pour un visiteur, une demande d'un octet sans `Authorization` pour un compte. Jamais sur la foi d'une donnée locale. Une photo d'un compte privé, d'un cercle restreint, une vidéo, un audio, la variante `original` n'y entrent pas.
+2. **Le cache n'accorde aucun droit.** L'image peinte depuis l'appareil est provisoire : la lecture ordinaire du compte courant (même courtier, même `media_resoudre`, donc blocages, suppression, passage en privé, session) la confirme sur un octet. Refus, panne ou absence de réponse la retire de l'écran et rend la main au chemin ordinaire ; un refus explicite l'efface de l'appareil. Rien n'est servi hors ligne.
+3. **Borné et effaçable.** 2 Mio par photo, 80 photos, 24 Mio, trois jours après la preuve ; une publication supprimée sur l'appareil emporte ses photos ; la fermeture des lectures (`reads_enabled`) vide tout ; la coupure `passio_ui_cache_photos="0"` (posable à distance) ou `window.PASSIO_CACHE_PHOTOS=false` désactive et efface la base.
+4. **Inchangé :** les réponses restent `private, no-store`, rien n'entre dans le Cache API ni dans le cache HTTP, le service worker ne garde rien, les jetons ne sont jamais écrits.
+
+Exposition résiduelle acceptée : une photo qui ÉTAIT publique, puis supprimée ou passée en privé, peut apparaître une fraction de seconde (le temps de la confirmation) sur un appareil qui l'avait déjà affichée, et ses octets y demeurent jusqu'au refus de confirmation, à l'éviction ou à trois jours. C'est strictement moins que ce que cet appareil a déjà reçu et pu enregistrer. Le cache survit à la déconnexion et au changement de compte — son contenu est public par preuve, et c'est la confirmation du nouveau compte qui applique ses blocages.
+
+Détail et verrous : `docs/journal/capacite-perf-realtime.md`, fiche du 12 décembre ; `tests/e2e/medias-proteges-client.spec.js` (« cache des photos publiques »).

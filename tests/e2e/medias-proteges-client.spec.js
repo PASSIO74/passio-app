@@ -97,6 +97,99 @@ test.describe('medias proteges client synthetique',()=>{
     expect(result).toEqual({bytes:srv.videoBytes,before:true,after:false,revoked:true,cleared:true,dimensions:browserName==='chromium'?[160,90]:null});
   });
 
+  // 2026-12-12 — CACHE DES PHOTOS PUBLIQUES (amendement de l'ADR-014). Une photo qu'un visiteur
+  // sans compte peut lire est gardée sur l'appareil ; elle est peinte aussitôt, PROVISOIRE, et la
+  // lecture du compte la confirme sur un octet — ou la retire.
+  test.describe('cache des photos publiques',()=>{
+    const v=(id,kind)=>`/private-media/posts/${kind}/${id}/v720`;
+    const poser=(page,url,id)=>page.evaluate(([url,id])=>{const i=document.createElement('img');i.id=id;i.style.cssText='width:40px;height:40px';passioMediaProteges.poserImage(i,url);document.querySelector('#content').append(i);},[url,id]);
+    const peinte=(page,id)=>page.waitForFunction(id=>{const i=document.getElementById(id);return i&&i.src.startsWith('blob:');},id);
+    const etat=page=>page.evaluate(()=>passioMediaProteges.cachePhotos.etat());
+    const suivre=(page,chemin)=>{const vus=[];page.on('request',r=>{if(new URL(r.url()).pathname===chemin)vus.push({auth:r.headers()['authorization']||null,range:r.headers()['range']||null});});return vus;};
+    const relancer=async(page,id)=>{await page.reload();await page.evaluate(()=>startWorker());await page.evaluate(id=>login(id),id);};
+    const garder=async(page,srv)=>{await poser(page,v(srv.A,'public'),'pub');await peinte(page,'pub');await expect.poll(async()=>(await etat(page)).posees,{timeout:8000}).toBe(1);};
+
+    test('gardee apres preuve SANS jeton, repeinte sans retelechargement, confirmee par le compte ; jamais une privee ni un original',async({page})=>{
+      const vus=suivre(page,v(srv.A,'public')),jeton=await page.evaluate(async()=>(await supa.auth.getSession()).data.session.access_token);
+      await poser(page,v(srv.A,'private'),'priv');await poser(page,`/private-media/posts/public/${srv.A}/original`,'orig');
+      await peinte(page,'priv');await peinte(page,'orig');await garder(page,srv);
+      // La lecture du compte, puis la PREUVE : même chemin, un octet, aucun jeton.
+      expect(vus).toEqual([{auth:'Bearer '+jeton,range:null},{auth:null,range:'bytes=0-0'}]);
+      await page.waitForTimeout(2200);
+      // La privée a été proposée, sa preuve refusée ; l'original n'a même pas été proposé.
+      expect(await etat(page)).toMatchObject({posees:1,preuves:2,peintes:0});
+      // Nouvelle visite : peinte depuis l'appareil, puis confirmée par le compte sur UN octet.
+      vus.length=0;srv.events.length=0;await relancer(page,srv.A);
+      await poser(page,v(srv.A,'public'),'pub');await poser(page,v(srv.A,'private'),'priv');await peinte(page,'pub');await peinte(page,'priv');
+      await expect.poll(async()=>(await etat(page)).confirmees).toBe(1);
+      expect(await etat(page)).toMatchObject({peintes:1,retirees:0});
+      expect(vus).toEqual([{auth:'Bearer '+jeton,range:'bytes=0-0'}]);
+      expect(await page.locator('#pub').evaluate(i=>i.decode().then(()=>i.naturalWidth))).toBe(1);
+      // La privée, elle, a été retéléchargée en entier ; rien dans le Cache API.
+      expect(srv.events.filter(e=>e.kind==='bytes').map(e=>e.bytes).sort()).toEqual([1,42]);
+      expect(await page.evaluate(async()=>{const o=[];for(const k of await caches.keys())o.push(...(await (await caches.open(k)).keys()).map(r=>r.url));return o.filter(u=>u.includes('/private-media/'));})).toEqual([]);
+    });
+
+    test('un visiteur prouve en lisant : aucune demande de plus ; un autre compte confirme avec SON jeton',async({page})=>{
+      await relancer(page,null);const vus=suivre(page,v(srv.A,'public'));
+      await garder(page,srv);expect(vus).toEqual([{auth:null,range:null}]);
+      vus.length=0;await relancer(page,srv.B);const jetonB=await page.evaluate(async()=>(await supa.auth.getSession()).data.session.access_token);
+      await poser(page,v(srv.A,'public'),'pub');await peinte(page,'pub');
+      await expect.poll(async()=>(await etat(page)).confirmees).toBe(1);
+      expect(vus).toEqual([{auth:'Bearer '+jetonB,range:'bytes=0-0'}]);
+    });
+
+    test('confirmation refusee : la photo est RETIREE et oubliee, le chemin ordinaire reprend la main',async({page})=>{
+      await garder(page,srv);await relancer(page,srv.A);
+      // Le serveur ne laisse plus lire ce compte (suppression, passage en privé, blocage).
+      let refus=0;await page.route('**'+v(srv.A,'public'),route=>{refus++;route.fulfill({status:404,headers:{'Cache-Control':'private, no-store'},body:''});});
+      await poser(page,v(srv.A,'public'),'pub');
+      await expect.poll(async()=>(await etat(page)).retirees).toBe(1);
+      await expect.poll(()=>refus).toBeGreaterThanOrEqual(2); // la confirmation, puis la lecture ordinaire — refusée elle aussi
+      expect(String(await page.locator('#pub').getAttribute('src'))).not.toMatch(/^blob:/);
+      expect(await page.evaluate(()=>passioMediaProteges.etat().imageBytes)).toBe(0);
+      // Oubliée pour de bon : la visite suivante la retélécharge en entier, rien n'est peint d'avance.
+      await page.unroute('**'+v(srv.A,'public'));await relancer(page,srv.A);const vus=suivre(page,v(srv.A,'public'));
+      await poser(page,v(srv.A,'public'),'pub');await peinte(page,'pub');
+      expect(vus[0].range).toBeNull();expect((await etat(page)).peintes).toBe(0);
+    });
+
+    test('confirmation sans reponse (panne) : la photo est retiree aussi, mais reste gardee pour la prochaine visite',async({page})=>{
+      await garder(page,srv);await relancer(page,srv.A);
+      await page.route('**'+v(srv.A,'public'),route=>route.abort());
+      await poser(page,v(srv.A,'public'),'pub');
+      await expect.poll(async()=>(await etat(page)).retirees).toBe(1);
+      expect(String(await page.locator('#pub').getAttribute('src'))).not.toMatch(/^blob:/);
+      await page.unroute('**'+v(srv.A,'public'));await relancer(page,srv.A);
+      await poser(page,v(srv.A,'public'),'pub');await peinte(page,'pub');
+      await expect.poll(async()=>(await etat(page)).confirmees).toBe(1);
+    });
+
+    test('publication supprimee, coupure, lectures fermees : plus rien sur l appareil',async({page})=>{
+      const reste=()=>page.evaluate(()=>new Promise(ok=>{const r=indexedDB.open('passio_photos_publiques_v1');r.onsuccess=()=>{const db=r.result;if(!db.objectStoreNames.contains('images')){db.close();ok(-1);return;}const q=db.transaction('images').objectStore('images').count();q.onsuccess=()=>{db.close();ok(q.result);};};}));
+      await garder(page,srv);expect(await reste()).toBe(1);
+      await page.evaluate(()=>passioMediaProteges.cachePhotos.oublierPublication('autre'));expect(await reste()).toBe(1); // témoin
+      await page.evaluate(()=>passioMediaProteges.cachePhotos.oublierPublication('public'));expect(await reste()).toBe(0);
+      await relancer(page,srv.A);await garder(page,srv);expect(await reste()).toBe(1);
+      await page.evaluate(()=>window.dispatchEvent(new CustomEvent('passio:medias-proteges',{detail:{actif:false}})));
+      await expect.poll(reste).toBe(0);
+      await relancer(page,srv.A);await garder(page,srv);
+      // Coupure : la base est effacée au chargement, et rien n'y revient.
+      await page.evaluate(()=>localStorage.setItem('passio_ui_cache_photos','0'));await relancer(page,srv.A);
+      await expect.poll(async()=>(await page.evaluate(()=>indexedDB.databases())).some(d=>d.name==='passio_photos_publiques_v1')).toBe(false);
+      await poser(page,v(srv.A,'public'),'pub');await peinte(page,'pub');await page.waitForTimeout(2200);
+      expect(await etat(page)).toMatchObject({posees:0,preuves:0,peintes:0});
+    });
+
+    test('une entree trop vieille n est pas peinte',async({page})=>{
+      await garder(page,srv);
+      await page.evaluate(()=>new Promise(ok=>{const r=indexedDB.open('passio_photos_publiques_v1');r.onsuccess=()=>{const db=r.result,tx=db.transaction('meta','readwrite'),s=tx.objectStore('meta'),q=s.getAll();q.onsuccess=()=>q.result.forEach(m=>{m.pose=Date.now()-4*86400000;s.put(m);});tx.oncomplete=()=>{db.close();ok();};};}));
+      await relancer(page,srv.A);const vus=suivre(page,v(srv.A,'public'));
+      await poser(page,v(srv.A,'public'),'pub');await peinte(page,'pub');
+      expect(vus[0].range).toBeNull();expect((await etat(page)).peintes).toBe(0);
+    });
+  });
+
   test('image hors vue : zero requete avant intersection, puis Blob POST et purge',async({page})=>{
     await page.evaluate(url=>{const image=document.createElement('img');image.id='lazy-private';image.loading='lazy';image.style.cssText='position:absolute;top:4000px;width:100px;height:100px';passioMediaProteges.poserImage(image,url);document.querySelector('#content').append(image);},path(srv.A));
     await page.waitForFunction(()=>document.querySelector('#lazy-private').hasAttribute('data-pmp-epoch'));

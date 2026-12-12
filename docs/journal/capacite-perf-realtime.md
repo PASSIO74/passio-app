@@ -3725,6 +3725,30 @@ d'`execution_time_ms` se compare aux 693 ms ci-dessus.
 
 ## 🧊 NON FAIT, DÉLIBÉRÉMENT : garder les photos protégées d'une visite à l'autre (2026-12-12)
 
+> **Levé le jour même pour les seules photos PUBLIQUES**, sur décision de Benjamin : voir « 📦 LES PHOTOS PUBLIQUES SONT GARDÉES SUR L'APPAREIL » plus bas. Ce qui suit reste vrai pour tout le reste (comptes privés, vidéos, originaux).
+
 Benjamin a demandé « fais tout », y compris un cache persistant des images. **Non livré**, et voici pourquoi, pour qu'on ne le refasse pas à la légère : l'ADR-014 l'interdit en toutes lettres (« aucune conservation Cache API/IndexedDB de médias privés »), le client REFUSE toute réponse sans `no-store`, `purgerCaches()` vide activement les caches, et le service worker supprime tout cache qu'il ne connaît pas. Ce n'est pas un réglage : c'est l'invariant central du lot médias protégés (révocation au logout, au changement de compte, au passage en privé). Le lever demande de rouvrir l'ADR avec la revue d'un modèle tiers que `CLAUDE.md` exige pour ce périmètre — elle n'était pas disponible dans la session. Piste la moins risquée si on le rouvre : ne conserver que les images lisibles SANS jeton (contenu public), revalidées à chaque affichage, purgées par les pierres tombales ; il faut alors que le client sache qu'une image est publique (lecture anonyme d'abord, ou signal du courtier). 8 profils sur 23 sont privés : le cas privé n'est pas marginal.
 
 **Contre-revue `audit-passio` du réveil (rapport arrivé après la fusion de #1243) — suite du 2026-12-12.** Aucun P1 ; deux P2 corrigés dans une PR de suite. ① Le réveil n'avait aucune coupure À DISTANCE et ignorait le délestage : sous charge, chaque chargement de page ajoutait deux invocations Edge et une RPC sans moyen de l'éteindre depuis le pilotage → `passio_ui_reveil_medias` entre dans `COUPURES_AUTORISEES` (client ET `_shared/reglages.js`), et rien ne part quand `__delestageNiveau()` > 0. ② Il part aussi pour un visiteur : **gardé, délibérément** — un visiteur voit les photos protégées publiques, et conditionner à une session ferait partir le réveil trop tard pour servir. Les trois coupures restantes (`window.PASSIO_REVEIL_MEDIAS`, hors ligne, délestage) sont désormais éprouvées une à une, avec témoin. Non couvert : que `installer()` est bien appelé par l'app réelle (la fixture l'appelle elle-même).
+
+## 📦 LES PHOTOS PUBLIQUES SONT GARDÉES SUR L'APPAREIL (2026-12-12)
+
+**Demande.** Benjamin : « Fais le cache des photos publiques ». Amendement de l'ADR-014 (même date).
+
+**Avant.** Chaque photo protégée repassait par le courtier à chaque ouverture de l'app (médiane 397 ms à chaud, plus d'une seconde à froid), et rien n'était gardé.
+
+**Changement** (`passioMediaProteges`, app-02, fonctions `cp*`).
+- *Entrée.* Après un téléchargement d'image réussi, la photo est PROPOSÉE (file de 12, départ 1,2 s plus tard, une toutes les 300 ms). Un visiteur vient de prouver qu'elle est publique ; pour un compte, une demande `POST` d'un octet **sans jeton** doit répondre 206. Un refus est retenu pour la session (`cpNonPubliques`). Pas de preuve sous délestage ni page masquée.
+- *Sortie.* Dans `telecharger`, après le contrôle de session : une entrée valide (≤ 3 jours, image, ≤ 2 Mio) est peinte aussitôt, marquée `provisoire`, puis CONFIRMÉE par la lecture du compte sur un octet (4 de front). Non confirmée → retirée de l'écran, chemin écarté pour la session (`cpSans`), et `chargerVisuel` reprend ; refus 401/403/404 → effacée.
+- *Effacement.* `marquerPostSupprime` → `cachePhotos.oublierPublication(id)` ; `passio:medias-proteges` `actif:false` → tout ; coupure `passio_ui_cache_photos` (dans les DEUX listes `COUPURES_AUTORISEES`) → base supprimée au chargement.
+
+**Pourquoi pas « anonyme d'abord ».** `media_resoudre` ne vérifie pas les blocages pour un appelant anonyme : afficher sur la seule foi d'une lecture anonyme aurait contourné un blocage. L'affichage reste donc suspendu à la lecture du COMPTE ; la lecture anonyme ne sert qu'à décider ce qui a le droit d'entrer.
+
+**Pourquoi IndexedDB.** Le service worker supprime tout cache du Cache API qui n'est pas le sien, et `purgerCaches()` y efface `/private-media/` : ces deux gardes restent intactes.
+
+**Pièges.** `local()` accepte un chemin nu ou préfixé de l'origine : la purge par publication compare donc le chemin PARSÉ, jamais un préfixe de chaîne. Une image retirée reprend son image d'attente (`data:`), pas un `src` vide.
+
+**Verrous.** `tests/e2e/medias-proteges-client.spec.js`, six tests « cache des photos publiques ». Réinjection : sept défauts (entrée sans preuve, confirmation toujours bonne, panne prise pour une confirmation, durée ignorée, `original` admis, refus non effacé, confirmation sans jeton) — chacun fait tomber au moins un test.
+
+**Non mesuré.** Le gain en production (à relire dans quelques jours : nombre de lectures d'un octet contre lectures entières).
+

@@ -2675,6 +2675,158 @@ var passioMediaProteges = (function () {
       if(!c||c.protocol!==1||c.min_client!==1||c.max_bytes!==MAX||c.uploads_enabled!==true||c.reads_enabled!==true)throw erreur();return c;
     });
   }
+  // Une image rejoint le LRU en mémoire (24 images / 32 Mio), qu'elle vienne du réseau ou du cache.
+  function ranger(path, entry) {
+    while (images.size && (images.size >= 24 || imageOctets + entry.bytes > IMAGES)) {
+      // On évince d'abord une image que personne ne regarde. Et une cible vidée par
+      // éviction ne repart PAS par le passage d'avance (`_pmpEvince`) : au-delà de 24
+      // images proches (grille du profil), chaque rechargement en évinçait une autre,
+      // rechargée 150 ms plus tard — une boucle sans fin, trouvée en contre-revue.
+      var key = null;
+      images.forEach(function (e, k) { if (key === null && !e.cibles.some(function (c) { return visible(c.element); })) key = k; });
+      if (key === null) key = images.keys().next().value;
+      var ancien = images.get(key); images.delete(key); imageOctets -= ancien.bytes;
+      ancien.cibles.forEach(function (c) { if (c.element.getAttribute(c.attribut) === ancien.url) c.element._pmpEvince = true; });
+      retirer(ancien);
+    }
+    var precedent = images.get(path); if (precedent) { imageOctets -= precedent.bytes; retirer(precedent); images.delete(path); }
+    images.set(path, entry); imageOctets += entry.bytes;
+  }
+  // ─── CACHE DES PHOTOS PUBLIQUES (2026-12-12 — demande de Benjamin, amendement de l'ADR-014) ───
+  // Une photo protégée était retéléchargée à chaque ouverture de l'app (~0,4 s à chaud, par
+  // photo). Les photos PUBLIQUES — celles qu'un visiteur sans compte peut lire — sont
+  // désormais gardées sur l'appareil (IndexedDB) et peintes aussitôt. Quatre règles :
+  //  ① N'entre que ce que le serveur a PROUVÉ public : une lecture SANS jeton du même chemin
+  //     a répondu. Jamais sur la foi d'une donnée locale, jamais une photo d'un compte privé.
+  //  ② Le cache n'accorde RIEN : la photo peinte est provisoire, et la lecture ordinaire du
+  //     compte (jeton, blocages, suppression, passage en privé) la confirme sur un octet —
+  //     refus, panne ou silence la RETIRE et laisse le chemin normal décider.
+  //  ③ Borné : variantes d'affichage seulement (jamais `original`), 2 Mio par photo, 80
+  //     photos, 24 Mio, trois jours ; rien hors ligne ; une publication supprimée part avec.
+  //  ④ Ne sait qu'ENLEVER : passio_ui_cache_photos="0" (posable à distance) ou
+  //     window.PASSIO_CACHE_PHOTOS=false — et la base est effacée au chargement suivant.
+  var CP_DB = "passio_photos_publiques_v1", CP_MAX_N = 80, CP_MAX_OCTETS = 25165824, CP_MAX_UNE = 2097152, CP_DUREE = 3 * 86400000;
+  var cpDb = null, cpSans = new Set(), cpNonPubliques = new Set(), cpPreuves = [], cpPreuveArmee = false;
+  var cpStats = { peintes: 0, confirmees: 0, retirees: 0, posees: 0, preuves: 0 };
+  function cpVoulu() { try { return typeof indexedDB !== "undefined" && localStorage.getItem("passio_ui_cache_photos") !== "0" && window.PASSIO_CACHE_PHOTOS !== false; } catch (_) { return false; } }
+  function cpActif() { return cpVoulu() && navigator.onLine !== false; }
+  function cpAdmissible(path) { var l = local(path); return !!l && l.variant !== "original"; }
+  function cpOuvrir() {
+    if (cpDb) return cpDb;
+    cpDb = new Promise(function (ok) {
+      try {
+        var r = indexedDB.open(CP_DB, 1);
+        r.onupgradeneeded = function () { r.result.createObjectStore("images", { keyPath: "path" }); r.result.createObjectStore("meta", { keyPath: "path" }); };
+        r.onsuccess = function () { r.result.onversionchange = function () { try { r.result.close(); } catch (_) {} cpDb = null; }; ok(r.result); };
+        r.onerror = r.onblocked = function () { ok(null); };
+      } catch (_) { ok(null); }
+    });
+    return cpDb;
+  }
+  // Une transaction sur les deux magasins ; `f` y pose ses requêtes et rend ce que `fin` lira.
+  function cpTx(mode, f, fin) {
+    return cpOuvrir().then(function (db) {
+      if (!db) return null;
+      return new Promise(function (ok) {
+        try {
+          var tx = db.transaction(["images", "meta"], mode), etat = f(tx.objectStore("images"), tx.objectStore("meta"));
+          tx.oncomplete = function () { try { ok(fin ? fin(etat) : true); } catch (_) { ok(null); } };
+          tx.onerror = tx.onabort = function () { ok(null); };
+        } catch (_) { ok(null); }
+      });
+    });
+  }
+  function cpOublier(path) { return cpTx("readwrite", function (im, me) { im.delete(path); me.delete(path); }); }
+  function cpVider() { cpPreuves.length = 0; return cpTx("readwrite", function (im, me) { im.clear(); me.clear(); }); }
+  function cpOublierPublication(id) {
+    if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,120}$/.test(id)) return Promise.resolve(null);
+    var vise = function (k) { var l = local(String(k)); return !!l && l.type === "posts" && l.id === id; };
+    cpPreuves = cpPreuves.filter(function (t) { return !vise(t.path); });
+    return cpTx("readwrite", function (im, me) {
+      var q = me.getAllKeys();
+      q.onsuccess = function () { (q.result || []).forEach(function (k) { if (vise(k)) { im.delete(k); me.delete(k); } }); };
+    });
+  }
+  async function cpLire(path) {
+    if (!cpActif() || !cpAdmissible(path) || cpSans.has(path)) return null;
+    var e = await cpTx("readonly", function (im, me) { return { a: im.get(path), b: me.get(path) }; }, function (r) { return r.a.result && r.b.result ? { octets: r.a.result.octets, type: r.a.result.type, pose: r.b.result.pose } : null; });
+    if (!e) return null;
+    var maintenant = Date.now();
+    if (!(e.octets instanceof ArrayBuffer) || !/^image\/(jpeg|png|webp|gif)$/.test(e.type || "") || e.octets.byteLength < 1 || e.octets.byteLength > CP_MAX_UNE
+      || typeof e.pose !== "number" || maintenant - e.pose > CP_DUREE || e.pose > maintenant + 60000) { cpOublier(path); return null; }
+    return new Blob([e.octets], { type: e.type });
+  }
+  function cpPoser(path, octets, type) {
+    return cpTx("readwrite", function (im, me) {
+      var q = me.getAll();
+      q.onsuccess = function () {
+        var maintenant = Date.now(), liste = (q.result || []).filter(function (m) { return m.path !== path; }).sort(function (x, y) { return (x.vu || 0) - (y.vu || 0); });
+        liste.filter(function (m) { return !(maintenant - m.pose <= CP_DUREE); }).forEach(function (m) { im.delete(m.path); me.delete(m.path); });
+        liste = liste.filter(function (m) { return maintenant - m.pose <= CP_DUREE; });
+        var total = liste.reduce(function (t, m) { return t + (m.octets || 0); }, 0);
+        while (liste.length && (liste.length >= CP_MAX_N || total + octets.byteLength > CP_MAX_OCTETS)) { var m = liste.shift(); total -= m.octets || 0; im.delete(m.path); me.delete(m.path); }
+        im.put({ path: path, octets: octets, type: type }); me.put({ path: path, pose: maintenant, vu: maintenant, octets: octets.byteLength });
+      };
+    }, function () { cpStats.posees++; return true; });
+  }
+  // ② La photo peinte depuis le cache est PROVISOIRE : la lecture du compte la confirme, ou elle part.
+  // Quatre confirmations de front, pas davantage : une grille de profil en demandait vingt d'un coup.
+  var cpEnVol = 0, cpFile = [];
+  function cpConfirmer(path, entry, capture, auth) {
+    if (cpEnVol >= 4) { cpFile.push([path, entry, capture, auth]); return; }
+    cpEnVol++;
+    var abort = new AbortController(), timer = setTimeout(function () { abort.abort(); }, 15000);
+    controles.add(abort);
+    fetch(path, { method: "POST", headers: Object.assign({ "X-Passio-Media-Read": "1", Range: "bytes=0-0" }, auth.mode === "user" ? { Authorization: "Bearer " + auth.token } : {}), credentials: "omit", cache: "no-store", redirect: "error", signal: abort.signal })
+      .then(function (r) {
+        var bon = r.status === 206 && /no-store/i.test(r.headers.get("Cache-Control") || "") && /^image\/(jpeg|png|webp|gif)$/.test((r.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase());
+        if (r.body) r.body.cancel().catch(function () {});
+        return { bon: bon, refus: r.status === 401 || r.status === 403 || r.status === 404 };
+      }, function () { return { bon: false, refus: false }; })
+      .then(function (v) {
+        controles.delete(abort); clearTimeout(timer);
+        cpEnVol--; var suite = cpFile.shift(); if (suite) cpConfirmer(suite[0], suite[1], suite[2], suite[3]);
+        if (capture !== epoch) return; // une invalidation a déjà tout retiré
+        if (v.bon) { entry.provisoire = false; cpStats.confirmees++; cpTx("readwrite", function (im, me) { var q = me.get(path); q.onsuccess = function () { if (q.result) { q.result.vu = Date.now(); me.put(q.result); } }; }); return; }
+        cpSans.add(path); cpStats.retirees++; if (v.refus) cpOublier(path);
+        if (images.get(path) !== entry) return;
+        images.delete(path); imageOctets -= entry.bytes;
+        var cibles = entry.cibles.slice(); retirer(entry);
+        // Le chemin ordinaire reprend la main : il affichera la photo si le compte y a droit.
+        cibles.forEach(function (c) { var el = c.element; if (!el || !el.isConnected) return; if (el._pmpChargements) delete el._pmpChargements[c.attribut]; chargerVisuel(el, c.attribut); });
+      });
+  }
+  // ① N'entre que ce qu'une lecture SANS jeton prouve public. Un visiteur vient de le prouver en lisant.
+  function cpProposer(path, morceaux, type, taille, mode) {
+    try {
+      if (!cpActif() || !cpAdmissible(path) || taille > CP_MAX_UNE || !/^image\/(jpeg|png|webp|gif)$/.test(type) || cpSans.has(path) || cpNonPubliques.has(path)) return;
+      if (cpPreuves.length >= 12 || cpPreuves.some(function (t) { return t.path === path; })) return;
+      cpPreuves.push({ path: path, blob: new Blob(morceaux, { type: type }), type: type, prouve: mode === "anon" });
+      if (!cpPreuveArmee) { cpPreuveArmee = true; setTimeout(cpPomperPreuves, 1200); }
+    } catch (_) {}
+  }
+  async function cpPomperPreuves() {
+    try {
+      for (;;) {
+        var t = cpPreuves.shift(); if (!t) break;
+        if (!cpActif() || cpSans.has(t.path)) continue;
+        if (!t.prouve) {
+          // Confort : aucune preuve ne part sous délestage ni page masquée (la photo sera reproposée).
+          if (document.hidden || (typeof window.__delestageNiveau === "function" && window.__delestageNiveau())) continue;
+          var abort = new AbortController(), timer = setTimeout(function () { abort.abort(); }, 15000), r = null;
+          try { r = await fetch(t.path, { method: "POST", headers: { "X-Passio-Media-Read": "1", Range: "bytes=0-0" }, credentials: "omit", cache: "no-store", redirect: "error", signal: abort.signal }); } catch (_) { r = null; }
+          clearTimeout(timer); cpStats.preuves++;
+          if (!r) continue;
+          if (r.body) r.body.cancel().catch(function () {});
+          if (r.status === 401 || r.status === 403 || r.status === 404) { cpNonPubliques.add(t.path); continue; }
+          if (r.status !== 206 || !/no-store/i.test(r.headers.get("Cache-Control") || "") || (r.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase() !== t.type) continue;
+        }
+        if (!cpActif() || cpSans.has(t.path)) continue;
+        await cpPoser(t.path, await t.blob.arrayBuffer(), t.type);
+        await new Promise(function (ok) { setTimeout(ok, 300); });
+      }
+    } catch (_) {} finally { cpPreuveArmee = false; if (cpPreuves.length) { cpPreuveArmee = true; setTimeout(cpPomperPreuves, 1200); } }
+  }
   async function telecharger(path, kind, element, attribut, imageAdmise) {
     if (!local(path)) throw erreur();
     var capture = epoch, abort = new AbortController(), seq = mediaSeq, bytes = 0;
@@ -2687,6 +2839,17 @@ var passioMediaProteges = (function () {
     try {
       var auth = await session();
       if (capture !== epoch || abort.signal.aborted || (kind==="image"&&element&&!proche(element)) || (imageAdmise&&!imageAdmise())) throw erreur();
+      if (kind === "image") {
+        // Photo publique gardée : peinte tout de suite, PROVISOIRE jusqu'à la confirmation du compte.
+        var garde = await cpLire(path);
+        if (capture !== epoch || abort.signal.aborted) throw erreur();
+        if (garde) {
+          var provisoire = { url: URL.createObjectURL(garde), bytes: garde.size, path: path, cibles: [], provisoire: true };
+          cible(provisoire, element, attribut); ranger(path, provisoire); cpStats.peintes++;
+          cpConfirmer(path, provisoire, capture, auth);
+          return provisoire.url;
+        }
+      }
       var response = await fetch(path, {method:"POST", headers: Object.assign({"X-Passio-Media-Read":"1"},auth.mode === "user" ? { Authorization: "Bearer " + auth.token } : {}), credentials: "omit", cache: "no-store", redirect: "error", signal: abort.signal });
       var mime = (response.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
       var longueur = response.headers.get("Content-Length");
@@ -2704,21 +2867,7 @@ var passioMediaProteges = (function () {
       if (!bytes || (longueur !== null && bytes !== Number(longueur)) || (element && !element.isConnected)) throw erreur();
       var entry = { url: URL.createObjectURL(new Blob(chunks, { type: mime })), bytes: bytes, path:path, cibles: [] };
       cible(entry, element, attribut);
-      if (kind === "image") {
-        while (images.size && (images.size >= 24 || imageOctets + bytes > IMAGES)) {
-          // On évince d'abord une image que personne ne regarde. Et une cible vidée par
-          // éviction ne repart PAS par le passage d'avance (`_pmpEvince`) : au-delà de 24
-          // images proches (grille du profil), chaque rechargement en évinçait une autre,
-          // rechargée 150 ms plus tard — une boucle sans fin, trouvée en contre-revue.
-          var key = null;
-          images.forEach(function (e, k) { if (key === null && !e.cibles.some(function (c) { return visible(c.element); })) key = k; });
-          if (key === null) key = images.keys().next().value;
-          var ancien = images.get(key); images.delete(key); imageOctets -= ancien.bytes;
-          ancien.cibles.forEach(function (c) { if (c.element.getAttribute(c.attribut) === ancien.url) c.element._pmpEvince = true; });
-          retirer(ancien);
-        }
-        var precedent = images.get(path); if (precedent) { imageOctets -= precedent.bytes; retirer(precedent); images.delete(path); }
-        images.set(path, entry); imageOctets += bytes;
+      if (kind === "image") { ranger(path, entry); cpProposer(path, chunks, mime, bytes, auth.mode);
       } else media.entry = entry;
       return entry.url;
     } catch (_) { abort.abort(); if(reader)reader.cancel().catch(function () {});else if(response&&response.body)response.body.cancel().catch(function () {}); throw erreur(); }
@@ -2878,7 +3027,9 @@ var passioMediaProteges = (function () {
     if(observateurImages)window.addEventListener("scroll",function(){if(tickAvance===null)tickAvance=setTimeout(avancer,150);},{passive:true,capture:true});
     document.addEventListener("visibilitychange",function(){if(!document.hidden)document.querySelectorAll("[data-pmp-epoch]").forEach(function(el){if(el.tagName==="IMG")chargerVisuel(el,"src");chargerVisuel(el,"poster");});});
     if(!observateurImages){var raf=null;window.addEventListener("scroll",function(){if(raf!==null)return;raf=requestAnimationFrame(function(){raf=null;monter(document);});},{passive:true,capture:true});}
-    window.addEventListener("passio:medias-proteges",function(event){if(event.detail&&event.detail.actif===false)invalider(compte());});
+    window.addEventListener("passio:medias-proteges",function(event){if(event.detail&&event.detail.actif===false){invalider(compte());cpVider();}});
+    // Cache des photos publiques coupé : rien ne reste sur l'appareil.
+    try{if(!cpVoulu()&&typeof indexedDB!=="undefined")indexedDB.deleteDatabase(CP_DB);}catch(_){}
     function retenirDom(){return Array.from(document.querySelectorAll("[data-pmp-epoch]")).map(function(el){return {element:el,refs:Object.assign({},el._pmpReferences||{})};});}
     function observerRelais(){
       if(!navigator.serviceWorker)return;
@@ -2944,6 +3095,7 @@ var passioMediaProteges = (function () {
     capture:function(){return {uid:compte(),epoch:epochIdentite};},courant:function(c){return !!c&&c.uid===compte()&&c.epoch===epochIdentite;},
     surInvalidation:function(f){if(typeof f==="function")invalidations.push(f);},
     purgerCaches:purgerCaches,
+    cachePhotos:{etat:function(){return Object.assign({ecartees:cpSans.size,enAttente:cpPreuves.length},cpStats);},vider:cpVider,oublierPublication:cpOublierPublication},
     attributImage:function(value){return parser(value)||local(value)||/media\.passio\.invalid/i.test(String(value||""))?"data-pmp-src":"src";},
     attributPoster:function(value){return parser(value)||local(value)||/media\.passio\.invalid/i.test(String(value||""))?"data-pmp-poster":"poster";},
     poserImage:function(element,value){if(!parser(value)&&!local(value)){if(!/media\.passio\.invalid/i.test(String(value||"")))return false;element.removeAttribute("src");return true;}element.removeAttribute("src");element.setAttribute("data-pmp-src",route(value));if(installe)monter(element);return true;},
@@ -9776,6 +9928,8 @@ function postSupprime(id) {
 // dernière chose qu'il faut oublier.
 function marquerPostSupprime(id) {
   if (!id) return;
+  // Une publication supprimée emporte ses photos gardées sur l'appareil (cache des photos publiques).
+  try { passioMediaProteges.cachePhotos.oublierPublication(String(id)); } catch (_) {}
   var liste = postsSupprimes();
   var i = liste.indexOf(id);
   if (i > -1) liste.splice(i, 1);
