@@ -30,7 +30,11 @@ import { verifierPlafondEnBase, reponsePlafond } from "../_shared/plafond.js";
 import { REVISION } from "../_shared/revision.js";
 import { aalDuJeton, egaliteConstante, fusionAutorisee, bornerFetch } from "../_shared/pilotage.js";
 // UNE file pour tout l'isolat : huit appels simultanés de l'écran partagent la même borne
-// (voir bornerFetch). Les appels à GitHub n'y passent pas : seul le projet est protégé.
+// (voir bornerFetch). Seul le client `admin` y passe — c'est lui qui fait les rafales.
+// PAS `userClient` : son unique `getUser` précède le contrôle d'accès et le plafond de débit,
+// donc un flot d'appels sans jeton valide aurait rempli la file que partage la veille
+// (contre-revue du 2026-12-12). Ni le canari (une requête, par le chemin public, exprès),
+// ni GitHub, ni Netlify.
 const fetchProjet = bornerFetch(fetch);
 import {
   autorise, RELANCES, TITRE_PAUSE, STATUTS_SIGNALEMENT, estPauseDuPilote, estReparationDuPilote, reparationConfiee, issueSuivie,
@@ -114,7 +118,7 @@ Deno.serve(async (req) => {
 
   const authHeader = req.headers.get("Authorization") ?? "";
   const userClient = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!,
-    { global: { headers: { Authorization: authHeader }, fetch: fetchProjet } });
+    { global: { headers: { Authorization: authHeader } } });
   const { data: userData, error: userErr } = await userClient.auth.getUser();
   if (userErr || !userData?.user) return json({ error: "Non authentifié" }, 401);
   const user = userData.user;
@@ -1132,8 +1136,11 @@ async function confirmer(admin: Admin, ...bilans: Record<string, unknown>[]) {
       }
     }
   }
-  for (let i = 0; i < aLire.length; i += 10) {
-    const lot = aLire.slice(i, i + 10);
+  // Lots de 4 (10 avant le 2026-12-12) : le délai de 3 s part à l'appel, pas à la prise de place dans la
+  // file des requêtes (bornerFetch, 8 de front) — un lot plus large que la file y aurait fait attendre ses
+  // derniers comptes, compteur lancé, et une panne rouge serait tombée en « vérification incomplète ».
+  for (let i = 0; i < aLire.length; i += 4) {
+    const lot = aLire.slice(i, i + 4);
     const r = await Promise.all(lot.map((uid) => delaiBorne(estCompteAncien(admin, uid, REVEIL.ancienneteMinMs), 3000, null as boolean | null)));
     lot.forEach((uid, k) => { if (r[k] === null) nonLus.add(uid); else vus.set(uid, r[k] as boolean); });
   }

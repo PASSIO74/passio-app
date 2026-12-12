@@ -3266,11 +3266,29 @@ test("débit du pilotage : jamais plus de N requêtes en vol, toutes servies, da
   assert.deepEqual(departs, noms, "FIFO : rien n'est réordonné");
   assert.deepEqual(res.map((r) => r.status), noms.map((n) => n.startsWith("casse") ? "rejected" : "fulfilled"), "l'erreur remonte telle quelle et rend sa place");
   assert.deepEqual(res[0].value, { input: "r0", init: { m: "r0" } }, "arguments et réponse intacts");
-  // Une borne absurde ne devient ni « illimité » ni « bloqué ».
-  for (const max of [0, -1, NaN, 1.5, "8", undefined]) { const g = bornerFetch(async () => "ok", max); assert.deepEqual(await Promise.all([g(), g(), g()]), ["ok", "ok", "ok"]); }
-  // Le câblage : les deux clients du projet passent par LA MÊME file, créée une fois par isolat.
+  // Une borne absurde ne devient ni « illimité » ni « bloqué » : elle retombe sur la borne par défaut, pic MESURÉ.
+  for (const max of [0, -1, NaN, 1.5, "8", undefined, Infinity]) {
+    let v = 0, p = 0; const fins = [];
+    const g = bornerFetch(() => { v++; p = Math.max(p, v); return new Promise((ok) => fins.push(() => { v--; ok("ok"); })); }, max);
+    const t = Promise.all(Array.from({ length: PILOTAGE_REQUETES_DE_FRONT + 5 }, () => g()));
+    await tick(); assert.equal(p, PILOTAGE_REQUETES_DE_FRONT, String(max));
+    while (fins.length) { fins.shift()(); await tick(); }
+    assert.equal((await t).length, PILOTAGE_REQUETES_DE_FRONT + 5); assert.equal(p, PILOTAGE_REQUETES_DE_FRONT, String(max));
+  }
+  // Une requête PENDUE ne tient sa place qu'un temps : la suivante part, et la place n'est rendue qu'UNE fois.
+  { let v = 0, p = 0; const fins = [];
+    const g = bornerFetch((n) => { v++; p = Math.max(p, v); return n === "pendue" ? new Promise((ok) => fins.push(() => { v--; ok("tard"); })) : (v--, Promise.resolve("ok")); }, 2, 20);
+    const pendues = [g("pendue"), g("pendue")]; const suite = g("a");
+    assert.equal(await Promise.race([suite, new Promise((r) => setTimeout(() => r("bloque"), 300))]), "ok", "deux pendues sur deux places ne bloquent plus la troisième");
+    fins.forEach((f) => f()); assert.deepEqual(await Promise.all(pendues), ["tard", "tard"], "la requête lente aboutit quand même");
+    let w = 0, q = 0; const h = bornerFetch(() => { w++; q = Math.max(q, w); return new Promise((ok) => setTimeout(() => { w--; ok(1); }, 5)); }, 2, 20);
+    await Promise.all(Array.from({ length: 8 }, () => h())); assert.equal(q, 2, "une place rendue deux fois aurait élargi la borne");
+  }
+  // Le câblage : SEUL le client admin passe par la file, créée une fois par isolat. Le client de
+  // l'appelant (getUser, avant tout contrôle d'accès) n'y entre pas : un flot sans jeton ne remplit rien.
   const src = fs.readFileSync("supabase/functions/pilotage/index.ts", "utf8");
   assert.equal((src.match(/bornerFetch\(fetch\)/g) || []).length, 1);
   assert.match(src, /SUPABASE_SERVICE_ROLE_KEY"\)!, \{ global: \{ fetch: fetchProjet \} \}\)/);
-  assert.match(src, /headers: \{ Authorization: authHeader \}, fetch: fetchProjet \}/);
+  assert.equal((src.match(/fetch: fetchProjet/g) || []).length, 1, "userClient et le canari restent hors file");
+  assert.match(src, /for \(let i = 0; i < aLire\.length; i \+= 4\)/, "les lots de relecture restent plus étroits que la file");
 });

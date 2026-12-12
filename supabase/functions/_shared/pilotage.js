@@ -2422,14 +2422,23 @@ const RALENTI_RESTE = " Ce ralentissement reste posé tant que tu ne le rends pa
 // La place est rendue à l'arrivée des EN-TÊTES (les corps PostgREST sont petits), et
 // toujours rendue, y compris sur une erreur ou un abandon.
 export const PILOTAGE_REQUETES_DE_FRONT = 8;
-export function bornerFetch(fetchImpl, max = PILOTAGE_REQUETES_DE_FRONT) {
+// Une place n'est tenue qu'un temps (contre-revue du 2026-12-12) : ni Deno ni le SDK ne
+// posent de délai, et la file est commune à tout l'isolat — huit requêtes pendues auraient
+// bloqué la veille et l'alerte jusqu'au recyclage. Passé ce délai, la requête continue
+// (rien n'est abandonné) mais ne compte plus : la suivante part.
+export const PILOTAGE_TENUE_PLACE_MS = 10_000;
+export function bornerFetch(fetchImpl, max = PILOTAGE_REQUETES_DE_FRONT, tenueMs = PILOTAGE_TENUE_PLACE_MS) {
   const places = Number.isInteger(max) && max >= 1 ? max : PILOTAGE_REQUETES_DE_FRONT;
+  const tenue = Number.isFinite(tenueMs) && tenueMs > 0 ? tenueMs : PILOTAGE_TENUE_PLACE_MS;
   let enVol = 0;
   const file = [];
   const suivant = () => { while (enVol < places && file.length) { enVol++; file.shift()(); } };
   return async function fetchBorne(input, init) {
     await new Promise((tour) => { file.push(tour); suivant(); });
+    let rendue = false;
+    const rendre = () => { if (rendue) return; rendue = true; clearTimeout(minuteur); enVol--; suivant(); };
+    const minuteur = setTimeout(rendre, tenue);
     try { return await fetchImpl(input, init); }
-    finally { enVol--; suivant(); }
+    finally { rendre(); }
   };
 }
