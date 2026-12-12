@@ -1,9 +1,10 @@
 // ═══════════════════════════════════════════════════════════════════════════
 // PASSIO · LIENS COURTS ET APERÇUS — Netlify Edge Function sur /p/*, /u/*, /e/*
+// et /passion/* (2026-12-12)
 //
 // Un humain → 302 vers le lien profond de l'application (`/#post-<id>`,
-// `/#user-<id>`, `/#irl-event-<id>`), que les routeurs d'app-06 et d'app-07
-// savent déjà ouvrir. Un robot d'aperçu → une page sans script qui décrit le
+// `/#user-<id>`, `/#irl-event-<id>`, `/#passion-<id>`), que les routeurs
+// d'app-06 et d'app-07 savent déjà ouvrir. Un robot d'aperçu → une page sans script qui décrit le
 // contenu. Les règles de sécurité et leurs raisons sont dans
 // netlify/lib/apercu-coeur.js, qui est PUR et testé tel quel en Node
 // (tests/unit/apercu-liens.test.mjs) — cette enveloppe ne fait que lire.
@@ -23,10 +24,11 @@
 //   curl -s -o /dev/null -D - https://passio-app.netlify.app/p/<id>
 //   → 302, Location: https://passio-app.netlify.app/#post-<id>
 //   curl -s -A "WhatsApp/2.24" https://passio-app.netlify.app/p/<id> | grep og:
+//   curl -s -A "WhatsApp/2.24" https://passio-app.netlify.app/passion/metallerie | grep og:
 // ═══════════════════════════════════════════════════════════════════════════
 import {
   analyserChemin, destination, estRobotApercu, pageApercu, CSP_APERCU,
-  apercuPublication, apercuProfil, apercuActivite, TITRE_GENERIQUE, DESCRIPTION_GENERIQUE,
+  apercuPublication, apercuProfil, apercuActivite, apercuPassion, TITRE_GENERIQUE, DESCRIPTION_GENERIQUE,
 } from "../lib/apercu-coeur.js";
 
 const SUPABASE = "https://njkiyoklssvefstljemx.supabase.co";
@@ -66,6 +68,11 @@ async function lireApercu(cible) {
   }
   if (cible.type === "profil") {
     return apercuProfil(await lireUne("profiles", "username,bio,avatar_url,is_private", [["id", cible.id]]));
+  }
+  if (cible.type === "passion") {
+    // ACTIVE seulement : une passion retirée par la modération se tait (aperçu générique).
+    return apercuPassion(await lireUne("passions", "id,label,emoji,photo_url,source,status",
+      [["id", cible.id], ["status", "active"]]));
   }
   return apercuActivite(await lireUne("events", "title,date_at,city,emoji,cover_url,status", [["id", cible.id]]));
 }
@@ -117,6 +124,6 @@ export default async (req) => {
 };
 
 export const config = {
-  path: ["/p/*", "/u/*", "/e/*"],
+  path: ["/p/*", "/u/*", "/e/*", "/passion/*"],
   onError: "bypass",
 };

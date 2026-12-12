@@ -420,3 +420,15 @@ test('meme image sur deux surfaces : un seul flux et les deux Blob restent affic
   assert.equal(f.revoked.length,0);assert.equal(f.api.etat().images,1);assert.equal(f.api.etat().imageBytes,3);
   f.api.invalider();assert.equal(a.src,undefined);assert.equal(b.src,undefined);assert.deepEqual(f.revoked,[one]);
 });
+
+// 2026-12-12 — cache des photos publiques : la pierre tombale d'une publication emporte ses
+// photos gardées. Le banc navigateur n'embarque pas `marquerPostSupprime` ; le branchement
+// se vérifie donc ici, sur le corps même de la fonction.
+test('cache des photos publiques : marquerPostSupprime efface les photos de la publication', () => {
+  const debut = source.indexOf('function marquerPostSupprime(id) {');
+  assert.ok(debut > 0);
+  const corps = source.slice(debut, source.indexOf('\n}\n', debut));
+  assert.match(corps, /passioMediaProteges\.cachePhotos\.oublierPublication\(String\(id\)\)/);
+  // Et le cache ne s'ouvre qu'aux publications, jamais à un original.
+  assert.match(code, /function cpAdmissible\(path\) \{ var l = local\(path\); return !!l && l\.type === "posts" && l\.variant !== "original"; \}/);
+});

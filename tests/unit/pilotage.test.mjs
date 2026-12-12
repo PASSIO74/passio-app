@@ -3245,3 +3245,50 @@ test("fiche membre : seulement les libellés actifs du profil public et la date 
   }
   assert.deepEqual(profilVisite(null, { created_at: "inconnue" }), { inscritLe: null, visibilite: null, passions: [] });
 });
+
+// 2026-12-12 (fluidité) : le pilotage lançait ~150 requêtes d'un coup contre une base à 60 connexions,
+// et les photos du fil attendaient derrière (7,7 s mesurés). Ses requêtes passent par une file.
+test("débit du pilotage : jamais plus de N requêtes en vol, toutes servies, dans l'ordre, place rendue sur erreur", async () => {
+  const { bornerFetch, PILOTAGE_REQUETES_DE_FRONT } = await import("../../supabase/functions/_shared/pilotage.js");
+  assert.ok(PILOTAGE_REQUETES_DE_FRONT >= 2 && PILOTAGE_REQUETES_DE_FRONT <= 10, "bien en dessous des 60 connexions de la base");
+  let enVol = 0, pic = 0; const departs = [], portes = [];
+  const lent = (input, init) => { enVol++; pic = Math.max(pic, enVol); departs.push(input);
+    return new Promise((ok, ko) => portes.push(() => { enVol--; String(input).includes("casse") ? ko(new Error("reseau")) : ok({ input, init }); })); };
+  const f = bornerFetch(lent, 3);
+  const noms = Array.from({ length: 10 }, (_, i) => (i === 1 ? "casse" : "r") + i);
+  const tout = Promise.allSettled(noms.map((n) => f(n, { m: n })));
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  await tick();
+  assert.equal(departs.length, 3, "sept attendent leur tour");
+  while (portes.length) { portes.shift()(); await tick(); assert.ok(enVol <= 3); }
+  const res = await tout;
+  assert.equal(pic, 3);
+  assert.deepEqual(departs, noms, "FIFO : rien n'est réordonné");
+  assert.deepEqual(res.map((r) => r.status), noms.map((n) => n.startsWith("casse") ? "rejected" : "fulfilled"), "l'erreur remonte telle quelle et rend sa place");
+  assert.deepEqual(res[0].value, { input: "r0", init: { m: "r0" } }, "arguments et réponse intacts");
+  // Une borne absurde ne devient ni « illimité » ni « bloqué » : elle retombe sur la borne par défaut, pic MESURÉ.
+  for (const max of [0, -1, NaN, 1.5, "8", undefined, Infinity]) {
+    let v = 0, p = 0; const fins = [];
+    const g = bornerFetch(() => { v++; p = Math.max(p, v); return new Promise((ok) => fins.push(() => { v--; ok("ok"); })); }, max);
+    const t = Promise.all(Array.from({ length: PILOTAGE_REQUETES_DE_FRONT + 5 }, () => g()));
+    await tick(); assert.equal(p, PILOTAGE_REQUETES_DE_FRONT, String(max));
+    while (fins.length) { fins.shift()(); await tick(); }
+    assert.equal((await t).length, PILOTAGE_REQUETES_DE_FRONT + 5); assert.equal(p, PILOTAGE_REQUETES_DE_FRONT, String(max));
+  }
+  // Une requête PENDUE ne tient sa place qu'un temps : la suivante part, et la place n'est rendue qu'UNE fois.
+  { let v = 0, p = 0; const fins = [];
+    const g = bornerFetch((n) => { v++; p = Math.max(p, v); return n === "pendue" ? new Promise((ok) => fins.push(() => { v--; ok("tard"); })) : (v--, Promise.resolve("ok")); }, 2, 20);
+    const pendues = [g("pendue"), g("pendue")]; const suite = g("a");
+    assert.equal(await Promise.race([suite, new Promise((r) => setTimeout(() => r("bloque"), 300))]), "ok", "deux pendues sur deux places ne bloquent plus la troisième");
+    fins.forEach((f) => f()); assert.deepEqual(await Promise.all(pendues), ["tard", "tard"], "la requête lente aboutit quand même");
+    let w = 0, q = 0; const h = bornerFetch(() => { w++; q = Math.max(q, w); return new Promise((ok) => setTimeout(() => { w--; ok(1); }, 5)); }, 2, 20);
+    await Promise.all(Array.from({ length: 8 }, () => h())); assert.equal(q, 2, "une place rendue deux fois aurait élargi la borne");
+  }
+  // Le câblage : SEUL le client admin passe par la file, créée une fois par isolat. Le client de
+  // l'appelant (getUser, avant tout contrôle d'accès) n'y entre pas : un flot sans jeton ne remplit rien.
+  const src = fs.readFileSync("supabase/functions/pilotage/index.ts", "utf8");
+  assert.equal((src.match(/bornerFetch\(fetch\)/g) || []).length, 1);
+  assert.match(src, /SUPABASE_SERVICE_ROLE_KEY"\)!, \{ global: \{ fetch: fetchProjet \} \}\)/);
+  assert.equal((src.match(/fetch: fetchProjet/g) || []).length, 1, "userClient et le canari restent hors file");
+  assert.match(src, /for \(let i = 0; i < aLire\.length; i \+= 4\)/, "les lots de relecture restent plus étroits que la file");
+});

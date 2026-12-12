@@ -197,7 +197,9 @@ window.addEventListener("hashchange", function () {
 //   ⑦ un compte BLOQUÉ n'est jamais ouvert par un lien, ni sa publication.
 // ⚠️ `#post-<id>` est un préfixe RÉSERVÉ AU PARTAGE : `openPost` pose « #post »
 // sans identifiant, donc le routeur ne réagit jamais à sa propre navigation.
-var LIEN_PARTAGE_RE = /^#(post|user)-(.+)$/;
+// `#passion-<id>` (2026-12-12) l'est aussi : la page d'une passion est une
+// modale, qui pose « #modal » — aucune navigation ne fabrique ce préfixe.
+var LIEN_PARTAGE_RE = /^#(post|user|passion)-(.+)$/;
 var LIEN_PARTAGE_COMPTE_RE = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|u_[A-Za-z0-9_-]{1,64})$/i;
 var _lienPartage = null;          // { genre, id } capturé au premier passage
 var _lienPartageEssais = 0;       // « le contenu n'est pas encore là »
@@ -261,9 +263,240 @@ async function _lienPartageChercherPost(id) {
   }
 }
 
+// ══════════════════════════════════════════════════════════════════════════
+// LA PAGE D'UNE PASSION — #passion-<id> (2026-12-12). Demande de Benjamin :
+// « je voudrais envoyer le lien de la passion Métallerie dans un groupe
+// WhatsApp pour qu'ils mettent du contenu, mais je ne peux pas ». La page d'une
+// passion n'avait NI bouton de partage NI adresse : elle n'existait que pour
+// qui l'ouvrait depuis l'application.
+//
+// Même routeur, mêmes règles ①–⑤, et trois propres :
+//   ⑧ la passion est lue UNE fois en base (`passions`, lisible par tous, sous
+//      la RLS), et retenue pour la session : une passion créée DANS
+//      l'application (« Metallerie ») n'est dans aucun référentiel d'un appareil
+//      neuf. Hors ligne ou en panne (une seconde lecture au plus), l'appareil
+//      tranche seul : socle, référentiel embarqué, exemples, noms déjà résolus ;
+//   ⑨ seule une passion ACTIVE s'ouvre, et c'est la BASE qui le dit — même pour
+//      une passion que l'appareil sait nommer : retirée par la modération
+//      (`status = 'archived'`), elle ne revient pas par un lien, et le lien le
+//      DIT. « Absente » en base mais nommée par l'appareil (une passion
+//      d'exemple) : elle s'ouvre, c'est de l'affichage ;
+//   ⑩ une page de ses publications est chargée de façon CIBLÉE, en même temps
+//      (`supaLoadPosts` filtré sur la passion, borné à 2,5 s) : le fil d'un
+//      visiteur ne les contient pas forcément, et une page partagée « pour
+//      qu'ils publient » ne doit pas s'ouvrir vide quand elle ne l'est pas.
+//      Arrivées APRÈS l'ouverture (réseau lent), elles sont repeintes dans la
+//      page (`pexRafraichirPublications`, app-07).
+// Une réponse DÉFINITIVE (forme invalide, absente de la base et inconnue de
+// l'appareil, retirée) vide l'adresse ; une absence de réponse (hors ligne,
+// base muette) la garde pour qu'un rechargement retente (règle ④), sans que
+// les retours arrière de la session relancent le cycle (`_lienPassionConclure`).
+// ⚠️ C'est de l'AFFICHAGE : `estPassionCanonique` reste seule juge de ce qui
+// est publiable — aucune passion ne le devient parce qu'un lien l'a nommée.
+// ══════════════════════════════════════════════════════════════════════════
+var _lienPassionsLues = Object.create(null);         // id → verdict de la BASE : passion, { absente } ou { retiree }
+var _lienPassionLectures = Object.create(null);      // id → lectures en base tentées (2 au plus)
+var _lienPassionPublications = Object.create(null);  // id → lecture ciblée ⑩ déjà lancée
+var _lienPassionEnVol = false;                       // une lecture ⑧/⑩ est en cours
+
+// Ce que l'APPAREIL sait nommer — sans aucun verdict de statut.
+function _lienPassionLocale(id) {
+  try {
+    var p = passionById(id);
+    // `passionById` rend TOUJOURS un objet : son générique (« ✨ Passion ») n'a
+    // pas d'identifiant. Une passion est connue quand l'objet rendu est ELLE.
+    if (p && p.id === id && p.label) return p;
+  } catch (e) {}
+  return null;
+}
+
+// Le verdict ⑨ : la base d'abord, l'appareil ensuite. Rend une passion, un
+// refus ({ absente } / { retiree }), ou null quand rien n'est encore su.
+function _lienPassionVerdict(id) {
+  var lue = _lienPassionsLues[id];
+  if (lue && !lue.absente) return lue;            // active (lue) ou retirée
+  return _lienPassionLocale(id) || lue || null;
+}
+
+// ⑧ et ⑨ — une lecture, une ligne, sous la clé du visiteur ou du compte.
+async function _lienPartageChercherPassion(id) {
+  _lienPassionLectures[id] = (_lienPassionLectures[id] || 0) + 1;
+  if (!window._supaReal || typeof supa === "undefined" || !supa) return;
+  try {
+    var r = await supa.from("passions").select("id,label,emoji,color,status").eq("id", id).maybeSingle();
+    if (r.error) { diagLog("lien_partage_passion", r.error.message); return; }
+    var l = r.data;
+    if (!l || l.id !== id || !l.label) { _lienPassionsLues[id] = { absente: true }; return; }
+    if (l.status && l.status !== "active") { _lienPassionsLues[id] = { retiree: true }; return; }
+    // Retenue dans le référentiel de la session : le Studio, les bulles et la
+    // recherche la nomment ensuite comme toute autre passion.
+    var retenue = null;
+    try { if (window.PassioPassions && typeof PassioPassions.retenirLue === "function") retenue = PassioPassions.retenirLue(l); } catch (e) {}
+    _lienPassionsLues[id] = (retenue && retenue.id === id) ? retenue
+      : { id: l.id, label: String(l.label), emoji: l.emoji || "✨", color: l.color || "#8b5cf6" };
+  } catch (e) {
+    diagLog("lien_partage_passion", e && e.message);
+  }
+}
+
+// ⑩ Une page des publications de CETTE passion, une fois par session. Rend une
+// promesse qui se règle à la fin de la lecture OU au bout de 2,5 s : la page
+// s'ouvre alors avec ce qui est déjà là, et ce qui arrive ensuite y est repeint.
+function _lienPassionChargerPublications(id) {
+  _lienPassionPublications[id] = 1;
+  var lecture = Promise.resolve().then(function () {
+    return supaLoadPosts(0, null, { pagePassions: { ids: [id] } });
+  }).then(function (posts) {
+    var ajoutees = 0;
+    (posts || []).forEach(function (p) {
+      try { if (typeof feedAddRealtimePost === "function" && feedAddRealtimePost(p)) ajoutees++; } catch (e) {}
+    });
+    if (ajoutees && typeof pexRafraichirPublications === "function") {
+      try { pexRafraichirPublications(id); } catch (e) { diagLog("lien_partage_passion_repeint", e && e.message); }
+    }
+  }).catch(function (e) { diagLog("lien_partage_passion_posts", e && e.message); });
+  return Promise.race([lecture, new Promise(function (r) { setTimeout(r, 2500); })]);
+}
+
+// Le hash n'est retiré que s'il EST un lien de partage : une ouverture
+// PROGRAMMÉE (`ouvrirLienPassion`) ne touche pas à l'adresse de l'écran courant.
+function _lienPartageNettoyer() {
+  if (LIEN_PARTAGE_RE.test(location.hash || "")) _reelLinkNettoyerHash();
+}
+
+// Quelque chose que la personne a ouvert occupe-t-il l'écran ? Une ouverture
+// PROGRAMMÉE ne passe jamais par-dessus : elle attend, puis renonce.
+function _lienPartageEcranOccupe() {
+  try {
+    var mb = document.getElementById("modalBackdrop");
+    if (mb && mb.classList.contains("active")) return true;
+    var pd = document.getElementById("postDetailPage");
+    if (pd && pd.style.display && pd.style.display !== "none") return true;
+    var ev = document.getElementById("eventDetailPage");
+    if (ev && ev.style.display && ev.style.display !== "none") return true;
+    if (typeof reelsState !== "undefined" && reelsState && reelsState.open) return true;
+  } catch (e) {}
+  return false;
+}
+
+// L'écran principal à l'instant (« feed », « studio »…) — une ouverture
+// programmée est annulée si la personne en a CHANGÉ entre-temps.
+function _lienPartageEcranActif() {
+  try { var e = document.querySelector(".screen.active"); return e ? String(e.id || "") : ""; } catch (e) { return ""; }
+}
+
+// Un lien de passion qui n'a pas abouti FAUTE DE RÉPONSE (hors ligne, base
+// muette) garde son adresse — un rechargement retente (règle ④). Un retour
+// arrière qui retombe sur cette entrée ne relance pas le cycle dans la session.
+var _lienPassionAbandons = Object.create(null);
+
+// Conclusion d'un lien de passion. `definitif` : la réponse ne changera pas
+// (forme invalide, absente de la base et inconnue de l'appareil, retirée) — le
+// hash part, sinon il resterait la première entrée d'historique et chaque
+// fenêtre fermée depuis le Fil y retomberait, toast compris, la carte de
+// bienvenue bloquée derrière (`lienProfond()`, contre-revue du 2026-12-12).
+function _lienPassionConclure(cible, message, definitif) {
+  if (cible.programme) { _lienPartageConclure(""); return; }
+  if (definitif) _lienPartageNettoyer();
+  else _lienPassionAbandons[cible.id] = 1;
+  _lienPartageConclure(message);
+}
+
+function _lienPartageOuvrirPassion(cible) {
+  if (typeof openPassionExplorer !== "function" || typeof passionById !== "function") {
+    if (++_lienPartageAttentes <= 600) _lienPartageReplanifier();
+    return false;
+  }
+  var id = cible.id;
+  if (!LIEN_COURT_ID_RE.test(id)) { _lienPassionConclure(cible, "Passion introuvable", true); return false; }
+  // Une ouverture PROGRAMMÉE (retour après création de compte) appartient au
+  // compte et à l'écran qui l'ont demandée : un autre compte ou un autre écran
+  // l'annule ; une fenêtre ouverte entre-temps la fait ATTENDRE (20 essais).
+  if (cible.programme) {
+    var uid = null;
+    try { uid = (typeof MY_UID !== "undefined") ? MY_UID : null; } catch (e) {}
+    if (uid !== cible.uid || _lienPartageEcranActif() !== cible.ecran) { _lienPartageConclure(""); return false; }
+    if (_lienPartageEcranOccupe()) {
+      cible.attentesFenetre = (cible.attentesFenetre || 0) + 1;
+      if (cible.attentesFenetre <= 20) _lienPartageReplanifier();
+      else _lienPartageConclure("");
+      return false;
+    }
+  }
+  if (_lienPassionEnVol) return false;   // la lecture en cours replanifie elle-même
+
+  // ⑧ ⑨ ⑩ — la passion et ses publications, lues ENSEMBLE, une fois.
+  if (window._supaReal && !_lienPassionsLues[id] && (_lienPassionLectures[id] || 0) < 2) {
+    _lienPassionEnVol = true;
+    var lectures = [Promise.race([_lienPartageChercherPassion(id), new Promise(function (r) { setTimeout(r, 4000); })])];
+    if (!_lienPassionPublications[id] && typeof supaLoadPosts === "function") lectures.push(_lienPassionChargerPublications(id));
+    // Réglée dans TOUS les cas : un rejet laisserait `_lienPassionEnVol` levé, et
+    // chaque lien de passion de la session resterait en attente.
+    var fin = function () { _lienPassionEnVol = false; _lienPartageReplanifier(50); };
+    Promise.all(lectures).then(fin, fin);
+    return false;
+  }
+
+  var p = _lienPassionVerdict(id);
+  var referentielEnRoute = false;
+  try { referentielEnRoute = !!(window.PassioPassions && PassioPassions.actif() && !PassioPassions.pret()); } catch (e) {}
+  if (!p || (p.absente && referentielEnRoute)) {
+    // Le référentiel embarqué arrive en différé : on le demande (promesse
+    // mémoïsée, aucun second chargement ; `replanifier` ne double pas un minuteur).
+    if (referentielEnRoute) {
+      try { PassioPassions.charger().then(function () { _lienPartageReplanifier(50); }, function () {}); } catch (e) {}
+    }
+    if (++_lienPartageEssais <= 12) { _lienPartageReplanifier(); return false; }
+    // Absente en base : définitif. Aucune réponse (hors ligne, base muette) : le
+    // lien garde son adresse, et le DIT autrement.
+    if (p && p.absente) _lienPassionConclure(cible, "Passion introuvable", true);
+    else _lienPassionConclure(cible, "Impossible d'ouvrir cette passion pour l'instant. Réessaie dans un instant.", false);
+    return false;
+  }
+  if (p.absente) { _lienPassionConclure(cible, "Passion introuvable", true); return false; }
+  if (p.retiree) { _lienPassionConclure(cible, "Cette passion n'est plus disponible", true); return false; }
+
+  var programme = !!cible.programme;
+  var apres = typeof cible.apresOuverture === "function" ? cible.apresOuverture : null;
+  // L'adresse n'est vidée que pour un LIEN : une ouverture programmée laisse
+  // celle de l'écran courant intacte (sous la page, qui pose « #modal »).
+  if (!programme) _lienPartageNettoyer();
+  _lienPartageConclure("");
+  openPassionExplorer(id, "", p.label);
+  if (!programme) {
+    try { if (window.tel && tel.action) tel.action("shared_link_open", { kind: "passion" }); } catch (e) {}
+  }
+  if (apres) setTimeout(function () { try { apres(); } catch (e) {} }, 400);
+  return true;
+}
+
+// Ouvre la page d'une passion PAR LE ROUTEUR, sans passer par l'adresse : il
+// attend l'application, lit la passion (⑧ ⑨) et ses publications (⑩) comme
+// pour un lien. Appelée par le retour après création de compte
+// (`js/first-run.js`) quand l'appareil ne nomme pas encore la passion — poser
+// `#passion-<id>` y serait écrasé par la navigation qui suit dans la même tâche.
+// Elle appartient au compte et à l'écran courants : un changement de l'un ou de
+// l'autre l'annule, et elle ne passe jamais par-dessus une fenêtre ouverte
+// entre-temps (elle attend qu'on la ferme).
+function ouvrirLienPassion(id, apresOuverture) {
+  if (typeof id !== "string" || !LIEN_COURT_ID_RE.test(id)) return false;
+  var uid = null;
+  try { uid = (typeof MY_UID !== "undefined") ? MY_UID : null; } catch (e) {}
+  _lienPartage = { genre: "passion", id: id, programme: true, uid: uid, ecran: _lienPartageEcranActif(),
+    apresOuverture: typeof apresOuverture === "function" ? apresOuverture : null };
+  _lienPartageEssais = 0;
+  _lienPartageAttentes = 0;
+  _lienPartageCible = false;
+  _ouvrirLienPartage();
+  return true;
+}
+
 function _ouvrirLienPartage() {
   var lu = _lienPartageLire();
-  if (lu) _lienPartage = lu;
+  // Une ouverture PROGRAMMÉE n'est pas remplacée par un hash resté dans
+  // l'adresse (un lien d'avant, gardé par la règle ④) : seul un lien NOUVEAU
+  // (écouteur `hashchange`, plus bas) la remplace.
+  if (lu && !(_lienPartage && _lienPartage.programme)) _lienPartage = lu;
   var cible = _lienPartage;
   if (!cible) return false;
 
@@ -274,6 +507,8 @@ function _ouvrirLienPartage() {
       if (++_lienPartageAttentes <= 600) _lienPartageReplanifier();
       return false;
     }
+
+    if (cible.genre === "passion") return _lienPartageOuvrirPassion(cible);
 
     if (cible.genre === "user") {
       // ⚠️ UN IDENTIFIANT DE COMPTE, ET RIEN D'AUTRE. `openUserProfile` sait
@@ -341,6 +576,9 @@ function _ouvrirLienPartage() {
 window.addEventListener("hashchange", function () {
   var lu = _lienPartageLire();
   if (!lu) return;
+  // Un lien de passion resté sans réponse dans cette session (son adresse est
+  // gardée pour un rechargement) : un retour arrière qui y retombe ne le relance pas.
+  if (lu.genre === "passion" && _lienPassionAbandons[lu.id]) return;
   if (!_lienPartage || lu.genre !== _lienPartage.genre || lu.id !== _lienPartage.id) {
     _lienPartage = lu;
     _lienPartageEssais = 0;
@@ -372,7 +610,8 @@ window.addEventListener("passio:app-ready", function () {
 // Un lien en hash (`/#post-<id>`) s'ouvre bien, mais un robot d'aperçu
 // (WhatsApp, iMessage, Messenger…) ne lit JAMAIS le fragment : chaque partage
 // s'affichait avec l'aperçu GÉNÉRIQUE d'index.html. Les liens COURTS
-// (`/p/<id>`, `/u/<id>`, `/e/<id>`) sont des chemins, servis par l'Edge
+// (`/p/<id>`, `/u/<id>`, `/e/<id>`, et `/passion/<id>` depuis le 2026-12-12)
+// sont des chemins, servis par l'Edge
 // Function netlify/edge-functions/apercu.js : un robot reçoit l'aperçu de CE
 // contenu, un humain est renvoyé (302) vers le lien profond en hash — celui que
 // les routeurs d'app-06 et d'app-07 ouvrent déjà. Rien ne change pour eux.
@@ -385,13 +624,18 @@ window.addEventListener("passio:app-ready", function () {
 // ⚠️ Coupures : `localStorage.passio_liens_courts_v1 = "0"` ou
 // `window.PASSIO_LIENS_COURTS = false` rendent la forme en hash partout.
 // Un lien court déjà envoyé reste valide tant que la fonction est déployée.
-// `lienPartageDe` est la SEULE source de ces trois formes d'URL.
+// `lienPartageDe` est la SEULE source de ces quatre formes d'URL.
 // ═══════════════════════════════════════════════════════════════════════════
 var LIEN_COURT_ID_RE = /^[A-Za-z0-9_-]{1,100}$/;
+// `passion` (2026-12-12) : le chemin est un MOT, pas une lettre — le lien est
+// posté dans un groupe, et « …/passion/metallerie » dit ce qu'il ouvre avant
+// qu'on le touche. Les identifiants de passion sont des mots (`metallerie`,
+// `musique-metal`) : la même forme que celle de la fonction.
 var LIENS_PARTAGE = {
-  post:  { court: "/p/", hash: "#post-",      idRe: LIEN_COURT_ID_RE },
-  user:  { court: "/u/", hash: "#user-",      idRe: LIEN_PARTAGE_COMPTE_RE },
-  event: { court: "/e/", hash: "#irl-event-", idRe: LIEN_COURT_ID_RE },
+  post:    { court: "/p/",       hash: "#post-",      idRe: LIEN_COURT_ID_RE },
+  user:    { court: "/u/",       hash: "#user-",      idRe: LIEN_PARTAGE_COMPTE_RE },
+  event:   { court: "/e/",       hash: "#irl-event-", idRe: LIEN_COURT_ID_RE },
+  passion: { court: "/passion/", hash: "#passion-",   idRe: LIEN_COURT_ID_RE },
 };
 
 function _liensCourtsActifs(hote) {

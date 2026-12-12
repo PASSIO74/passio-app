@@ -28,7 +28,14 @@ import webpush from "npm:web-push@3.6.7";
 import { abandonEnEchec, avecDelai, endpointPushSur, envoyerPushBorne, MAX_ABONNEMENTS_LUS } from "../_shared/push-sur.js";
 import { verifierPlafondEnBase, reponsePlafond } from "../_shared/plafond.js";
 import { REVISION } from "../_shared/revision.js";
-import { aalDuJeton, egaliteConstante, fusionAutorisee } from "../_shared/pilotage.js";
+import { aalDuJeton, egaliteConstante, fusionAutorisee, bornerFetch } from "../_shared/pilotage.js";
+// UNE file pour tout l'isolat : huit appels simultanés de l'écran partagent la même borne
+// (voir bornerFetch). Seul le client `admin` y passe — c'est lui qui fait les rafales.
+// PAS `userClient` : son unique `getUser` précède le contrôle d'accès et le plafond de débit,
+// donc un flot d'appels sans jeton valide aurait rempli la file que partage la veille
+// (contre-revue du 2026-12-12). Ni le canari (une requête, par le chemin public, exprès),
+// ni GitHub, ni Netlify.
+const fetchProjet = bornerFetch(fetch);
 import {
   autorise, RELANCES, TITRE_PAUSE, STATUTS_SIGNALEMENT, estPauseDuPilote, estReparationDuPilote, reparationConfiee, issueSuivie,
   detailsErreurs, jauges, resumerIssue, verdict, decideAlerte, memoireAlerte, resumeEchelle,
@@ -97,7 +104,7 @@ Deno.serve(async (req) => {
   let corps: Record<string, unknown> = {};
   try { corps = await req.json(); } catch { /* corps vide = état */ }
   const action = String(corps.action || "etat");
-  const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+  const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { global: { fetch: fetchProjet } });
 
   if (action === "veille") {
     // Secret obligatoire, partagé avec Vault/pg_cron et le workflow de secours.
@@ -1129,8 +1136,11 @@ async function confirmer(admin: Admin, ...bilans: Record<string, unknown>[]) {
       }
     }
   }
-  for (let i = 0; i < aLire.length; i += 10) {
-    const lot = aLire.slice(i, i + 10);
+  // Lots de 4 (10 avant le 2026-12-12) : le délai de 3 s part à l'appel, pas à la prise de place dans la
+  // file des requêtes (bornerFetch, 8 de front) — un lot plus large que la file y aurait fait attendre ses
+  // derniers comptes, compteur lancé, et une panne rouge serait tombée en « vérification incomplète ».
+  for (let i = 0; i < aLire.length; i += 4) {
+    const lot = aLire.slice(i, i + 4);
     const r = await Promise.all(lot.map((uid) => delaiBorne(estCompteAncien(admin, uid, REVEIL.ancienneteMinMs), 3000, null as boolean | null)));
     lot.forEach((uid, k) => { if (r[k] === null) nonLus.add(uid); else vus.set(uid, r[k] as boolean); });
   }

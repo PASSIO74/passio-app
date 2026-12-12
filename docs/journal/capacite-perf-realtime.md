@@ -3694,3 +3694,73 @@ tests toujours verts. Corrigé (`/* … */`).
 **À lire après la mise en ligne** (canal ①, `query_logs`, source `function_edge_logs`) :
 `response.headers.x_sb_edge_region` doit valoir `eu-west-1` sur les lectures passées par le relais, et la médiane
 d'`execution_time_ms` se compare aux 693 ms ci-dessus.
+
+## 🚦 LE PILOTAGE PASSAIT DEVANT LES UTILISATEURS — ses requêtes font la queue (2026-12-12)
+
+**Demande** (Benjamin, après le lot « région du courtier ») : « fais tout » — trouver où partent les secondes des lectures d'images lentes.
+
+**Mesure d'abord, et elle corrige le lot précédent.** Sur le vrai trafic européen, la médiane du courtier n'a baissé que de 709 à 530 ms (les 232 ms annoncés la veille venaient de mes propres appels, fonction chaude), et la queue n'a pas bougé (p90 2,9 s, max 7,7 s). Les lectures lentes ne sont PAS des démarrages à froid : la lecture à 7 675 ms tourne sur un isolat déjà chaud, sept secondes après une lecture à 554 ms.
+
+**Cause, lue dans `edge_logs`.** À 05:34:30 UTC, l'écran de pilotage s'ouvre sur un téléphone : 8 appels simultanés de la fonction `pilotage`, **305 requêtes PostgREST en cinq secondes** (comptages `count=exact`, RPC d'audience…) contre une base à `max_connections = 60`. Dans les dix secondes qui suivent : Storage met 7 153 ms à servir une photo (54 ms d'ordinaire), `media_projeter_heritage` 7 600 ms, `conv_members` 5 567 ms. Les trois lectures d'images les plus lentes des 24 h (7,7 s, 6,4 s, 3,8 s) tombent toutes sur un appel du pilotage. Et ce n'est pas que l'écran : la veille (`pg_cron`, toutes les 5 min, 287 appels/jour, 5,4 s de médiane) fait la même rafale d'environ 150 requêtes.
+
+**Changement.** `bornerFetch` (`_shared/pilotage.js`) : les requêtes du pilotage vers le projet passent par UNE file par isolat, `PILOTAGE_REQUETES_DE_FRONT = 8` en vol, FIFO, rien d'abandonné ; branchée sur les deux clients (`admin`, `userClient`) par `global.fetch`. Les appels à GitHub et Netlify n'y passent pas.
+
+**Ce qui n'est pas mesuré avant déploiement** : la durée de la veille sous la file (attendu : égale ou plus courte, la base ne s'étouffant plus), et l'absence de faux « illisible » — des lectures de la veille portent leur propre délai (`REMPLISSAGE_DELAI_MS = 4 000`, `CANARI_LECTURE_MS`) qui compte désormais l'attente en file. À contrôler dans `function_edge_logs` (durée des appels `pg_net`) et dans le verdict de la veille ; si un délai saute, monter la borne, pas la retirer.
+
+**Reste de la queue** (lectures à 1,3–2,3 s sans pilotage autour) : démarrage à froid du courtier (+0,6 à 1,2 s mesuré sur le premier appel d'un isolat) et rafale du démarrage de l'app elle-même (71 requêtes en 5 s) — lots suivants.
+
+**Verrou** : `tests/unit/pilotage.test.mjs` « débit du pilotage » (pic, FIFO, place rendue sur erreur, borne absurde, câblage des deux clients). **Retour arrière** : revert — les clients reprennent `fetch`.
+
+**Contre-revue `audit-passio` (sur f295004, avant fusion) — deux P2 corrigés.** ① La file est commune à tout l'isolat et rien ne pose de délai : huit requêtes pendues auraient bloqué la veille et l'alerte jusqu'au recyclage → une place n'est tenue que `PILOTAGE_TENUE_PLACE_MS` (10 s), la requête continue mais ne compte plus. ② `userClient.auth.getUser()` passait par la file AVANT le contrôle d'accès et le plafond de débit (fonction en `--no-verify-jwt`) : un flot d'appels sans jeton remplissait la file de la veille → seul `admin` y passe. ③ La relecture des comptes partait par lots de 10 sous un délai de 3 s lancé à l'appel : plus large que la file, ses derniers comptes attendaient compteur lancé, et une panne rouge pouvait tomber en « vérification incomplète » → lots de 4. Le test mesure désormais le pic sur une borne absurde (la mutation « illimité » survivait) et la requête pendue. Leçon : **borner un débit couple ce qui était indépendant** — tout délai posé en amont compte désormais l'attente, et toute entrée non authentifiée devient un moyen de remplir la file.
+
+## ⏰ LE COURTIER EST RÉVEILLÉ AU CHARGEMENT DE L'APP (2026-12-12)
+
+**Mesure.** Peu de trafic : la fonction `private-media` s'endort entre deux visites. Le premier appel d'un isolat coûte +0,6 à 1,2 s (journaux : 1 421 ms puis 198 ms ; 834 puis 210 ; au banc par le relais : 1,44 s puis 0,62 s). C'est la première photo du fil qui le payait, sous les yeux.
+
+**Changement.** `passioMediaProteges.installer()` envoie UNE demande `POST /private-media/capabilities` au chargement, **sans jeton** (le relais n'en transmet jamais sur cette route ; côté courtier, un appel anonyme ne fait qu'une lecture de réglage). Réponse ignorée, corps annulé, rien n'est rejoué. Le démarrage à froid est payé pendant que le fil se construit. Coupures : `localStorage.passio_ui_reveil_medias="0"`, `window.PASSIO_REVEIL_MEDIAS=false` ; rien ne part hors ligne.
+
+**Ce que ça ne fait pas** : ça ne réchauffe que la région d'exécution du courtier et le relais ; ça ne raccourcit pas une lecture à chaud (~450 ms), et ça n'aide pas si la première photo part avant la fin du réveil.
+
+**Verrou** : `tests/e2e/medias-proteges-client.spec.js` « reveil du courtier » (une demande, POST, sans `Authorization`, aucune autorisation ni octet, zéro sous le drapeau).
+
+## 🧊 NON FAIT, DÉLIBÉRÉMENT : garder les photos protégées d'une visite à l'autre (2026-12-12)
+
+> **Levé le jour même pour les seules photos PUBLIQUES**, sur décision de Benjamin : voir « 📦 LES PHOTOS PUBLIQUES SONT GARDÉES SUR L'APPAREIL » plus bas. Ce qui suit reste vrai pour tout le reste (comptes privés, vidéos, originaux).
+
+Benjamin a demandé « fais tout », y compris un cache persistant des images. **Non livré**, et voici pourquoi, pour qu'on ne le refasse pas à la légère : l'ADR-014 l'interdit en toutes lettres (« aucune conservation Cache API/IndexedDB de médias privés »), le client REFUSE toute réponse sans `no-store`, `purgerCaches()` vide activement les caches, et le service worker supprime tout cache qu'il ne connaît pas. Ce n'est pas un réglage : c'est l'invariant central du lot médias protégés (révocation au logout, au changement de compte, au passage en privé). Le lever demande de rouvrir l'ADR avec la revue d'un modèle tiers que `CLAUDE.md` exige pour ce périmètre — elle n'était pas disponible dans la session. Piste la moins risquée si on le rouvre : ne conserver que les images lisibles SANS jeton (contenu public), revalidées à chaque affichage, purgées par les pierres tombales ; il faut alors que le client sache qu'une image est publique (lecture anonyme d'abord, ou signal du courtier). 8 profils sur 23 sont privés : le cas privé n'est pas marginal.
+
+**Contre-revue `audit-passio` du réveil (rapport arrivé après la fusion de #1243) — suite du 2026-12-12.** Aucun P1 ; deux P2 corrigés dans une PR de suite. ① Le réveil n'avait aucune coupure À DISTANCE et ignorait le délestage : sous charge, chaque chargement de page ajoutait deux invocations Edge et une RPC sans moyen de l'éteindre depuis le pilotage → `passio_ui_reveil_medias` entre dans `COUPURES_AUTORISEES` (client ET `_shared/reglages.js`), et rien ne part quand `__delestageNiveau()` > 0. ② Il part aussi pour un visiteur : **gardé, délibérément** — un visiteur voit les photos protégées publiques, et conditionner à une session ferait partir le réveil trop tard pour servir. Les trois coupures restantes (`window.PASSIO_REVEIL_MEDIAS`, hors ligne, délestage) sont désormais éprouvées une à une, avec témoin. Non couvert : que `installer()` est bien appelé par l'app réelle (la fixture l'appelle elle-même).
+
+## 📦 LES PHOTOS PUBLIQUES SONT GARDÉES SUR L'APPAREIL (2026-12-12)
+
+**Demande.** Benjamin : « Fais le cache des photos publiques ». Amendement de l'ADR-014 (même date).
+
+**Avant.** Chaque photo protégée repassait par le courtier à chaque ouverture de l'app (médiane 397 ms à chaud, plus d'une seconde à froid), et rien n'était gardé.
+
+**Changement** (`passioMediaProteges`, app-02, fonctions `cp*`).
+- *Entrée.* Après un téléchargement d'image réussi, la photo est PROPOSÉE (file de 12, départ 1,2 s plus tard, une toutes les 300 ms). Un visiteur vient de prouver qu'elle est publique ; pour un compte, une demande `POST` d'un octet **sans jeton** doit répondre 206. Un refus est retenu pour la session (`cpNonPubliques`). Pas de preuve sous délestage ni page masquée.
+- *Sortie.* Dans `telecharger`, après le contrôle de session : une entrée valide (≤ 3 jours, image, ≤ 2 Mio) est peinte aussitôt, marquée `provisoire`, puis CONFIRMÉE par la lecture du compte sur un octet (4 de front, 5 s au plus depuis la peinture). Non confirmée → retirée de l'écran, chemin écarté pour la session (`cpSans`), et `chargerVisuel` reprend ; refus 401/403/404 → effacée.
+- *Effacement.* `marquerPostSupprime` → `cachePhotos.oublierPublication(id)` ; `passio:medias-proteges` `actif:false` → tout ; coupure `passio_ui_cache_photos` (dans les DEUX listes `COUPURES_AUTORISEES`) → base supprimée au chargement.
+
+**Pourquoi pas « anonyme d'abord ».** `media_resoudre` ne vérifie pas les blocages pour un appelant anonyme : afficher sur la seule foi d'une lecture anonyme aurait contourné un blocage. La lecture anonyme ne sert donc qu'à décider ce qui a le droit d'ENTRER ; ce qui RESTE à l'écran dépend de la lecture du COMPTE. L'image est peinte d'abord, retirée ensuite si le compte n'est pas confirmé : un compte bloqué, comme après une suppression, peut donc la voir une fraction de seconde — une photo que n'importe quel visiteur sans compte peut lire.
+
+**Pourquoi IndexedDB.** Le service worker supprime tout cache du Cache API qui n'est pas le sien, et `purgerCaches()` y efface `/private-media/` : ces deux gardes restent intactes.
+
+**Pièges.** `local()` accepte un chemin nu ou préfixé de l'origine : la purge par publication compare donc le chemin PARSÉ, jamais un préfixe de chaîne. Une image retirée reprend son image d'attente (`data:`), pas un `src` vide.
+
+**Verrous.** `tests/e2e/medias-proteges-client.spec.js`, seize tests « cache des photos publiques », et le branchement de `marquerPostSupprime` dans `tests/unit/medias-proteges-client.test.mjs`. Réinjection : quinze défauts (entrée sans preuve, confirmation toujours bonne, panne prise pour une confirmation, durée ignorée, story/`original` admis, refus non effacé, confirmation sans jeton, copies non balayées, échéance retirée, taille non comparée, génération ignorée, lecture sans garde, refus en clair, bornes retirées, preuve sous délestage) — résultat consigné dans la PR.
+
+**Ce que le lot ne fait PAS.** Il ne retire aucune invocation du courtier : la confirmation en coûte une par photo et par visite (un octet au lieu de la photo entière), la preuve en ajoute une à la première vue par un compte. Le gain est l'affichage immédiat et les octets, pas la charge serveur (forfait PRO, spend cap). Un refus de preuve est retenu trois jours (chemin et date, aucun octet) pour ne pas repayer cette invocation à chaque visite d'un profil privé.
+
+**Contre-revue `audit-passio` (même jour, avant fusion) — corrigé.** ① `await cpLire` sans délai : une base IndexedDB qui ne répond pas pendait chaque image et, à quatre, plus rien de protégé ne s'affichait → 400 ms au plus, puis cache éteint pour la session. ② La file des confirmations survivait à un changement de compte et partait avec l'ancien jeton → époque relue en tête. ③ Une preuve en vol reposait la photo après un effacement → génération `cpGen`. ④ Coupure posée, une suppression recréait une base vide. ⑤ Les stories entraient (24 h de vie, gardées trois jours) → publications seulement. ⑥ Connexion fermée par le navigateur gardée morte. ⑦ Tests manquants : bornes, coupure `window`, hors ligne, délestage, branchement de la pierre tombale.
+
+**Contre-revue `passio-red-team` (même jour, avant fusion) — aucun P0/P1 ; corrigé.** ① La visionneuse plein écran (`ouvrirMediaFilPleinEcran` → `openFullImg`) RECOPIE l'adresse blob hors de `entry.cibles` : une photo provisoire refusée y restait affichée, bouton « Télécharger » compris → `cpRetirerProvisoire` balaie le document (toute `img`/`a`/`video` portant l'adresse ; la visionneuse est fermée). ② « Panne ou silence » pouvait durer 90 s (vingt confirmations en file × 15 s) → échéance de **5 s par photo depuis sa peinture**, file comprise ; deux pannes de suite éteignent la lecture du cache pour la session (`navigator.onLine` ment). ③ Le mémo des refus écrivait en clair le chemin d'une publication NON publique, lisible par un autre utilisateur de l'appareil → condensé SHA-256 du compte et du chemin, borné à 200. ④ Les trois jours n'étaient appliqués qu'au passage → balayage au chargement (`cpBalayer`). ⑤ Un 401 de confirmation (jeton arrivé à terme dans la file) effaçait une photo publique → traité comme une panne. ⑥ Une seule lecture lente éteignait le cache → au deuxième dépassement, base ouverte dès `installer()`. ⑦ Rien ne liait les octets gardés à l'objet servi → la taille totale du `Content-Range` doit égaler celle des octets gardés, sinon retirée et effacée.
+
+**Vérifié en production (lecture anonyme, quatre photos publiques).** `POST` + `Range: bytes=0-0` sans jeton → 206, `private, no-store`, `image/webp`, `Content-Range: bytes 0-0/<taille>` : la preuve et la confirmation ne sont pas un artefact du banc. Les policies (`media_assets_anon`, `media_assets_user` avec `NOT is_blocked_with`) ont été LUES par la revue, pas rejouées sous `SET LOCAL role`.
+
+**Non corrigé, noté.** L'écouteur `passio:medias-proteges` est posé par `installer()` : si la fermeture des lectures est annoncée avant, le cache n'est pas vidé à cet instant (les confirmations, elles, échouent et retirent). WebKit iPhone (IndexedDB après mise en arrière-plan, navigation privée) n'est éprouvé que par la CI.
+
+**Limite connue.** Une image repartagée est gardée sous l'identifiant du repost : supprimer l'original ne l'efface pas de l'appareil ; la confirmation la retire de l'écran, le refus l'efface.
+
+**Non mesuré.** Le gain en production (à relire dans quelques jours : nombre de lectures d'un octet contre lectures entières).
+
