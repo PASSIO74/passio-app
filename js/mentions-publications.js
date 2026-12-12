@@ -52,7 +52,9 @@
   var MENTIONS_MAX = 20;       // plafond de `notifier_mentions`
   var SUGGESTIONS_MAX = 6;
   var RECHERCHE_MIN = 3;       // RECHERCHE_PERSONNES_MIN (app-08)
-  var INCONNU_DUREE_MS = 10 * 60 * 1000;
+  var INCONNU_DUREE_MS = 10 * 60 * 1000;  // un nom que la base a tranché n'est pas redemandé avant
+  var PANNE_DUREE_MS = 60 * 1000;         // un nom resté sans réponse (panne) se redemande après
+  var NOMS_TEXTE_MAX = 48;                // noms demandés avant de prévenir (deux lots de 24)
   var UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   var HANDLE_D_OFFICE_RE = /^membre\.[0-9a-z]{6,}$/;
 
@@ -247,11 +249,15 @@
   // ── DEMANDER À LA BASE LES NOMS INCONNUS ──────────────────────────────────
   // Une requête groupée (24 noms au plus), égalité sans casse : `ilike` sans
   // joker de notre fait, et un tri qui ne garde que l'égalité exacte (un `_` ou
-  // un `%` dans un nom resterait un joker). Chaque nom demandé est DATÉ, trouvé
-  // ou non : il n'est pas redemandé avant 10 minutes (une minute après une
-  // panne) — sans quoi un nom trouvé mais absent des noms connus se redemandait
-  // à chaque repeinte. Hors serveur (visiteur hors ligne, banc) : rien.
-  var demandes = new Map();      // nom en minuscules → instant de la demande
+  // un `%` dans un nom resterait un joker). Chaque nom est DATÉ À LA RÉPONSE de
+  // la base, trouvé ou non : il n'est pas redemandé avant 10 minutes (une
+  // minute s'il est resté sans réponse) — sans quoi un nom trouvé mais absent
+  // des noms connus se redemandait à chaque repeinte. Pendant la requête, il
+  // porte sa PROMESSE : qui en a besoin l'ATTEND au lieu de conclure sur
+  // l'ancien cache (seconde relecture du 2026-12-12 : la carte, peinte avant
+  // l'insert, lançait la résolution, la notification partait pendant qu'elle
+  // volait, et « @Marc Dupont » prévenait Marc). Hors serveur : rien.
+  var demandes = new Map();      // nom en minuscules → { t, ok, p } : instant, réponse reçue, requête en vol
   var aDemander = new Set();
   var enVol = false, minuteur = null;
   function serveurDispo() {
@@ -259,7 +265,13 @@
   }
   function aRedemander(n, maintenant) {
     var vu = demandes.get(n);
-    return !(vu && maintenant - vu < INCONNU_DUREE_MS);
+    if (!vu) return true;
+    if (vu.p) return false;                        // en vol : sa réponse arrive
+    return maintenant - vu.t >= (vu.ok ? INCONNU_DUREE_MS : PANNE_DUREE_MS);
+  }
+  function tranche(n) {                            // la base a répondu pour ce nom
+    var vu = demandes.get(n);
+    return !!(vu && vu.ok && !vu.p);
   }
   function demander(noms) {
     var maintenant = Date.now();
@@ -268,17 +280,19 @@
   }
   // Rend vrai si un compte NOUVEAU est connu (un nom de plus à lier).
   function interroger(lot) {
-    var maintenant = Date.now();
-    lot.forEach(function (n) { demandes.delete(n); demandes.set(n, maintenant); });
-    while (demandes.size > 1000) demandes.delete(demandes.keys().next().value);
     var filtre = lot.map(function (n) { return 'username.ilike."' + n.replace(/["\\]/g, "") + '"'; }).join(",");
-    var panne = function (e) {
-      fail("resoudre", e);
-      var bientot = Date.now() - INCONNU_DUREE_MS + 60 * 1000;
-      lot.forEach(function (n) { demandes.set(n, bientot); });
-      return false;
+    var promesse = null;
+    // Un nom n'est daté que par SA requête : une requête plus récente pour le
+    // même nom garde la main.
+    var conclure = function (ok) {
+      var t = Date.now();
+      lot.forEach(function (n) {
+        var vu = demandes.get(n);
+        if (vu && vu.p === promesse) { demandes.delete(n); demandes.set(n, { t: t, ok: ok }); }
+      });
     };
-    return Promise.resolve().then(function () {
+    var panne = function (e) { fail("resoudre", e); conclure(false); return false; };
+    promesse = Promise.resolve().then(function () {
       return supa.from("profiles").select("id, username, handle, emoji, color, avatar_url").or(filtre).limit(60);
     }).then(function (r) {
       if (!r || r.error) return panne(r && r.error);
@@ -294,15 +308,25 @@
         }
       });
       if (nouveau) cacheComptes = null;
+      conclure(true);
       return nouveau;
     }).catch(panne);
+    var debut = Date.now();
+    lot.forEach(function (n) { demandes.delete(n); demandes.set(n, { t: debut, ok: false, p: promesse }); });
+    while (demandes.size > 1000) demandes.delete(demandes.keys().next().value);
+    return promesse;
   }
   function resoudre() {
     minuteur = null;
     if (enVol || !aDemander.size) return Promise.resolve(false);
     if (!serveurDispo()) { aDemander.clear(); return Promise.resolve(false); }
-    var lot = Array.from(aDemander).slice(0, 24);
-    lot.forEach(function (n) { aDemander.delete(n); });
+    var maintenant = Date.now(), lot = [];
+    Array.from(aDemander).forEach(function (n) {
+      if (lot.length >= 24) return;
+      aDemander.delete(n);
+      if (aRedemander(n, maintenant)) lot.push(n);     // déjà en vol ou tranché entre-temps : rien
+    });
+    if (!lot.length) return Promise.resolve(false);
     enVol = true;
     return interroger(lot).then(function (nouveau) {
       if (nouveau) repeindre();
@@ -314,16 +338,33 @@
     });
   }
   // Avant de PRÉVENIR : tous les noms possibles du texte que l'appareil ne
-  // connaît pas sont demandés à la base, attendus — la notification ne dépend
-  // pas de ce que le cache a croisé. 48 noms au plus (deux lots).
+  // connaît pas sont demandés à la base et la réponse est ATTENDUE — celle
+  // d'une requête déjà en vol comprise. Un nom resté sans réponse est redemandé
+  // une fois. Rend les noms qui restent DOUTEUX (la base n'a pas répondu, ou
+  // plus de 48 noms) : une mention qu'un de ces noms pourrait prolonger ne
+  // prévient personne — une notification manquée plutôt qu'une notification
+  // au mauvais compte.
   function resoudreTexte(texte) {
-    if (!serveurDispo()) return Promise.resolve(false);
-    var maintenant = Date.now();
-    var lot = analyser(texte).inconnus.filter(function (n) { return aRedemander(n, maintenant); }).slice(0, 48);
-    if (!lot.length) return Promise.resolve(false);
-    return interroger(lot.slice(0, 24)).then(function (a) {
-      if (lot.length <= 24) return a;
-      return interroger(lot.slice(24)).then(function (b) { return a || b; });
+    var tous = analyser(texte).inconnus;
+    if (!tous.length) return Promise.resolve([]);
+    if (!serveurDispo()) return Promise.resolve(tous);
+    var noms = tous.slice(0, NOMS_TEXTE_MAX), reste = tous.slice(NOMS_TEXTE_MAX), nouveau = false;
+    function tour() {
+      var attentes = [], lot = [], maintenant = Date.now();
+      noms.forEach(function (n) {
+        var vu = demandes.get(n);
+        if (vu && vu.p) { if (attentes.indexOf(vu.p) < 0) attentes.push(vu.p); }
+        else if (!vu || !vu.ok || maintenant - vu.t >= INCONNU_DUREE_MS) lot.push(n);
+      });
+      for (var i = 0; i < lot.length; i += 24) attentes.push(interroger(lot.slice(i, i + 24)));
+      return Promise.all(attentes).then(function (r) { if (r.some(Boolean)) nouveau = true; });
+    }
+    function douteux() { return noms.filter(function (n) { return !tranche(n); }).concat(reste); }
+    return tour().then(function () {
+      if (douteux().length > reste.length) return tour();
+    }).then(function () {
+      if (nouveau) repeindre();
+      return douteux();
     });
   }
 
@@ -598,13 +639,22 @@
 
   // ── PRÉVENIR LES COMPTES MENTIONNÉS ───────────────────────────────────────
   // Les identifiants des comptes RÉELS qu'un texte mentionne (ni moi, ni un
-  // personnage de démonstration), 20 au plus.
-  function idsMentionnes(texte) {
-    var mid = moiId(), ids = [];
-    analyser(texte).mentions.forEach(function (m) {
+  // personnage de démonstration), 20 au plus. `douteux` : les noms que la base
+  // n'a pas tranchés — une mention qu'un nom PLUS LONG douteux pourrait
+  // prolonger ne désigne personne avec certitude, elle est laissée de côté.
+  function idsMentionnes(texte, douteux) {
+    var mid = moiId(), ids = [], t = String(texte == null ? "" : texte);
+    analyser(t).mentions.forEach(function (m) {
+      if (douteux && douteux.length) {
+        var longueur = m.fin - m.debut - 1;
+        if (candidats(t, m.debut + 1).some(function (c) { return c.length > longueur && douteux.indexOf(c) > -1; })) return;
+      }
       m.ids.forEach(function (id) { if (id !== mid && estCompteReel(id) && ids.indexOf(id) < 0) ids.push(id); });
     });
     return ids.slice(0, MENTIONS_MAX);
+  }
+  function signalerDoute(douteux) {
+    if (douteux && douteux.length) fail("douteux", { message: douteux.length + " nom(s) sans réponse de la base" });
   }
 
   var notifiees = new Set();     // publications déjà annoncées par cet appareil
@@ -622,8 +672,9 @@
       var texte = String(post.text || post.caption || "");
       if (texte.indexOf("@") < 0) return Promise.resolve(false);
       notifiees.add(post.id);
-      return resoudreTexte(texte).catch(function (e) { fail("resoudre_texte", e); }).then(function () {
-        var ids = idsMentionnes(texte);
+      return resoudreTexte(texte).catch(function (e) { fail("resoudre_texte", e); return analyser(texte).inconnus; }).then(function (douteux) {
+        signalerDoute(douteux);
+        var ids = idsMentionnes(texte, douteux);
         return ids.length ? envoyer(post.id, ids) : false;
       });
     } catch (e) { fail("apres_publication", e); return Promise.resolve(false); }
@@ -635,9 +686,11 @@
     try {
       if (!actif() || !postId || !window._supaReal) return Promise.resolve(false);
       if (String(nouveau || "").indexOf("@") < 0) return Promise.resolve(false);
-      return resoudreTexte(String(ancien || "") + "\n" + String(nouveau || "")).catch(function (e) { fail("resoudre_texte", e); }).then(function () {
-        var avant = idsMentionnes(ancien);
-        var ids = idsMentionnes(nouveau).filter(function (id) { return avant.indexOf(id) < 0; });
+      var deux = String(ancien || "") + "\n" + String(nouveau || "");
+      return resoudreTexte(deux).catch(function (e) { fail("resoudre_texte", e); return analyser(deux).inconnus; }).then(function (douteux) {
+        signalerDoute(douteux);
+        var avant = idsMentionnes(ancien);        // large : tout ce qui était peut-être déjà nommé
+        var ids = idsMentionnes(nouveau, douteux).filter(function (id) { return avant.indexOf(id) < 0; });
         return ids.length ? envoyer(postId, ids) : false;
       });
     } catch (e) { fail("apres_modification", e); return Promise.resolve(false); }
@@ -685,6 +738,6 @@
     ouvrirNotification: ouvrirNotification,
     // Pour les bancs : forcer la résolution en attente, lire l'état.
     _resoudre: resoudre,
-    _etat: function () { return { aDemander: Array.from(aDemander), demandes: Array.from(demandes.keys()), resolus: Array.from(resolus.keys()), notifiees: Array.from(notifiees), boite: !!boite }; },
+    _etat: function () { return { aDemander: Array.from(aDemander), demandes: Array.from(demandes.keys()), enVol: Array.from(demandes.keys()).filter(function (n) { return !!demandes.get(n).p; }), resolus: Array.from(resolus.keys()), notifiees: Array.from(notifiees), boite: !!boite }; },
   };
 })();

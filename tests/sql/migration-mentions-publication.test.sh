@@ -5,8 +5,9 @@
 # Sur un PostgreSQL JETABLE, avec les définitions de PRODUCTION lues le
 # 2026-12-12 (fixture vérifiée par empreinte : `notifier_mentions`,
 # `is_blocked_with`, `post_masque`, `activite_de_partage` et le déclencheur
-# d'origine des notifications, `activite_masquee_pour_moi` et
-# `activite_privee_fermee_pour_moi`) :
+# d'origine des notifications, `activite_masquee_pour_moi`,
+# `activite_privee_fermee_pour_moi`, `organise_activite`, `vient_a_activite`,
+# `participation_validee` et `rencontres_prive.bloque`) :
 #   ⓪ AVANT : le genre 'publication' est refusé (« genre inconnu », 22023)
 #   ① la migration s'applique (9 OK), se rejoue, écrit l'empreinte attendue
 #   ② une publication de Ben qui nomme Léa, Marc et Kevin : Léa et Marc sont
@@ -16,14 +17,18 @@
 #      une correction qui ajoute un nom ne prévient que lui
 #   ④ 'commentaire' et 'message' : inchangés
 #   ⑤ compte PRIVÉ : seul l'abonné accepté est prévenu (pas la demande en attente)
-#   ⑥ activité PRIVÉE (portée ou partagée) : seul l'inscrit est prévenu ;
-#      redevenue publique, tous les nommés ; une activité que l'AUTEUR ne lit
-#      pas ne prévient personne (sinon : sonde des membres d'une activité
-#      privée) ; en blocage avec l'organisation d'une activité : écarté
+#   ⑥ activité PRIVÉE (portée ou partagée) : l'organisatrice prévient ses
+#      inscrits et invités ; redevenue publique, tous les nommés ; une activité
+#      que l'AUTEUR ne lit pas ne prévient personne ; un blocage entre un tiers
+#      et l'organisation d'une activité publique ne change rien (pas de sonde)
+#   ⑥ bis SONDE PAR UN MEMBRE : une invitée qui ne vient pas ne prévient que
+#      l'organisation — elle ne distingue pas un invité, une inscription en
+#      attente et un inconnu ; venue et validée, elle prévient les participants
+#      validés (et eux seuls) ; l'organisatrice prévient invités et inscrits
 #   ⑦ publication masquée, repartage : personne
 #   ⑧ refus : publication d'un autre, publication ancienne (sauf corrigée à
 #      l'instant), sans session, plus de 20 comptes, rôle anon
-#   ⑨ MUTATIONS : une règle retirée → le VERDICT seul dit ECHEC sur sa ligne,
+#   ⑨ MUTATIONS (6) : une règle retirée → le VERDICT seul dit ECHEC sur sa ligne,
 #      le défaut se mesure, la garde refuse d'écraser l'état muté ; la
 #      définition de la migration remise, le défaut disparaît
 #   ⑩ RETOUR ARRIÈRE (gardé) : rend la définition de production à l'octet,
@@ -103,6 +108,12 @@ MARC=22222222-2222-4222-8222-222222222222    # « Marc »
 KEVIN=33333333-3333-4333-8333-333333333333   # « Kevin », bloqué par Ben
 NINA=44444444-4444-4444-8444-444444444444    # « Nina », jamais nommée dans la publication
 PAUL=55555555-5555-4555-8555-555555555555    # « Paul », compte PRIVÉ (Léa abonnée acceptée, Marc en attente)
+OLGA=66666666-6666-4666-8666-666666666666    # « Olga », organisatrice de l'activité privée evt_secret
+ZOE=77777777-7777-4777-8777-777777777777     # « Zoé », invitée de evt_secret (puis venue et validée)
+BOB=88888888-8888-4888-8888-888888888888     # « Bob », invité de evt_secret
+CARL=99999999-9999-4999-8999-999999999999    # « Carl », inscrit à evt_secret, en attente de validation
+DORA=bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb    # « Dora », inscrite à evt_secret, validée
+EVE=cccccccc-cccc-4ccc-8ccc-cccccccccccc     # « Eve », étrangère à evt_secret
 
 ok=0; ko=0
 verifier() { if [ "$2" = "$3" ]; then ok=$((ok+1)); printf '  ✅ %s\n' "$1"; else ko=$((ko+1)); printf '  ❌ %s\n     attendu : %s\n     obtenu  : %s\n' "$1" "$2" "$3"; fi; }
@@ -127,9 +138,13 @@ create table public.conv_messages (id text primary key, conv_id text, from_id te
 create table public.blocks (blocker_id text, blocked_id text, primary key (blocker_id, blocked_id));
 create table public.follows (follower_id text, following_id text, status text, primary key (follower_id, following_id));
 create table public.contenus_masques (target_type text not null, target_id text not null, decision text, primary key (target_type, target_id));
-create table public.events (id text primary key, author_id text, organizer_id text, co_organizers jsonb, visibilite text);
+create table public.events (id text primary key, author_id text, organizer_id text, co_organizers jsonb, visibilite text,
+  status text default 'active');
 create table public.event_invites (event_id text, user_id text, primary key (event_id, user_id));
-create table public.event_attendees (event_id text, user_id text, primary key (event_id, user_id));
+create table public.event_attendees (event_id text, user_id text, rsvp text default 'going', primary key (event_id, user_id));
+-- Les participations VALIDÉES par l'organisation (lues par `vient_a_activite` et `participation_validee`).
+create schema rencontres_prive;
+create table rencontres_prive.accords (event_id text not null, user_id text not null, primary key (event_id, user_id));
 create table public.notifications (id text primary key, user_id text, kind text, from_id text, ref_id text, content text,
   seen boolean default false, created_at timestamp default now(), origine text, push_le timestamptz);
 SQL
@@ -142,7 +157,13 @@ Q "revoke all on function public.notifier_mentions(text, text, text[]) from publ
 
 # ── DONNÉES ─────────────────────────────────────────────────────────────────
 Q "insert into public.profiles values ('$BEN', 'Ben - fondateur', false), ('$LEA', 'Léa Vulliet', false), ('$MARC', 'Marc', false),
-     ('$KEVIN', 'Kevin', false), ('$NINA', 'Nina', false), ('$PAUL', 'Paul', true);
+     ('$KEVIN', 'Kevin', false), ('$NINA', 'Nina', false), ('$PAUL', 'Paul', true),
+     ('$OLGA', 'Olga', false), ('$ZOE', 'Zoé', false), ('$BOB', 'Bob', false), ('$CARL', 'Carl', false),
+     ('$DORA', 'Dora', false), ('$EVE', 'Eve', false);
+   insert into public.events (id, author_id, organizer_id, co_organizers, visibilite) values ('evt_secret', '$OLGA', '$OLGA', '[]', 'privee');
+   insert into public.event_invites values ('evt_secret', '$ZOE'), ('evt_secret', '$BOB');
+   insert into public.event_attendees (event_id, user_id, rsvp) values ('evt_secret', '$CARL', 'going'), ('evt_secret', '$DORA', 'going');
+   insert into rencontres_prive.accords values ('evt_secret', '$DORA');
    insert into public.blocks values ('$BEN', '$KEVIN');
    insert into public.follows values ('$LEA', '$PAUL', 'accepted'), ('$MARC', '$PAUL', 'pending');
    insert into public.events values ('evt_prive', '$BEN', '$BEN', null, 'privee'),
@@ -162,18 +183,28 @@ Q "insert into public.profiles values ('$BEN', 'Ben - fondateur', false), ('$LEA
      ('p_corr', '$BEN', 'Belle balade', now(), null, null, null),
      ('p_sonde', '$BEN', 'Coucou @Léa Vulliet et @Marc', now(), 'evt_paul', null, null),
      ('p_sonde_part', '$BEN', 'Coucou @Léa Vulliet et @Marc', now(), null, '{\"kind\":\"event\",\"id\":\"evt_paul\",\"title\":\"Secret\"}', null),
-     ('p_sonde2', '$BEN', 'Coucou @Léa Vulliet', now(), 'evt_paul2', null, null),
-     ('p_pub_bloc', '$BEN', 'Avec @Nina et @Léa Vulliet', now(), 'evt_public', null, null);
+     ('p_pub_bloc', '$BEN', 'Avec @Nina et @Léa Vulliet', now(), 'evt_public', null, null),
+     ('p_pub_bloc2', '$BEN', 'Et encore @Nina', now(), 'evt_public', null, null),
+     ('p_merci_paul', '$BEN', 'Merci @Paul pour l''invitation', now(), 'evt_paul', null, null),
+     ('p_sonde3', '$BEN', 'Coucou @Paul', now(), 'evt_paul2', null, null),
+     ('z0', '$ZOE', 'Ce soir avec @Bob @Carl @Dora @Eve et @Olga', now(), 'evt_secret', null, null),
+     ('z1', '$ZOE', 'Ce soir avec @Bob @Carl @Dora @Eve et @Olga', now(), 'evt_secret', null, null),
+     ('z2', '$ZOE', 'Ce soir avec @Bob @Carl @Dora @Eve et @Olga', now(), 'evt_secret', null, null),
+     ('z3', '$ZOE', 'Bienvenue @Carl', now(), 'evt_secret', null, null),
+     ('z_m5', '$ZOE', 'Tu viens @Bob ?', now(), 'evt_secret', null, null),
+     ('o1', '$OLGA', 'Merci @Zoé @Bob @Carl @Dora et @Eve', now(), 'evt_secret', null, null);
    insert into public.contenus_masques values ('post', 'p_masque', null);
    insert into public.conversations values ('c1', false, null);
    insert into public.conv_members values ('c1', '$BEN'), ('c1', '$MARC');" >/dev/null
 
 echo "── ⓪ AVANT : la définition de production ───────────────────────────────"
 verifier "fixture = production : notifier_mentions (empreinte)" "e25e1d910ffc058ebeb19aa7a69330f6" "$(EMPREINTE)"
-verifier "fixture = production : is_blocked_with, post_masque, activite_de_partage, activite_masquee_pour_moi, activite_privee_fermee_pour_moi, notifications_origine (empreintes)" \
-  "25b7ca8e81031951cb241316f7cfdd64|be243eac44c940255ffe18e77c37162f|d170b6d880e77cc5882d43c491240a3d|02a2d18279a547ca6fee389b57ffdf35|da1c6bec324db6ea577f463505e630e1|883171b001c35710c95436285b376e1d" \
-  "$(Q "select string_agg(md5(replace(prosrc, chr(13), '')), '|' order by array_position(array['is_blocked_with','post_masque','activite_de_partage','activite_masquee_pour_moi','activite_privee_fermee_pour_moi','notifications_origine'], proname::text))
-        from pg_proc where pronamespace = 'public'::regnamespace and proname in ('is_blocked_with','post_masque','activite_de_partage','activite_masquee_pour_moi','activite_privee_fermee_pour_moi','notifications_origine');")"
+verifier "fixture = production : is_blocked_with, post_masque, activite_de_partage, activite_masquee_pour_moi, activite_privee_fermee_pour_moi, notifications_origine, organise_activite, vient_a_activite, participation_validee (empreintes)" \
+  "25b7ca8e81031951cb241316f7cfdd64|be243eac44c940255ffe18e77c37162f|d170b6d880e77cc5882d43c491240a3d|02a2d18279a547ca6fee389b57ffdf35|da1c6bec324db6ea577f463505e630e1|883171b001c35710c95436285b376e1d|144cba40ebaa14f326ca8193530840b6|0b469ca7a65b756b61ddb5f5ff2c295d|40a45085b3af82a9f5aae9155e8ef6dc" \
+  "$(Q "select string_agg(md5(replace(prosrc, chr(13), '')), '|' order by array_position(array['is_blocked_with','post_masque','activite_de_partage','activite_masquee_pour_moi','activite_privee_fermee_pour_moi','notifications_origine','organise_activite','vient_a_activite','participation_validee'], proname::text))
+        from pg_proc where pronamespace = 'public'::regnamespace and proname in ('is_blocked_with','post_masque','activite_de_partage','activite_masquee_pour_moi','activite_privee_fermee_pour_moi','notifications_origine','organise_activite','vient_a_activite','participation_validee');")"
+verifier "fixture = production : rencontres_prive.bloque (empreinte)" "52e65ee14d31883c87ed21c525dca0ba" \
+  "$(Q "select md5(replace(prosrc, chr(13), '')) from pg_proc where oid = 'rencontres_prive.bloque(text,text)'::regprocedure;")"
 verifier "le genre 'publication' est inconnu" "genre inconnu" "$(MENTIONNER $BEN publication p1 "'$LEA'")"
 
 echo "── ① la migration s'applique, se rejoue ───────────────────────────────"
@@ -182,7 +213,7 @@ verifier "9 contrôles OK au verdict" "9" "$(printf '%s\n' "$sortie" | grep -c '
 verifier "aucun ECHEC au verdict" "0" "$(printf '%s\n' "$sortie" | grep -c 'ECHEC' || true)"
 sortie2="$(APPLIQUER "$MIG")" || { echo "$sortie2"; echo "❌ le rejeu a échoué"; exit 1; }
 verifier "rejeu : 9 contrôles OK" "9" "$(printf '%s\n' "$sortie2" | grep -c '| OK$' || true)"
-verifier "empreinte écrite = celle que la migration (et son retour) attendent" "0c1b4fd0a0bde601fba5193f2c5b7b17" "$(EMPREINTE)"
+verifier "empreinte écrite = celle que la migration (et son retour) attendent" "69168e831f75180e1621703f67dda8a8" "$(EMPREINTE)"
 verifier "droits : authenticated oui, anon non, PUBLIC non" "true|false|false" \
   "$(Q "select has_function_privilege('authenticated', 'public.notifier_mentions(text,text,text[])', 'EXECUTE') || '|'
         || has_function_privilege('anon', 'public.notifier_mentions(text,text,text[])', 'EXECUTE') || '|'
@@ -229,7 +260,7 @@ verifier "… Léa" "$LEA" "$(recus p_evt)"
 verifier "activité privée PARTAGÉE (shared_data) : Léa seule" "1" "$(MENTIONNER $BEN publication p_part "'$LEA','$MARC'")"
 Q "insert into public.event_invites values ('evt_prive', '$MARC');" >/dev/null
 verifier "Marc invité : il est prévenu" "1" "$(MENTIONNER $BEN publication p_evt "'$MARC'")"
-Q "delete from public.event_invites; update public.events set visibilite = 'publique' where id = 'evt_prive';
+Q "delete from public.event_invites where event_id = 'evt_prive'; update public.events set visibilite = 'publique' where id = 'evt_prive';
    insert into public.posts (id, author_id, content, event_id) values ('p_evt2', '$BEN', 'Encore @Léa Vulliet et @Marc', 'evt_prive');" >/dev/null
 verifier "activité redevenue publique : les deux" "2" "$(MENTIONNER $BEN publication p_evt2 "'$LEA','$MARC'")"
 Q "update public.events set visibilite = 'privee' where id = 'evt_prive';" >/dev/null
@@ -238,9 +269,25 @@ verifier "SONDE par shared_data : personne non plus" "0" "$(MENTIONNER $BEN publ
 verifier "… et la réponse ne distingue pas l'inscrite (Léa) du non-inscrit (Marc)" "0|0" \
   "$(MENTIONNER $BEN publication p_sonde "'$LEA'")|$(MENTIONNER $BEN publication p_sonde "'$MARC'")"
 Q "insert into public.event_invites values ('evt_paul', '$BEN');" >/dev/null
-verifier "Ben invité : l'activité lui est ouverte, Léa (inscrite) est prévenue, pas Marc" "1" "$(MENTIONNER $BEN publication p_sonde "'$LEA','$MARC'")"
-verifier "activité publique dont l'organisateur a bloqué Nina : Léa seule" "1" "$(MENTIONNER $BEN publication p_pub_bloc "'$NINA','$LEA'")"
-verifier "… Léa" "$LEA" "$(recus p_pub_bloc)"
+verifier "Ben invité, sans venir : il ne voit pas les inscrits — Léa (inscrite) n'est pas prévenue, Marc non plus" "0" "$(MENTIONNER $BEN publication p_sonde "'$LEA','$MARC'")"
+verifier "… l'organisation, qu'il lit sur l'activité : Paul est prévenu" "1" "$(MENTIONNER $BEN publication p_merci_paul "'$PAUL'")"
+verifier "activité publique dont l'organisateur a bloqué Nina : Nina prévenue comme Léa (le blocage d'un tiers n'est pas une sonde)" "2" "$(MENTIONNER $BEN publication p_pub_bloc "'$NINA','$LEA'")"
+verifier "… Léa et Nina" "$LEA,$NINA" "$(recus p_pub_bloc)"
+
+echo "── ⑥ bis SONDE PAR UN MEMBRE ───────────────────────────────────────────"
+verifier "Zoé, invitée qui ne vient pas : Bob (invité), Carl (en attente), Eve (étrangère) — la même réponse" "0|0|0" \
+  "$(MENTIONNER $ZOE publication z0 "'$BOB'")|$(MENTIONNER $ZOE publication z0 "'$CARL'")|$(MENTIONNER $ZOE publication z0 "'$EVE'")"
+verifier "… et Dora (validée) non plus : elle ne voit pas la liste des participants" "0" "$(MENTIONNER $ZOE publication z0 "'$DORA'")"
+verifier "… l'organisatrice, elle, est prévenue" "1" "$(MENTIONNER $ZOE publication z1 "'$BOB','$CARL','$DORA','$EVE','$OLGA'")"
+verifier "… Olga seule" "$OLGA" "$(recus z1)"
+Q "insert into public.event_attendees (event_id, user_id, rsvp) values ('evt_secret', '$ZOE', 'going');
+   insert into rencontres_prive.accords values ('evt_secret', '$ZOE');" >/dev/null
+verifier "Zoé venue et validée : Dora (validée) et Olga — ni Carl (en attente), ni Bob (invité), ni Eve" "2" "$(MENTIONNER $ZOE publication z2 "'$BOB','$CARL','$DORA','$EVE','$OLGA'")"
+verifier "… Olga et Dora" "$OLGA,$DORA" "$(recus z2)"
+Q "insert into rencontres_prive.accords values ('evt_secret', '$CARL');" >/dev/null
+verifier "Carl validé à son tour : il est prévenu" "1" "$(MENTIONNER $ZOE publication z3 "'$CARL'")"
+verifier "Olga (organisatrice) : invités et inscrits — Zoé, Bob, Carl, Dora ; pas Eve" "4" "$(MENTIONNER $OLGA publication o1 "'$ZOE','$BOB','$CARL','$DORA','$EVE'")"
+verifier "… les quatre" "$ZOE,$BOB,$CARL,$DORA" "$(recus o1)"
 
 echo "── ⑦ masquée, repartage : personne ─────────────────────────────────────"
 verifier "publication masquée par la modération : 0" "0" "$(MENTIONNER $BEN publication p_masque "'$LEA'")"
@@ -285,11 +332,22 @@ Q "delete from public.notifications where ref_id = 'p1' and user_id = '$NINA' an
 verifier "remise : Nina n'est plus prévenue" "0" "$(MENTIONNER $BEN publication p1 "'$NINA'")"
 APPLIQUER_TEXTE "$(DEFINITION_MIGRATION | sed -e '/^      or public.activite_masquee_pour_moi(pub.event_id)$/d' -e 's/^      or public.activite_masquee_pour_moi(public.activite_de_partage(pub.shared_data));$/      ;/')" >/dev/null
 verifier "sans « activité que l'auteur ne lit pas » : le verdict seul dit ECHEC sur ④ et rien d'autre" "1:OK 2:OK 3:OK 4:ECHEC 5:OK 6:OK 7:OK 8:OK 9:OK" "$(VERDICT_SEUL)"
-verifier "… et Ben sonderait l'activité privée de Paul (Léa inscrite : 1)" "1" "$(MENTIONNER $BEN publication p_sonde2 "'$LEA'")"
+verifier "… et Ben apprendrait qui organise une activité privée qu'il ne lit pas (Paul : 1)" "1" "$(MENTIONNER $BEN publication p_sonde3 "'$PAUL'")"
 REMETTRE
-Q "delete from public.notifications where ref_id = 'p_sonde2';" >/dev/null
-verifier "remise : la sonde ne répond plus" "0" "$(MENTIONNER $BEN publication p_sonde2 "'$LEA'")"
-verifier "remise : l'empreinte de la migration" "0c1b4fd0a0bde601fba5193f2c5b7b17" "$(EMPREINTE)"
+Q "delete from public.notifications where ref_id = 'p_sonde3';" >/dev/null
+verifier "remise : la sonde ne répond plus" "0" "$(MENTIONNER $BEN publication p_sonde3 "'$PAUL'")"
+APPLIQUER_TEXTE "$(DEFINITION_MIGRATION | sed 's/or (public.organise_activite(e.id)$/or (true/')" >/dev/null
+verifier "listes lues sans être organisatrice : le verdict seul dit ECHEC sur ③ et rien d'autre" "1:OK 2:OK 3:ECHEC 4:OK 5:OK 6:OK 7:OK 8:OK 9:OK" "$(VERDICT_SEUL)"
+verifier "… et Zoé apprendrait que Bob est invité (1)" "1" "$(MENTIONNER $ZOE publication z_m5 "'$BOB'")"
+REMETTRE
+Q "delete from public.notifications where ref_id = 'z_m5';" >/dev/null
+verifier "remise : Bob, qu'elle ne voit pas, n'est plus prévenu" "0" "$(MENTIONNER $ZOE publication z_m5 "'$BOB'")"
+APPLIQUER_TEXTE "$(DEFINITION_MIGRATION | sed "s/and e.visibilite = 'privee'$/and (e.visibilite = 'privee' or exists (select 1 from public.blocks b where b.blocked_id = cible and b.blocker_id in (e.author_id, e.organizer_id)))/")" >/dev/null
+verifier "blocage d'un tiers lu : le verdict seul dit ECHEC sur ③ et rien d'autre" "1:OK 2:OK 3:ECHEC 4:OK 5:OK 6:OK 7:OK 8:OK 9:OK" "$(VERDICT_SEUL)"
+verifier "… et la réponse dirait que Paul a bloqué Nina (0)" "0" "$(MENTIONNER $BEN publication p_pub_bloc2 "'$NINA'")"
+REMETTRE
+verifier "remise : Nina prévenue, rien n'est dit du blocage" "1" "$(MENTIONNER $BEN publication p_pub_bloc2 "'$NINA'")"
+verifier "remise : l'empreinte de la migration" "69168e831f75180e1621703f67dda8a8" "$(EMPREINTE)"
 
 echo "── ⑩ RETOUR ARRIÈRE (gardé) ────────────────────────────────────────────"
 retour="$(sed -n 's/^--| \{0,1\}//p' "$MIG")"
@@ -302,7 +360,7 @@ verifier "retour : droits conservés (authenticated oui, anon non)" "true|false"
 refus="$(APPLIQUER_TEXTE "$retour" || true)"
 verifier "retour rejoué sur un état qu'il n'a pas écrit : refusé" "1" "$(printf '%s\n' "$refus" | grep -c "retour arrière refusé" || true)"
 sortie="$(APPLIQUER "$MIG")" || { echo "$sortie"; echo "❌ la réapplication a échoué"; exit 1; }
-verifier "la migration se réapplique après le retour" "0c1b4fd0a0bde601fba5193f2c5b7b17" "$(EMPREINTE)"
+verifier "la migration se réapplique après le retour" "69168e831f75180e1621703f67dda8a8" "$(EMPREINTE)"
 
 echo "── ⑪ GARDE : une définition inconnue en place ──────────────────────────"
 APPLIQUER_TEXTE "$(DEFINITION_PROD | sed 's/-- Un COMPTE, jamais la liste/-- évolution — un COMPTE, jamais la liste/')" >/dev/null

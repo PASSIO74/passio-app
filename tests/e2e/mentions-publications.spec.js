@@ -28,6 +28,12 @@
 //  ⑫ la carte tronquée lie exactement ce que le texte entier lie
 //  ⑬ une composition en cours (IME) garde Entrée
 //  ⑭ un nom trouvé en base n'est pas redemandé en boucle (mon propre compte)
+//  Seconde relecture du 2026-12-12 :
+//  ⑮ une résolution EN VOL (lancée par la carte, peinte avant l'insert) est
+//     ATTENDUE : la notification ne part pas sur l'ancien cache (Marc)
+//  ⑯ la base ne répond pas : la mention douteuse ne prévient personne
+//  ⑰ la base n'avait pas répondu à la carte : le nom est redemandé avant de
+//     prévenir, et c'est Marc Dupont qui est prévenu
 // ============================================================================
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
@@ -247,6 +253,9 @@ async function bootServeur(page) {
   await page.evaluate(() => {
     window.__rpc = []; window.__pushes = []; window.__inserts = []; window.__refuserInsert = false;
     window.__profilsBase = []; window.__lecturesNoms = 0;
+    // La résolution des noms peut être LENTE (`__delaiNoms`, ms) ou EN PANNE
+    // (`__panneNoms` : nombre de prochaines requêtes refusées).
+    window.__delaiNoms = 0; window.__panneNoms = 0;
     window.supabase = {
       createClient: () => ({
         auth: window.__publicationSDK.auth,
@@ -264,10 +273,14 @@ async function bootServeur(page) {
                 return q;
               },
               maybeSingle: async () => ({ data: null, error: null }),
-              then: (f, r) => Promise.resolve({
-                data: noms ? window.__profilsBase.filter((p) => noms.includes(String(p.username).toLowerCase())) : [],
-                error: null,
-              }).then(f, r),
+              then: (f, r) => {
+                const reponse = () => {
+                  if (noms && window.__panneNoms > 0) { window.__panneNoms--; return { data: null, error: { code: "08006", message: "panne de test" } }; }
+                  return { data: noms ? window.__profilsBase.filter((p) => noms.includes(String(p.username).toLowerCase())) : [], error: null };
+                };
+                if (!noms || !window.__delaiNoms) return Promise.resolve(reponse()).then(f, r);
+                return new Promise((ok) => setTimeout(() => ok(reponse()), window.__delaiNoms)).then(f, r);
+              },
             };
             return q;
           },
@@ -440,5 +453,53 @@ test.describe("Mentions @ — prévenir les comptes nommés", () => {
     }, UID_PUBLICATION);
     expect(vu.lectures, "une requête, pas une boucle").toBe(1);
     expect(vu.lien).toContain('data-mention="' + UID_PUBLICATION + '"');
+  });
+
+  // « @Marc Dupont », l'appareil ne connaît que « Marc », la base connaît « Marc Dupont ».
+  const DUPONT = "66666666-6666-4666-8666-666666666666";
+  const LIGNE_DUPONT = { id: DUPONT, username: "Marc Dupont", handle: "marc.dupont", emoji: "🧗", color: "#0ea5e9", avatar_url: null };
+  async function publierApresCarte(page, { delai, pannes, id }) {
+    return page.evaluate(async ([ligne, delai, pannes, id]) => {
+      window.__profilsBase = [ligne];
+      window.__delaiNoms = delai; window.__panneNoms = pannes;
+      const texte = "Grimpe avec @Marc Dupont";
+      // Le Studio peint la carte AVANT l'insert : sa résolution part 250 ms plus tard.
+      PassioMentions.corpsHTML(texte);
+      await new Promise((r) => setTimeout(r, 400));
+      const lecturesCarte = window.__lecturesNoms;
+      const enVol = PassioMentions._etat().enVol;
+      const ok = await supaPublishPostWithRetry({ id, passion: "musique", mood: "all", text: texte, type: "text", createdAt: Date.now() });
+      const rpc = () => window.__rpc.filter((x) => x.nom === "notifier_mentions");
+      for (let i = 0; i < 30 && !rpc().length; i++) await new Promise((r) => setTimeout(r, 100));
+      return { ok, lecturesCarte, enVol, lectures: window.__lecturesNoms, rpc: rpc() };
+    }, [LIGNE_DUPONT, delai, pannes, id]);
+  }
+
+  test("⑮ une résolution EN VOL est attendue : la notification ne part pas sur l'ancien cache", async ({ page }) => {
+    await bootServeur(page);
+    const vu = await publierApresCarte(page, { delai: 900, pannes: 0, id: "p_course" });
+    expect(vu.ok).toBe(true);
+    expect(vu.lecturesCarte, "la carte a lancé SA requête").toBe(1);
+    expect(vu.enVol, "… encore en vol quand la publication est confirmée").toEqual(["marc dupont"]);
+    expect(vu.rpc.length).toBe(1);
+    expect(vu.rpc[0].args.p_mentionnes, "Marc Dupont — jamais Marc").toEqual([DUPONT]);
+    expect(vu.lectures, "la requête en vol est attendue, pas doublée").toBe(1);
+  });
+
+  test("⑯ la base ne répond pas : la mention douteuse ne prévient personne", async ({ page }) => {
+    await bootServeur(page);
+    const vu = await publierApresCarte(page, { delai: 0, pannes: 99, id: "p_panne" });
+    expect(vu.ok).toBe(true);
+    expect(vu.lectures, "la carte, puis deux essais avant de prévenir").toBe(3);
+    expect(vu.rpc, "ni Marc ni personne : le nom n'est pas tranché").toEqual([]);
+  });
+
+  test("⑰ la base n'avait pas répondu à la carte : le nom est redemandé avant de prévenir", async ({ page }) => {
+    await bootServeur(page);
+    const vu = await publierApresCarte(page, { delai: 0, pannes: 1, id: "p_reprise" });
+    expect(vu.ok).toBe(true);
+    expect(vu.lectures, "la carte (refusée), puis une demande qui aboutit").toBe(2);
+    expect(vu.rpc.length).toBe(1);
+    expect(vu.rpc[0].args.p_mentionnes).toEqual([DUPONT]);
   });
 });

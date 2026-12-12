@@ -9,6 +9,10 @@
 --   activite_masquee_pour_moi(text)           02a2d18279a547ca6fee389b57ffdf35
 --   activite_privee_fermee_pour_moi(text)     da1c6bec324db6ea577f463505e630e1
 --   notifications_origine()                   883171b001c35710c95436285b376e1d
+--   organise_activite(text)                   144cba40ebaa14f326ca8193530840b6
+--   vient_a_activite(text)                    0b469ca7a65b756b61ddb5f5ff2c295d
+--   participation_validee(text, text)         40a45085b3af82a9f5aae9155e8ef6dc
+--   rencontres_prive.bloque(text, text)       52e65ee14d31883c87ed21c525dca0ba
 -- Recopiées à l'octet : ne pas les reformater.
 -- ═══════════════════════════════════════════════════════════════════════════
 
@@ -192,3 +196,73 @@ begin
   -- Un COMPTE, jamais la liste : dire qui a été écarté révélerait un blocage.
   return jsonb_build_object('demandees', coalesce(array_length(ids, 1), 0), 'notifiees', notifiees);
 end $function$;
+
+CREATE OR REPLACE FUNCTION public.organise_activite(p_event_id text)
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  select auth.uid() is not null and exists (
+    select 1 from public.events e
+    where e.id = p_event_id
+      and (e.author_id = (select auth.uid())::text
+        or e.organizer_id = (select auth.uid())::text
+        or (e.co_organizers is not null and jsonb_typeof(e.co_organizers) = 'array'
+            and e.co_organizers ? (select auth.uid())::text))
+  );
+$function$;
+
+CREATE OR REPLACE FUNCTION public.participation_validee(p_event_id text, p_user_id text)
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  select auth.uid() is not null and p_event_id is not null and p_user_id is not null
+    -- L'appelant a déjà droit à la liste : lui-même, l'organisation, ou un
+    -- participant validé. Sinon FAUX — jamais un oracle.
+    and (p_user_id = auth.uid()::text
+         or public.organise_activite(p_event_id)
+         or public.vient_a_activite(p_event_id))
+    -- Le blocage entre comptes (contre-revue du 2026-12-01, P1) : sans lui, un
+    -- validé apprenait que la personne qui l'a bloqué VIENDRA — ce que la
+    -- policy et `amis_qui_y_vont` cachent. FAUX pour soi-même.
+    and not public.is_blocked_with(p_user_id)
+    -- Un blocage avec l'organisation retire de la rencontre (comme
+    -- `vient_a_activite`), même si l'accord n'a pas encore été défait.
+    and not rencontres_prive.bloque(p_event_id, p_user_id)
+    and (exists (select 1 from rencontres_prive.accords v
+                  where v.event_id = p_event_id and v.user_id = p_user_id)
+         or exists (select 1 from public.events e
+                     where e.id = p_event_id
+                       and (e.author_id = p_user_id or e.organizer_id = p_user_id
+                            or (e.co_organizers is not null and jsonb_typeof(e.co_organizers) = 'array'
+                                and e.co_organizers ? p_user_id))))
+$function$;
+
+CREATE OR REPLACE FUNCTION public.vient_a_activite(p_event_id text)
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  select auth.uid() is not null and not rencontres_prive.bloque(p_event_id, auth.uid()::text)
+    and exists(select 1 from public.event_attendees a
+      join rencontres_prive.accords v using(event_id,user_id)
+      join public.events e on e.id = a.event_id
+      where a.event_id = p_event_id and a.user_id = auth.uid()::text
+        and a.rsvp = 'going' and e.status = 'active')
+$function$;
+
+CREATE OR REPLACE FUNCTION rencontres_prive.bloque(p_event text, p_user text)
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  select exists(select 1 from public.events e join public.blocks b
+    on (b.blocker_id = p_user and (b.blocked_id = e.author_id or b.blocked_id = e.organizer_id))
+    or (b.blocked_id = p_user and (b.blocker_id = e.author_id or b.blocker_id = e.organizer_id))
+    where e.id = p_event)
+$function$;
