@@ -36,6 +36,13 @@ coupée laisse un bail qui expire ; ses envois « en cours » deviennent
   organisation jamais sollicitée ; quotas libres ; disjoncteur fermé.
 - Limites : 5 messages par exécution, 20 sur 24 h (tous canaux), arrêt dès 1
   rebond ou 1 plainte sur 24 h, disjoncteur après 3 erreurs fournisseur (1 h).
+  Les envois planifiés dans le lot consomment le quota restant. Un registre,
+  compteur ou disjoncteur manquant/invalide interdit tout envoi. Les états
+  bloquants l'emportent sur les doublons, même dans une file incohérente.
+  Le futur exécutant doit vérifier l'actualité et l'exhaustivité du registre
+  et réserver quota, verrou et idempotence atomiquement avant toute E/S.
+  Les calculs purs ne remplacent pas cette transaction. Mode découverte seul
+  tant que l'intégration et sa validation ne sont pas prouvées.
 - Une proposition par organisation, à vie (`cleIdempotence`), aucune relance.
 - Déduplication par organisation (domaine, sinon nom normalisé) ; la clé est
   destinée à être une **clé unique en base** (atomicité par `ON CONFLICT`).

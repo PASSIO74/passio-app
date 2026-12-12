@@ -249,15 +249,28 @@ export function invitationVerifiee(inv) {
  *           dejaSollicites:Set(cleOrg), envoyesExecution, envoyes24h,
  *           disjoncteur, maintenant, rebonds24h, plaintes24h }.
  */
+const compteurValide = (n) => Number.isSafeInteger(n) && n >= 0;
+const cleValide = (k) => typeof k === "string" && k.trim().length > 0;
+const listeValide = (l) => Array.isArray(l) && l.every(cleValide);
+const ensembleValide = (s) => s instanceof Set && [...s].every(cleValide);
+const disjoncteurValide = (d) => !!d && compteurValide(d.erreurs) && compteurValide(d.ouvertJusqua);
+
 export function eligibleEnvoi(cand, ctx = {}) {
   const non = (raison) => ({ ok: false, raison });
   const cfg = ctx.config || etatConfiguration({});
-  if (!cfg.envoiPossible) return non("mode " + cfg.mode + " : aucun envoi");
-  if (!cand || !cand.cle) return non("candidat sans identité");
+  if (cfg.mode !== "envoi" || cfg.arretUrgence || cfg.envoiPossible !== true) return non("mode " + cfg.mode + " : aucun envoi");
+  // Les compteurs et listes viennent d'un instantané autoritatif du registre.
+  // Une lecture absente, invalide ou partielle ne vaut JAMAIS zéro.
+  if (!ensembleValide(ctx.oppositions) || !ensembleValide(ctx.dejaSollicites)
+      || ![ctx.envoyesExecution, ctx.envoyes24h, ctx.rebonds24h, ctx.plaintes24h].every(compteurValide)
+      || !compteurValide(ctx.maintenant) || !disjoncteurValide(ctx.disjoncteur)) {
+    return non("registre de contrôle incomplet : aucun envoi");
+  }
+  if (!cand || !cleValide(cand.cle)) return non("candidat sans identité");
   if (ctx.oppositions instanceof Set && ctx.oppositions.has(cand.cle)) return non("organisation opposée");
   if (cand.etat !== "eligible") return non("état " + cand.etat + " : pas éligible");
   if (ctx.dejaSollicites instanceof Set && ctx.dejaSollicites.has(cand.cle)) return non("organisation déjà sollicitée");
-  if (cand.reponse || cand.refus || cand.rebond) return non("réponse, refus ou rebond déjà reçu");
+  if (cand.reponse || cand.refus || cand.rebond || cand.plainte) return non("réponse, refus, rebond ou plainte déjà reçu");
   const inv = invitationVerifiee(cand.invitation);
   if (!inv.ok) return non(inv.raison);
   if (!cand.canalEnvoi || cand.canalEnvoi.prive) return non("aucun canal public d'organisation");
@@ -324,12 +337,21 @@ export function planifierExecution(etat = {}, porteur, maintenant) {
   const v = prendreVerrou(etat.verrou, porteur, maintenant);
   if (!v.ok) return { execute: false, raison: v.raison, config: cfg, envois: [], qualifications: [], journal };
   if (v.repris) journal.push("verrou expiré repris (reprise après coupure)");
-  const oppositions = new Set(etat.oppositions || []);
-  const dejaSollicites = new Set(etat.dejaSollicites || []);
+  const registreValide = listeValide(etat.oppositions) && listeValide(etat.dejaSollicites);
+  const oppositions = new Set(listeValide(etat.oppositions) ? etat.oppositions : []);
+  const dejaSollicites = new Set(listeValide(etat.dejaSollicites) ? etat.dejaSollicites : []);
+  const candidats = Array.isArray(etat.candidats) ? etat.candidats : [];
+  // Priorité aux états bloquants, quel que soit l'ordre des doublons lus.
+  for (const c of candidats) {
+    if (!c || !cleValide(c.cle)) continue;
+    if (c.etat === "oppose") oppositions.add(c.cle);
+    if (ETATS_DEJA_SOLLICITE.includes(c.etat) || c.reponse || c.refus || c.rebond || c.plainte) dejaSollicites.add(c.cle);
+  }
   const qualifications = [], envois = [];
+  if (cfg.envoiPossible && !registreValide) journal.push("registre de contrôle incomplet : aucun envoi");
   let envoyesExecution = 0;
-  for (const c of Array.isArray(etat.candidats) ? etat.candidats : []) {
-    if (!c || !c.cle) continue;
+  for (const c of candidats) {
+    if (!c || !cleValide(c.cle)) continue;
     if (oppositions.has(c.cle)) { if (c.etat !== "oppose") qualifications.push({ cle: c.cle, etat: "oppose" }); continue; }
     // Coupure en plein envoi : l'appel a pu partir. Incertain, jamais réémis.
     if (c.etat === "envoi_en_cours") { qualifications.push({ cle: c.cle, etat: "incertain", raison: "exécution interrompue pendant l'envoi" }); dejaSollicites.add(c.cle); continue; }
@@ -339,8 +361,11 @@ export function planifierExecution(etat = {}, porteur, maintenant) {
       qualifications.push({ cle: c.cle, etat: vers, raison: inv.ok ? null : inv.raison });
       continue;
     }
-    if (c.etat !== "eligible") continue;
-    const d = eligibleEnvoi(c, { config: cfg, oppositions, dejaSollicites, envoyesExecution, envoyes24h: etat.envoyes24h, disjoncteur: etat.disjoncteur, maintenant, rebonds24h: etat.rebonds24h, plaintes24h: etat.plaintes24h });
+    if (c.etat !== "eligible" || !registreValide) continue;
+    // Réserver également les envois déjà planifiés dans CE lot.
+    // L'exécutant devra réserver le quota et l'idempotence atomiquement en base.
+    const total24h = compteurValide(etat.envoyes24h) ? etat.envoyes24h + envoyesExecution : null;
+    const d = eligibleEnvoi(c, { config: cfg, oppositions, dejaSollicites, envoyesExecution, envoyes24h: total24h, disjoncteur: etat.disjoncteur, maintenant, rebonds24h: etat.rebonds24h, plaintes24h: etat.plaintes24h });
     if (!d.ok) { journal.push(d.raison); continue; }
     envois.push({ cle: c.cle, idempotence: d.idempotence });
     dejaSollicites.add(c.cle);
