@@ -454,17 +454,17 @@ self.addEventListener("fetch", e => {
   // propres en-têtes. On laisse passer, comme les appels externes.
   if (url.pathname.startsWith("/media/")) return;
 
-  // Liens courts de partage (/p/<id>, /u/<id>, /e/<id>) : l'Edge Function
+  // Liens courts de partage (/p/<id>, /u/<id>, /e/<id>, /passion/<id>) : l'Edge Function
   // netlify/edge-functions/apercu.js répond un 302 vers le lien profond. JAMAIS
   // de cache ici : le stale-while-revalidate ci-dessous, s'il gardait un jour une
   // réponse, la resservirait à vie. Réseau seul — et HORS LIGNE, quand la PWA
   // installée capte le lien, on renvoie vers le lien profond que l'app ouvre
   // depuis son repli index.html (même table que la fonction), plutôt que vers la
   // page d'erreur du navigateur.
-  if (/^\/[pue]\//.test(url.pathname)) {
+  if (/^\/(?:[pue]|passion)\//.test(url.pathname)) {
     if (e.request.mode !== "navigate") return;
-    const lien = /^\/([pue])\/([A-Za-z0-9_-]{1,100})\/?$/.exec(url.pathname);
-    const hash = lien ? { p: "#post-", u: "#user-", e: "#irl-event-" }[lien[1]] + lien[2] : "";
+    const lien = /^\/([pue]|passion)\/([A-Za-z0-9_-]{1,100})\/?$/.exec(url.pathname);
+    const hash = lien ? { p: "#post-", u: "#user-", e: "#irl-event-", passion: "#passion-" }[lien[1]] + lien[2] : "";
     // L'invitation (`inv`, un uuid de compte) suit le lien, comme le fait la fonction en ligne.
     // Forme compacte `?s=` (2026-11-14) : les 22 premiers caractères d'un jeton
     // de 22 ou 32 sont l'uuid en base64url (même décodage que la fonction).

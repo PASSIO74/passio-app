@@ -246,7 +246,8 @@ test.describe("Liens partagés #post-<id> et #user-<id>", () => {
   test("⑪ le service worker ne met jamais un lien court en cache, et le rouvre hors ligne", async () => {
     const sw = fs.readFileSync(path.join(__dirname, "..", "..", "sw.js"), "utf8");
     const corps = sw.slice(sw.indexOf('addEventListener("fetch"'));
-    const debut = corps.indexOf("if (/^\\/[pue]\\//.test(url.pathname)) {");
+    // `/passion/<id>` (2026-12-12) passe par la MÊME branche : un mot, pas une lettre.
+    const debut = corps.indexOf("if (/^\\/(?:[pue]|passion)\\//.test(url.pathname)) {");
     expect(debut, "branche des liens courts dans le gestionnaire fetch").toBeGreaterThan(0);
     const bloc = corps.slice(debut, corps.indexOf("\n  }\n", debut));
     // AVANT toute branche qui met en cache : sinon un 302 serait gardé à vie.
@@ -254,7 +255,7 @@ test.describe("Liens partagés #post-<id> et #user-<id>", () => {
     expect(bloc).not.toMatch(/caches\./);
     // Hors navigation, rien ; hors ligne, vers le lien profond (même table que la fonction).
     expect(bloc).toContain('if (e.request.mode !== "navigate") return;');
-    expect(bloc).toContain('{ p: "#post-", u: "#user-", e: "#irl-event-" }');
+    expect(bloc).toContain('{ p: "#post-", u: "#user-", e: "#irl-event-", passion: "#passion-" }');
     expect(bloc).toMatch(/fetch\(e\.request\)\.catch\(\(\) => Response\.redirect\(/);
   });
 
