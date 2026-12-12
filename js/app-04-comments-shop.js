@@ -106,7 +106,8 @@ async function enregistrerTextePublication(postId) {
   if (!champ || !p) return;
   var texte = String(champ.value || "").trim().slice(0, champ.maxLength);
   if (!texte && !p.isReel && !p.image && !p.video && !p.audio) { toast("Écris quelque chose, ou supprime la publication"); return; }
-  if (texte === texteCourantPublication(p).trim()) { closeModal(); return; }
+  var ancienTexte = texteCourantPublication(p);
+  if (texte === ancienTexte.trim()) { closeModal(); return; }
   var serveur = !!((p.fromSupabase || p.isReel) && typeof supa !== "undefined" && supa && window._supaReal
     && typeof _uidEstUnCompte === "function" && _uidEstUnCompte());
   if (p.isReel && !serveur) { toast("Modification non enregistrée. Vérifie ta connexion et réessaie.", "warning"); return; }
@@ -131,6 +132,9 @@ async function enregistrerTextePublication(postId) {
       return;
     }
     if (r.data[0].edited_at) editedAt = supaTs(r.data[0].edited_at);
+    // Un compte NOUVELLEMENT mentionné par la correction est prévenu ; le serveur
+    // exige la publication de l'appelant, corrigée il y a moins de 10 minutes.
+    try { if (window.PassioMentions) PassioMentions.apresModification(postId, ancienTexte, texte); } catch (e) {}
   }
   _copiesDiscussion(postId, p).forEach(function (copie) {
     copie.text = texte;

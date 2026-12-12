@@ -15681,3 +15681,18 @@ label.field > span.ev-champ-erreur {
   border-radius: 20px 20px 0 0; padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
 }
 /* ═══ LANGUE:FIN ═══ */
+/* ═══ MENTIONS-PUBLICATIONS:DEBUT ═══ @ dans les publications (js/mentions-publications.js, 2026-12-12)
+   Un « @Nom » de compte réel dans le texte d'une publication est un lien vers son
+   profil ; la boîte de suggestions du Studio reprend l'allure de celle des
+   commentaires (`.mention-box`), en plus large, avec l'identifiant choisi sous le
+   nom et des lignes de 44 px (cible tactile). */
+.post-mention { color: var(--accent); font-weight: 700; cursor: pointer; border-radius: 4px; }
+.post-mention:hover { text-decoration: underline; }
+.post-mention:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.mention-box.mention-box-publication { width: 320px; max-width: calc(100vw - 16px); max-height: 264px; }
+.mention-box-publication .mention-row { min-height: 44px; box-sizing: border-box; }
+.mention-box-publication .mention-row[aria-selected="true"] { background: var(--bg-soft); }
+.mention-box-publication .mention-texte { display: flex; flex-direction: column; min-width: 0; }
+.mention-box-publication .mention-name { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mention-box-publication .mention-handle { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* ═══ MENTIONS-PUBLICATIONS:FIN ═══ */
