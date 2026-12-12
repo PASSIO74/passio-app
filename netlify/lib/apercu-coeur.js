@@ -13,6 +13,9 @@
 // rencontre. Les liens courts `/p/<id>`, `/u/<id>`, `/e/<id>` sont des CHEMINS :
 // le robot reçoit une page d'aperçu qui décrit CE contenu, un humain est
 // renvoyé (302) vers le lien profond que l'application sait déjà ouvrir.
+// `/passion/<id>` (2026-12-12) : la page d'une passion, envoyée dans un groupe
+// pour qu'on vienne y publier — un MOT et pas une lettre, le lien se lit avant
+// qu'on le touche.
 //
 // ⚠️ LES SEPT RÈGLES DE CE FICHIER — c'est du contenu d'autrui écrit dans du
 // HTML servi sur l'ORIGINE DE L'APPLICATION, donc un lot de sécurité :
@@ -66,6 +69,7 @@ const TYPES = {
   p: { type: "publication", court: "/p/", hash: "#post-", idRe: ID_CONTENU_RE },
   u: { type: "profil", court: "/u/", hash: "#user-", idRe: ID_COMPTE_RE },
   e: { type: "activite", court: "/e/", hash: "#irl-event-", idRe: ID_CONTENU_RE },
+  passion: { type: "passion", court: "/passion/", hash: "#passion-", idRe: ID_CONTENU_RE },
 };
 
 /**
@@ -74,7 +78,7 @@ const TYPES = {
  * elle, jamais le chemin reçu, qui devient l'`og:url`.
  */
 export function analyserChemin(pathname) {
-  const m = /^\/([pue])\/([^/]+)\/?$/.exec(String(pathname || ""));
+  const m = /^\/([pue]|passion)\/([^/]+)\/?$/.exec(String(pathname || ""));
   if (!m) return null;
   const t = TYPES[m[1]];
   let id;
@@ -294,15 +298,47 @@ export function apercuActivite(ev) {
   };
 }
 
+// L'illustration d'une passion du RÉFÉRENTIEL, servie par l'application elle-même
+// (`img/passions/<id>.webp`, copiée dans `dist/` par scripts/build.js) : chaque
+// passion `curated` ou `legacy` en a une. Une passion créée dans l'application
+// n'en a pas — elle n'a que sa photo partagée, ou rien.
+const SOURCES_ILLUSTREES = new Set(["curated", "legacy"]);
+const ID_ILLUSTRATION_RE = /^[a-z0-9-]{1,80}$/;
+
+/**
+ * Passion (2026-12-12). `passion` : ligne `passions` lue sous anon — ACTIVE
+ * seulement, le filtre est posé par l'enveloppe ET revérifié ici — ou null.
+ * Image : la photo PARTAGÉE de la passion (seau public `content`, règle ⑤) ;
+ * sinon l'illustration du référentiel, 192 px — d'où la PETITE carte (`petite`).
+ */
+export function apercuPassion(passion) {
+  if (!passion || typeof passion !== "object") return GENERIQUE;
+  if (passion.status != null && passion.status !== "active") return GENERIQUE;
+  const nom = texteBorne(passion.label, 60);
+  if (!nom) return GENERIQUE;
+  const emoji = texteBorne(passion.emoji, 4);
+  const photo = imageSure(passion.photo_url);
+  const id = String(passion.id == null ? "" : passion.id);
+  const illustration = !photo && SOURCES_ILLUSTREES.has(passion.source) && ID_ILLUSTRATION_RE.test(id)
+    ? ORIGINE_CANONIQUE + "/img/passions/" + id + ".webp" : null;
+  return {
+    titre: (emoji ? emoji + " " : "") + nom + " sur PASSIO",
+    description: "Rejoins les passionnés de " + nom + " : partage tes photos et vidéos, découvre les leurs et rencontre-les en vrai.",
+    image: photo || illustration,
+    petite: !photo && !!illustration,
+  };
+}
+
 export const CSP_APERCU =
   "default-src 'none'; img-src https:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; sandbox";
 
 /** La page servie aux robots d'aperçu. Aucun script, aucun style. */
-export function pageApercu({ titre, description, image, url, versApp }) {
+export function pageApercu({ titre, description, image, petite, url, versApp }) {
   const t = echapper(titre || TITRE_GENERIQUE);
   const d = echapper(description || DESCRIPTION_GENERIQUE);
   const img = echapper(image || IMAGE_GENERIQUE);
-  const carte = image ? "summary_large_image" : "summary";
+  // Une image de 192 px (illustration d'une passion) en grande carte serait floue.
+  const carte = image && !petite ? "summary_large_image" : "summary";
   const u = echapper(url);
   const app = echapper(versApp);
   return "<!doctype html>\n<html lang=\"fr\"><head><meta charset=\"utf-8\">\n" +

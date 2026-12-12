@@ -494,10 +494,14 @@ function openPassionExplorer(pid, retourUserId, libelleConnu) {
   // ⚠️ `p.emoji` ET `p.label` SONT ÉCHAPPÉS. Ils l'étaient partout ailleurs et
   // pas ici : une passion PERSO porte un libellé tapé par la personne, et il
   // arrivait tel quel dans le balisage de la modale.
+  // `data-pex-page` (2026-12-12) : la page d'une passion est une MODALE, et
+  // `openModal` n'empile pas — la porte de compte d'un visiteur la remplace.
+  // Ce marqueur est ce qui la fait reconnaître (`cibleOuverte`, first-run) pour
+  // la rouvrir une fois le compte créé.
   var html = ''
     + '<div class="modal-handle"></div>'
     + retourHTML
-    + '<div style="display:flex;align-items:center;gap:12px;margin-bottom:14px;">'
+    + '<div class="pex-tete" data-pex-page="' + escapeHtml(String(pid)) + '" style="display:flex;align-items:center;gap:12px;margin-bottom:14px;">'
     +   '<div style="font-size:42px;">' + escapeHtml(p.emoji || "✨") + '</div>'
     +   '<div>'
     +     '<div class="modal-title" style="margin:0;">' + escapeHtml(p.label || pid) + '</div>'
@@ -507,6 +511,7 @@ function openPassionExplorer(pid, retourUserId, libelleConnu) {
     +   '</div>'
     +   '<div style="margin-left:auto;">' + profileBtn + '</div>'
     + '</div>'
+    + _pexActionsHTML(pid, p.label || pid)
     + _pexAgendaHoteHTML(pid)
     + _pexActivitesHTML(pid, p.label || pid)
     + '<div class="section-title" style="margin-top:6px;">Créateurs</div>'
@@ -534,6 +539,87 @@ function openPassionExplorer(pid, retourUserId, libelleConnu) {
   _pexPeindreAgenda(pid, p.label || pid, retourUserId);
   _pexChargerCreateurs(pid, creators);
   _pexPeindreLiees(pid);
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+// LA PAGE D'UNE PASSION SE PARTAGE, ET ON Y PUBLIE (2026-12-12). Demande de
+// Benjamin : « je voudrais envoyer le lien de la passion Métallerie dans un
+// groupe WhatsApp pour qu'ils mettent du contenu, mais je ne peux pas ». La page
+// n'avait aucun bouton de partage, et « Publier » n'y apparaissait que VIDE.
+// Deux gestes en tête de page, pour TOUS — compte ou visiteur :
+//   · « Publier » : le Studio sur cette passion, par le moteur existant de la
+//     fiche vide (`publierSurPassion` : ajout au compte sous les mêmes
+//     garde-fous que « Ajouter à mes passions »). Un VISITEUR passe d'abord par
+//     la porte de compte (`requireAuthentication("publier")`), qui mémorise
+//     CETTE page (`data-pex-page`) et la rouvre une fois le compte créé — rien
+//     n'est rejoué : la personne retrouve la page et touche « Publier » ;
+//   · « Partager » : la feuille de partage commune (`ouvrirFeuillePartage`),
+//     avec le lien de `lienPartageDe("passion", …)` — `/passion/<id>` en
+//     production (aperçu nommé chez WhatsApp), `#passion-<id>` ailleurs — que
+//     le routeur d'app-06 ouvre pour un compte comme pour un visiteur.
+// Coupure : `localStorage.passio_partage_passion_v1 = "0"` ou
+// `window.PASSIO_PARTAGE_PASSION = false` retirent les deux boutons. Le lien,
+// lui, reste lu : un lien déjà envoyé doit toujours ouvrir sa page.
+// ══════════════════════════════════════════════════════════════════════════
+function partagePassionActif() {
+  try {
+    if (window.PASSIO_PARTAGE_PASSION === false) return false;
+    if (localStorage.getItem("passio_partage_passion_v1") === "0") return false;
+  } catch (e) {}
+  return true;
+}
+
+// ⚠️ `escapeJsArg` pour les deux arguments : ils passent dans une chaîne JS
+// simple-quotée d'un `onclick`, et le libellé d'une passion CRÉÉE dans l'app a
+// été tapé par quelqu'un (même règle que « Signaler cette passion »).
+function _pexActionsHTML(pid, label) {
+  if (!partagePassionActif()) return "";
+  return '<div class="pex-actions" style="display:flex;gap:8px;margin:0 0 16px;">'
+    + '<button type="button" class="btn primary pex-action-publier" data-tel="passion_publier"'
+    +   ' style="flex:1;min-height:44px;" onclick="publierDepuisPassion(\'' + escapeJsArg(String(pid)) + '\')">Publier</button>'
+    + '<button type="button" class="btn secondary pex-action-partager" data-tel="passion_partager"'
+    +   ' style="flex:1;min-height:44px;display:inline-flex;align-items:center;justify-content:center;gap:6px;"'
+    +   ' onclick="partagerPassion(\'' + escapeJsArg(String(pid)) + '\',\'' + escapeJsArg(String(label || "")) + '\')">'
+    +   shareIconSvg(16) + ' Partager</button>'
+    + '</div>';
+}
+
+function publierDepuisPassion(pid) {
+  // Un visiteur (ou une session expirée) : la porte de compte, qui DIT pourquoi
+  // et rouvre cette page ensuite. Rien n'est ajouté au compte avant.
+  if (window.requireAuthentication && !requireAuthentication("publier")) return;
+  try { closeModal(); } catch (e) {}
+  publierSurPassion(pid);
+}
+
+function partagerPassion(pid, label) {
+  var p = passionById(pid);
+  // Le libellé AFFICHÉ fait foi : une passion lue en base pour un lien est
+  // retenue par le référentiel, mais `openPassionExplorer` sait aussi peindre un
+  // libellé que `passionById` ignore encore (son 3ᵉ argument).
+  var nom = String(label || ((p && p.id === pid) ? p.label : "") || "").trim();
+  var emoji = (p && p.id === pid && p.emoji) ? p.emoji + " " : "";
+  var rawUrl = (typeof lienPartageDe === "function")
+    ? lienPartageDe("passion", pid) : location.origin + location.pathname + "#passion-" + encodeURIComponent(pid);
+  var url = (window.tel && tel.shareLink) ? tel.shareLink(rawUrl, "passion", pid, navigator.share ? "native" : "clipboard") : rawUrl;
+  var n = (typeof nbPublicationsPassion === "function") ? nbPublicationsPassion(pid) : 0;
+  var vignette = null;
+  try {
+    if (typeof photoPassionPartageeActive === "function" && photoPassionPartageeActive()
+        && typeof passionPhotoPartagee === "function") vignette = passionPhotoPartagee(pid);
+  } catch (e) { vignette = null; }
+  ouvrirFeuillePartage({
+    quoi: "passion",
+    titre: emoji + (nom || "Passion"),
+    extrait: n ? n + " publication" + (n > 1 ? "s" : "") : "",
+    vignette: vignette,
+    url: url,
+    // Court : l'aperçu WhatsApp montre déjà le nom et la photo de la passion.
+    message: nom ? "Viens partager ta passion " + nom + " sur PASSIO 👇" : "Viens partager ta passion sur PASSIO 👇",
+    voit: "La personne qui reçoit le lien arrive sur la page " + (nom || "de cette passion")
+      + ", même sans compte, et peut y publier en créant le sien.",
+    idEnvoyer: "_sharePassionOutBtn",
+  });
 }
 
 // Lot UI-4A6 (2026-12-04, demande de Benjamin) : l'AGENDA de la passion en tête
