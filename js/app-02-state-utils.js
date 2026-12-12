@@ -10709,7 +10709,7 @@ function carteCiteeHTML(p) {
     + '<span class="post-citee-passion">' + (passion?.id ? escapeHtml(passion.emoji || "") + " " + escapeHtml(passion.label) : "")
     + (original?.createdAt ? (passion?.id ? " · " : "") + fmtTime(original.createdAt) : "") + '</span></span>'
     + _moodTagHTML(original?.mood || p.mood) + '</button>'
-    + (texte ? '<div class="post-body">' + escapeHtml(texte) + '</div>' : "") + media + '</div>';
+    + (texte ? '<div class="post-body">' + corpsPublicationHTML(texte, original || { _source: p._source }) + '</div>' : "") + media + '</div>';
 }
 
 // LOT-11 (audit UX/UI du 2026-11-10, REC-C09) — LE COMPTE D'UNE PASSION. La tuile
@@ -12683,6 +12683,32 @@ function texteActivitePartagee(p) {
   return t;
 }
 
+// Le TEXTE d'une publication en HTML, ses « @Nom » de comptes réels en liens
+// vers leur profil (js/mentions-publications.js, 2026-12-12). Module coupé ou
+// absent : le texte échappé d'avant, à l'octet près. Une publication d'EXEMPLE
+// (`_source === "seed"`) n'a jamais de mention. `longueur` (carte tronquée) :
+// seul le début est peint, mais les mentions se lisent sur le texte ENTIER.
+// ⚠️ `openPost` ne l'appelle que derrière `typeof` : la fixture
+// `tests/e2e/medias-proteges-local.cjs` la reconstruit sans cette fonction.
+function corpsPublicationHTML(texte, p, longueur) {
+  const t = String(texte == null ? "" : texte);
+  const lim = typeof longueur === "number" ? longueur : t.length;
+  try {
+    if (window.PassioMentions && typeof PassioMentions.corpsHTML === "function") {
+      return PassioMentions.corpsHTML(t, { demo: !!(p && p._source === "seed"), longueur: lim });
+    }
+  } catch (e) { try { diagLog("corpsPublicationHTML", e && e.message); } catch (_) {} }
+  return escapeHtml(t.slice(0, lim));
+}
+// « Lire la suite » ne coupe pas une mention en deux : `n`, ou le début de la
+// mention qui le chevauche.
+function coupureTextePost(texte, n) {
+  try {
+    if (window.PassioMentions && typeof PassioMentions.coupure === "function") return PassioMentions.coupure(texte, n);
+  } catch (e) {}
+  return n;
+}
+
 // La passion d'une publication, CLIQUABLE (2026-11-30, demande de Benjamin :
 // « pouvoir cliquer et ouvrir la page de la passion sur un post »). Un seul
 // émetteur pour les deux en-têtes (carte du fil et `openPost`).
@@ -12911,7 +12937,8 @@ function renderPostHTML(p) {
   // L'état déplié survit aux re-rendus du fil (`_postsDeplies`, par id).
   const _deplie = !!(window._postsDeplies && window._postsDeplies.has(p.id));
   const truncated = !_deplie && fullText.length > 220;
-  const displayText = truncated ? fullText.slice(0, 220) + "…" : fullText;
+  // La coupe ne tombe jamais dans une mention (`coupureTextePost`) ; le « … » suit.
+  const coupe = truncated ? coupureTextePost(fullText, 220) : fullText.length;
   // Le HTML historique reste littéralement identique quand le flag est OFF.
   const FEED_POST_OPEN_FN = feedIntentsEnabled() ? "openFeedPost" : "openPost";
 
@@ -12975,7 +13002,7 @@ function renderPostHTML(p) {
       ${_citee ? "" : _moodTagHTML(p.mood)}
     </div>
 
-    ${_citee ? "" : `<div class="post-body" onclick="${FEED_POST_OPEN_FN}('${escapeJsArg(p.id)}')" style="cursor:pointer;">${escapeHtml(displayText)}${truncated ? ` <span class="post-lire-suite" role="button" tabindex="0" onclick="return deplierTextePost(event, '${escapeJsArg(p.id)}', this);" style="color:var(--accent);font-weight:700;white-space:nowrap;cursor:pointer;">Lire la suite</span>` : ""}</div>`}
+    ${_citee ? "" : `<div class="post-body" onclick="${FEED_POST_OPEN_FN}('${escapeJsArg(p.id)}')" style="cursor:pointer;">${corpsPublicationHTML(fullText, p, coupe)}${truncated ? "…" : ""}${truncated ? ` <span class="post-lire-suite" role="button" tabindex="0" onclick="return deplierTextePost(event, '${escapeJsArg(p.id)}', this);" style="color:var(--accent);font-weight:700;white-space:nowrap;cursor:pointer;">Lire la suite</span>` : ""}</div>`}
     ${_citee}
     <div class="post-media-porte" onclick="ouvrirMediaFilPleinEcran(event,'${escapeJsArg(p.id)}','${FEED_POST_OPEN_FN}')" style="cursor:pointer;">${media}</div>
 
@@ -13007,10 +13034,13 @@ function deplierTextePost(ev, id, el) {
   if (!p || !corps) { try { openPost(id); } catch (e) {} return false; }
   (window._postsDeplies = window._postsDeplies || new Set()).add(id);
   const texte = texteActivitePartagee(p);
-  // textContent : aucun HTML injecté (le texte est celui d'un autre compte).
+  // Le texte d'un autre compte passe par `corpsPublicationHTML` : tout est
+  // échappé, seules ses mentions deviennent des liens (2026-12-12 ; c'était un
+  // `textContent`, qui les perdait au dépliage).
   // Le prochain rendu complet relit `_postsDeplies` : il rend la même chose.
+  const html = corpsPublicationHTML(texte, p);
   document.querySelectorAll('.post[data-postid="' + CSS.escape(id) + '"] .post-body').forEach(function (b) {
-    if (b.querySelector(".post-lire-suite")) b.textContent = texte;
+    if (b.querySelector(".post-lire-suite")) b.innerHTML = html;
   });
   // Le span focalisé vient de partir : le clavier garde sa place sur la carte.
   try { corps.setAttribute("tabindex", "-1"); corps.focus({ preventScroll: true }); } catch (e) {}
@@ -13092,7 +13122,7 @@ async function openPost(id) {
         ${_boutonOptionsPost(post)}
         ${citation ? "" : _moodTagHTML(post.mood)}
       </div>
-      ${citation || `<div class="post-body" style="white-space:pre-wrap;">${escapeHtml(post.text || "")}</div>`}
+      ${citation || `<div class="post-body" style="white-space:pre-wrap;">${typeof corpsPublicationHTML === "function" ? corpsPublicationHTML(post.text || "", post) : escapeHtml(post.text || "")}</div>`}
       ${media ? `<div class="dbl-like" ondblclick="_dblLikeDetail('${escapeJsArg(id)}', event)" title="Double-clic pour aimer ❤️">${media}</div>` : ""}
       <div class="post-actions">
         <span class="post-action ${liked ? "liked" : ""}"${attrsLikePost(liked, post.likes || 0)} onclick="event.stopPropagation(); likePostDetail('${escapeJsArg(id)}', this);">
