@@ -1678,6 +1678,12 @@
      en place et charge le bloc app APRÈS le gate, donc l'ordre est le même. -->
 <script src="js/first-run.js"></script>
 <script src="js/fil-cartes.js"></script>
+<!-- MENTIONS @ DANS LES PUBLICATIONS (2026-12-12) — composant autonome
+     (IIFE window.PassioMentions), AVANT le bloc app pour la même raison que
+     first-run.js : `boot()` peint le fil dès sa première microtâche. Coupé par
+     localStorage.passio_mentions_publications="0" ou
+     window.PASSIO_MENTIONS_PUBLICATIONS=false. -->
+<script src="js/mentions-publications.js"></script>
 
 <!-- BUILD:APP-START — ces 9 fichiers sortent en 9 scripts à empreinte propre au déploiement (dist/app/, scripts/build.js) : même ordre, exécutés un par un -->
 <script src="js/app-01-diag-seed.js"></script>

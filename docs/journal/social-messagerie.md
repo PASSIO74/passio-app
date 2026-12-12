@@ -29,6 +29,7 @@
 - 📡 LE RELAIS DES LIVES ET DES APPELS ÉTAIT MORT — relais Cloudflare, identifiants fabriqués par le serveur (2026-11-09)
 - 📵 LES PUSH SOCIALES PLANTAIENT DEPUIS LE 07/11 — `uid` jamais déclaré dans `notify-call` (2026-11-09)
 - ❤️ « AIMÉ PAR … » — VOIR QUI A AIMÉ UNE PUBLICATION (2026-12-03)
+- 🏷️ MENTIONNER UN COMPTE DANS UNE PUBLICATION — « @ » dans le Studio, lien vers le profil, notification par le serveur (2026-12-12)
 - 📣 MENTION DANS LA STORY OU LA BOBINE D'UN COMPTE PRIVÉ — un non-abonné était prévenu (2026-11-26)
 - 📅 INVITER LA PERSONNE DE LA CONVERSATION À UNE ACTIVITÉ — carte d'activité dans le fil ; plusieurs invités, groupes (2026-11-23)
 - 🎞️ LES GIF PASSENT PAR KLIPY — Tenor fermé, Giphy plafonné à 100 recherches par heure pour toute l'app (2026-11-09)
@@ -1259,3 +1260,34 @@ Demande de Benjamin : « comment voir qui a liké les posts ? comment fait Insta
   publication à moi encore en file affiche « Aimé par toi » et une liste vide. Ne pas « corriger » en
   comptant la liste à l'affichage : une requête par carte.
 - **Verrou** : `tests/e2e/post-likers.spec.js` (8).
+
+## 🏷️ MENTIONNER UN COMPTE DANS UNE PUBLICATION (2026-12-12)
+
+Demande de Benjamin, capture du Studio (« Une belle découverte 😁 @lea ») : « Il faut pouvoir
+marquer les utilisateurs avec le @ dans les posts ». Fiche du lot :
+`docs/lots-ui/40-MENTIONS-PUBLICATIONS-2026-12-12.md`.
+
+- **Client** : `js/mentions-publications.js` (`window.PassioMentions`), chargé AVANT le bloc app.
+  Boîte de suggestions dans `#postText` et `#pubTexteEdit` (comptes réels connus, puis
+  `supaSearchUsers` dès 3 lettres), `@Nom` cliquable dans la carte du fil, la page de la publication
+  et la carte citée (`corpsPublicationHTML`, app-02), annonce au serveur après `_pubDone(true)`
+  (app-08) et après une correction confirmée (seuls les nouveaux noms, app-04).
+- **Serveur** : `migration_mentions_publication_2026-12-12.sql` — `notifier_mentions` apprend
+  `'publication'` : publication de l'appelant (du jour, ou corrigée il y a moins de 10 min), compte
+  NOMMÉ (`'@' || lower(username)`), non bloqué, qui pourra l'ouvrir (compte privé → abonnés acceptés ;
+  activité privée → ceux à qui elle est ouverte ; masquée ou repartage → personne), UNE fois par
+  publication et par compte. `'commentaire'` et `'message'` inchangés.
+- ⚠️ **Le NOM, pas l'identifiant** : 21 comptes sur 23 ont encore l'identifiant `membre.<…>` posé
+  d'office le 2026-12-09. Revoir ce choix quand les identifiants seront choisis par tous.
+- ⚠️ **Un nom inconnu de l'appareil** (le cache `state.seed.users` ne voit que les comptes croisés)
+  est demandé à la base par une requête groupée, puis le texte est repeint SUR PLACE — jamais
+  `renderFeed()`, qui redémarrerait une vidéo en lecture. `_feedDomSig` se calcule sur les données :
+  le prochain rendu complet rend la même chose.
+- ⚠️ **La boîte n'est pas `#mention-box`** : l'écouteur de clic des commentaires (app-04) retire cet
+  identifiant au premier clic ailleurs — il aurait arraché la boîte du Studio.
+- **Notification touchée** : une publication que l'appareil n'a pas chargée est cherchée
+  (`_lienPartageChercherPost`) puis ouverte ; une mention de groupe ouvre la conversation (avant :
+  « Publication introuvable ici » dans les deux cas).
+- **Verrous** : `tests/e2e/mentions-publications.spec.js` (11) ;
+  `tests/sql/migration-mentions-publication.test.sh` (60 contrôles, trois mutations, retour arrière
+  gardé, garde).

@@ -1,0 +1,351 @@
+// ============================================================================
+// MENTIONS @ DANS LES PUBLICATIONS (2026-12-12) — js/mentions-publications.js
+// ----------------------------------------------------------------------------
+// Demande de Benjamin, capture du Studio (« @lea » tapé dans « Ton message ») :
+// « Il faut pouvoir marquer les utilisateurs avec le @ dans les posts ».
+//
+//  ① taper « @lé » dans le Studio propose Léa (compte réel connu), ni un compte
+//     bloqué, ni un personnage de démonstration, ni soi ; la choisir insère
+//     « @Léa Vulliet » et ferme la boîte ; un identifiant d'office n'est pas montré
+//  ② au clavier : flèches + Entrée ; Échap ferme
+//  ③ dès 3 lettres, la recherche de personnes complète la liste (pas avant)
+//  ④ dans le texte d'une publication, « @Léa Vulliet » est un lien vers son
+//     profil — le toucher n'ouvre PAS la publication ; le reste reste échappé
+//  ⑤ un nom inconnu de l'appareil est demandé à la base (une requête), puis le
+//     texte est repeint sur place
+//  ⑥ « Lire la suite » ne coupe pas une mention ; le dépliage la garde
+//  ⑦ une publication d'EXEMPLE ne porte aucun lien ; la coupure rend le texte
+//  ⑧ la publication CONFIRMÉE par la base prévient les comptes nommés (une fois),
+//     par `notifier_mentions` genre 'publication' — rien sur un refus
+//  ⑨ une correction ne prévient que les comptes NOUVELLEMENT nommés
+//  ⑩ toucher une notification de mention : publication absente de l'appareil →
+//     cherchée puis ouverte ; groupe → la conversation
+// ============================================================================
+const { test, expect } = require("@playwright/test");
+const { bootOnboarded } = require("./app-helper");
+const { UID_PUBLICATION, installerSessionPublication } = require("./publication-sdk-fixture");
+
+const LEA = "11111111-1111-4111-8111-111111111111";
+const MARC = "22222222-2222-4222-8222-222222222222";
+const INES = "33333333-3333-4333-8333-333333333333";
+const BLOQUEE = "44444444-4444-4444-8444-444444444444";
+
+// Les comptes réels que l'appareil « connaît » : posés par la VRAIE porte
+// (`cacheRemoteProfile`), comme le fait le fil.
+async function poserComptes(page) {
+  await page.evaluate(([lea, marc, bloquee]) => {
+    cacheRemoteProfile({ id: lea, username: "Léa Vulliet", handle: "lea.vulliet", emoji: "🌿", color: "#22c55e", avatar_url: null });
+    cacheRemoteProfile({ id: marc, username: "Marc", handle: "membre.0123456789abcdef01", emoji: "🎸", color: "#f97316", avatar_url: null });
+    cacheRemoteProfile({ id: bloquee, username: "Léna Bloquée", handle: "lena.b", emoji: "🚫", color: "#64748b", avatar_url: null });
+    state.user.blocked = [bloquee];
+    // Un personnage de démonstration au nom proche : jamais proposé.
+    state.seed.users.push({ id: "u_demo_lea", name: "Léonie Démo", profileEmoji: "🎭", avatar: "#7c3aed" });
+  }, [LEA, MARC, BLOQUEE]);
+}
+
+async function ouvrirStudio(page) {
+  await page.evaluate(() => goTo("studio"));
+  await expect(page.locator("#postText")).toBeVisible();
+}
+
+async function rendrePost(page, post) {
+  return page.evaluate((post) => {
+    let box = document.getElementById("__mp");
+    if (box) box.remove();
+    box = document.createElement("div");
+    box.id = "__mp";
+    box.innerHTML = renderPostHTML(post);
+    document.body.prepend(box);
+    return box.querySelector(".post-body").innerHTML;
+  }, post);
+}
+
+const POST = (texte, extra) => Object.assign({
+  id: "p_mp", authorId: MARC, passion: "cuisine", type: "text", text: texte,
+  mood: "creation", createdAt: Date.now(), likes: 0, comments: [], _source: "supabase", fromSupabase: true,
+}, extra || {});
+
+test.describe("Mentions @ dans les publications", () => {
+  test("① le Studio propose les comptes réels connus, et insère « @Nom »", async ({ page }) => {
+    await bootOnboarded(page);
+    await poserComptes(page);
+    await ouvrirStudio(page);
+    await page.locator("#postText").fill("Une belle découverte 😁 @lé");
+    const boite = page.locator("#mentionBoxPublication");
+    await expect(boite).toBeVisible();
+    const lignes = boite.locator(".mention-row");
+    await expect(lignes).toHaveCount(1);
+    await expect(lignes.first().locator(".mention-name")).toHaveText("Léa Vulliet");
+    await expect(lignes.first().locator(".mention-handle")).toHaveText("@lea.vulliet");
+    // Ni la bloquée, ni le personnage de démonstration.
+    await expect(boite).not.toContainText("Léna");
+    await expect(boite).not.toContainText("Léonie");
+    await lignes.first().click();
+    await expect(page.locator("#postText")).toHaveValue("Une belle découverte 😁 @Léa Vulliet ");
+    await expect(boite).toHaveCount(0);
+    // Le champ garde le focus et le curseur suit la mention.
+    const etat = await page.evaluate(() => ({ focus: document.activeElement && document.activeElement.id, pos: document.getElementById("postText").selectionStart }));
+    expect(etat.focus).toBe("postText");
+    expect(etat.pos).toBe("Une belle découverte 😁 @Léa Vulliet ".length);
+  });
+
+  test("② au clavier ; un identifiant d'office n'est pas montré ; Échap ferme", async ({ page }) => {
+    await bootOnboarded(page);
+    await poserComptes(page);
+    await ouvrirStudio(page);
+    await page.locator("#postText").fill("Merci @ma");
+    const boite = page.locator("#mentionBoxPublication");
+    await expect(boite.locator(".mention-row")).toHaveCount(1);
+    await expect(boite.locator(".mention-name")).toHaveText("Marc");
+    await expect(boite.locator(".mention-handle"), "« membre.… » est attribué d'office : rien à montrer").toHaveCount(0);
+    await page.locator("#postText").press("Enter");
+    await expect(page.locator("#postText")).toHaveValue("Merci @Marc ");
+    await page.locator("#postText").pressSequentially("et @l");
+    await expect(boite).toBeVisible();
+    await page.locator("#postText").press("Escape");
+    await expect(boite).toHaveCount(0);
+    await expect(page.locator("#postText")).toHaveValue("Merci @Marc et @l");
+  });
+
+  test("③ la recherche de personnes complète la liste, dès 3 lettres seulement", async ({ page }) => {
+    await bootOnboarded(page);
+    await poserComptes(page);
+    await page.evaluate((ines) => {
+      window.__recherches = [];
+      window.supaSearchUsers = async function (q) {
+        window.__recherches.push(q);
+        return [
+          { id: ines, username: "Inès Martin", handle: "ines.m", emoji: "🌸", color: "#ec4899", photoUrl: null, bio: "", passions: [] },
+          { id: "u_demo_x", username: "Inès Démo", handle: "", emoji: "🎭", color: "#000", photoUrl: null, bio: "", passions: [] },
+          { id: "55555555-5555-4555-8555-555555555555", username: "Zoé", handle: "zoe", emoji: "🌙", color: "#000", photoUrl: null, bio: "j'aime les inès", passions: [] },
+        ];
+      };
+    }, INES);
+    await ouvrirStudio(page);
+    await page.locator("#postText").fill("Avec @in");
+    await page.waitForTimeout(450);
+    expect(await page.evaluate(() => window.__recherches.length), "2 lettres : pas de recherche").toBe(0);
+    await page.locator("#postText").fill("Avec @ine");
+    const boite = page.locator("#mentionBoxPublication");
+    await expect(boite.locator(".mention-name")).toHaveText(["Inès Martin"]);
+    expect(await page.evaluate(() => window.__recherches)).toEqual(["ine"]);
+    await boite.locator(".mention-row").first().click();
+    await expect(page.locator("#postText")).toHaveValue("Avec @Inès Martin ");
+  });
+
+  test("④ dans une publication, la mention ouvre le profil — pas la publication ; le reste est échappé", async ({ page }) => {
+    await bootOnboarded(page);
+    await poserComptes(page);
+    const html = await rendrePost(page, POST("Merci @Léa Vulliet et @Marc ! <img src=x onerror=\"window.__xss=1\"> @Inconnu bob@mail.fr"));
+    expect(html).not.toContain("<img");
+    await expect(page.locator("#__mp .post-mention")).toHaveText(["@Léa Vulliet", "@Marc"]);
+    await expect(page.locator("#__mp .post-mention").first()).toHaveAttribute("data-mention", LEA);
+    await page.evaluate(() => {
+      window.__appels = [];
+      window.openUserProfile = function () { window.__appels.push(["profil"].concat([].slice.call(arguments))); };
+      window.openPost = function () { window.__appels.push(["post"].concat([].slice.call(arguments))); };
+      window.openFeedPost = function () { window.__appels.push(["post"].concat([].slice.call(arguments))); };
+    });
+    await page.locator("#__mp .post-mention").first().click();
+    expect(await page.evaluate(() => window.__appels)).toEqual([["profil", LEA, "mention"]]);
+    // Au clavier aussi (gestionnaire générique des role="button").
+    await page.evaluate(() => { window.__appels = []; });
+    await page.locator("#__mp .post-mention").nth(1).focus();
+    await page.keyboard.press("Enter");
+    expect(await page.evaluate(() => window.__appels)).toEqual([["profil", MARC, "mention"]]);
+    // Le reste du texte ouvre toujours la publication.
+    await page.evaluate(() => { window.__appels = []; });
+    await page.locator("#__mp .post-body").click({ position: { x: 2, y: 2 } });
+    expect((await page.evaluate(() => window.__appels)).map((a) => a[0])).toEqual(["post"]);
+    expect(await page.evaluate(() => window.__xss)).toBeUndefined();
+  });
+
+  test("⑤ un nom inconnu est demandé à la base une fois, puis repeint sur place", async ({ page }) => {
+    await bootOnboarded(page);
+    await poserComptes(page);
+    await page.evaluate((ines) => {
+      window.__filtres = [];
+      window._supaReal = true;
+      // Toute requête rend une page vide, sauf la recherche de noms (`or`) sur `profiles`.
+      const ligne = { id: ines, username: "Inès Martin", handle: "ines.m", emoji: "🌸", color: "#ec4899", avatar_url: null };
+      const vraiSupa = window.supa;
+      window.supa = Object.assign({}, vraiSupa, {
+        from: function (table) {
+          let filtre = null;
+          const q = new Proxy({}, { get: function (_, k) {
+            if (k === "then") return function (a, b) { return Promise.resolve({ data: filtre && table === "profiles" ? [ligne] : [], error: null }).then(a, b); };
+            if (k === "or") return function (f) { filtre = f; window.__filtres.push({ table: table, filtre: f }); return q; };
+            return function () { return q; };
+          } });
+          return q;
+        },
+      });
+      supa = window.supa;
+      // La publication est dans l'état, comme une page du fil.
+      state.supabasePosts = state.supabasePosts || [];
+    }, INES);
+    const post = POST("Bravo @Inès Martin pour la rando !", { id: "p_inconnu" });
+    await page.evaluate((p) => { state.supabasePosts.push(p); }, post);
+    const avant = await rendrePost(page, post);
+    expect(avant).not.toContain("post-mention");
+    await expect(page.locator("#__mp .post-mention")).toHaveText(["@Inès Martin"]);
+    await expect(page.locator("#__mp .post-mention")).toHaveAttribute("data-mention", INES);
+    const filtres = await page.evaluate(() => window.__filtres);
+    expect(filtres.length).toBe(1);
+    expect(filtres[0].table).toBe("profiles");
+    expect(filtres[0].filtre).toContain('username.ilike."inès martin"');
+    // Un second rendu ne redemande rien : le compte est connu.
+    await rendrePost(page, post);
+    await page.waitForTimeout(400);
+    expect(await page.evaluate(() => window.__filtres.length)).toBe(1);
+  });
+
+  test("⑥ « Lire la suite » ne coupe pas une mention, et le dépliage la garde", async ({ page }) => {
+    await bootOnboarded(page);
+    await poserComptes(page);
+    const debut = "x".repeat(212) + " ";
+    const texte = debut + "@Léa Vulliet et la suite du texte qui continue encore un peu";
+    const post = POST(texte, { id: "p_long" });
+    await page.evaluate((p) => { state.supabasePosts = state.supabasePosts || []; state.supabasePosts.push(p); }, post);
+    await rendrePost(page, post);
+    const corps = page.locator("#__mp .post-body");
+    await expect(corps.locator(".post-mention")).toHaveCount(0);
+    expect(await corps.evaluate((b) => b.firstChild.textContent)).toBe(debut + "… ");
+    await corps.locator(".post-lire-suite").click();
+    await expect(corps.locator(".post-mention")).toHaveText(["@Léa Vulliet"]);
+    expect(await corps.textContent()).toBe(texte);
+  });
+
+  test("⑦ une publication d'exemple n'a pas de lien ; la coupure rend le texte d'avant", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("passio_mentions_publications", "0"));
+    await bootOnboarded(page);
+    await poserComptes(page);
+    const coupe = await rendrePost(page, POST("Merci @Léa Vulliet <b>!</b>"));
+    expect(coupe).toBe("Merci @Léa Vulliet &lt;b&gt;!&lt;/b&gt;");
+    await ouvrirStudio(page);
+    await page.locator("#postText").fill("Hello @lé");
+    await page.waitForTimeout(300);
+    await expect(page.locator("#mentionBoxPublication")).toHaveCount(0);
+    await page.evaluate(() => localStorage.removeItem("passio_mentions_publications"));
+    const exemple = await rendrePost(page, POST("Merci @Léa Vulliet", { _source: "seed" }));
+    expect(exemple).toBe("Merci @Léa Vulliet");
+  });
+});
+
+// ── La publication confirmée prévient : vrai point d'écriture, SDK factice ──
+async function bootServeur(page) {
+  await bootOnboarded(page, null, 1, {});
+  await page.evaluate(installerSessionPublication, UID_PUBLICATION);
+  await page.evaluate(() => {
+    window.__rpc = []; window.__pushes = []; window.__inserts = []; window.__refuserInsert = false;
+    window.supabase = {
+      createClient: () => ({
+        auth: window.__publicationSDK.auth,
+        rpc: (nom, args) => { window.__rpc.push({ nom, args }); return Promise.resolve({ data: { demandees: (args.p_mentionnes || []).length, notifiees: 1 }, error: null }); },
+        functions: { invoke: (nom, opts) => { window.__pushes.push({ nom, body: opts && opts.body }); return Promise.resolve({ data: { ok: true }, error: null }); } },
+        from: (t) => ({
+          select: () => {
+            const q = {
+              eq: () => q, in: () => q, order: () => q, limit: () => q, neq: () => q, or: () => q, gte: () => q, lt: () => q,
+              maybeSingle: async () => ({ data: null, error: null }),
+              then: (f) => Promise.resolve({ data: [], error: null }).then(f),
+            };
+            return q;
+          },
+          insert: (p) => window.__publicationSDK.ecriture(() => {
+            window.__inserts.push({ t, p });
+            if (window.__refuserInsert) return { data: null, error: { code: "42501", message: "refus de test" } };
+            return { data: Array.isArray(p) ? p : [p], error: null };
+          }),
+          upsert: () => Promise.resolve({ data: [], error: null }),
+          update: (p) => {
+            window.__inserts.push({ t, update: p });
+            const r = { data: [{ id: "p_corr", edited_at: new Date().toISOString() }], error: null };
+            const q = { eq: () => q, select: async () => r, then: (f) => Promise.resolve(r).then(f) };
+            return q;
+          },
+          delete: () => { const q = { eq: () => q, then: (f) => Promise.resolve({ data: [], error: null }).then(f) }; return q; },
+        }),
+      }),
+    };
+    window._supaReal = false;
+    _initRealSupa();
+    window.supaPublishPostWithRetry = window.__vraiSupa.publishPost;
+  });
+  await poserComptes(page);
+}
+
+test.describe("Mentions @ — prévenir les comptes nommés", () => {
+  test("⑧ une publication confirmée prévient Léa et Marc, une fois ; un refus ne prévient personne", async ({ page }) => {
+    await bootServeur(page);
+    const vu = await page.evaluate(async () => {
+      const ok = await supaPublishPostWithRetry({ id: "p_pub", passion: "musique", mood: "all", text: "Concert avec @Léa Vulliet et @Marc 🎶 (et moi)", type: "text", createdAt: Date.now() });
+      await new Promise((r) => setTimeout(r, 80));
+      // Une seconde confirmation de la MÊME publication (réessai) ne prévient pas deux fois.
+      await PassioMentions.apresPublication({ id: "p_pub", text: "Concert avec @Léa Vulliet et @Marc 🎶 (et moi)" });
+      window.__refuserInsert = true;
+      const ko = await supaPublishPostWithRetry({ id: "p_refus", passion: "musique", mood: "all", text: "Avec @Léa Vulliet", type: "text", createdAt: Date.now() }, 1);
+      await new Promise((r) => setTimeout(r, 80));
+      return { ok, ko, rpc: window.__rpc.filter((x) => x.nom === "notifier_mentions"), pushes: window.__pushes };
+    });
+    expect(vu.ok).toBe(true);
+    expect(vu.ko).toBe(false);
+    expect(vu.rpc.length, JSON.stringify(vu.rpc)).toBe(1);
+    expect(vu.rpc[0].args.p_genre).toBe("publication");
+    expect(vu.rpc[0].args.p_ref_id).toBe("p_pub");
+    expect(vu.rpc[0].args.p_mentionnes.sort()).toEqual([LEA, MARC].sort());
+    const pushes = vu.pushes.filter((p) => p.nom === "notify-call" && p.body.kind === "mention");
+    expect(pushes.map((p) => p.body.toUserId).sort()).toEqual([LEA, MARC].sort());
+  });
+
+  test("⑨ une correction ne prévient que le compte nouvellement nommé", async ({ page }) => {
+    await bootServeur(page);
+    const vu = await page.evaluate(async () => {
+      const p = { id: "p_corr", authorId: MY_UID, passion: "musique", type: "text", text: "Balade avec @Léa Vulliet", createdAt: Date.now(), likes: 0, comments: [], _source: "supabase", fromSupabase: true };
+      state.supabasePosts = state.supabasePosts || [];
+      state.supabasePosts.push(p);
+      modifierTextePublication("p_corr");
+      document.getElementById("pubTexteEdit").value = "Balade avec @Léa Vulliet et @Marc";
+      await enregistrerTextePublication("p_corr");
+      await new Promise((r) => setTimeout(r, 80));
+      return { rpc: window.__rpc.filter((x) => x.nom === "notifier_mentions"), texte: findPostAnywhere("p_corr").text };
+    });
+    expect(vu.texte).toBe("Balade avec @Léa Vulliet et @Marc");
+    expect(vu.rpc.length).toBe(1);
+    expect(vu.rpc[0].args).toMatchObject({ p_genre: "publication", p_ref_id: "p_corr", p_mentionnes: [MARC] });
+  });
+
+  test("⑨ bis la correction propose aussi les comptes dans « Modifier le texte »", async ({ page }) => {
+    await bootServeur(page);
+    await page.evaluate(() => {
+      const p = { id: "p_corr", authorId: MY_UID, passion: "musique", type: "text", text: "Balade", createdAt: Date.now(), likes: 0, comments: [], _source: "supabase", fromSupabase: true };
+      state.supabasePosts = state.supabasePosts || [];
+      state.supabasePosts.push(p);
+      modifierTextePublication("p_corr");
+    });
+    // « @léa » : le SDK factice relit une liste de blocages vide en arrière-plan,
+    // la bloquée n'est pas le sujet ici (①).
+    await page.locator("#pubTexteEdit").fill("Balade avec @léa");
+    await expect(page.locator("#mentionBoxPublication .mention-name")).toHaveText(["Léa Vulliet"]);
+  });
+
+  test("⑩ notification de mention : publication cherchée puis ouverte ; groupe → conversation", async ({ page }) => {
+    await bootServeur(page);
+    const vu = await page.evaluate(async (marc) => {
+      window.__ouverts = [];
+      window.openPost = function (id) { window.__ouverts.push(["post", id]); };
+      window.openConversation = function (id) { window.__ouverts.push(["conv", id]); };
+      window._lienPartageChercherPost = async function (id) {
+        window.__ouverts.push(["cherche", id]);
+        state.supabasePosts.push({ id: id, authorId: marc, passion: "musique", type: "text", text: "Avec @Léa Vulliet", createdAt: Date.now(), likes: 0, comments: [], _source: "supabase" });
+      };
+      openNotifTarget({ id: "n1", kind: "mention", refId: "p_loin", fromId: marc });
+      await new Promise((r) => setTimeout(r, 60));
+      getConversations().push({ id: "grp_mp", isGroup: true, groupName: "Rando", userIds: [marc], messages: [] });
+      openNotifTarget({ id: "n2", kind: "mention", refId: "grp_mp", fromId: marc });
+      await new Promise((r) => setTimeout(r, 30));
+      return window.__ouverts;
+    }, MARC);
+    expect(vu).toEqual([["cherche", "p_loin"], ["post", "p_loin"], ["conv", "grp_mp"]]);
+  });
+});

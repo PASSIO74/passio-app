@@ -7083,6 +7083,13 @@ function openNotifTarget(n) {
     }
     return;
   }
+  // Une MENTION vise un groupe ou une publication — parfois celle d'un compte
+  // dont le fil n'a pas chargé la page : elle est cherchée en base avant d'être
+  // ouverte (js/mentions-publications.js, 2026-12-12). En mémoire, supprimée ou
+  // hors serveur : le chemin ci-dessous, inchangé.
+  if (n.kind === "mention") {
+    try { if (window.PassioMentions && PassioMentions.ouvrirNotification(n)) return; } catch (e) {}
+  }
   // LOT-21 (audit UX/UI du 2026-11-10, TRA-C12) : toucher une notification
   // dont la cible a disparu fermait le panneau et laissait sur le fil, sans un
   // mot (`openPost` et consorts sortent en silence). On vérifie AVANT de fermer ;
@@ -9123,6 +9130,10 @@ async function _publierAvecEssais(post, maxRetries) {
     if(!passioMediaProteges.courant(_pmpCompte))return false;
     try { if (_pubCid && window.tel) { tel.step(_pubCid, "saved", ok ? "ok" : "error"); tel.flowEnd(_pubCid, ok ? "ok" : "error"); _pubCid = null; } } catch (e) {}
     try { _verdictPublication(post, ok); } catch (e) {}
+    // Les comptes mentionnés (« @Nom ») sont prévenus par le SERVEUR, une fois la
+    // publication EN BASE — `notifier_mentions` exige qu'elle existe et les nomme
+    // (js/mentions-publications.js, 2026-12-12). Les quatre producteurs passent ici.
+    if (ok === true) { try { if (window.PassioMentions) PassioMentions.apresPublication(post); } catch (e) {} }
     return ok;
   }
   // ── Politique `posts` : la passion est OBLIGATOIRE (ADR-010) ─────────────
