@@ -24,4 +24,4 @@ La page d'une passion (`openPassionExplorer`, app-07, une modale) n'avait **aucu
 - Coupure : `localStorage.passio_partage_passion_v1="0"` / `window.PASSIO_PARTAGE_PASSION=false` retirent les deux boutons. Le lien reste lu (un lien déjà envoyé doit s'ouvrir).
 - Le bouton « Publier sur … » de la page vide reste (`.pex-publier`) : les suites qui le visent ne changent pas.
 
-Verrou : `tests/e2e/partage-page-passion.spec.js` (10), éprouvé par réinjection de quinze mutations (chacune rouge).
+Verrou : `tests/e2e/partage-page-passion.spec.js` (10), éprouvé par réinjection de dix-neuf mutations (chacune rouge).

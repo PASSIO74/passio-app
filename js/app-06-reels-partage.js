@@ -287,8 +287,10 @@ async function _lienPartageChercherPost(id) {
 //      qu'ils publient » ne doit pas s'ouvrir vide quand elle ne l'est pas.
 //      Arrivées APRÈS l'ouverture (réseau lent), elles sont repeintes dans la
 //      page (`pexRafraichirPublications`, app-07).
-// « Introuvable » ne vide PAS l'adresse (règle ④ : un rechargement retente) ;
-// une passion retirée, si — la réponse est définitive.
+// Une réponse DÉFINITIVE (forme invalide, absente de la base et inconnue de
+// l'appareil, retirée) vide l'adresse ; une absence de réponse (hors ligne,
+// base muette) la garde pour qu'un rechargement retente (règle ④), sans que
+// les retours arrière de la session relancent le cycle (`_lienPassionConclure`).
 // ⚠️ C'est de l'AFFICHAGE : `estPassionCanonique` reste seule juge de ce qui
 // est publiable — aucune passion ne le devient parce qu'un lien l'a nommée.
 // ══════════════════════════════════════════════════════════════════════════
@@ -377,21 +379,46 @@ function _lienPartageEcranOccupe() {
   return false;
 }
 
+// L'écran principal à l'instant (« feed », « studio »…) — une ouverture
+// programmée est annulée si la personne en a CHANGÉ entre-temps.
+function _lienPartageEcranActif() {
+  try { var e = document.querySelector(".screen.active"); return e ? String(e.id || "") : ""; } catch (e) { return ""; }
+}
+
+// Un lien de passion qui n'a pas abouti FAUTE DE RÉPONSE (hors ligne, base
+// muette) garde son adresse — un rechargement retente (règle ④). Un retour
+// arrière qui retombe sur cette entrée ne relance pas le cycle dans la session.
+var _lienPassionAbandons = Object.create(null);
+
+// Conclusion d'un lien de passion. `definitif` : la réponse ne changera pas
+// (forme invalide, absente de la base et inconnue de l'appareil, retirée) — le
+// hash part, sinon il resterait la première entrée d'historique et chaque
+// fenêtre fermée depuis le Fil y retomberait, toast compris, la carte de
+// bienvenue bloquée derrière (`lienProfond()`, contre-revue du 2026-12-12).
+function _lienPassionConclure(cible, message, definitif) {
+  if (cible.programme) { _lienPartageConclure(""); return; }
+  if (definitif) _lienPartageNettoyer();
+  else _lienPassionAbandons[cible.id] = 1;
+  _lienPartageConclure(message);
+}
+
 function _lienPartageOuvrirPassion(cible) {
   if (typeof openPassionExplorer !== "function" || typeof passionById !== "function") {
     if (++_lienPartageAttentes <= 600) _lienPartageReplanifier();
     return false;
   }
   var id = cible.id;
-  if (!LIEN_COURT_ID_RE.test(id)) { _lienPartageConclure("Passion introuvable"); return false; }
+  if (!LIEN_COURT_ID_RE.test(id)) { _lienPassionConclure(cible, "Passion introuvable", true); return false; }
   // Une ouverture PROGRAMMÉE (retour après création de compte) appartient au
-  // compte qui l'a demandée, et ne s'impose pas à ce qu'il a ouvert depuis.
+  // compte et à l'écran qui l'ont demandée : un autre compte ou un autre écran
+  // l'annule ; une fenêtre ouverte entre-temps la fait ATTENDRE (20 essais).
   if (cible.programme) {
     var uid = null;
     try { uid = (typeof MY_UID !== "undefined") ? MY_UID : null; } catch (e) {}
-    if (uid !== cible.uid) { _lienPartageConclure(""); return false; }
+    if (uid !== cible.uid || _lienPartageEcranActif() !== cible.ecran) { _lienPartageConclure(""); return false; }
     if (_lienPartageEcranOccupe()) {
-      if (++_lienPartageEssais <= 20) _lienPartageReplanifier();
+      cible.attentesFenetre = (cible.attentesFenetre || 0) + 1;
+      if (cible.attentesFenetre <= 20) _lienPartageReplanifier();
       else _lienPartageConclure("");
       return false;
     }
@@ -403,10 +430,10 @@ function _lienPartageOuvrirPassion(cible) {
     _lienPassionEnVol = true;
     var lectures = [Promise.race([_lienPartageChercherPassion(id), new Promise(function (r) { setTimeout(r, 4000); })])];
     if (!_lienPassionPublications[id] && typeof supaLoadPosts === "function") lectures.push(_lienPassionChargerPublications(id));
-    Promise.all(lectures).then(function () {
-      _lienPassionEnVol = false;
-      _lienPartageReplanifier(50);
-    });
+    // Réglée dans TOUS les cas : un rejet laisserait `_lienPassionEnVol` levé, et
+    // chaque lien de passion de la session resterait en attente.
+    var fin = function () { _lienPassionEnVol = false; _lienPartageReplanifier(50); };
+    Promise.all(lectures).then(fin, fin);
     return false;
   }
 
@@ -415,21 +442,24 @@ function _lienPartageOuvrirPassion(cible) {
   try { referentielEnRoute = !!(window.PassioPassions && PassioPassions.actif() && !PassioPassions.pret()); } catch (e) {}
   if (!p || (p.absente && referentielEnRoute)) {
     // Le référentiel embarqué arrive en différé : on le demande (promesse
-    // mémoïsée, aucun second chargement), puis on retente.
-    if (referentielEnRoute && _lienPartageEssais === 0) {
+    // mémoïsée, aucun second chargement ; `replanifier` ne double pas un minuteur).
+    if (referentielEnRoute) {
       try { PassioPassions.charger().then(function () { _lienPartageReplanifier(50); }, function () {}); } catch (e) {}
     }
     if (++_lienPartageEssais <= 12) { _lienPartageReplanifier(); return false; }
-    _lienPartageConclure(cible.programme ? "" : "Passion introuvable");
+    // Absente en base : définitif. Aucune réponse (hors ligne, base muette) : le
+    // lien garde son adresse, et le DIT autrement.
+    if (p && p.absente) _lienPassionConclure(cible, "Passion introuvable", true);
+    else _lienPassionConclure(cible, "Impossible d'ouvrir cette passion pour l'instant. Réessaie dans un instant.", false);
     return false;
   }
-  if (p.absente) { _lienPartageConclure(cible.programme ? "" : "Passion introuvable"); return false; }
+  if (p.absente) { _lienPassionConclure(cible, "Passion introuvable", true); return false; }
+  if (p.retiree) { _lienPassionConclure(cible, "Cette passion n'est plus disponible", true); return false; }
+
   var programme = !!cible.programme;
+  var apres = typeof cible.apresOuverture === "function" ? cible.apresOuverture : null;
   // L'adresse n'est vidée que pour un LIEN : une ouverture programmée laisse
   // celle de l'écran courant intacte (sous la page, qui pose « #modal »).
-  if (p.retiree) { if (!programme) _lienPartageNettoyer(); _lienPartageConclure("Cette passion n'est plus disponible"); return false; }
-
-  var apres = typeof cible.apresOuverture === "function" ? cible.apresOuverture : null;
   if (!programme) _lienPartageNettoyer();
   _lienPartageConclure("");
   openPassionExplorer(id, "", p.label);
@@ -445,13 +475,14 @@ function _lienPartageOuvrirPassion(cible) {
 // pour un lien. Appelée par le retour après création de compte
 // (`js/first-run.js`) quand l'appareil ne nomme pas encore la passion — poser
 // `#passion-<id>` y serait écrasé par la navigation qui suit dans la même tâche.
-// Elle appartient au compte courant : un changement de compte l'annule, et
-// elle ne passe jamais par-dessus ce que la personne a ouvert entre-temps.
+// Elle appartient au compte et à l'écran courants : un changement de l'un ou de
+// l'autre l'annule, et elle ne passe jamais par-dessus une fenêtre ouverte
+// entre-temps (elle attend qu'on la ferme).
 function ouvrirLienPassion(id, apresOuverture) {
   if (typeof id !== "string" || !LIEN_COURT_ID_RE.test(id)) return false;
   var uid = null;
   try { uid = (typeof MY_UID !== "undefined") ? MY_UID : null; } catch (e) {}
-  _lienPartage = { genre: "passion", id: id, programme: true, uid: uid,
+  _lienPartage = { genre: "passion", id: id, programme: true, uid: uid, ecran: _lienPartageEcranActif(),
     apresOuverture: typeof apresOuverture === "function" ? apresOuverture : null };
   _lienPartageEssais = 0;
   _lienPartageAttentes = 0;
@@ -545,6 +576,9 @@ function _ouvrirLienPartage() {
 window.addEventListener("hashchange", function () {
   var lu = _lienPartageLire();
   if (!lu) return;
+  // Un lien de passion resté sans réponse dans cette session (son adresse est
+  // gardée pour un rechargement) : un retour arrière qui y retombe ne le relance pas.
+  if (lu.genre === "passion" && _lienPassionAbandons[lu.id]) return;
   if (!_lienPartage || lu.genre !== _lienPartage.genre || lu.id !== _lienPartage.id) {
     _lienPartage = lu;
     _lienPartageEssais = 0;

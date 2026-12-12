@@ -428,8 +428,13 @@ lue UNE fois en base (`passions`, lisible par tous ; une seconde lecture sur pan
 ACTIVE s'ouvre, et c'est la BASE qui le dit, même pour une passion que l'appareil sait nommer — retirée par la
 modération, « Cette passion n'est plus disponible » ; ⑩ une page de ses publications est lue EN MÊME TEMPS
 (`supaLoadPosts(0, null, { pagePassions })`, bornée à 2,5 s, `feedAddRealtimePost`) — arrivée plus tard, elle est
-repeinte dans la page (`pexRafraichirPublications`, hôte `#pexPublications`). « Introuvable » ne vide pas l'adresse
-(règle ④), « retirée » si.
+repeinte dans la page (`pexRafraichirPublications`, hôte `#pexPublications`).
+⚠️ **UNE RÉPONSE DÉFINITIVE VIDE L'ADRESSE, UNE ABSENCE DE RÉPONSE LA GARDE** (`_lienPassionConclure`, seconde
+contre-revue) : forme invalide, absente de la base ET inconnue de l'appareil, ou retirée → le hash part, sinon il
+restait la première entrée d'historique — chaque fenêtre fermée depuis le Fil y retombait (`hashchange`, toast
+« Passion introuvable » de nouveau) et `lienProfond()` (first-run) bloquait la carte de bienvenue. Sans réponse (hors
+ligne, base muette) → « Impossible d'ouvrir cette passion pour l'instant », l'adresse est GARDÉE pour un rechargement
+(règle ④), et un retour arrière qui y retombe ne réarme pas le routeur dans la session (`_lienPassionAbandons`).
 ③ **Aperçu** : `apercuPassion` (cœur PUR) — « <emoji> <nom> sur PASSIO », la photo PARTAGÉE de la passion (seau
 public, règle ⑤), sinon l'illustration du référentiel (`/img/passions/<id>.webp`, `curated`/`legacy` seulement —
 192 px, d'où `petite` → carte `summary`) ; lecture `status=eq.active` sous anon, UNE seule.
@@ -443,10 +448,11 @@ puis RÉÉCRIT `retour.cible = cibleOuverte()` — or la page avait été rempla
 `null`, et le compte créé retombait sur le Fil. Les cas ④ et ⑧ s'arrêtaient au bouton « Continuer », jamais à
 « Créer mon compte ». Remède : la cible passion relevée par CETTE porte (même action) est gardée
 (`passionGardee`) ; verrou ⑨ (le parcours entier, jusqu'à `apresAuthentification`).
-⚠️ **Une ouverture PROGRAMMÉE appartient au compte qui l'a demandée** : un autre `MY_UID` l'annule ; elle attend
-(20 essais) que l'écran soit libre plutôt que de passer par-dessus une fenêtre ouverte entre-temps ; un hash de
-lien RESTÉ dans l'adresse (règle ④) ne la remplace pas — seul un lien NOUVEAU (`hashchange`) le fait ; elle ne
-touche pas à l'adresse.
+⚠️ **Une ouverture PROGRAMMÉE appartient au compte ET à l'écran qui l'ont demandée** : un autre `MY_UID` ou un
+autre écran principal l'annule ; une FENÊTRE ouverte entre-temps la fait attendre (20 essais, compteur à part) au
+lieu d'être recouverte ; un hash de lien RESTÉ dans l'adresse (règle ④) ne la remplace pas — seul un lien NOUVEAU
+(`hashchange`) le fait ; elle ne touche pas à l'adresse. La lecture ⑧/⑩ se règle dans tous les cas
+(`.then(fin, fin)`) : un rejet laissait `_lienPassionEnVol` levé pour la session.
 ⚠️ **`#passion-<id>` est un préfixe RÉSERVÉ AU PARTAGE**, comme `#post-<id>` : la page pose « #modal ».
 ⚠️ **« metallerie » est AUSSI une passion d'exemple** (`PASSIONS_EXEMPLES`, app-01) : un banc qui veut exercer la
 lecture en base ⑧ doit prendre un identifiant que rien ne connaît — le premier jet du cas ⑥ était vert pour une
@@ -460,8 +466,11 @@ stockage de Safari) ne retrouve pas la page — la mémoire du retour est locale
 se retrouve par la recherche.
 Verrous : `tests/unit/apercu-liens.test.mjs` ⑯ (4), `tests/e2e/partage-page-passion.spec.js` (10) et
 `tests/integration/outils-netlify-edge.test.mjs` (la route `/passion/*` au manifeste), **éprouvés par RÉINJECTION
-de quinze mutations, chacune rouge** : routeur muet, lecture en base neutralisée, passion retirée ouverte, partage
-hors `lienPartageDe`, coupure ignorée, cible passion oubliée, « Continuer » sans rouvrir, ouverture programmée qui
-vide l'adresse, visiteur sans porte, `ouvrirAuth` qui oublie la page, formulaire quitté sans la page, pas de
-repeint tardif, appareil consulté avant la base, hash resté adopté, ouverture par-dessus une fenêtre.
+de dix-neuf mutations, chacune rouge** : routeur muet, lecture en base neutralisée, passion retirée ouverte,
+partage hors `lienPartageDe`, coupure ignorée, cible passion oubliée, « Continuer » sans rouvrir, ouverture
+programmée qui vide l'adresse, visiteur sans porte, `ouvrirAuth` qui oublie la page, formulaire quitté sans la
+page, pas de repeint tardif, appareil consulté avant la base, hash resté adopté, ouverture par-dessus une fenêtre,
+lien mort gardé, retour arrière qui réarme le routeur, changement d'écran ignoré, lien sans réponse vidé.
+⚠️ La mutation « retour arrière qui réarme » restait VERTE tant que le cas ⑤ comptait les toasts au bout de 2,5 s
+(le second cycle n'en sort qu'après ~8 s) : il lit désormais l'état du routeur (`_lienPartage` nul).
 `liens-partage-post-profil.spec.js` ⑪ suit la branche du service worker.

@@ -18,7 +18,8 @@
 //      est consommé ;
 //   ④ ouvert par un VISITEUR, il ouvre la page ; « Publier » passe par la porte
 //      de compte, qui mémorise la page, et « Continuer à explorer » la rend ;
-//   ⑤ un identifiant inconnu le DIT et n'ouvre rien ;
+//   ⑤ un lien resté SANS RÉPONSE (hors ligne) le dit, garde son adresse pour
+//      un rechargement, et un retour arrière qui y retombe ne le relance pas ;
 //   ⑥ une passion CRÉÉE dans l'application (absente du référentiel embarqué,
 //      le cas « Metallerie ») est lue UNE fois en base, retenue, puis ouverte
 //      avec son nom ; une passion retirée par la modération ne s'ouvre pas —
@@ -127,9 +128,28 @@ test.describe("Partage de la page d'une passion", () => {
     await pagePassionOuverte(page, "musique");
   });
 
-  test("⑤ un identifiant inconnu le dit et n'ouvre rien", async ({ page }) => {
-    await bootOnboarded(page, null, 1, { query: "#passion-passion_qui_n_existe_pas" });
-    await page.waitForFunction(() => /Passion introuvable/.test(document.body.textContent || ""), null, { timeout: 30000 });
+  test("⑤ un lien sans réponse (hors ligne) le dit, garde son adresse, et un retour arrière ne le relance pas", async ({ page }) => {
+    await bootOnboarded(page, null, 1);
+    await page.evaluate(() => {
+      window.__toasts = [];
+      const _t = window.toast; window.toast = function (m) { window.__toasts.push(String(m)); return _t.apply(this, arguments); };
+      window._supaReal = false;   // aucune base : l'appareil seul, qui ne connaît pas cette passion
+      location.hash = "#passion-inconnue_hors_ligne";
+    });
+    const sansReponse = () => page.evaluate(() => window.__toasts.filter((t) => /Impossible d'ouvrir cette passion/.test(t)).length);
+    await page.waitForFunction(() => window.__toasts.some((t) => /Impossible d'ouvrir cette passion/.test(t)), null, { timeout: 30000 });
+    expect(await pageAffichee(page)).toBe(null);
+    // L'adresse est GARDÉE : un rechargement retentera (règle ④).
+    expect(await page.evaluate(() => location.hash)).toBe("#passion-inconnue_hors_ligne");
+    // On s'en va, puis on y retombe par un retour arrière : pas de second cycle.
+    await page.evaluate(() => { location.hash = "#explore"; });
+    await page.waitForFunction(() => location.hash === "#explore");
+    await page.evaluate(() => history.back());
+    await page.waitForFunction(() => location.hash === "#passion-inconnue_hors_ligne");
+    await page.waitForTimeout(800);
+    // Le routeur ne s'est pas réarmé : aucune cible en attente, aucun nouveau toast.
+    expect(await page.evaluate(() => window._lienPartage)).toBe(null);
+    expect(await sansReponse()).toBe(1);
     expect(await pageAffichee(page)).toBe(null);
   });
 
@@ -189,6 +209,9 @@ test.describe("Partage de la page d'une passion", () => {
     await page.evaluate(() => { location.hash = "#passion-inconnue_du_lien"; });
     await page.waitForFunction(() => window.__toasts.some((t) => /Passion introuvable/.test(t)), null, { timeout: 30000 });
     expect(await pageAffichee(page)).toBe(null);
+    // Réponse DÉFINITIVE : l'adresse est vidée (sinon chaque fenêtre fermée
+    // depuis le Fil retomberait sur cette entrée, toast compris).
+    expect(await page.evaluate(() => location.hash)).not.toContain("passion-");
     expect(await refus("plus disponible")).toBe(2);
     expect(await page.evaluate(() => window.__lecturesPassions.slice())).toEqual(["forge_du_lien", "retiree_moderation", "cuisine", "inconnue_du_lien"]);
   });
@@ -249,6 +272,17 @@ test.describe("Partage de la page d'une passion", () => {
     await expect(page.locator("#modalContent .modal-title")).toHaveText("Autre fenêtre");
     await page.evaluate(() => closeModal());
     await pagePassionOuverte(page, "musique");
+
+    // Un CHANGEMENT D'ÉCRAN pendant l'attente l'annule : elle ne s'ouvre pas sur le Studio.
+    await page.evaluate(() => {
+      closeModal();
+      openModal('<div class="modal-title">Autre fenêtre</div>');
+      ouvrirLienPassion("cuisine");
+      closeModal();
+      goTo("profiles");
+    });
+    await page.waitForTimeout(2000);
+    expect(await pageAffichee(page)).toBe(null);
   });
   test("⑨ « Créer mon compte » garde la page : « ← Continuer à explorer » la rend, la fin d'inscription la rouvre", async ({ page }) => {
     await bootVisiteur(page, { hash: "#passion-musique", sansBienvenue: true });
