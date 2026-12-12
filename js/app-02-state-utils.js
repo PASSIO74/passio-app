@@ -2858,6 +2858,18 @@ var passioMediaProteges = (function () {
   function installer() {
     if (installe) return; installe = true;
     purgerCaches();
+    // FLUIDITÉ (2026-12-12) — RÉVEIL DU COURTIER. Peu de trafic : la fonction s'endort
+    // entre deux visites, et la première photo payait son démarrage (+0,6 à 1,2 s
+    // mesurés en production sur le premier appel d'un isolat ; 1,44 s contre 0,62 s
+    // au banc). Une demande de capacités part donc dès le chargement de l'app, SANS
+    // jeton (le relais n'en transmet jamais sur cette route) : le démarrage est payé
+    // pendant que le fil se construit, pas sous les yeux. Une seule par page, réponse
+    // ignorée, aucun effet sur les lectures. Coupure : passio_ui_reveil_medias="0".
+    try {
+      if (navigator.onLine !== false && localStorage.getItem("passio_ui_reveil_medias") !== "0" && window.PASSIO_REVEIL_MEDIAS !== false)
+        fetch(location.origin + "/private-media/capabilities", { method: "POST", headers: { "X-Passio-Media-Read": "1" }, credentials: "omit", cache: "no-store", redirect: "error" })
+          .then(function (r) { if (r && r.body) r.body.cancel().catch(function () {}); }, function () {});
+    } catch (_) {}
     if(typeof IntersectionObserver==="function")observateurImages=new IntersectionObserver(function(entries){entries.forEach(function(entry){entry.target._pmpDansVue=entry.isIntersecting;if(entry.isIntersecting){if(entry.target.tagName==="IMG")chargerVisuel(entry.target,"src");chargerVisuel(entry.target,"poster");}});},(function(){var m=margeAvance()+"px 0px";return {rootMargin:m,scrollMargin:m};})());
     if(observateurImages)window.addEventListener("scroll",function(){if(tickAvance===null)tickAvance=setTimeout(avancer,150);},{passive:true,capture:true});
     document.addEventListener("visibilitychange",function(){if(!document.hidden)document.querySelectorAll("[data-pmp-epoch]").forEach(function(el){if(el.tagName==="IMG")chargerVisuel(el,"src");chargerVisuel(el,"poster");});});

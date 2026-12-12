@@ -3694,3 +3694,17 @@ tests toujours verts. Corrigé (`/* … */`).
 **À lire après la mise en ligne** (canal ①, `query_logs`, source `function_edge_logs`) :
 `response.headers.x_sb_edge_region` doit valoir `eu-west-1` sur les lectures passées par le relais, et la médiane
 d'`execution_time_ms` se compare aux 693 ms ci-dessus.
+
+## ⏰ LE COURTIER EST RÉVEILLÉ AU CHARGEMENT DE L'APP (2026-12-12)
+
+**Mesure.** Peu de trafic : la fonction `private-media` s'endort entre deux visites. Le premier appel d'un isolat coûte +0,6 à 1,2 s (journaux : 1 421 ms puis 198 ms ; 834 puis 210 ; au banc par le relais : 1,44 s puis 0,62 s). C'est la première photo du fil qui le payait, sous les yeux.
+
+**Changement.** `passioMediaProteges.installer()` envoie UNE demande `POST /private-media/capabilities` au chargement, **sans jeton** (le relais n'en transmet jamais sur cette route ; côté courtier, un appel anonyme ne fait qu'une lecture de réglage). Réponse ignorée, corps annulé, rien n'est rejoué. Le démarrage à froid est payé pendant que le fil se construit. Coupures : `localStorage.passio_ui_reveil_medias="0"`, `window.PASSIO_REVEIL_MEDIAS=false` ; rien ne part hors ligne.
+
+**Ce que ça ne fait pas** : ça ne réchauffe que la région d'exécution du courtier et le relais ; ça ne raccourcit pas une lecture à chaud (~450 ms), et ça n'aide pas si la première photo part avant la fin du réveil.
+
+**Verrou** : `tests/e2e/medias-proteges-client.spec.js` « reveil du courtier » (une demande, POST, sans `Authorization`, aucune autorisation ni octet, zéro sous le drapeau).
+
+## 🧊 NON FAIT, DÉLIBÉRÉMENT : garder les photos protégées d'une visite à l'autre (2026-12-12)
+
+Benjamin a demandé « fais tout », y compris un cache persistant des images. **Non livré**, et voici pourquoi, pour qu'on ne le refasse pas à la légère : l'ADR-014 l'interdit en toutes lettres (« aucune conservation Cache API/IndexedDB de médias privés »), le client REFUSE toute réponse sans `no-store`, `purgerCaches()` vide activement les caches, et le service worker supprime tout cache qu'il ne connaît pas. Ce n'est pas un réglage : c'est l'invariant central du lot médias protégés (révocation au logout, au changement de compte, au passage en privé). Le lever demande de rouvrir l'ADR avec la revue d'un modèle tiers que `CLAUDE.md` exige pour ce périmètre — elle n'était pas disponible dans la session. Piste la moins risquée si on le rouvre : ne conserver que les images lisibles SANS jeton (contenu public), revalidées à chaque affichage, purgées par les pierres tombales ; il faut alors que le client sache qu'une image est publique (lecture anonyme d'abord, ou signal du courtier). 8 profils sur 23 sont privés : le cas privé n'est pas marginal.

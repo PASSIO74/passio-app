@@ -32,6 +32,20 @@ test.describe('medias proteges client synthetique',()=>{
     expect(srv.events.filter(e=>e.kind==='authorize').every(e=>e.subject==='A')).toBe(true);
   });
 
+  // 2026-12-12 (fluidité) : la fonction du courtier s'endort entre deux visites ; l'app la réveille au chargement.
+  test('reveil du courtier : UNE demande de capacites au chargement, sans jeton ; coupee par le drapeau',async({page})=>{
+    const vus=[];page.on('request',r=>{const u=new URL(r.url());if(u.pathname==='/private-media/capabilities')vus.push({m:r.method(),auth:r.headers()['authorization']||null,lu:r.headers()['x-passio-media-read']||null});});
+    await page.reload();await page.evaluate(()=>startWorker());
+    await expect.poll(()=>vus.length).toBe(1);
+    expect(vus[0]).toEqual({m:'POST',auth:null,lu:'1'});
+    // Aucune lecture ni autorisation n'en découle, et rien n'est rejoué ensuite.
+    await page.waitForTimeout(400);expect(vus.length).toBe(1);
+    expect(srv.events.filter(e=>e.kind==='authorize'||e.kind==='bytes').length).toBe(0);
+    vus.length=0;await page.evaluate(()=>localStorage.setItem('passio_ui_reveil_medias','0'));
+    await page.reload();await page.evaluate(()=>startWorker());await page.waitForTimeout(500);
+    expect(vus.length).toBe(0);
+  });
+
   test('A retarde puis B, logout, iframe et navigation directe fermes',async({context,page})=>{
     await page.evaluate(url=>{suspendSession();window.pending=passioMediaProteges.charger(url,'image').then(()=>true,()=>false);},path(srv.A));
     await page.waitForFunction(()=>held);
