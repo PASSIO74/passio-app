@@ -2407,3 +2407,29 @@ const PHRASES_REMPLISSAGE = Object.freeze({
   ferme: "plus rien n'entre, pannes comprises",
 });
 const RALENTI_RESTE = " Ce ralentissement reste posé tant que tu ne le rends pas à l'automatique (Réglages › Protection).";
+
+// ─── Le pilotage ne passe plus devant les utilisateurs (2026-12-12, fluidité) ─
+// MESURÉ en production (journaux du 11 et 12/12) : un appel de cette fonction lançait
+// ~150 requêtes PostgREST D'UN COUP — 305 en cinq secondes quand l'écran de pilotage
+// s'ouvre sur un téléphone — contre une base à 60 connexions. Pendant ces secondes,
+// TOUT le monde attend : une photo du fil à 7,7 s (54 ms d'ordinaire), `conv_members`
+// à 5,6 s. Les trois lectures d'images les plus lentes de la journée tombaient toutes
+// sur un appel du pilotage. La veille tourne toutes les 5 min : c'est la première
+// cause de « le contenu met du temps à s'afficher ».
+// Remède : les requêtes du pilotage vers le projet passent par une file — au plus
+// PILOTAGE_REQUETES_DE_FRONT en vol, les autres attendent leur tour (FIFO). Rien n'est
+// abandonné ni réordonné ; le pilotage met un peu plus longtemps, l'app n'attend plus.
+// La place est rendue à l'arrivée des EN-TÊTES (les corps PostgREST sont petits), et
+// toujours rendue, y compris sur une erreur ou un abandon.
+export const PILOTAGE_REQUETES_DE_FRONT = 8;
+export function bornerFetch(fetchImpl, max = PILOTAGE_REQUETES_DE_FRONT) {
+  const places = Number.isInteger(max) && max >= 1 ? max : PILOTAGE_REQUETES_DE_FRONT;
+  let enVol = 0;
+  const file = [];
+  const suivant = () => { while (enVol < places && file.length) { enVol++; file.shift()(); } };
+  return async function fetchBorne(input, init) {
+    await new Promise((tour) => { file.push(tour); suivant(); });
+    try { return await fetchImpl(input, init); }
+    finally { enVol--; suivant(); }
+  };
+}

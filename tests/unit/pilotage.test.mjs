@@ -3245,3 +3245,32 @@ test("fiche membre : seulement les libellés actifs du profil public et la date 
   }
   assert.deepEqual(profilVisite(null, { created_at: "inconnue" }), { inscritLe: null, visibilite: null, passions: [] });
 });
+
+// 2026-12-12 (fluidité) : le pilotage lançait ~150 requêtes d'un coup contre une base à 60 connexions,
+// et les photos du fil attendaient derrière (7,7 s mesurés). Ses requêtes passent par une file.
+test("débit du pilotage : jamais plus de N requêtes en vol, toutes servies, dans l'ordre, place rendue sur erreur", async () => {
+  const { bornerFetch, PILOTAGE_REQUETES_DE_FRONT } = await import("../../supabase/functions/_shared/pilotage.js");
+  assert.ok(PILOTAGE_REQUETES_DE_FRONT >= 2 && PILOTAGE_REQUETES_DE_FRONT <= 10, "bien en dessous des 60 connexions de la base");
+  let enVol = 0, pic = 0; const departs = [], portes = [];
+  const lent = (input, init) => { enVol++; pic = Math.max(pic, enVol); departs.push(input);
+    return new Promise((ok, ko) => portes.push(() => { enVol--; String(input).includes("casse") ? ko(new Error("reseau")) : ok({ input, init }); })); };
+  const f = bornerFetch(lent, 3);
+  const noms = Array.from({ length: 10 }, (_, i) => (i === 1 ? "casse" : "r") + i);
+  const tout = Promise.allSettled(noms.map((n) => f(n, { m: n })));
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  await tick();
+  assert.equal(departs.length, 3, "sept attendent leur tour");
+  while (portes.length) { portes.shift()(); await tick(); assert.ok(enVol <= 3); }
+  const res = await tout;
+  assert.equal(pic, 3);
+  assert.deepEqual(departs, noms, "FIFO : rien n'est réordonné");
+  assert.deepEqual(res.map((r) => r.status), noms.map((n) => n.startsWith("casse") ? "rejected" : "fulfilled"), "l'erreur remonte telle quelle et rend sa place");
+  assert.deepEqual(res[0].value, { input: "r0", init: { m: "r0" } }, "arguments et réponse intacts");
+  // Une borne absurde ne devient ni « illimité » ni « bloqué ».
+  for (const max of [0, -1, NaN, 1.5, "8", undefined]) { const g = bornerFetch(async () => "ok", max); assert.deepEqual(await Promise.all([g(), g(), g()]), ["ok", "ok", "ok"]); }
+  // Le câblage : les deux clients du projet passent par LA MÊME file, créée une fois par isolat.
+  const src = fs.readFileSync("supabase/functions/pilotage/index.ts", "utf8");
+  assert.equal((src.match(/bornerFetch\(fetch\)/g) || []).length, 1);
+  assert.match(src, /SUPABASE_SERVICE_ROLE_KEY"\)!, \{ global: \{ fetch: fetchProjet \} \}\)/);
+  assert.match(src, /headers: \{ Authorization: authHeader \}, fetch: fetchProjet \}/);
+});

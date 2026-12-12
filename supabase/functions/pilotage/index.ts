@@ -28,7 +28,10 @@ import webpush from "npm:web-push@3.6.7";
 import { abandonEnEchec, avecDelai, endpointPushSur, envoyerPushBorne, MAX_ABONNEMENTS_LUS } from "../_shared/push-sur.js";
 import { verifierPlafondEnBase, reponsePlafond } from "../_shared/plafond.js";
 import { REVISION } from "../_shared/revision.js";
-import { aalDuJeton, egaliteConstante, fusionAutorisee } from "../_shared/pilotage.js";
+import { aalDuJeton, egaliteConstante, fusionAutorisee, bornerFetch } from "../_shared/pilotage.js";
+// UNE file pour tout l'isolat : huit appels simultanés de l'écran partagent la même borne
+// (voir bornerFetch). Les appels à GitHub n'y passent pas : seul le projet est protégé.
+const fetchProjet = bornerFetch(fetch);
 import {
   autorise, RELANCES, TITRE_PAUSE, STATUTS_SIGNALEMENT, estPauseDuPilote, estReparationDuPilote, reparationConfiee, issueSuivie,
   detailsErreurs, jauges, resumerIssue, verdict, decideAlerte, memoireAlerte, resumeEchelle,
@@ -97,7 +100,7 @@ Deno.serve(async (req) => {
   let corps: Record<string, unknown> = {};
   try { corps = await req.json(); } catch { /* corps vide = état */ }
   const action = String(corps.action || "etat");
-  const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+  const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { global: { fetch: fetchProjet } });
 
   if (action === "veille") {
     // Secret obligatoire, partagé avec Vault/pg_cron et le workflow de secours.
@@ -111,7 +114,7 @@ Deno.serve(async (req) => {
 
   const authHeader = req.headers.get("Authorization") ?? "";
   const userClient = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!,
-    { global: { headers: { Authorization: authHeader } } });
+    { global: { headers: { Authorization: authHeader }, fetch: fetchProjet } });
   const { data: userData, error: userErr } = await userClient.auth.getUser();
   if (userErr || !userData?.user) return json({ error: "Non authentifié" }, 401);
   const user = userData.user;
