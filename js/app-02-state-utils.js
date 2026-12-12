@@ -2706,18 +2706,19 @@ var passioMediaProteges = (function () {
   //  ④ Ne sait qu'ENLEVER : passio_ui_cache_photos="0" (posable à distance) ou
   //     window.PASSIO_CACHE_PHOTOS=false — et la base est effacée au chargement suivant.
   var CP_DB = "passio_photos_publiques_v1", CP_MAX_N = 80, CP_MAX_OCTETS = 25165824, CP_MAX_UNE = 2097152, CP_DUREE = 3 * 86400000;
-  var cpDb = null, cpSans = new Set(), cpNonPubliques = new Set(), cpPreuves = [], cpPreuveArmee = false;
-  var cpStats = { peintes: 0, confirmees: 0, retirees: 0, posees: 0, preuves: 0 };
+  var cpDb = null, cpSans = new Set(), cpNonPubliques = new Set(), cpPreuves = [], cpPreuveArmee = false, cpPanne = false, cpGen = 0;
+  var cpStats = { peintes: 0, confirmees: 0, retirees: 0, posees: 0, preuves: 0, erreurs: 0 };
   function cpVoulu() { try { return typeof indexedDB !== "undefined" && localStorage.getItem("passio_ui_cache_photos") !== "0" && window.PASSIO_CACHE_PHOTOS !== false; } catch (_) { return false; } }
-  function cpActif() { return cpVoulu() && navigator.onLine !== false; }
-  function cpAdmissible(path) { var l = local(path); return !!l && l.variant !== "original"; }
+  function cpActif() { return !cpPanne && cpVoulu() && navigator.onLine !== false; }
+  // Publications seulement : une story vit 24 h, et rien ne l'effacerait d'ici avant trois jours.
+  function cpAdmissible(path) { var l = local(path); return !!l && l.type === "posts" && l.variant !== "original"; }
   function cpOuvrir() {
     if (cpDb) return cpDb;
     cpDb = new Promise(function (ok) {
       try {
         var r = indexedDB.open(CP_DB, 1);
         r.onupgradeneeded = function () { r.result.createObjectStore("images", { keyPath: "path" }); r.result.createObjectStore("meta", { keyPath: "path" }); };
-        r.onsuccess = function () { r.result.onversionchange = function () { try { r.result.close(); } catch (_) {} cpDb = null; }; ok(r.result); };
+        r.onsuccess = function () { r.result.onversionchange = function () { try { r.result.close(); } catch (_) {} cpDb = null; }; r.result.onclose = function () { cpDb = null; }; ok(r.result); };
         r.onerror = r.onblocked = function () { ok(null); };
       } catch (_) { ok(null); }
     });
@@ -2732,23 +2733,33 @@ var passioMediaProteges = (function () {
           var tx = db.transaction(["images", "meta"], mode), etat = f(tx.objectStore("images"), tx.objectStore("meta"));
           tx.oncomplete = function () { try { ok(fin ? fin(etat) : true); } catch (_) { ok(null); } };
           tx.onerror = tx.onabort = function () { ok(null); };
-        } catch (_) { ok(null); }
+        } catch (_) { cpStats.erreurs++; cpDb = null; ok(null); }
       });
     });
   }
   function cpOublier(path) { return cpTx("readwrite", function (im, me) { im.delete(path); me.delete(path); }); }
-  function cpVider() { cpPreuves.length = 0; return cpTx("readwrite", function (im, me) { im.clear(); me.clear(); }); }
+  function cpVider() { cpGen++; cpPreuves.length = 0; if (!cpVoulu()) return Promise.resolve(null); return cpTx("readwrite", function (im, me) { im.clear(); me.clear(); }); }
   function cpOublierPublication(id) {
     if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,120}$/.test(id)) return Promise.resolve(null);
     var vise = function (k) { var l = local(String(k)); return !!l && l.type === "posts" && l.id === id; };
-    cpPreuves = cpPreuves.filter(function (t) { return !vise(t.path); });
+    cpGen++; cpPreuves = cpPreuves.filter(function (t) { return !vise(t.path); });
+    if (!cpVoulu()) return Promise.resolve(null);
     return cpTx("readwrite", function (im, me) {
       var q = me.getAllKeys();
       q.onsuccess = function () { (q.result || []).forEach(function (k) { if (vise(k)) { im.delete(k); me.delete(k); } }); };
     });
   }
-  async function cpLire(path) {
-    if (!cpActif() || !cpAdmissible(path) || cpSans.has(path)) return null;
+  // La base ne répond pas (WebKit, base bloquée) : l'affichage n'attend JAMAIS le cache plus de
+  // 400 ms, et le cache est alors éteint pour la session — sans quoi quatre images pendues
+  // suffisaient à ne plus rien afficher de protégé (contre-revue du 2026-12-12).
+  function cpLire(path) {
+    if (!cpActif() || !cpAdmissible(path) || cpSans.has(path)) return Promise.resolve(null);
+    return new Promise(function (ok) {
+      var fini = false, garde = setTimeout(function () { if (fini) return; fini = true; cpPanne = true; cpStats.erreurs++; ok(null); }, 400);
+      cpLireBase(path).then(function (b) { if (fini) return; fini = true; clearTimeout(garde); ok(b); }, function () { if (fini) return; fini = true; clearTimeout(garde); cpStats.erreurs++; ok(null); });
+    });
+  }
+  async function cpLireBase(path) {
     var e = await cpTx("readonly", function (im, me) { return { a: im.get(path), b: me.get(path) }; }, function (r) { return r.a.result && r.b.result ? { octets: r.a.result.octets, type: r.a.result.type, pose: r.b.result.pose } : null; });
     if (!e) return null;
     var maintenant = Date.now();
@@ -2756,6 +2767,10 @@ var passioMediaProteges = (function () {
       || typeof e.pose !== "number" || maintenant - e.pose > CP_DUREE || e.pose > maintenant + 60000) { cpOublier(path); return null; }
     return new Blob([e.octets], { type: e.type });
   }
+  // Un refus de preuve est retenu trois jours (chemin et date, aucun octet) : sans cela chaque
+  // photo d'un compte privé repayait une invocation du courtier à chaque visite.
+  function cpNoterRefus(path) { return cpTx("readwrite", function (im, me) { im.delete(path); me.put({ path: path, pose: Date.now(), vu: 0, octets: 0, non: true }); }); }
+  function cpRefusConnu(path) { return cpTx("readonly", function (im, me) { return me.get(path); }, function (q) { var m = q.result; return !!(m && m.non && Date.now() - m.pose <= CP_DUREE && m.pose <= Date.now() + 60000); }); }
   function cpPoser(path, octets, type) {
     return cpTx("readwrite", function (im, me) {
       var q = me.getAll();
@@ -2773,6 +2788,7 @@ var passioMediaProteges = (function () {
   // Quatre confirmations de front, pas davantage : une grille de profil en demandait vingt d'un coup.
   var cpEnVol = 0, cpFile = [];
   function cpConfirmer(path, entry, capture, auth) {
+    if (capture !== epoch) return; // autre compte, déconnexion : rien ne part avec l'ancien jeton
     if (cpEnVol >= 4) { cpFile.push([path, entry, capture, auth]); return; }
     cpEnVol++;
     var abort = new AbortController(), timer = setTimeout(function () { abort.abort(); }, 15000);
@@ -2785,7 +2801,7 @@ var passioMediaProteges = (function () {
       }, function () { return { bon: false, refus: false }; })
       .then(function (v) {
         controles.delete(abort); clearTimeout(timer);
-        cpEnVol--; var suite = cpFile.shift(); if (suite) cpConfirmer(suite[0], suite[1], suite[2], suite[3]);
+        cpEnVol--; while (cpFile.length && cpEnVol < 4) { var suite = cpFile.shift(); cpConfirmer(suite[0], suite[1], suite[2], suite[3]); }
         if (capture !== epoch) return; // une invalidation a déjà tout retiré
         if (v.bon) { entry.provisoire = false; cpStats.confirmees++; cpTx("readwrite", function (im, me) { var q = me.get(path); q.onsuccess = function () { if (q.result) { q.result.vu = Date.now(); me.put(q.result); } }; }); return; }
         cpSans.add(path); cpStats.retirees++; if (v.refus) cpOublier(path);
@@ -2801,9 +2817,9 @@ var passioMediaProteges = (function () {
     try {
       if (!cpActif() || !cpAdmissible(path) || taille > CP_MAX_UNE || !/^image\/(jpeg|png|webp|gif)$/.test(type) || cpSans.has(path) || cpNonPubliques.has(path)) return;
       if (cpPreuves.length >= 12 || cpPreuves.some(function (t) { return t.path === path; })) return;
-      cpPreuves.push({ path: path, blob: new Blob(morceaux, { type: type }), type: type, prouve: mode === "anon" });
+      cpPreuves.push({ path: path, blob: new Blob(morceaux, { type: type }), type: type, prouve: mode === "anon", gen: cpGen });
       if (!cpPreuveArmee) { cpPreuveArmee = true; setTimeout(cpPomperPreuves, 1200); }
-    } catch (_) {}
+    } catch (_) { cpStats.erreurs++; }
   }
   async function cpPomperPreuves() {
     try {
@@ -2813,19 +2829,22 @@ var passioMediaProteges = (function () {
         if (!t.prouve) {
           // Confort : aucune preuve ne part sous délestage ni page masquée (la photo sera reproposée).
           if (document.hidden || (typeof window.__delestageNiveau === "function" && window.__delestageNiveau())) continue;
+          if (await cpRefusConnu(t.path)) { cpNonPubliques.add(t.path); continue; }
           var abort = new AbortController(), timer = setTimeout(function () { abort.abort(); }, 15000), r = null;
           try { r = await fetch(t.path, { method: "POST", headers: { "X-Passio-Media-Read": "1", Range: "bytes=0-0" }, credentials: "omit", cache: "no-store", redirect: "error", signal: abort.signal }); } catch (_) { r = null; }
-          clearTimeout(timer); cpStats.preuves++;
+          clearTimeout(timer);
           if (!r) continue;
+          cpStats.preuves++;
           if (r.body) r.body.cancel().catch(function () {});
-          if (r.status === 401 || r.status === 403 || r.status === 404) { cpNonPubliques.add(t.path); continue; }
+          if (r.status === 401 || r.status === 403 || r.status === 404) { cpNonPubliques.add(t.path); if (t.gen === cpGen) await cpNoterRefus(t.path); continue; }
           if (r.status !== 206 || !/no-store/i.test(r.headers.get("Cache-Control") || "") || (r.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase() !== t.type) continue;
         }
-        if (!cpActif() || cpSans.has(t.path)) continue;
+        // Un effacement (publication supprimée, lectures fermées) survenu pendant la preuve l'emporte.
+        if (!cpActif() || cpSans.has(t.path) || t.gen !== cpGen) continue;
         await cpPoser(t.path, await t.blob.arrayBuffer(), t.type);
         await new Promise(function (ok) { setTimeout(ok, 300); });
       }
-    } catch (_) {} finally { cpPreuveArmee = false; if (cpPreuves.length) { cpPreuveArmee = true; setTimeout(cpPomperPreuves, 1200); } }
+    } catch (_) { cpStats.erreurs++; } finally { cpPreuveArmee = false; if (cpPreuves.length) { cpPreuveArmee = true; setTimeout(cpPomperPreuves, 1200); } }
   }
   async function telecharger(path, kind, element, attribut, imageAdmise) {
     if (!local(path)) throw erreur();
@@ -3095,7 +3114,7 @@ var passioMediaProteges = (function () {
     capture:function(){return {uid:compte(),epoch:epochIdentite};},courant:function(c){return !!c&&c.uid===compte()&&c.epoch===epochIdentite;},
     surInvalidation:function(f){if(typeof f==="function")invalidations.push(f);},
     purgerCaches:purgerCaches,
-    cachePhotos:{etat:function(){return Object.assign({ecartees:cpSans.size,enAttente:cpPreuves.length},cpStats);},vider:cpVider,oublierPublication:cpOublierPublication},
+    cachePhotos:{etat:function(){return Object.assign({ecartees:cpSans.size,enAttente:cpPreuves.length+(cpPreuveArmee?1:0),eteint:cpPanne},cpStats);},vider:cpVider,oublierPublication:cpOublierPublication},
     attributImage:function(value){return parser(value)||local(value)||/media\.passio\.invalid/i.test(String(value||""))?"data-pmp-src":"src";},
     attributPoster:function(value){return parser(value)||local(value)||/media\.passio\.invalid/i.test(String(value||""))?"data-pmp-poster":"poster";},
     poserImage:function(element,value){if(!parser(value)&&!local(value)){if(!/media\.passio\.invalid/i.test(String(value||"")))return false;element.removeAttribute("src");return true;}element.removeAttribute("src");element.setAttribute("data-pmp-src",route(value));if(installe)monter(element);return true;},

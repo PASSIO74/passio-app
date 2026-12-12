@@ -3742,13 +3742,19 @@ Benjamin a demandé « fais tout », y compris un cache persistant des images. *
 - *Sortie.* Dans `telecharger`, après le contrôle de session : une entrée valide (≤ 3 jours, image, ≤ 2 Mio) est peinte aussitôt, marquée `provisoire`, puis CONFIRMÉE par la lecture du compte sur un octet (4 de front). Non confirmée → retirée de l'écran, chemin écarté pour la session (`cpSans`), et `chargerVisuel` reprend ; refus 401/403/404 → effacée.
 - *Effacement.* `marquerPostSupprime` → `cachePhotos.oublierPublication(id)` ; `passio:medias-proteges` `actif:false` → tout ; coupure `passio_ui_cache_photos` (dans les DEUX listes `COUPURES_AUTORISEES`) → base supprimée au chargement.
 
-**Pourquoi pas « anonyme d'abord ».** `media_resoudre` ne vérifie pas les blocages pour un appelant anonyme : afficher sur la seule foi d'une lecture anonyme aurait contourné un blocage. L'affichage reste donc suspendu à la lecture du COMPTE ; la lecture anonyme ne sert qu'à décider ce qui a le droit d'entrer.
+**Pourquoi pas « anonyme d'abord ».** `media_resoudre` ne vérifie pas les blocages pour un appelant anonyme : afficher sur la seule foi d'une lecture anonyme aurait contourné un blocage. La lecture anonyme ne sert donc qu'à décider ce qui a le droit d'ENTRER ; ce qui RESTE à l'écran dépend de la lecture du COMPTE. L'image est peinte d'abord, retirée ensuite si le compte n'est pas confirmé : un compte bloqué, comme après une suppression, peut donc la voir une fraction de seconde — une photo que n'importe quel visiteur sans compte peut lire.
 
 **Pourquoi IndexedDB.** Le service worker supprime tout cache du Cache API qui n'est pas le sien, et `purgerCaches()` y efface `/private-media/` : ces deux gardes restent intactes.
 
 **Pièges.** `local()` accepte un chemin nu ou préfixé de l'origine : la purge par publication compare donc le chemin PARSÉ, jamais un préfixe de chaîne. Une image retirée reprend son image d'attente (`data:`), pas un `src` vide.
 
-**Verrous.** `tests/e2e/medias-proteges-client.spec.js`, six tests « cache des photos publiques ». Réinjection : sept défauts (entrée sans preuve, confirmation toujours bonne, panne prise pour une confirmation, durée ignorée, `original` admis, refus non effacé, confirmation sans jeton) — chacun fait tomber au moins un test.
+**Verrous.** `tests/e2e/medias-proteges-client.spec.js`, douze tests « cache des photos publiques », et le branchement de `marquerPostSupprime` dans `tests/unit/medias-proteges-client.test.mjs`. Réinjection : sept défauts (entrée sans preuve, confirmation toujours bonne, panne prise pour une confirmation, durée ignorée, `original` admis, refus non effacé, confirmation sans jeton) — chacun fait tomber au moins un test.
+
+**Ce que le lot ne fait PAS.** Il ne retire aucune invocation du courtier : la confirmation en coûte une par photo et par visite (un octet au lieu de la photo entière), la preuve en ajoute une à la première vue par un compte. Le gain est l'affichage immédiat et les octets, pas la charge serveur (forfait PRO, spend cap). Un refus de preuve est retenu trois jours (chemin et date, aucun octet) pour ne pas repayer cette invocation à chaque visite d'un profil privé.
+
+**Contre-revue `audit-passio` (même jour, avant fusion) — corrigé.** ① `await cpLire` sans délai : une base IndexedDB qui ne répond pas pendait chaque image et, à quatre, plus rien de protégé ne s'affichait → 400 ms au plus, puis cache éteint pour la session. ② La file des confirmations survivait à un changement de compte et partait avec l'ancien jeton → époque relue en tête. ③ Une preuve en vol reposait la photo après un effacement → génération `cpGen`. ④ Coupure posée, une suppression recréait une base vide. ⑤ Les stories entraient (24 h de vie, gardées trois jours) → publications seulement. ⑥ Connexion fermée par le navigateur gardée morte. ⑦ Tests manquants : bornes, coupure `window`, hors ligne, délestage, branchement de la pierre tombale.
+
+**Limite connue.** Une image repartagée est gardée sous l'identifiant du repost : supprimer l'original ne l'efface pas de l'appareil ; la confirmation la retire de l'écran, le refus l'efface.
 
 **Non mesuré.** Le gain en production (à relire dans quelques jours : nombre de lectures d'un octet contre lectures entières).
 
