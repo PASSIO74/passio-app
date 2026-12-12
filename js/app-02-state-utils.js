@@ -5004,6 +5004,7 @@ function closeCurrentOverlay() {
   // LOT-24 (MSG-C73) : la visionneuse d'image est au-dessus de tout — le retour
   // la ferme, elle, et non la conversation derrière.
   try { if (typeof fermerVisionneuseImage === "function" && fermerVisionneuseImage(true)) return true; } catch (e) {}
+  try { if (typeof fermerVisionneuseVideo === "function" && fermerVisionneuseVideo(true)) return true; } catch (e) {}
   // ENT-C07 / ENT-C06 (audit UX/UI du 2026-11-10) : la feuille « Créer » et le
   // panneau Paramètres se ferment au retour système, sans changer d'écran dessous.
   const feuilleCreer = document.getElementById("v2CreateSheet");
@@ -12960,7 +12961,7 @@ function renderPostHTML(p) {
 
     ${_citee ? "" : `<div class="post-body" onclick="${FEED_POST_OPEN_FN}('${escapeJsArg(p.id)}')" style="cursor:pointer;">${escapeHtml(displayText)}${truncated ? ` <span class="post-lire-suite" role="button" tabindex="0" onclick="return deplierTextePost(event, '${escapeJsArg(p.id)}', this);" style="color:var(--accent);font-weight:700;white-space:nowrap;cursor:pointer;">Lire la suite</span>` : ""}</div>`}
     ${_citee}
-    <div onclick="${FEED_POST_OPEN_FN}('${escapeJsArg(p.id)}')" style="cursor:pointer;">${media}</div>
+    <div class="post-media-porte" onclick="ouvrirMediaFilPleinEcran(event,'${escapeJsArg(p.id)}','${FEED_POST_OPEN_FN}')" style="cursor:pointer;">${media}</div>
 
     <div class="post-actions">
       <span class="post-action ${likeClass}" data-action="like"${attrsLikePost(liked, p.likes || 0)} onclick="likePost('${escapeJsArg(p.id)}', false, this)">${contenuLikePost(liked, p.likes || 0)}</span>

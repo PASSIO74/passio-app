@@ -2020,7 +2020,7 @@ function fermerVisionneuseImage(depuisRetour) {
   return true;
 }
 
-function openFullImg(src, declencheurPhoto) {
+function openFullImg(src, declencheurPhoto, secours) {
   if (!src) return;
   var old = document.getElementById("fullImgViewer");
   if (old) old.remove();
@@ -2044,6 +2044,13 @@ function openFullImg(src, declencheurPhoto) {
   // système ferme l'image au lieu de fermer la conversation derrière elle.
   try { if (typeof pushOverlayHistory === "function") pushOverlayHistory("image", "#image"); } catch (e) {}
   var img = v.querySelector("#_fiv_img");
+  // Grande version absente (photo d'avant le marqueur, objet retiré) : on se
+  // rabat UNE fois sur la version déjà affichée dans le fil, jamais sur du vide.
+  var secoursSur = secours && secours !== src ? safeUrlAttr(secours) : "#";
+  img.addEventListener("error", function surErreur() {
+    img.removeEventListener("error", surErreur);
+    if (secoursSur !== "#") img.src = secoursSur;
+  });
   if (declencheurPhoto) {
     v.declencheurPhoto = declencheurPhoto;
     var titre = declencheurPhoto.getAttribute("aria-label").replace(/^Agrandir la /, "");
@@ -2084,6 +2091,123 @@ function openFullImg(src, declencheurPhoto) {
   img.addEventListener("pointermove", function (e) { if (!dragging) return; tx = e.clientX - sx; ty = e.clientY - sy; img.style.transition = "none"; apply(); });
   img.addEventListener("pointerup", function () { dragging = false; img.style.transition = "transform .15s ease"; });
   apply();
+}
+
+// ── PLEIN ÉCRAN DES PHOTOS ET VIDÉOS DU FIL (2026-12-12) ───────────────────
+// Demande de Benjamin : « dans le fil, quand on clique sur une photo ou une
+// vidéo, je voudrais que ça la mette en plein écran ». Avant, toucher le média
+// ouvrait la page de la publication — elle reste à une tape (le texte, les
+// commentaires), le média, lui, s'ouvre en grand.
+//   · Photo : la visionneuse d'image existante (`openFullImg` : zoom au double
+//     toucher, glisser, retour système). Source = la GRANDE version quand elle
+//     se dérive (`imageGrande`), repli sur celle du fil. Une photo PROTÉGÉE
+//     n'a pas d'adresse lisible : on montre l'image déjà chargée (blob:) ; pas
+//     encore chargée → la page de la publication, comme avant.
+//   · Vidéo : `openFullVideo`, lecteur noir plein écran, la lecture reprend où
+//     le fil en était. Il passe par `lancerVideoPublique` — même porte que le
+//     fil, donc mêmes règles pour les médias protégés et le geste volontaire.
+//   · Tout le reste (couverture sans image, carte d'activité, audio) garde
+//     l'ouverture de la publication.
+function ouvrirMediaFilPleinEcran(evenement, postId, fnOuvrir) {
+  var porte = evenement && evenement.currentTarget;
+  var cible = evenement && evenement.target;
+  function ouvrirPublication() {
+    var fn = (fnOuvrir === "openFeedPost" || fnOuvrir === "openPost") ? window[fnOuvrir] : null;
+    if (typeof fn === "function") return fn(postId);
+    if (typeof openPost === "function") return openPost(postId);
+  }
+  try {
+    // Un contrôle à l'intérieur du média (bouton « ▶ Lire », audio) garde son geste.
+    if (cible && cible.closest && cible.closest("button,audio,a,[data-video-public-play]")) return;
+    var boite = porte && porte.querySelector(".post-media");
+    // Couverture d'ambiance (photo de démonstration ou dégradé de la passion) :
+    // ce n'est pas le média de la publication, elle ouvre la publication.
+    if (!boite || boite.classList.contains("post-cover-photo") || boite.classList.contains("post-cover")) return ouvrirPublication();
+    var video = boite.querySelector("video[data-video-public-src]");
+    if (video) {
+      var src = video.getAttribute("data-video-public-src");
+      if (!src) return ouvrirPublication();
+      var depart = 0;
+      try { depart = video.currentTime || 0; } catch (e) {}
+      try { arreterVideoPublique(video); } catch (e) {}
+      if (evenement) { evenement.preventDefault(); evenement.stopPropagation(); }
+      try { if (window.tel && tel.action) tel.action("fil_media_plein_ecran", { kind: "video" }); } catch (_t) {}
+      return openFullVideo(src, depart, porte);
+    }
+    var img = boite.querySelector("img:not(.post-cover-img)");
+    if (img) {
+      var post = (typeof findPostAnywhere === "function") ? findPostAnywhere(postId) : null;
+      var affichee = img.getAttribute("src") || "";
+      var brute = (post && post.image) || "";
+      var protegee = typeof passioMediaProteges !== "undefined"
+        && !!(passioMediaProteges.parser(brute) || passioMediaProteges.local(brute) || img.hasAttribute("data-pmp-src"));
+      var source;
+      if (protegee) source = /^blob:/i.test(affichee) ? affichee : "";
+      else source = brute ? imageGrande(brute) : affichee;
+      if (!source || safeUrlAttr(source) === "#") return ouvrirPublication();
+      porte.setAttribute("aria-label", "Agrandir la photo");
+      if (evenement) evenement.stopPropagation();
+      try { if (window.tel && tel.action) tel.action("fil_media_plein_ecran", { kind: "photo" }); } catch (_t) {}
+      return openFullImg(source, porte, affichee && affichee !== source ? affichee : "");
+    }
+  } catch (e) {
+    try { if (typeof diagLog === "function") diagLog("ouvrirMediaFilPleinEcran", e && e.message); } catch (_) {}
+  }
+  return ouvrirPublication();
+}
+
+// Ferme le lecteur vidéo plein écran (bouton, Échap, retour système).
+// `depuisRetour` : l'entrée d'historique vient d'être retirée par le navigateur.
+function fermerVisionneuseVideo(depuisRetour) {
+  var v = document.getElementById("fullVideoViewer");
+  if (!v) return false;
+  var video = v.querySelector("video");
+  try { if (video) arreterVideoPublique(video); } catch (e) {}
+  v.remove();
+  if (v.declencheur && v.declencheur.isConnected) { try { v.declencheur.focus({ preventScroll: true }); } catch (e) {} }
+  if (!depuisRetour) { try { if (typeof releaseOverlayHistory === "function") releaseOverlayHistory(); } catch (e) {} }
+  return true;
+}
+
+function openFullVideo(src, depart, declencheur) {
+  if (!src || safeUrlAttr(src) === "#") return false;
+  fermerVisionneuseVideo();
+  var v = document.createElement("div");
+  v.id = "fullVideoViewer";
+  v.setAttribute("role", "dialog");
+  v.setAttribute("aria-modal", "true");
+  v.setAttribute("aria-label", "Vidéo en plein écran");
+  v.tabIndex = -1;
+  v.style.cssText = "position:fixed;inset:0;z-index:99999;background:#000;display:flex;align-items:center;justify-content:center;animation:fadeIn .2s ease;overflow:hidden;";
+  // ⚠️ `src` vient d'une publication, donc potentiellement d'un AUTRE compte :
+  // il n'entre dans la page que par `safeUrlAttr`, et en `data-video-public-src`
+  // (la source n'est posée qu'au lancement, par `lancerVideoPublique`).
+  v.innerHTML = '<div data-video-public-shell style="position:relative;width:100%;height:100%;display:flex;align-items:center;justify-content:center;">' +
+      '<video data-video-public-src="' + safeUrlAttr(src) + '" playsinline preload="auto" style="width:100%;height:100%;object-fit:contain;background:#000;display:block;"></video>' +
+      boutonVideoPubliqueHTML() +
+    '</div>' +
+    '<button type="button" id="_fvv_close" aria-label="Fermer la vidéo" style="position:absolute;top:max(16px,env(safe-area-inset-top));right:16px;z-index:5;width:44px;height:44px;border-radius:50%;border:none;background:rgba(255,255,255,0.16);color:#fff;font-size:20px;cursor:pointer;">✕</button>';
+  document.body.appendChild(v);
+  if (declencheur) v.declencheur = declencheur;
+  // Une entrée d'historique, comme la visionneuse d'image : le retour système
+  // ferme la vidéo au lieu de quitter le fil.
+  try { if (typeof pushOverlayHistory === "function") pushOverlayHistory("video", "#video"); } catch (e) {}
+  var video = v.querySelector("video");
+  var fermer = v.querySelector("#_fvv_close");
+  fermer.onclick = function (e) { e.stopPropagation(); fermerVisionneuseVideo(); };
+  v.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); fermerVisionneuseVideo(); }
+  });
+  if (depart > 0.3) {
+    video.addEventListener("loadedmetadata", function reprendre() {
+      video.removeEventListener("loadedmetadata", reprendre);
+      try { if (isFinite(video.duration) && depart < video.duration - 0.5) video.currentTime = depart; } catch (e) {}
+    });
+  }
+  // Lancé DANS le geste de l'utilisateur : le navigateur l'autorise avec le son.
+  try { lancerVideoPublique(video, true); } catch (e) {}
+  try { fermer.focus({ preventScroll: true }); } catch (e) {}
+  return true;
 }
 
 // FIX 6 — Messages vocaux : le rendu (lecteur, waveform) existait
