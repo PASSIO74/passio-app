@@ -3695,6 +3695,24 @@ tests toujours verts. Corrigé (`/* … */`).
 `response.headers.x_sb_edge_region` doit valoir `eu-west-1` sur les lectures passées par le relais, et la médiane
 d'`execution_time_ms` se compare aux 693 ms ci-dessus.
 
+## 🚦 LE PILOTAGE PASSAIT DEVANT LES UTILISATEURS — ses requêtes font la queue (2026-12-12)
+
+**Demande** (Benjamin, après le lot « région du courtier ») : « fais tout » — trouver où partent les secondes des lectures d'images lentes.
+
+**Mesure d'abord, et elle corrige le lot précédent.** Sur le vrai trafic européen, la médiane du courtier n'a baissé que de 709 à 530 ms (les 232 ms annoncés la veille venaient de mes propres appels, fonction chaude), et la queue n'a pas bougé (p90 2,9 s, max 7,7 s). Les lectures lentes ne sont PAS des démarrages à froid : la lecture à 7 675 ms tourne sur un isolat déjà chaud, sept secondes après une lecture à 554 ms.
+
+**Cause, lue dans `edge_logs`.** À 05:34:30 UTC, l'écran de pilotage s'ouvre sur un téléphone : 8 appels simultanés de la fonction `pilotage`, **305 requêtes PostgREST en cinq secondes** (comptages `count=exact`, RPC d'audience…) contre une base à `max_connections = 60`. Dans les dix secondes qui suivent : Storage met 7 153 ms à servir une photo (54 ms d'ordinaire), `media_projeter_heritage` 7 600 ms, `conv_members` 5 567 ms. Les trois lectures d'images les plus lentes des 24 h (7,7 s, 6,4 s, 3,8 s) tombent toutes sur un appel du pilotage. Et ce n'est pas que l'écran : la veille (`pg_cron`, toutes les 5 min, 287 appels/jour, 5,4 s de médiane) fait la même rafale d'environ 150 requêtes.
+
+**Changement.** `bornerFetch` (`_shared/pilotage.js`) : les requêtes du pilotage vers le projet passent par UNE file par isolat, `PILOTAGE_REQUETES_DE_FRONT = 8` en vol, FIFO, rien d'abandonné ; branchée sur les deux clients (`admin`, `userClient`) par `global.fetch`. Les appels à GitHub et Netlify n'y passent pas.
+
+**Ce qui n'est pas mesuré avant déploiement** : la durée de la veille sous la file (attendu : égale ou plus courte, la base ne s'étouffant plus), et l'absence de faux « illisible » — des lectures de la veille portent leur propre délai (`REMPLISSAGE_DELAI_MS = 4 000`, `CANARI_LECTURE_MS`) qui compte désormais l'attente en file. À contrôler dans `function_edge_logs` (durée des appels `pg_net`) et dans le verdict de la veille ; si un délai saute, monter la borne, pas la retirer.
+
+**Reste de la queue** (lectures à 1,3–2,3 s sans pilotage autour) : démarrage à froid du courtier (+0,6 à 1,2 s mesuré sur le premier appel d'un isolat) et rafale du démarrage de l'app elle-même (71 requêtes en 5 s) — lots suivants.
+
+**Verrou** : `tests/unit/pilotage.test.mjs` « débit du pilotage » (pic, FIFO, place rendue sur erreur, borne absurde, câblage des deux clients). **Retour arrière** : revert — les clients reprennent `fetch`.
+
+**Contre-revue `audit-passio` (sur f295004, avant fusion) — deux P2 corrigés.** ① La file est commune à tout l'isolat et rien ne pose de délai : huit requêtes pendues auraient bloqué la veille et l'alerte jusqu'au recyclage → une place n'est tenue que `PILOTAGE_TENUE_PLACE_MS` (10 s), la requête continue mais ne compte plus. ② `userClient.auth.getUser()` passait par la file AVANT le contrôle d'accès et le plafond de débit (fonction en `--no-verify-jwt`) : un flot d'appels sans jeton remplissait la file de la veille → seul `admin` y passe. ③ La relecture des comptes partait par lots de 10 sous un délai de 3 s lancé à l'appel : plus large que la file, ses derniers comptes attendaient compteur lancé, et une panne rouge pouvait tomber en « vérification incomplète » → lots de 4. Le test mesure désormais le pic sur une borne absurde (la mutation « illimité » survivait) et la requête pendue. Leçon : **borner un débit couple ce qui était indépendant** — tout délai posé en amont compte désormais l'attente, et toute entrée non authentifiée devient un moyen de remplir la file.
+
 ## ⏰ LE COURTIER EST RÉVEILLÉ AU CHARGEMENT DE L'APP (2026-12-12)
 
 **Mesure.** Peu de trafic : la fonction `private-media` s'endort entre deux visites. Le premier appel d'un isolat coûte +0,6 à 1,2 s (journaux : 1 421 ms puis 198 ms ; 834 puis 210 ; au banc par le relais : 1,44 s puis 0,62 s). C'est la première photo du fil qui le payait, sous les yeux.
