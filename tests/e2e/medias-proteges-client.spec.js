@@ -227,6 +227,51 @@ test.describe('medias proteges client synthetique',()=>{
       expect(await page.evaluate(()=>new Promise(ok=>{const r=indexedDB.open('passio_photos_publiques_v1');r.onsuccess=()=>{const db=r.result,q=db.transaction('meta').objectStore('meta').getAllKeys();q.onsuccess=()=>{db.close();ok([q.result.some(k=>k.includes('/p0/')),q.result.some(k=>k.includes('/p1/'))]);};};}))).toEqual([false,true]);
     });
 
+    // Contre-revue d'attaque du 2026-12-12 : la visionneuse plein écran RECOPIE l'adresse blob hors des cibles du module.
+    test('confirmation refusee : la visionneuse et toute copie de la photo provisoire partent aussi',async({page})=>{
+      await garder(page,srv);await relancer(page,srv.A);
+      let lacher;const porte=new Promise(r=>lacher=r);
+      await page.route('**'+v(srv.A,'public'),async route=>{await porte;await route.fulfill({status:404,headers:{'Cache-Control':'private, no-store'},body:''});});
+      await poser(page,v(srv.A,'public'),'pub');await peinte(page,'pub');
+      await page.evaluate(()=>{const src=document.getElementById('pub').src,vis=document.createElement('div');vis.id='fullImgViewer';vis.innerHTML='<img id="_fiv_img"><a id="fiv_dl">Télécharger</a>';document.body.append(vis);vis.querySelector('img').src=src;vis.querySelector('a').href=src;const libre=document.createElement('img');libre.id='copie';libre.src=src;document.body.append(libre);});
+      expect(await page.locator('#fullImgViewer').count()).toBe(1); // témoin : tant que rien n'est tranché, la visionneuse reste
+      lacher();await expect.poll(async()=>(await etat(page)).retirees).toBe(1);
+      expect(await page.locator('#fullImgViewer').count()).toBe(0);
+      expect(await page.locator('#copie').getAttribute('src')).toBeNull();
+      expect(String(await page.locator('#pub').getAttribute('src'))).not.toMatch(/^blob:/);
+    });
+
+    test('confirmation qui ne revient pas : retiree a l echeance de 5 s, puis plus rien n est peint depuis l appareil',async({page})=>{
+      await garder(page,srv);await poser(page,`/private-media/posts/public/${srv.B}/v720`,'pub2');await peinte(page,'pub2');
+      await expect.poll(async()=>(await etat(page)).posees,{timeout:8000}).toBe(2);await relancer(page,srv.A);
+      // Le réseau « répond » (navigator.onLine vrai) mais rien ne revient jamais.
+      await page.route('**/private-media/posts/public/**',()=>{});
+      const t0=Date.now();await poser(page,v(srv.A,'public'),'pub');await poser(page,`/private-media/posts/public/${srv.B}/v720`,'pub2');
+      await peinte(page,'pub');await peinte(page,'pub2');
+      await expect.poll(async()=>(await etat(page)).retirees,{timeout:9000}).toBe(2);
+      expect(Date.now()-t0).toBeLessThan(9000);
+      expect(await etat(page)).toMatchObject({eteint:true,confirmees:0});
+    });
+
+    test('octets gardes d une autre taille que l objet servi : retires et effaces',async({page})=>{
+      await garder(page,srv);
+      await page.evaluate(()=>new Promise(ok=>{const r=indexedDB.open('passio_photos_publiques_v1');r.onsuccess=()=>{const db=r.result,tx=db.transaction('images','readwrite'),m=tx.objectStore('images'),q=m.getAll();q.onsuccess=()=>q.result.forEach(e=>{const b=new Uint8Array(e.octets.byteLength+1);b.set(new Uint8Array(e.octets));e.octets=b.buffer;m.put(e);});tx.oncomplete=()=>{db.close();ok();};};}));
+      await relancer(page,srv.A);await poser(page,v(srv.A,'public'),'pub');
+      await expect.poll(async()=>(await etat(page)).retirees).toBe(1);
+      await expect.poll(()=>compte(page,'images')).toBe(0);
+      await peinte(page,'pub'); // le chemin ordinaire a repris : la vraie photo
+    });
+
+    test('refus retenu sans trace lisible ; ce qui a plus de trois jours part au balayage',async({page})=>{
+      await poser(page,v(srv.A,'private'),'priv');await peinte(page,'priv');await garder(page,srv);await vide(page);
+      const cles=()=>page.evaluate(()=>new Promise(ok=>{const r=indexedDB.open('passio_photos_publiques_v1');r.onsuccess=()=>{const db=r.result,q=db.transaction('meta').objectStore('meta').getAllKeys();q.onsuccess=()=>{db.close();ok(q.result);};};}));
+      await expect.poll(async()=>(await cles()).length).toBe(2);
+      const k=await cles();expect(k.filter(x=>/^non:[0-9a-f]{64}$/.test(x)).length).toBe(1);expect(k.some(x=>x.includes('/private/'))).toBe(false);
+      await page.evaluate(()=>new Promise(ok=>{const r=indexedDB.open('passio_photos_publiques_v1');r.onsuccess=()=>{const db=r.result,tx=db.transaction('meta','readwrite'),m=tx.objectStore('meta'),q=m.getAll();q.onsuccess=()=>q.result.forEach(e=>{e.pose=Date.now()-4*86400000;m.put(e);});tx.oncomplete=()=>{db.close();ok();};};}));
+      await page.evaluate(()=>passioMediaProteges.cachePhotos.balayer());
+      expect(await compte(page,'meta')).toBe(0);expect(await compte(page,'images')).toBe(0);
+    });
+
     test('base qui ne repond pas : l image s affiche quand meme par le reseau, le cache s eteint',async({page})=>{
       await page.addInitScript(()=>{IDBFactory.prototype.open=function(){return {};};});await relancer(page,srv.A);
       for(let i=0;i<6;i++)await poser(page,`/private-media/posts/q${i}/${srv.A}/v720`,'q'+i);
