@@ -22,6 +22,7 @@
 - 🧭 AUDIT DES ROUTES NETLIFY — netlify.toml l'emportait sur _headers (2026-11-15)
 - 🤝 « TU Y VAS AVEC QUELQU'UN ? » — le participant invite à son tour (2026-11-30)
 - 📲 BANDEAU « INSTALLER » — un lien partagé, puis UN bouton (2026-12-01)
+- 🧲 LA PAGE D'UNE PASSION SE PARTAGE — `/passion/<id>`, et on y publie (2026-12-12)
 
 ---
 
@@ -406,3 +407,70 @@ suite l'appelle par `passio_installer_test="1"`. Verrou : `tests/e2e/installer-b
 > chargement, pour tout visiteur — fiche « L'INSTALLATION SE PROPOSE DE NOUVEAU DÈS LA PREMIÈRE OUVERTURE » de
 > `docs/journal/comptes-inscription-legal.md`.
 
+---
+
+## 🧲 LA PAGE D'UNE PASSION SE PARTAGE — `/passion/<id>`, et on y publie (2026-12-12)
+
+Demande de Benjamin : « il faut pouvoir partager une page de passion complète à l'extérieur de l'app — là je
+voudrais envoyer le lien de la passion Métallerie dans un groupe WhatsApp pour qu'ils mettent du contenu, mais je
+ne peux pas ». **Mesuré avant** : la page d'une passion (`openPassionExplorer`, une modale) n'avait ni bouton de
+partage ni adresse — aucun routeur ne lisait un lien de passion, l'Edge Function ne connaissait que `/p/ /u/ /e/`.
+La cinquième boucle de partage n'existait pas, et c'est celle qui sert à remplir une passion.
+
+**Ce qui est posé** (interface : `docs/lots-ui/40-PARTAGE-PAGE-PASSION-2026-12-12.md`) :
+① `lienPartageDe("passion", id)` (app-06) — `/passion/<id>` en production, `#passion-<id>` ailleurs. Un MOT et pas
+une lettre : posté dans un groupe, le lien dit ce qu'il ouvre avant qu'on le touche. `compacterLienPartage` (app-02)
+compacte aussi cette forme (`?s=`) ; le service worker la traite comme `/p/` (jamais en cache, hors ligne → lien profond).
+② **Le routeur `_ouvrirLienPartage` lit `#passion-<id>`** (mêmes règles ①–⑤), plus trois propres : ⑧ la passion est
+lue UNE fois en base (`passions`, lisible par tous ; une seconde lecture sur panne) et retenue pour la session
+(`PassioPassions.retenirLue`, même chemin que `resoudreNomsManquants`) — hors ligne, l'appareil tranche seul
+(`passionById` : son générique n'a pas d'`id`, c'est ce qui le distingue d'une vraie passion) ; ⑨ seule une passion
+ACTIVE s'ouvre, et c'est la BASE qui le dit, même pour une passion que l'appareil sait nommer — retirée par la
+modération, « Cette passion n'est plus disponible » ; ⑩ une page de ses publications est lue EN MÊME TEMPS
+(`supaLoadPosts(0, null, { pagePassions })`, bornée à 2,5 s, `feedAddRealtimePost`) — arrivée plus tard, elle est
+repeinte dans la page (`pexRafraichirPublications`, hôte `#pexPublications`).
+⚠️ **UNE RÉPONSE DÉFINITIVE VIDE L'ADRESSE, UNE ABSENCE DE RÉPONSE LA GARDE** (`_lienPassionConclure`, seconde
+contre-revue) : forme invalide, absente de la base ET inconnue de l'appareil, ou retirée → le hash part, sinon il
+restait la première entrée d'historique — chaque fenêtre fermée depuis le Fil y retombait (`hashchange`, toast
+« Passion introuvable » de nouveau) et `lienProfond()` (first-run) bloquait la carte de bienvenue. Sans réponse (hors
+ligne, base muette) → « Impossible d'ouvrir cette passion pour l'instant », l'adresse est GARDÉE pour un rechargement
+(règle ④), et un retour arrière qui y retombe ne réarme pas le routeur dans la session (`_lienPassionAbandons`).
+③ **Aperçu** : `apercuPassion` (cœur PUR) — « <emoji> <nom> sur PASSIO », la photo PARTAGÉE de la passion (seau
+public, règle ⑤), sinon l'illustration du référentiel (`/img/passions/<id>.webp`, `curated`/`legacy` seulement —
+192 px, d'où `petite` → carte `summary`) ; lecture `status=eq.active` sous anon, UNE seule.
+④ **Le visiteur** : « Publier » → porte de compte ; la page (modale) est REMPLACÉE par la porte, d'où `data-pex-page`
+lu par `cibleOuverte` (first-run) pour la rouvrir après la création du compte (`rouvrirCible`, ou
+`ouvrirLienPassion(id, rappel)` quand l'appareil ne la nomme pas encore — poser le hash y serait écrasé par le
+`goTo` qui suit dans la même tâche) ; « Continuer à explorer » la rend (`continuerExploration`), et le
+« ← Continuer à explorer » du formulaire aussi (`retourExploration`).
+⚠️ **LA CONTRE-REVUE A TROUVÉ LE TROU APRÈS 8 TESTS VERTS** : `ouvrirAuth` (« Créer mon compte ») ferme la porte
+puis RÉÉCRIT `retour.cible = cibleOuverte()` — or la page avait été remplacée par la porte : la cible devenait
+`null`, et le compte créé retombait sur le Fil. Les cas ④ et ⑧ s'arrêtaient au bouton « Continuer », jamais à
+« Créer mon compte ». Remède : la cible passion relevée par CETTE porte (même action) est gardée
+(`passionGardee`) ; verrou ⑨ (le parcours entier, jusqu'à `apresAuthentification`).
+⚠️ **Une ouverture PROGRAMMÉE appartient au compte ET à l'écran qui l'ont demandée** : un autre `MY_UID` ou un
+autre écran principal l'annule ; une FENÊTRE ouverte entre-temps la fait attendre (20 essais, compteur à part) au
+lieu d'être recouverte ; un hash de lien RESTÉ dans l'adresse (règle ④) ne la remplace pas — seul un lien NOUVEAU
+(`hashchange`) le fait ; elle ne touche pas à l'adresse. La lecture ⑧/⑩ se règle dans tous les cas
+(`.then(fin, fin)`) : un rejet laissait `_lienPassionEnVol` levé pour la session.
+⚠️ **`#passion-<id>` est un préfixe RÉSERVÉ AU PARTAGE**, comme `#post-<id>` : la page pose « #modal ».
+⚠️ **« metallerie » est AUSSI une passion d'exemple** (`PASSIONS_EXEMPLES`, app-01) : un banc qui veut exercer la
+lecture en base ⑧ doit prendre un identifiant que rien ne connaît — le premier jet du cas ⑥ était vert pour une
+autre raison que la sienne.
+⚠️ **Le cas ⑧ ne mesurait pas l'adresse au bon moment** : la page pose « #modal » par-dessus, si bien que
+« l'adresse n'est pas vide » restait vrai sur le défaut. Il la mesure APRÈS fermeture (retour sur « #explore »).
+⚠️ **« Cuisine » a des dizaines d'exemples** : la page n'en montre que six, une publication réelle arrivée en retard
+y est classée loin derrière — le cas ⑩ prend une passion sans exemple.
+**Résidu nommé** : une confirmation d'e-mail ouverte dans un AUTRE navigateur (iPhone : WhatsApp ne partage pas le
+stockage de Safari) ne retrouve pas la page — la mémoire du retour est locale. Le compte arrive au Fil ; la passion
+se retrouve par la recherche.
+Verrous : `tests/unit/apercu-liens.test.mjs` ⑯ (4), `tests/e2e/partage-page-passion.spec.js` (10) et
+`tests/integration/outils-netlify-edge.test.mjs` (la route `/passion/*` au manifeste), **éprouvés par RÉINJECTION
+de dix-neuf mutations, chacune rouge** : routeur muet, lecture en base neutralisée, passion retirée ouverte,
+partage hors `lienPartageDe`, coupure ignorée, cible passion oubliée, « Continuer » sans rouvrir, ouverture
+programmée qui vide l'adresse, visiteur sans porte, `ouvrirAuth` qui oublie la page, formulaire quitté sans la
+page, pas de repeint tardif, appareil consulté avant la base, hash resté adopté, ouverture par-dessus une fenêtre,
+lien mort gardé, retour arrière qui réarme le routeur, changement d'écran ignoré, lien sans réponse vidé.
+⚠️ La mutation « retour arrière qui réarme » restait VERTE tant que le cas ⑤ comptait les toasts au bout de 2,5 s
+(le second cycle n'en sort qu'après ~8 s) : il lit désormais l'état du routeur (`_lienPartage` nul).
+`liens-partage-post-profil.spec.js` ⑪ suit la branche du service worker.

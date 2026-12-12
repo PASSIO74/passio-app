@@ -609,7 +609,8 @@
   // sont donc reconnues — mais la vérité, c'est l'ÉCRAN, pas le hash : voir
   // `ecranOccupe()`, qui regarde ce qui est réellement affiché.
   // `user-` : le lien de partage d'un profil (app-06, 2026-10-03).
-  var RE_LIEN_PROFOND = /^#(reel=|irl-event-|irl-checkin-|event-|post-|user-|profil-|conv-)/;
+  // `passion-` : le lien de partage de la page d'une passion (app-06, 2026-12-12).
+  var RE_LIEN_PROFOND = /^#(reel=|irl-event-|irl-checkin-|event-|post-|user-|passion-|profil-|conv-)/;
 
   function lienProfond() {
     try { return RE_LIEN_PROFOND.test(window.location.hash || ""); } catch (e) { return false; }
@@ -1696,7 +1697,7 @@
       + '<div class="fr-gate-actions">'
       +   '<button type="button" class="btn primary block" onclick="PassioFirstRun.allerInscription(\'' + escapeJsArg(ctx) + '\')">Créer mon compte</button>'
       +   '<button type="button" class="btn ghost block" onclick="PassioFirstRun.allerConnexion(\'' + escapeJsArg(ctx) + '\')">J\'ai déjà un compte</button>'
-      +   '<button type="button" class="btn ghost block fr-gate-stay" onclick="closeModal()">Continuer à explorer</button>'
+      +   '<button type="button" class="btn ghost block fr-gate-stay" onclick="PassioFirstRun.continuerExploration()">Continuer à explorer</button>'
       + '</div>';
   }
 
@@ -1759,6 +1760,11 @@
         var art = pd.querySelector("[data-postid]");
         if (art && art.getAttribute("data-postid")) return { genre: "publication", id: art.getAttribute("data-postid") };
       }
+      // La page d'une PASSION (2026-12-12) est une modale : la porte de compte la
+      // REMPLACE (`openModal` n'empile pas). Sans ce relevé, « Publier » depuis
+      // un lien partagé ramenait le nouveau compte sur le Fil, la page perdue.
+      var pex = document.querySelector("#modalBackdrop.active [data-pex-page]");
+      if (pex && pex.getAttribute("data-pex-page")) return { genre: "passion", id: pex.getAttribute("data-pex-page") };
     } catch (e) {}
     return null;
   }
@@ -1779,8 +1785,27 @@
           && typeof findPostAnywhere === "function" && findPostAnywhere(c.id)) openPost(c.id);
       else if (c.genre === "activite" && typeof openEventDetails === "function") openEventDetails(c.id);
       else if (c.genre === "bobine" && typeof openReelById === "function") openReelById(c.id);
+      else if (c.genre === "passion" && typeof openPassionExplorer === "function" && typeof passionById === "function") {
+        // Seulement si l'appareil la NOMME déjà : sinon `passionById` rendrait
+        // « ✨ Passion ». Le routeur de lien sait la lire en base (app-06,
+        // `ouvrirLienPassion`) — c'est le repli de `apresAuthentification`.
+        var pc = passionById(c.id);
+        if (pc && pc.id === c.id && pc.label) openPassionExplorer(c.id, "", pc.label);
+      }
     } catch (e) { journal("rouvrir cible", e); }
     return memeCible(cibleOuverte(), c);
+  }
+
+  // « Continuer à explorer » depuis la porte de compte. La page d'une passion
+  // est une modale que la porte a REMPLACÉE : continuer, c'est la retrouver —
+  // pas tomber sur le Fil (2026-12-12). Pour toute autre cible, rien ne
+  // change : le contenu est resté ouvert sous la porte.
+  function continuerExploration() {
+    try { if (typeof closeModal === "function") closeModal(); } catch (e) {}
+    try {
+      var r = prefs().retour;
+      if (r && r.cible && r.cible.genre === "passion") rouvrirCible(r.cible);
+    } catch (e) { journal("continuer exploration", e); }
   }
 
   function mesurerScroll() {
@@ -1804,6 +1829,16 @@
   function ouvrirAuth(mode, ctx, discussionId) {
     var discussion = ctx === "commenter" && discussionId && estVisiteur();
     if (discussion) memoriserRetour(ctx);
+    // La page d'une PASSION est une MODALE (2026-12-12) : la porte qui mène ici
+    // l'a déjà REMPLACÉE, et `cibleOuverte()` ne la voit plus après la fermeture
+    // ci-dessous. Sa cible, relevée par `memoriserRetour` à l'ouverture de CETTE
+    // porte (même action), est gardée — sinon le compte créé retombait sur le
+    // Fil, la page perdue (contre-revue du 2026-12-12).
+    var passionGardee = null;
+    try {
+      var _r0 = prefs().retour;
+      if (!discussion && _r0 && _r0.cible && _r0.cible.genre === "passion" && _r0.action === (ctx || "")) passionGardee = _r0.cible;
+    } catch (e) {}
     try { closeModal(); } catch (e) {}
     var onb = document.getElementById("onboarding");
     if (!onb) return;
@@ -1820,7 +1855,7 @@
       try {
         var _p = prefs();
         if (!_p.retour) _p.retour = { screen: ecranActif() || "feed", hash: "", action: ctx || "", scroll: mesurerScroll() };
-        _p.retour.cible = discussion ? { genre: "discussion", id: discussionId } : cibleOuverte();
+        _p.retour.cible = discussion ? { genre: "discussion", id: discussionId } : (cibleOuverte() || passionGardee);
         sauverPrefs();
       } catch (e) {}
     }
@@ -1940,6 +1975,9 @@
     // LOT-2 (PAR-C01) : le contenu est resté ouvert SOUS le formulaire —
     // « continuer à explorer », c'est le retrouver tel quel, sans changer d'écran.
     if (cibleOuverte()) return;
+    // La page d'une PASSION, elle, a été remplacée par la porte (une modale) :
+    // la retrouver, c'est la rouvrir (2026-12-12).
+    if (retour && retour.cible && retour.cible.genre === "passion" && rouvrirCible(retour.cible)) return;
     try { document.body.classList.add("screen-feed-active"); } catch (e) {}
     // ⚠️ AUCUN RÉARMEMENT DE L'ACCUEIL ICI, ET C'EST DÉLIBÉRÉ. Le budget de
     // `planifierAccueil` se consomme bien pendant que le formulaire occupe
@@ -2776,6 +2814,11 @@
           setTimeout(rappelerSurLaFiche, 400);
           return;
         }
+        // Une passion que l'appareil ne nomme pas encore (créée dans l'app, ou
+        // référentiel pas encore chargé) : le routeur de lien la lit, l'ouvre,
+        // puis le rappel s'affiche dessus (app-06, 2026-12-12).
+        if (r && r.cible && r.cible.genre === "passion"
+            && typeof ouvrirLienPassion === "function" && ouvrirLienPassion(r.cible.id, rappelerSurLaFiche)) return;
         // Après la confirmation d'e-mail, la fiche peut manquer du nouveau
         // cache. Son hash d'historique (#event-…) ne rouvre pas l'invitation.
         if (r && r.cible && r.cible.genre === "activite"
@@ -3028,6 +3071,7 @@
     retourExploration: retourExploration,
     fermerAuthParRetour: fermerAuthParRetour,
     cibleOuverte: cibleOuverte,
+    continuerExploration: continuerExploration,
     migrerPreferences: migrerPreferences,
     // Exposée pour que le verrou interroge la RÈGLE réelle plutôt qu'une copie
     // recopiée dans le test — une copie ne prouverait que sa propre cohérence.

@@ -107,7 +107,7 @@ test('bundle natif des cinq Edge canonicales, manifeste et sources ESZIP vérifi
     assert.deepEqual(nodeFetches, ['https://edge.netlify.com/version.txt'], 'SEUL_CHECK_TYPES_OPTIONNEL_REFUSE');
     const manifeste = JSON.parse(await fsp.readFile(path.join(dist, 'manifest.json'), 'utf8'));
     assert.deepEqual(manifeste, resultat.manifest); assert.equal(manifeste.bundler_version, '16.2.0');
-    assert.deepEqual(manifeste.routes.map(r => [r.function, r.path]).sort(), [['apercu', '/e/*'], ['apercu', '/p/*'], ['apercu', '/u/*'], ['geo', '/geo'], ['private-media', '/private-media/*']]);
+    assert.deepEqual(manifeste.routes.map(r => [r.function, r.path]).sort(), [['apercu', '/e/*'], ['apercu', '/p/*'], ['apercu', '/passion/*'], ['apercu', '/u/*'], ['geo', '/geo'], ['private-media', '/private-media/*']]);
     assert.deepEqual(manifeste.post_cache_routes.map(r => [r.function, r.path]).sort(), [['demo', '/demo/*'], ['media', '/media/*']]);
     assert.equal(manifeste.bundles.length, 1);
     const asset = manifeste.bundles[0]; assert.equal(asset.format, 'eszip2'); assert.match(asset.asset, /^[a-f0-9]{64}\.eszip$/);

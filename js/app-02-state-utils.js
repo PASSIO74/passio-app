@@ -4684,13 +4684,13 @@ function unlockBodyScroll(owner) {
 // Les identifiants de boutons historiques (_shareOutBtn, _shareInFeedBtn,
 // _shareEvOutBtn, _shareEvInFeedBtn) sont gardés : le code de republication les
 // désactive pendant l'écriture, et des suites les visent.
-//   o = { quoi: "publication"|"bobine"|"activité"|"profil", titre, auteur, extrait,
+//   o = { quoi: "publication"|"bobine"|"activité"|"profil"|"passion", titre, auteur, extrait,
 //         vignette, url, message, voit, idEnvoyer, idRepublier, republier, inviter }
 // ═══════════════════════════════════════════════════════════════════════════
 function ouvrirFeuillePartage(o) {
   o = o || {};
   var quoi = o.quoi || "publication";
-  var titres = { publication: "Partager cette publication", bobine: "Partager cette bobine", "activité": "Partager cette activité", profil: "Partager ce profil", story: "Partager cette story" };
+  var titres = { publication: "Partager cette publication", bobine: "Partager cette bobine", "activité": "Partager cette activité", profil: "Partager ce profil", story: "Partager cette story", passion: "Partager cette passion" };
   var signe = /[?&]inv=/.test(String(o.url || ""));
   // Le lien partagé est la forme COMPACTE (`?s=`) — `signe` est lu avant.
   o.url = compacterLienPartage(o.url);
@@ -4741,14 +4741,15 @@ function ouvrirFeuillePartage(o) {
 // le suivi sans son `lk_` (10). L'Edge Function (`lireJetonPartage`,
 // netlify/lib/apercu-coeur.js) et le service worker le redéploient en
 // `?plk=…&inv=…` vers le lien profond : l'application ne voit RIEN changer.
-// Seule la forme courte `/[pue]/<id>` est compactée (en local, le lien profond
+// Seule la forme courte `/[pue]/<id>` (et `/passion/<id>`, 2026-12-12) est
+// compactée (en local, le lien profond
 // en hash garde ses paramètres longs, que l'app lit directement) ; un
 // paramètre hors forme laisse le lien INTACT plutôt que de perdre une donnée.
 // ═══════════════════════════════════════════════════════════════════════════
 function compacterLienPartage(url) {
   var s = String(url == null ? "" : url);
   try {
-    var m = /^(https?:\/\/[^\/?#]+\/[pue]\/[A-Za-z0-9_-]{1,100})\?([^#]*)$/.exec(s);
+    var m = /^(https?:\/\/[^\/?#]+\/(?:[pue]|passion)\/[A-Za-z0-9_-]{1,100})\?([^#]*)$/.exec(s);
     if (!m) return s;
     var inv = null, plk = null, autre = false;
     new URLSearchParams(m[2]).forEach(function (v, k) {

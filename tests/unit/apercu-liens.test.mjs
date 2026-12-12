@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   analyserChemin, destination, lireJetonPartage, estRobotApercu, texteBorne, echapper, imageSure,
-  apercuPublication, apercuProfil, apercuActivite, pageApercu, dateActivite,
+  apercuPublication, apercuProfil, apercuActivite, apercuPassion, pageApercu, dateActivite,
   TITRE_GENERIQUE,
 } from "../../netlify/lib/apercu-coeur.js";
 import apercu from "../../netlify/edge-functions/apercu.js";
@@ -68,7 +68,16 @@ const BASE = {
     { id: UUID, username: "Léa", bio: "Cycliste du dimanche", avatar_url: CDN + "avatars/lea.jpg", is_private: false },
     { id: "a0000000-0000-4000-8000-000000000001", username: "Discret", bio: "Bio secrète", avatar_url: CDN + "avatars/d.jpg", is_private: true },
   ],
-  passions: [{ id: "cyclisme", label: "Vélo et cyclisme", status: "active" }],
+  passions: [
+    { id: "cyclisme", label: "Vélo et cyclisme", status: "active", emoji: "🚴", source: "curated", photo_url: null },
+    // Passion CRÉÉE dans l'application, avec sa photo partagée (le cas Metallerie, 2026-12-12).
+    { id: "metallerie", label: "Metallerie", status: "active", emoji: "✨", source: "user_suggested",
+      photo_url: SUPA_PUB + "content/passion_photos/" + "812aee2b-214f-4949-931e-842599b6d68b/passion_metallerie_1.jpg.v720.webp" },
+    // Créée dans l'application, sans photo : ni image partagée, ni illustration du référentiel.
+    { id: "nouvelle", label: "Nouvelle passion", status: "active", emoji: "✨", source: "user_suggested", photo_url: null },
+    // Retirée par la modération.
+    { id: "retiree", label: "Passion retirée", status: "archived", emoji: "✨", source: "user_suggested", photo_url: null },
+  ],
   events: [{ id: "ev1", title: "Randonnée au Salève", date_at: "2026-10-10 16:30:00", city: "Annecy", emoji: "🥾", cover_url: null, status: "active" }],
 };
 
@@ -338,4 +347,85 @@ test("⑮ ter imageSure refuse une URL du bon hôte dont le chemin porte un guil
   // Les formes LÉGITIMES tiennent toujours : la garde ne coupe pas le service.
   assert.equal(imageSure(CDN + "photos/u/x.jpg"), DIRECT + "photos/u/x.jpg");
   assert.equal(imageSure(SUPA_PUB + "content/avatars/u/a.webp"), DIRECT + "avatars/u/a.webp");
+});
+
+// ── ⑯ La page d'une PASSION (2026-12-12) ─────────────────────────────────
+// Demande de Benjamin : envoyer le lien de la passion « Metallerie » dans un
+// groupe WhatsApp pour que les gens viennent y publier. Même enveloppe, même
+// règles ; une passion est un contenu PUBLIC (`passions` est lisible par tous),
+// mais son libellé peut avoir été tapé par quelqu'un (passion créée dans l'app).
+test("⑯ /passion/<id> est un lien court, et vise #passion-<id>", () => {
+  assert.deepEqual(analyserChemin("/passion/metallerie"), { type: "passion", id: "metallerie", hash: "#passion-", chemin: "/passion/metallerie" });
+  assert.equal(analyserChemin("/passion/musique-metal/").id, "musique-metal");
+  for (const mauvais of ["/passion/", "/passion/a/b", "/passion/..", "/passion/%2e%2e", "/passion/a%20b", "/passions/metallerie",
+    "/passion", "/Passion/metallerie", "/passion/" + "a".repeat(101), "/passion/a\"b", "/xpassion/a"]) {
+    assert.equal(analyserChemin(mauvais), null, mauvais);
+  }
+  const c = analyserChemin("/passion/metallerie");
+  assert.equal(destination(c, ""), "/#passion-metallerie");
+  assert.equal(destination(c, "?s=gSruKyFPSUmTHoQlmbbWiwab12cd34ef"),
+    "/?plk=lk_ab12cd34ef&inv=812aee2b-214f-4949-931e-842599b6d68b#passion-metallerie");
+});
+
+test("⑯ bis l'aperçu d'une passion : son nom, sa photo partagée ou son illustration, jamais une passion retirée", () => {
+  const velo = apercuPassion(BASE.passions[0]);
+  assert.equal(velo.titre, "🚴 Vélo et cyclisme sur PASSIO");
+  assert.match(velo.description, /^Rejoins les passionnés de Vélo et cyclisme : /);
+  assert.equal(velo.image, "https://passio-app.netlify.app/img/passions/cyclisme.webp");
+  assert.equal(velo.petite, true);
+  const metal = apercuPassion(BASE.passions[1]);
+  assert.equal(metal.titre, "✨ Metallerie sur PASSIO");
+  assert.equal(metal.image, DIRECT + "passion_photos/812aee2b-214f-4949-931e-842599b6d68b/passion_metallerie_1.jpg.v720.webp");
+  assert.equal(metal.petite, false);
+  // Créée dans l'app, sans photo : aucune illustration inventée (elle n'existe pas).
+  assert.equal(apercuPassion(BASE.passions[2]).image, null);
+  assert.equal(apercuPassion(BASE.passions[3]).titre, TITRE_GENERIQUE);
+  assert.equal(apercuPassion(null).titre, TITRE_GENERIQUE);
+  assert.equal(apercuPassion({ id: "x", label: "  ", status: "active" }).titre, TITRE_GENERIQUE);
+  // Un identifiant hors forme n'entre jamais dans l'URL de l'illustration.
+  assert.equal(apercuPassion({ id: "../x", label: "X", status: "active", source: "curated" }).image, null);
+  // Une photo hors du seau public est refusée (règle ⑤) — et rien ne la remplace pour une passion créée.
+  assert.equal(apercuPassion({ ...BASE.passions[1], photo_url: "https://evil.example/x.jpg" }).image, null);
+});
+
+test("⑯ ter un humain est renvoyé vers la page ; un robot lit la passion ACTIVE, une fois, sous anon", async () => {
+  const h = await appeler("/passion/metallerie?s=ab12cd34ef", UA_IPHONE);
+  assert.equal(h.r.status, 302);
+  assert.equal(h.r.headers.get("location"), "https://passio-app.netlify.app/?plk=lk_ab12cd34ef#passion-metallerie");
+  assert.equal(h.lectures.length, 0);
+  const { r, corps, lectures } = await appeler("/passion/metallerie", UA_WHATSAPP);
+  assert.equal(r.status, 200);
+  assert.match(r.headers.get("content-security-policy"), /default-src 'none'.*sandbox/);
+  assert.ok(corps.includes('<meta property="og:title" content="✨ Metallerie sur PASSIO">'), corps);
+  assert.ok(corps.includes('<meta property="og:image" content="' + DIRECT + 'passion_photos/'), corps);
+  assert.ok(corps.includes('name="twitter:card" content="summary_large_image"'));
+  assert.ok(corps.includes('<meta property="og:url" content="https://passio-app.netlify.app/passion/metallerie">'));
+  assert.ok(corps.includes('<a href="https://passio-app.netlify.app/#passion-metallerie">'));
+  assert.equal(lectures.length, 1);
+  assert.equal(lectures[0].table, "passions");
+  assert.deepEqual(lectures[0].filtres, { id: "eq.metallerie", status: "eq.active" });
+  const charge = JSON.parse(Buffer.from(String(lectures[0].cle).split(".")[1], "base64url").toString());
+  assert.equal(charge.role, "anon");
+  // L'illustration du référentiel fait 192 px : petite carte.
+  const velo = await appeler("/passion/cyclisme", UA_FACEBOOK);
+  assert.ok(velo.corps.includes('og:image" content="https://passio-app.netlify.app/img/passions/cyclisme.webp"'));
+  assert.ok(velo.corps.includes('name="twitter:card" content="summary"'));
+  // Retirée par la modération : l'aperçu générique, sans un mot de la passion.
+  const retiree = await appeler("/passion/retiree", UA_WHATSAPP);
+  assert.equal(retiree.r.status, 200);
+  assert.ok(!retiree.corps.includes("Passion retirée"));
+  assert.ok(retiree.corps.includes("<title>" + TITRE_GENERIQUE + "</title>"));
+  assert.ok(retiree.corps.includes('<a href="https://passio-app.netlify.app/#passion-retiree">'));
+});
+
+test("⑯ quater un libellé, un emoji et une photo de passion hostiles : la page garde EXACTEMENT ses balises", async () => {
+  const base = { passions: [{ id: "pinj", label: "</title><script>alert(1)</script>\"><img src=x onerror=alert(2)>",
+    emoji: "<b>", status: "active", source: "user_suggested", photo_url: "javascript:alert(3)" }] };
+  const { r, corps } = await appeler("/passion/pinj", UA_IMESSAGE, base);
+  assert.equal(r.status, 200);
+  assert.deepEqual(balisesDe(corps), BALISES_GABARIT, corps);
+  const horsGabarit = corps.replace(/<\/?(?:!doctype|html|head|meta|title|body|p|a)\b[^>]*>/gi, "");
+  assert.ok(!/[<>]/.test(horsGabarit), horsGabarit.slice(0, 200));
+  assert.ok(!/javascript:/i.test(corps));
+  assert.ok(corps.includes('og:image" content="https://passio-app.netlify.app/icon-512.png"'));
 });

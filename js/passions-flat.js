@@ -1260,6 +1260,22 @@
     } catch (e) { journal("noms_serveur_sync", e); }
   }
 
+  // Une passion lue en base par un appelant — le lien partagé d'une passion
+  // (app-06, `_lienPartageChercherPassion`, 2026-12-12) : nommée pour la
+  // session, exactement comme celles de `resoudreNomsManquants`. ACTIVE
+  // seulement : une passion retirée par la modération ne revient pas par un
+  // lien. C'est de l'AFFICHAGE (`estPassionCanonique` reste seule juge de ce
+  // qui est publiable).
+  function retenirLue(ligne) {
+    if (!ligne || typeof ligne !== "object") return null;
+    if (typeof ligne.id !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(ligne.id)) return null;
+    if (typeof ligne.label !== "string" || !ligne.label.trim()) return null;
+    if (ligne.status != null && ligne.status !== "active") return null;
+    var connue = parId(ligne.id);
+    if (connue) return connue;
+    try { return injecterPassion(ligne); } catch (e) { journal("retenir", e); return null; }
+  }
+
   var ESSAIS_REPEINT = 15;          // 15 × 400 ms = 6 s
   var _essaisRepeint = 0;
 
@@ -1410,6 +1426,7 @@
     creerPassion: creerPassion,
     creationDisponible: creationDisponible,
     resoudreNomsManquants: resoudreNomsManquants,
+    retenirLue: retenirLue,
     // Exposé pour les tests et le diagnostic — jamais pour un chemin de rendu.
     _etat: function () {
       return {
