@@ -361,6 +361,29 @@ test.describe("Mentions @ — prévenir les comptes nommés", () => {
     await expect(page.locator("#mentionBoxPublication .mention-name")).toHaveText(["Léa Vulliet"]);
   });
 
+  test("⑱ un nom tapé EN ENTIER ferme la boîte : « Enregistrer » reçoit l'appui (Benjamin, 2026-12-12)", async ({ page }) => {
+    await bootServeur(page);
+    await page.evaluate(() => {
+      const p = { id: "p_corr", authorId: MY_UID, passion: "musique", type: "text", text: "Une belle découverte", createdAt: Date.now(), likes: 0, comments: [], _source: "supabase", fromSupabase: true };
+      state.supabasePosts = state.supabasePosts || [];
+      state.supabasePosts.push(p);
+      modifierTextePublication("p_corr");
+    });
+    const champ = page.locator("#pubTexteEdit");
+    await champ.fill("Une belle découverte\n\n@Léa Vul");
+    await expect(page.locator("#mentionBoxPublication .mention-name"), "un nom partiel : la boîte propose").toHaveText(["Léa Vulliet"]);
+    for (const c of "liet") await champ.press(c);
+    await expect(page.locator("#mentionBoxPublication"), "le nom complet : la boîte se ferme").toHaveCount(0);
+    const bouton = page.locator("#pubTexteEnregistrer");
+    const atteint = await bouton.evaluate((b) => {
+      const r = b.getBoundingClientRect();
+      return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === b;
+    });
+    expect(atteint, "rien ne couvre le bouton").toBe(true);
+    await bouton.click();
+    await expect.poll(() => page.evaluate(() => findPostAnywhere("p_corr").text)).toBe("Une belle découverte\n\n@Léa Vulliet");
+  });
+
   test("⑩ notification de mention : publication cherchée puis ouverte ; groupe → conversation", async ({ page }) => {
     await bootServeur(page);
     const vu = await page.evaluate(async (marc) => {
