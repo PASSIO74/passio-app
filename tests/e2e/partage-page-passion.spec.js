@@ -65,8 +65,12 @@ test.describe("Partage de la page d'une passion", () => {
     await expect(page.locator("#modalContent .pex-action-publier")).toHaveText("Publier");
     await expect(page.locator("#modalContent .pex-action-partager")).toContainText("Partager");
     // Cible de 44 px au moins (doigt) — mesurée, pas déduite.
+    // Arrondie au centième : le déploiement du 2026-12-13 (run 49104640121) a
+    // lu 43.99998474121094 px pour un bouton à `min-height:44px` — bruit de
+    // flottant (transformation en fin d'animation), pas une cible trop petite.
+    // Un vrai défaut (43.9 px ou moins) échoue toujours.
     const h = await page.locator("#modalContent .pex-action-partager").evaluate((b) => b.getBoundingClientRect().height);
-    expect(h).toBeGreaterThanOrEqual(44);
+    expect(Math.round(h * 100) / 100).toBeGreaterThanOrEqual(44);
     await page.evaluate(() => { closeModal(); localStorage.setItem("passio_partage_passion_v1", "0"); openPassionExplorer("cuisine"); });
     await pagePassionOuverte(page, "cuisine");
     await expect(page.locator("#modalContent .pex-actions")).toHaveCount(0);
