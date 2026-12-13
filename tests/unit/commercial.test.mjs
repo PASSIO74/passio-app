@@ -260,3 +260,11 @@ test("accès : la règle recopiée dit exactement ce que dit celle du pilotage",
   for (const u of cas) for (const extra of ["", "autre@exemple.fr", " , "]) assert.equal(C.autorise(u, extra), P.autorise(u, extra), JSON.stringify([u, extra]));
   for (const [a, b] of [["a", "a"], ["a", "b"], ["", ""], ["abc", "ab"], ["s", ""]]) assert.equal(C.egaliteConstante(a, b), P.egaliteConstante(a, b));
 });
+
+test("24 h/24, 7 j/7 : la nuit et le dimanche envoient aussi, le quota reste étalé sur le reste de la journée", () => {
+  const continu = { ...REGLAGES, heure_debut: 0, heure_fin: 24, jours_envoi: [1, 2, 3, 4, 5, 6, 7] };
+  assert.equal(C.dansFenetre(continu, DIMANCHE), true);
+  assert.equal(C.dansFenetre(continu, new Date("2026-12-14T02:10:00Z")), true);           // 3 h 10 à Paris
+  assert.equal(C.partDuPassage(continu, new Date("2026-12-13T23:00:00Z"), 15, 0), 1);     // minuit : 15 sur 96 passages
+  assert.equal(C.partDuPassage(continu, new Date("2026-12-14T22:50:00Z"), 15, 5), 10);    // 23 h 50 : le reste, borné à 10
+});

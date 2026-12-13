@@ -341,7 +341,7 @@
     if (!rg.lien_linkedin) bloque.push("lien LinkedIn officiel");
     const actif = !!rg.envois_actifs && !rg.arret_urgence;
     const c = carte("Envois automatiques", actif ? (bloque.length ? "Bloqués" : "Actifs") : "Coupés", actif && !bloque.length
-      ? "Les e-mails partent seuls, de " + rg.heure_debut + " h à " + rg.heure_fin + " h, avec montée en charge (plafond " + rg.quota_max_jour + "/jour)."
+      ? "Les e-mails partent seuls, " + (rg.heure_debut === 0 && rg.heure_fin === 24 ? "24 h/24" : "de " + rg.heure_debut + " h à " + rg.heure_fin + " h") + ", avec montée en charge (plafond " + rg.quota_max_jour + "/jour)."
       : (bloque.length ? "Manque : " + bloque.join(" · ") + "." : "La recherche et la qualification continuent ; rien ne part."), actif && !bloque.length ? "vert" : bloque.length ? "orange" : "gris");
     const a = actions(c);
     const bt = el("button", "btn btn-plein", actif ? "Couper les envois" : "Activer les envois");

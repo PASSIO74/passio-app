@@ -33,9 +33,9 @@ create table if not exists public.commercial_reglages (
   arret_urgence           boolean not null default false,
   quota_max_jour          integer not null default 100 check (quota_max_jour between 0 and 500),
   montee_debut            date,                       -- 1er jour d'envoi réel : départ de la montée en charge
-  heure_debut             integer not null default 9  check (heure_debut between 0 and 23),
-  heure_fin               integer not null default 18 check (heure_fin between 1 and 24),
-  jours_envoi             integer[] not null default '{1,2,3,4,5,6}',  -- ISO : 1 = lundi
+  heure_debut             integer not null default 0  check (heure_debut between 0 and 23),   -- 24 h/24 (demande de Benjamin, 2026-12-13)
+  heure_fin               integer not null default 24 check (heure_fin between 1 and 24),
+  jours_envoi             integer[] not null default '{1,2,3,4,5,6,7}',  -- ISO : 1 = lundi ; tous les jours
   expediteur_nom          text not null default 'Benjamin LADAME — PASSIO',
   expediteur_email        text,                       -- adresse du domaine d'envoi dédié (jamais celui des confirmations)
   reponse_a               text,                       -- où arrivent les réponses
