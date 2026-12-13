@@ -292,7 +292,7 @@
 
   // Navigation : l'accueil, et des pages qu'on quitte par « ‹ » ou par le bouton
   // retour du téléphone (sans l'historique, il fermait l'application installée).
-  const VUES_LIEN = ["croissance", "details", "reglages"];
+  const VUES_LIEN = ["croissance", "details", "reglages", "commercial"];
   function afficher(id) {
     document.querySelectorAll(".onglet").forEach((o) => o.classList.toggle("actif", o.id === id));
     $("titreOnglet").textContent = ($(id) && $(id).dataset.titre) || "Pilotage";
@@ -303,8 +303,90 @@
     if (id === "connectes" && !connectesCharges.length) chargerConnectes();
     if (id === "ouvertures" && !ouverturesChargees.length) chargerOuvertures();
     if (id === "reglages") rendreSecondFacteur();
+    if (id === "commercial") chargerCommercial();
   }
   function aller(id) { history.pushState({ vue: id, depuisPage: true }, "", "#" + id); afficher(id); }
+
+  // ─── Direction commerciale (2026-12-13) ───────────────────────────────────
+  // Sa propre fonction (`commercial`) et ses propres tables : une panne ici ne
+  // touche ni l'accueil ni la veille. Les nombres viennent de commercial_etat()
+  // (préparé ≠ envoyé ≠ délivré ≠ répondu) ; les inscrits, du lien suivi
+  // utm_source=prospection (onglet Croissance).
+  const FONCTION_COMMERCIAL = cfg.url + "/functions/v1/commercial";
+  let periodeCom = "jour";
+  async function appelerCommercial(corps) {
+    const { data } = await sb.auth.getSession();
+    const jeton = data && data.session && data.session.access_token;
+    if (!jeton) throw new Error("non connecté");
+    const r = await fetch(FONCTION_COMMERCIAL, { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json", Authorization: "Bearer " + jeton, apikey: cfg.anon }, body: JSON.stringify(corps) });
+    let j = null; try { j = await r.json(); } catch (_e) { /* */ }
+    if (!r.ok) throw new Error((j && j.error) || ("HTTP " + r.status));
+    return j;
+  }
+  async function chargerCommercial() {
+    const etat = $("comEtat");
+    etat.textContent = "Chargement…";
+    try { rendreCommercial(await appelerCommercial({ action: "etat" })); etat.textContent = "Mis à jour à " + new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }); }
+    catch (e) { etat.textContent = "Direction commerciale indisponible : " + e.message + " (fonction pas encore déployée ou migration non appliquée ?)"; }
+  }
+  const NOMS_PERIODES = { jour: "Aujourd'hui", semaine: "7 jours", mois: "30 jours", total: "Depuis le début" };
+  function rendreCommercial(d) {
+    const rg = d.reglages || {}, per = (d.periodes || {})[periodeCom] || {};
+    // Interrupteur et ce qui bloque.
+    const z = vider("comInterrupteur");
+    const bloque = [];
+    if (rg.arret_urgence) bloque.push("arrêt d'urgence posé");
+    if (!d.fournisseur) bloque.push("aucun compte d'envoi (secret COMMERCIAL_BREVO_API_KEY ou COMMERCIAL_RESEND_API_KEY)");
+    if (!rg.expediteur_email) bloque.push("adresse d'expéditeur dédiée");
+    if (!rg.lien_linkedin) bloque.push("lien LinkedIn officiel");
+    const actif = !!rg.envois_actifs && !rg.arret_urgence;
+    const c = carte("Envois automatiques", actif ? (bloque.length ? "Bloqués" : "Actifs") : "Coupés", actif && !bloque.length
+      ? "Les e-mails partent seuls, de " + rg.heure_debut + " h à " + rg.heure_fin + " h, avec montée en charge (plafond " + rg.quota_max_jour + "/jour)."
+      : (bloque.length ? "Manque : " + bloque.join(" · ") + "." : "La recherche et la qualification continuent ; rien ne part."), actif && !bloque.length ? "vert" : bloque.length ? "orange" : "gris");
+    const a = actions(c);
+    const bt = el("button", "btn btn-plein", actif ? "Couper les envois" : "Activer les envois");
+    bt.type = "button";
+    bt.addEventListener("click", () => armer(bt, () => regler({ envois_actifs: !actif, arret_urgence: false })));
+    a.append(bt);
+    if (!rg.arret_urgence) { const u = el("button", "btn", "Arrêt d'urgence"); u.type = "button"; u.addEventListener("click", () => armer(u, () => regler({ arret_urgence: true, envois_actifs: false }))); a.append(u); }
+    z.append(c);
+    // Chiffres de la période.
+    const ch = vider("comChiffres");
+    ch.append(
+      chiffre(per.decouverts, "contacts découverts"), chiffre(d.a_contacter, "qualifiés à contacter"),
+      chiffre(per.envoyes, "e-mails envoyés"), chiffre(per.delivres, "délivrés"), chiffre(per.videos, "avec la vidéo jointe"),
+      chiffre(per.repondus, "réponses"), chiffre(per.erreurs, "erreurs d'envoi", per.erreurs ? "orange" : null),
+      chiffre(per.oppositions, "désinscriptions"), chiffre(per.visites, "visites venues des e-mails"), chiffre(per.inscrits, "inscriptions venues des e-mails"),
+    );
+    // Agents.
+    const ag = vider("comAgents");
+    for (const x of d.agents || []) {
+      const vieux = x.dernier_battement ? (Date.now() - Date.parse(x.dernier_battement)) : null;
+      const couleur = !x.actif ? "gris" : vieux == null ? "gris" : vieux > 30 * 3600e3 ? "orange" : "vert";
+      const k = carte(x.nom, !x.actif ? "Suspendu" : vieux == null ? "Pas encore passé" : "Vu " + ilYA(x.dernier_battement), (x.dernier_etat || x.role) + (x.compteur_jour ? " · " + x.compteur_jour + " aujourd'hui" : ""), couleur);
+      const b = el("button", "btn", x.actif ? "Suspendre" : "Relancer"); b.type = "button";
+      b.addEventListener("click", () => armer(b, () => regler({ agent: x.id, actif: !x.actif })));
+      actions(k).append(b);
+      ag.append(k);
+    }
+    // Ce qui marche, ce qui part, ce qui casse.
+    const lignes = (id, liste, f) => { const n = vider(id); if (!liste || !liste.length) { n.append(el("p", "discret", "Rien pour l'instant.")); return; } for (const x of liste) n.append(carte(...f(x))); };
+    lignes("comPassions", d.passions, (x) => [x.passion, x.reponses + " réponse(s)", x.contactes + " contacté(s) sur " + x.total + " trouvé(s)"]);
+    lignes("comTerritoires", d.territoires, (x) => [x.territoire, x.reponses + " réponse(s)", x.contactes + " contacté(s) sur " + x.total + " trouvé(s)"]);
+    lignes("comPartenariats", d.partenariats, (x) => [x.nom, x.statut === "partenaire" ? "Partenaire" : "Intéressé", x.passion || "", "vert"]);
+    lignes("comEnvois", d.derniers_envois, (x) => [x.nom, x.statut, [x.passion, x.commune, x.piece_jointe ? "vidéo jointe" : "lien vidéo", ilYA(x.cree_le)].filter(Boolean).join(" · "), x.statut === "erreur" || x.statut === "rebond" ? "orange" : "vert"]);
+    lignes("comJournal", d.journal, (x) => [x.message, x.niveau === "incident" ? "Incident" : x.niveau === "alerte" ? "Alerte" : "Info", (x.agent ? x.agent + " · " : "") + ilYA(x.cree_le), x.niveau === "incident" ? "rouge" : x.niveau === "alerte" ? "orange" : "gris"]);
+  }
+  async function regler(p) {
+    try { await appelerCommercial({ action: "regler", ...p }); await chargerCommercial(); }
+    catch (e) { $("comEtat").textContent = "Échec : " + e.message; }
+  }
+  document.querySelectorAll("[data-com-periode]").forEach((b) => b.addEventListener("click", () => {
+    periodeCom = b.dataset.comPeriode;
+    document.querySelectorAll("[data-com-periode]").forEach((x) => x.classList.toggle("actif", x === b));
+    $("comPeriodeTitre").textContent = NOMS_PERIODES[periodeCom];
+    chargerCommercial();
+  }));
   const vueDuLien = () => {
     if (history.state && history.state.vue) return history.state.vue;
     const h = location.hash.slice(1);

@@ -49,7 +49,7 @@ const RACINE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..
 const lire = (f) => fs.readFileSync(path.join(RACINE, f), "utf8").split("\r\n").join("\n");
 const WORKFLOW = lire(".github/workflows/edge-functions.yml");
 const MANIFESTE = ".passio/deploiement/prerequis-fonctions.json";
-const FONCTIONS = ["ask-ai", "delete-account", "export-account", "notify-call", "pilotage", "private-media"];
+const FONCTIONS = ["ask-ai", "commercial", "delete-account", "export-account", "notify-call", "pilotage", "private-media"];
 const SHARED = "supabase/functions/_shared/";
 const PROD = "njkiyoklssvefstljemx";
 const PRECHARGE = pathToFileURL(path.join(RACINE, "tests/unit/lib/faux-monde-fonctions.mjs")).href;
@@ -222,18 +222,18 @@ test("① le 20/11 rejoué : un module emporté par pilotage seul change, média
   assert.equal(r.sorties.retenue.retenues, "");
   assert.equal(r.sorties.retenue.sans_prerequis, "");
   assert.equal(r.sorties.selection.concernees, "pilotage");
-  assert.equal(r.sorties.selection.a_jour, "ask-ai delete-account export-account notify-call private-media");
+  assert.equal(r.sorties.selection.a_jour, "ask-ai commercial delete-account export-account notify-call private-media");
   assert.equal(servie(m, "pilotage"), B);
   for (const f of FONCTIONS.filter((x) => x !== "pilotage")) assert.equal(servie(m, f), m.A, f + " sert toujours sa version");
   assert.match(r.resume, /\*\*pilotage\*\* : à déployer — sert [0-9a-f]{7} ; changé depuis : supabase\/functions\/_shared\/politique-autonomie\.js/);
   assert.match(r.resume, /\*\*private-media\*\* : à jour/);
-  assert.match(r.resume, /- Déployées : pilotage\n- Déjà à jour \(non redéployées, éprouvées quand même\) : ask-ai delete-account export-account notify-call private-media\n- Retenues \(un prérequis SQL obligatoire manque\) : aucune\n- En service sans un prérequis obligatoire : aucune/);
+  assert.match(r.resume, /- Déployées : pilotage\n- Déjà à jour \(non redéployées, éprouvées quand même\) : ask-ai commercial delete-account export-account notify-call private-media\n- Retenues \(un prérequis SQL obligatoire manque\) : aucune\n- En service sans un prérequis obligatoire : aucune/);
   assert.equal(r.etat("Verdict"), "sautée");
   // Non redéployées, les cinq autres sont ÉPROUVÉES quand même, à la révision qu'elles servent.
   assert.deepEqual(r.eprouvees, FONCTIONS);
   // `servies` : la révision de TOUTE fonction lisible — la fumée saute celles que ce run a déployées.
   assert.equal(r.sorties.selection.servies, FONCTIONS.map((f) => `${f}=${m.A}`).join(" "));
-  assert.match(r.resume, /## Fumée de ce qui est servi\n\n- ✅ 6 fonction\(s\) éprouvée\(s\) : chacune tient son contrat à la révision attendue\./);
+  assert.match(r.resume, /## Fumée de ce qui est servi\n\n- ✅ 7 fonction\(s\) éprouvée\(s\) : chacune tient son contrat à la révision attendue\./);
   assert.match(r.sortie, new RegExp(`✅ pilotage \\(déployée\\) : OPTIONS 200, POST sans jeton 401, révision servie = ${B}`));
   assert.match(r.sortie, new RegExp(`✅ ask-ai \\(à jour, non redéployée\\) : OPTIONS 200, POST sans jeton 401, révision servie = ${m.A}`));
   assert.match(r.sortie, new RegExp(`✅ private-media \\(à jour, non redéployée\\) : contrat des capacités, état du réglage et révision servie = ${m.A}`));
@@ -395,7 +395,7 @@ test("⑥ rien n'est en retard : rien n'est vérifié ni déployé — mais l'é
   assert.deepEqual(r.eprouvees, FONCTIONS, "ce qui est servi est éprouvé à chaque passage");
   assert.match(r.sortie, /aucune fonction en retard sur ce commit : rien à déployer/);
   assert.match(r.sortie, /aucune fonction à déployer : les réglages sont lus pour la fumée, et les prérequis de ce qui est en service sont relus/);
-  assert.match(r.resume, /- Déployées : aucune\n- Déjà à jour \(non redéployées, éprouvées quand même\) : ask-ai delete-account export-account notify-call pilotage private-media/);
+  assert.match(r.resume, /- Déployées : aucune\n- Déjà à jour \(non redéployées, éprouvées quand même\) : ask-ai commercial delete-account export-account notify-call pilotage private-media/);
   assert.equal(r.sale, "", "la révision n'est pas écrite dans le bundle quand rien ne part");
   // Une cible illisible n'est pas une cible calme, même sans rien à déployer : la fumée de private-media a besoin de l'état.
   scenario(m, { cibleIllisible: true });

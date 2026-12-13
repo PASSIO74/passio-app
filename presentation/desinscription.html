@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>PASSIO — Désinscription</title>
+<style>
+  body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;background:#0f0a1f;color:#f5f3ff;margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box}
+  main{max-width:460px;width:100%;background:#1c1433;border:1px solid #2e2550;border-radius:18px;padding:28px}
+  h1{font-size:22px;margin:0 0 12px}
+  p{line-height:1.6;color:#d6d0f0;margin:0 0 14px}
+  a.btn{display:inline-block;margin-top:6px;padding:12px 16px;border-radius:12px;background:#7c3aed;color:#fff;text-decoration:none;font-weight:700}
+</style>
+</head>
+<body>
+<main>
+  <h1 id="titre">Désinscription</h1>
+  <p id="texte"></p>
+  <p id="suite" hidden><a class="btn" id="lienOrga" href="#">Étendre à toute mon organisation</a></p>
+</main>
+<script>
+(function () {
+  var q = new URLSearchParams(location.search);
+  var etat = q.get("etat");
+  var T = {
+    ok: ["C'est noté", "Vous ne recevrez plus aucun message de PASSIO à cette adresse."],
+    organisation: ["C'est noté", "Plus aucun message de PASSIO ne sera envoyé à votre organisation."],
+    invalide: ["Lien invalide", "Ce lien n'est pas valide. Répondez simplement « STOP » à l'e-mail reçu : votre demande sera traitée."],
+    erreur: ["Un instant", "Votre demande n'a pas pu être enregistrée. Réessayez dans quelques minutes, ou répondez « STOP » à l'e-mail reçu."]
+  };
+  var t = T[etat] || T.invalide;
+  document.getElementById("titre").textContent = t[0];
+  document.getElementById("texte").textContent = t[1];
+  var orga = q.get("organisation") || "";
+  // Seul un lien vers la fonction commerciale de PASSIO est proposé (jamais une adresse quelconque).
+  if (etat === "ok" && orga.indexOf("https://njkiyoklssvefstljemx.supabase.co/functions/v1/commercial?") === 0) {
+    document.getElementById("lienOrga").href = orga;
+    document.getElementById("suite").hidden = false;
+  }
+})();
+</script>
+</body>
+</html>
