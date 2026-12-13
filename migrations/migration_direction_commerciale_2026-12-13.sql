@@ -41,8 +41,8 @@ create table if not exists public.commercial_reglages (
   reponse_a               text,                       -- où arrivent les réponses
   lien_app                text not null default 'https://passio-app.netlify.app/',
   lien_linkedin           text,                       -- OBLIGATOIRE avant tout envoi : jamais inventé
-  lien_video              text,                       -- page où la vidéo se regarde (repli si la pièce jointe est refusée)
-  piece_jointe_url        text,                       -- MP4 compressé, servi publiquement
+  lien_video              text default 'https://passio-app.netlify.app/presentation/',  -- page où la vidéo se regarde (repli si la pièce jointe est refusée)
+  piece_jointe_url        text default 'https://passio-app.netlify.app/presentation/passio-presentation.mp4',  -- MP4 compressé (2,28 Mo), vérifié avant chaque passage
   piece_jointe_nom        text not null default 'PASSIO-presentation.mp4',
   piece_jointe_max_octets integer not null default 2500000,
   lien_dossier_investisseur text,                     -- piste investisseurs : rien ne part sans lui

@@ -350,6 +350,18 @@
     a.append(bt);
     if (!rg.arret_urgence) { const u = el("button", "btn", "Arrêt d'urgence"); u.type = "button"; u.addEventListener("click", () => armer(u, () => regler({ arret_urgence: true, envois_actifs: false }))); a.append(u); }
     z.append(c);
+    // Coordonnées d'envoi : jamais inventées, posées ici par Benjamin.
+    const f = carte("Coordonnées d'envoi", null, "Adresse d'expéditeur (domaine d'envoi dédié), adresse où arrivent les réponses, page LinkedIn officielle.", "gris");
+    const champs = [["expediteur_email", "Expéditeur (ex. benjamin@envoi.mondomaine.fr)", "email"], ["reponse_a", "Réponses à", "email"], ["lien_linkedin", "https://www.linkedin.com/company/…", "url"]];
+    for (const [cle, ph, type] of champs) {
+      const i = el("input"); i.type = type; i.placeholder = ph; i.value = rg[cle] || ""; i.dataset.cle = cle;
+      i.style.cssText = "display:block;width:100%;box-sizing:border-box;margin:6px 0;padding:10px;font-size:16px;border-radius:10px";
+      f.append(i);
+    }
+    const ok = el("button", "btn btn-plein", "Enregistrer"); ok.type = "button";
+    ok.addEventListener("click", () => { const p = {}; f.querySelectorAll("input[data-cle]").forEach((i) => { p[i.dataset.cle] = i.value.trim(); }); regler(p); });
+    actions(f).append(ok);
+    z.append(f);
     // Chiffres de la période.
     const ch = vider("comChiffres");
     ch.append(
