@@ -595,6 +595,13 @@ if (fs.existsSync(pilotageDir)) {
   }
   console.log("  + pilotage/ : copié");
 }
+// 10. PRÉSENTATION (presentation/) — la vidéo compressée des e-mails de la direction
+//     commerciale, sa page de lecture et la page de désinscription (2026-12-13).
+const presentationDir = path.join(root, "presentation");
+if (fs.existsSync(presentationDir)) {
+  fs.cpSync(presentationDir, path.join(path.dirname(outPath), "presentation"), { recursive: true });
+  console.log("  + presentation/ : copié");
+}
 console.log("Build OK →", outPath,
   "(", taillePage, "octets servis ) + app/ :", appScripts.length, "scripts (", Buffer.byteLength(appJs),
   "octets, ensemble v=" + appHash + ") + styles.css (", tailleFeuille,

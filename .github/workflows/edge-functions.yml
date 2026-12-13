@@ -133,6 +133,8 @@ jobs:
           node --test tests/unit/medias-proteges-client-relay.test.mjs
           node --test tests/unit/private-media-chemins.test.mjs
           node --test tests/unit/pilotage-chemins.test.mjs
+          node --test tests/unit/commercial.test.mjs
+          node --test tests/unit/commercial-chemins.test.mjs
           node --test tests/unit/push-sur.test.mjs
           node --test tests/unit/autonomie.test.mjs
           node --test tests/unit/autonomie-seuils-sql.test.mjs
@@ -208,7 +210,7 @@ jobs:
           ENTREE_FONCTION: ${{ github.event.inputs.fonction }}
         run: |
           set -euo pipefail
-          case "${ENTREE_FONCTION:-}" in ''|ask-ai|notify-call|delete-account|export-account|pilotage|private-media) ;; *) echo "::error::Fonction inconnue."; exit 1 ;; esac
+          case "${ENTREE_FONCTION:-}" in ''|ask-ai|notify-call|delete-account|export-account|pilotage|private-media|commercial) ;; *) echo "::error::Fonction inconnue."; exit 1 ;; esac
           if [ "$GITHUB_EVENT_NAME" = "push" ]; then
             node scripts/fonctions-a-deployer.mjs --cible "$SUPABASE_URL"
           elif [ -n "${ENTREE_FONCTION:-}" ]; then
@@ -285,7 +287,7 @@ jobs:
           fi
           # Le plan vient de la retenue (des noms du manifeste) ; la liste reste FERMÉE ici, là où est le jeton.
           for f in $DEPLOYABLES; do
-            case "$f" in ask-ai|notify-call|delete-account|export-account|pilotage|private-media) ;; *) echo "::error::Fonction inconnue."; exit 1 ;; esac
+            case "$f" in ask-ai|notify-call|delete-account|export-account|pilotage|private-media|commercial) ;; *) echo "::error::Fonction inconnue."; exit 1 ;; esac
           done
           # ⚠️ `--yes` (2026-11-03) : la CLI `latest` demande désormais une
           # confirmation avant de déployer — « This run can't ask because stdout

@@ -93,6 +93,22 @@
         "function:public.pilotage_familles_erreurs(text,timestamp with time zone)",
         "function:public.telemetrie_remplissage()"
       ]
+    },
+    "commercial": {
+      "migration": "migrations/migration_direction_commerciale_2026-12-13.sql",
+      "obligatoire": true,
+      "sans": "tables et fonctions commercial_* absentes : la direction commerciale ne saurait ni lire son CRM ni noter un envoi — retenir la fonction jusqu'à la migration (l'app n'en dépend pas)",
+      "objets": [
+        "table:public.commercial_reglages",
+        "table:public.commercial_prospects",
+        "table:public.commercial_envois",
+        "table:public.commercial_oppositions",
+        "function:public.commercial_etat()",
+        "function:public.commercial_reserver(integer)",
+        "function:public.commercial_noter_envoi(jsonb)",
+        "function:public.commercial_opposer(uuid,boolean,text)",
+        "function:public.commercial_ingerer(jsonb,text)"
+      ]
     }
   }
 }

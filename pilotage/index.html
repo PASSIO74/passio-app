@@ -107,6 +107,7 @@
         </div>
 
         <nav class="plus" aria-label="Plus de détails">
+          <button type="button" data-tab="commercial">Direction commerciale <span aria-hidden="true">›</span></button>
           <button type="button" data-tab="croissance">D'où viennent les gens <span aria-hidden="true">›</span></button>
           <button type="button" data-tab="details">Tout le détail technique <span aria-hidden="true">›</span></button>
           <button type="button" data-tab="reglages">Réglages <span aria-hidden="true">›</span></button>
@@ -199,6 +200,33 @@
         <p id="ouverturesResume" class="discret"></p>
         <div id="ouverturesListe" class="pile"></div>
         <button id="ouverturesSuite" class="btn btn-plein" type="button" hidden>Voir les suivants</button>
+      </section>
+
+      <!-- DIRECTION COMMERCIALE (2026-12-13) : la fonction `commercial`, séparée de l'app. -->
+      <section id="commercial" class="onglet" data-titre="Direction commerciale">
+        <p id="comEtat" class="discret"></p>
+        <div id="comInterrupteur" class="pile"></div>
+        <div class="carte-actions">
+          <button type="button" class="btn actif" data-com-periode="jour">Jour</button>
+          <button type="button" class="btn" data-com-periode="semaine">Semaine</button>
+          <button type="button" class="btn" data-com-periode="mois">Mois</button>
+          <button type="button" class="btn" data-com-periode="total">Total</button>
+        </div>
+        <h2 id="comPeriodeTitre">Aujourd'hui</h2>
+        <p class="discret">« Envoyés » = accepté par le fournisseur, avec son identifiant de message. « Délivrés » et « réponses » arrivent par ses retours.</p>
+        <div id="comChiffres" class="chiffres"></div>
+        <h2>Les 12 agents</h2>
+        <div id="comAgents" class="pile"></div>
+        <h2>Passions qui répondent</h2>
+        <div id="comPassions" class="pile"></div>
+        <h2>Territoires</h2>
+        <div id="comTerritoires" class="pile"></div>
+        <h2>Partenariats en cours</h2>
+        <div id="comPartenariats" class="pile"></div>
+        <h2>Derniers envois</h2>
+        <div id="comEnvois" class="pile"></div>
+        <h2>Journal et incidents</h2>
+        <div id="comJournal" class="pile"></div>
       </section>
 
       <!-- RÉGLAGES : ce qu'on change rarement. -->
