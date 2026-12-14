@@ -74,6 +74,23 @@ test("① CRE-C16 / FIL-C24 : corriger le texte — après confirmation seulemen
   expect(refus.toast).toContain("non enregistrée");
 });
 
+test("Corriger une publication faite sur CET appareil part au serveur (copie locale + copie serveur, 2026-12-14)", async ({ page }) => {
+  await bootOnboarded(page);
+  await fauxSupa(page, { update: { data: [{ id: "p_dec_local", edited_at: new Date().toISOString() }], error: null } });
+  const r = await page.evaluate(async () => {
+    const base = { id: "p_dec_local", authorId: MY_UID, authorName: "Moi", passion: "musique", mood: "all", type: "text", text: "Besoin d'une architect d'intérieur ?", createdAt: Date.now() - 60000, likes: 1, comments: [] };
+    state.userPosts = [Object.assign({}, base, { fromSupabase: false })];
+    state.supabasePosts = [Object.assign({}, base, { fromSupabase: true })];
+    modifierTextePublication("p_dec_local");
+    document.getElementById("pubTexteEdit").value = "Besoin d'une architecte d'intérieur ?";
+    await enregistrerTextePublication("p_dec_local");
+    return { ecr: window.__ecritures, textes: state.userPosts.concat(state.supabasePosts).map((x) => x.text), toast: window.__t.slice(-1)[0] };
+  });
+  expect(r.ecr.map((e) => [e.table, e.champs]), "la correction doit partir au serveur").toEqual([["posts", { content: "Besoin d'une architecte d'intérieur ?" }]]);
+  expect(r.textes).toEqual(["Besoin d'une architecte d'intérieur ?", "Besoin d'une architecte d'intérieur ?"]);
+  expect(r.toast).toBe("Publication modifiée");
+});
+
 test("La légende se corrige depuis Plus, sur la même bobine et seulement par son auteur", async ({ page }) => {
   await bootOnboarded(page);
   const id = "reel_legende";
