@@ -112,7 +112,9 @@ async function enregistrerTextePublication(postId) {
   // l'appareil sans rien envoyer : l'ancien texte revenait au rechargement
   // (vécu le 2026-12-14). Le serveur est concerné dès qu'UNE copie vient de
   // lui ; `author_id` et la RLS restent juges (zéro ligne = refus).
-  var copieServeur = _copiesDiscussion(postId, p).filter(function (c) { return c && c.fromSupabase === true; })[0] || null;
+  var estServeur = function (c) { return c && c.id === postId && c.fromSupabase === true; };
+  var copieServeur = (state.supabasePosts || []).filter(estServeur)[0]
+    || _copiesDiscussion(postId, p).filter(estServeur)[0] || null;
   var connuDuServeur = !!copieServeur;
   // « Rien n'a changé » se juge contre le texte du SERVEUR quand il existe :
   // une correction déjà posée sur l'appareil seul (ancien défaut ci-dessus)
