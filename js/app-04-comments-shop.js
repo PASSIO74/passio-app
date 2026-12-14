@@ -106,8 +106,19 @@ async function enregistrerTextePublication(postId) {
   if (!champ || !p) return;
   var texte = String(champ.value || "").trim().slice(0, champ.maxLength);
   if (!texte && !p.isReel && !p.image && !p.video && !p.audio) { toast("Écris quelque chose, ou supprime la publication"); return; }
-  var ancienTexte = texteCourantPublication(p);
-  if (texte === ancienTexte.trim()) { closeModal(); return; }
+  // ⚠️ LE TEXTE DE RÉFÉRENCE EST CELUI DU SERVEUR (2026-12-14, suite de #1258).
+  // Avant #1258, une correction partait « sur cet appareil » seulement et
+  // réécrivait TOUTES les copies : relue de la copie locale, la même correction
+  // fermait ensuite la fenêtre sans rien envoyer (« il ne se passe rien quand
+  // j'appuie sur Enregistrer », Benjamin), et une mention ajoutée n'était jamais
+  // « nouvelle » pour `apresModification` : la personne nommée n'était pas
+  // prévenue. On compare donc à la copie serveur, et une correction restée
+  // locale (`_texteNonEnvoye`) repart au prochain appui.
+  var copieServeur = _copiesDiscussion(postId, p).find(function (c) { return c && c.fromSupabase === true; })
+    || (typeof _maPublicationRelue === "function" ? _maPublicationRelue(postId) : null);
+  var ancienTexte = texteCourantPublication(copieServeur && !p.isReel ? copieServeur : p);
+  var nonEnvoye = _copiesDiscussion(postId, p).some(function (c) { return c && c._texteNonEnvoye; });
+  if (texte === ancienTexte.trim() && !nonEnvoye) { closeModal(); toast("Aucun changement"); return; }
   // Une publication faite sur CET appareil vit deux fois : la copie locale
   // (`userPosts`, `fromSupabase: false`), que `findPostAnywhere` rend en
   // premier, et celle du serveur (`supabasePosts`). Ne lire que `p` corrigeait
@@ -115,7 +126,7 @@ async function enregistrerTextePublication(postId) {
   // (vécu le 2026-12-14). Le serveur est concerné dès qu'UNE copie vient de
   // lui ; `author_id` et la RLS restent juges (zéro ligne = refus).
   var connuDuServeur = _copiesDiscussion(postId, p).some(function (c) { return c && c.fromSupabase === true; });
-  var serveur = !!((connuDuServeur || p.isReel) && typeof supa !== "undefined" && supa && window._supaReal
+  var serveur = !!((connuDuServeur || copieServeur || p.isReel) && typeof supa !== "undefined" && supa && window._supaReal
     && typeof _uidEstUnCompte === "function" && _uidEstUnCompte());
   if (p.isReel && !serveur) { toast("Modification non enregistrée. Vérifie ta connexion et réessaie.", "warning"); return; }
   if (bouton) { if (bouton.disabled) return; bouton.disabled = true; bouton.textContent = "Enregistrement…"; }
@@ -146,6 +157,8 @@ async function enregistrerTextePublication(postId) {
   _copiesDiscussion(postId, p).forEach(function (copie) {
     copie.text = texte;
     copie.editedAt = editedAt;
+    // Correction restée sur cet appareil : le prochain « Enregistrer » la renvoie.
+    if (serveur) { try { delete copie._texteNonEnvoye; } catch (e) {} } else copie._texteNonEnvoye = true;
     if (p.isReel && "caption" in copie) copie.caption = texte;
   });
   try { saveState(); } catch (e) {}
