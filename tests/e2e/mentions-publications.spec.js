@@ -347,6 +347,52 @@ test.describe("Mentions @ — prévenir les comptes nommés", () => {
     expect(vu.rpc[0].args).toMatchObject({ p_genre: "publication", p_ref_id: "p_corr", p_mentionnes: [MARC] });
   });
 
+  test("⑲ ma copie locale (userPosts) passe avant la copie serveur : la correction part quand même en base (Benjamin, 2026-12-14)", async ({ page }) => {
+    await bootServeur(page);
+    const vu = await page.evaluate(async () => {
+      // La publication telle que le Studio l'a laissée : une copie `userPosts`
+      // SANS `fromSupabase`, et la copie relue du serveur dans `supabasePosts`.
+      const base = { id: "p_loc", authorId: MY_UID, passion: "musique", type: "text", text: "Une belle découverte", createdAt: Date.now(), likes: 0, comments: [] };
+      state.userPosts = state.userPosts || [];
+      state.userPosts.unshift(Object.assign({}, base));
+      state.supabasePosts = state.supabasePosts || [];
+      state.supabasePosts.push(Object.assign({}, base, { _source: "supabase", fromSupabase: true }));
+      const avant = window.__rpc.length;
+      modifierTextePublication("p_loc");
+      document.getElementById("pubTexteEdit").value = "Une belle découverte @Léa Vulliet";
+      await enregistrerTextePublication("p_loc");
+      await new Promise((r) => setTimeout(r, 80));
+      return { rpc: window.__rpc.slice(avant).filter((x) => x.nom === "notifier_mentions"), texte: findPostAnywhere("p_loc").text, maj: window.__inserts.filter((i) => i.t === "posts" && i.update) };
+    });
+    // La correction est partie EN BASE (avant : « sur cet appareil » seulement).
+    expect(vu.maj.length).toBe(1);
+    expect(vu.texte).toBe("Une belle découverte @Léa Vulliet");
+    expect(vu.rpc.length, JSON.stringify(vu.rpc)).toBe(1);
+    expect(vu.rpc[0].args).toMatchObject({ p_genre: "publication", p_ref_id: "p_loc", p_mentionnes: [LEA] });
+  });
+
+  test("⑳ une correction restée sur l'appareil (avant #1258) repart : comparée au texte du SERVEUR, et la mention est prévenue", async ({ page }) => {
+    await bootServeur(page);
+    const vu = await page.evaluate(async () => {
+      // L'état laissé sur le téléphone de Benjamin : la copie locale porte déjà
+      // la correction (jamais partie), la copie relue du serveur l'ancien texte.
+      const base = { id: "p_rest", authorId: MY_UID, passion: "musique", type: "text", createdAt: Date.now(), likes: 0, comments: [] };
+      state.userPosts = state.userPosts || [];
+      state.userPosts.unshift(Object.assign({}, base, { text: "Une belle découverte @Léa Vulliet" }));
+      state.supabasePosts = state.supabasePosts || [];
+      state.supabasePosts.push(Object.assign({}, base, { text: "Une belle découverte", _source: "supabase", fromSupabase: true }));
+      const avant = window.__rpc.length;
+      modifierTextePublication("p_rest");
+      // Benjamin rappuie sur « Enregistrer » sans rien changer.
+      await enregistrerTextePublication("p_rest");
+      await new Promise((r) => setTimeout(r, 80));
+      return { rpc: window.__rpc.slice(avant).filter((x) => x.nom === "notifier_mentions"), maj: window.__inserts.filter((i) => i.t === "posts" && i.update) };
+    });
+    expect(vu.maj.length).toBe(1);
+    expect(vu.rpc.length, JSON.stringify(vu.rpc)).toBe(1);
+    expect(vu.rpc[0].args).toMatchObject({ p_genre: "publication", p_ref_id: "p_rest", p_mentionnes: [LEA] });
+  });
+
   test("⑨ bis la correction propose aussi les comptes dans « Modifier le texte »", async ({ page }) => {
     await bootServeur(page);
     await page.evaluate(() => {
