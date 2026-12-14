@@ -112,3 +112,5 @@
 - `docs/HISTORIQUE_PROJET.md` — état 2026-06-11, backlog terminé, logs d’optimisation.
 - `docs/ARCHITECTURE.md`, `docs/CONTROLE_16_MISSIONS.md`, `docs/CHECKLIST_COMMERCIALISATION.md`.
 - Skills projet : `/ship`, `/migration`, `/e2e-multi`. Subagents : `audit-passio`, `migration-checker`.
+- **Le fil prend tout l'écran, comme Instagram (2026-12-14)** — carte bord à bord, média pleine largeur, ordre en-tête · média · actions · texte : **`docs/lots-ui/41-FIL-PLEIN-ECRAN-2026-12-14.md`**.
+  ⚠️ Invariants : téléphone seulement (< 600 px), sous `:root.passio-ui-v2` ; ordre par `order` CSS, le DOM de `renderPostHTML` ne bouge pas ; photo toujours en `contain`.
