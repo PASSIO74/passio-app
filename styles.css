@@ -15696,3 +15696,72 @@ label.field > span.ev-champ-erreur {
 .mention-box-publication .mention-name { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mention-box-publication .mention-handle { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* ═══ MENTIONS-PUBLICATIONS:FIN ═══ */
+
+/* ══════ FIL-PLEIN-ECRAN : DÉBUT ══════
+   2026-12-14 — Benjamin, captures Instagram à l'appui : « le contenu, photo etc,
+   n'est pas assez visible sur l'écran du téléphone, fais comme Instagram, le
+   contenu doit prendre tout l'écran ». Fiche : docs/lots-ui/41-FIL-PLEIN-ECRAN-2026-12-14.md
+   Téléphone seulement (< 600 px), sous :root.passio-ui-v2 (coupure : passio_ui_v2="0").
+   · la carte perd cadre, ombre, arrondi et marges : la publication va d'un bord à l'autre ;
+   · le média est pleine largeur, sans arrondi, jusqu'à 4:5 de haut (toujours `contain`,
+     la photo reste ENTIÈRE — verrou photo-entiere.spec.js) ;
+   · ordre Instagram par `order` CSS, le DOM ne bouge pas : en-tête, média, actions, texte.
+   Verrou : tests/e2e/fil-plein-ecran.spec.js. */
+@media (max-width: 599px) {
+  :root.passio-ui-v2 #screen-feed #feedList {
+    margin-left: -16px;
+    margin-right: -16px;
+  }
+  :root.passio-ui-v2 #screen-feed #feedList > :not(.post) {
+    margin-left: 16px;
+    margin-right: 16px;
+  }
+  :root.passio-ui-v2 #screen-feed #feedList > .post {
+    display: flex;
+    flex-direction: column;
+    padding: 0 0 14px;
+    margin: 0 0 10px;
+    border: 0;
+    border-bottom: 1px solid var(--border);
+    border-radius: 0;
+    box-shadow: none;
+  }
+  :root.passio-ui-v2 #screen-feed #feedList > .post > * {
+    order: 5;
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+  :root.passio-ui-v2 #screen-feed #feedList > .post > .post-header {
+    order: 1;
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+  :root.passio-ui-v2 #screen-feed #feedList > .post > .post-media-porte {
+    order: 2;
+    padding-left: 0;
+    padding-right: 0;
+  }
+  :root.passio-ui-v2 #screen-feed #feedList > .post > .post-actions {
+    order: 3;
+    margin-top: 4px;
+    padding-top: 6px;
+    border-top: 0;
+  }
+  :root.passio-ui-v2 #screen-feed #feedList > .post > .post-body {
+    order: 4;
+    margin-top: 2px;
+  }
+  :root.passio-ui-v2 #screen-feed #feedList > .post .post-media-porte > .post-media,
+  :root.passio-ui-v2 #screen-feed #feedList > .post .post-media-porte > * {
+    margin-top: 0;
+    border: 0;
+    border-radius: 0 !important;
+  }
+  :root.passio-ui-v2 #screen-feed #feedList > .post .post-media-porte img,
+  :root.passio-ui-v2 #screen-feed #feedList > .post .post-media-porte video {
+    width: 100%;
+    max-height: 125vw;
+    border-radius: 0 !important;
+  }
+}
+/* ══════ FIL-PLEIN-ECRAN : FIN ══════ */
