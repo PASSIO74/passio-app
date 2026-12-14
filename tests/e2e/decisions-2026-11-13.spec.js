@@ -91,6 +91,24 @@ test("Corriger une publication faite sur CET appareil part au serveur (copie loc
   expect(r.toast).toBe("Publication modifiée");
 });
 
+test("Une correction restée sur l'appareil seul repart au serveur au prochain Enregistrer (2026-12-14)", async ({ page }) => {
+  await bootOnboarded(page);
+  await fauxSupa(page, { update: { data: [{ id: "p_dec_bloque", edited_at: new Date().toISOString() }], error: null } });
+  const r = await page.evaluate(async () => {
+    const base = { id: "p_dec_bloque", authorId: MY_UID, authorName: "Moi", passion: "musique", mood: "all", type: "text", createdAt: Date.now() - 60000, likes: 1, comments: [] };
+    state.userPosts = [Object.assign({}, base, { text: "Besoin d'une architecte ?", fromSupabase: false })];
+    state.supabasePosts = [Object.assign({}, base, { text: "Besoin d'une architect ?", fromSupabase: true })];
+    modifierTextePublication("p_dec_bloque");
+    const prerempli = document.getElementById("pubTexteEdit").value;
+    await enregistrerTextePublication("p_dec_bloque");
+    return { prerempli, ecr: window.__ecritures, serveur: state.supabasePosts[0].text };
+  });
+  expect(r.prerempli).toBe("Besoin d'une architecte ?");
+  expect(r.ecr.map((e) => [e.table, e.champs]), "le champ diffère du serveur : l'écriture doit partir").toEqual([["posts", { content: "Besoin d'une architecte ?" }]]);
+  expect(r.ecr[0].filtres).toEqual([["id", "p_dec_bloque"], ["author_id", await page.evaluate(() => MY_UID)]]);
+  expect(r.serveur).toBe("Besoin d'une architecte ?");
+});
+
 test("La légende se corrige depuis Plus, sur la même bobine et seulement par son auteur", async ({ page }) => {
   await bootOnboarded(page);
   const id = "reel_legende";

@@ -106,15 +106,20 @@ async function enregistrerTextePublication(postId) {
   if (!champ || !p) return;
   var texte = String(champ.value || "").trim().slice(0, champ.maxLength);
   if (!texte && !p.isReel && !p.image && !p.video && !p.audio) { toast("Écris quelque chose, ou supprime la publication"); return; }
-  var ancienTexte = texteCourantPublication(p);
-  if (texte === ancienTexte.trim()) { closeModal(); return; }
   // Une publication faite sur CET appareil vit deux fois : la copie locale
   // (`userPosts`, `fromSupabase: false`), que `findPostAnywhere` rend en
   // premier, et celle du serveur (`supabasePosts`). Ne lire que `p` corrigeait
   // l'appareil sans rien envoyer : l'ancien texte revenait au rechargement
   // (vécu le 2026-12-14). Le serveur est concerné dès qu'UNE copie vient de
   // lui ; `author_id` et la RLS restent juges (zéro ligne = refus).
-  var connuDuServeur = _copiesDiscussion(postId, p).some(function (c) { return c && c.fromSupabase === true; });
+  var copieServeur = _copiesDiscussion(postId, p).filter(function (c) { return c && c.fromSupabase === true; })[0] || null;
+  var connuDuServeur = !!copieServeur;
+  // « Rien n'a changé » se juge contre le texte du SERVEUR quand il existe :
+  // une correction déjà posée sur l'appareil seul (ancien défaut ci-dessus)
+  // rendait la copie locale identique au champ, et « Enregistrer » fermait
+  // sans rien envoyer, pour toujours (vécu le 2026-12-14, après le correctif).
+  var ancienTexte = texteCourantPublication(copieServeur || p);
+  if (texte === ancienTexte.trim()) { closeModal(); return; }
   var serveur = !!((connuDuServeur || p.isReel) && typeof supa !== "undefined" && supa && window._supaReal
     && typeof _uidEstUnCompte === "function" && _uidEstUnCompte());
   if (p.isReel && !serveur) { toast("Modification non enregistrée. Vérifie ta connexion et réessaie.", "warning"); return; }
