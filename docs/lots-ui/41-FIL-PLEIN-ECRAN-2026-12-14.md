@@ -17,6 +17,10 @@ Sous `@media (max-width: 599px)` et `:root.passio-ui-v2` seulement :
 3. Le média va d'un bord à l'autre, sans arrondi ni bordure, jusqu'à `125vw` de haut (le 4:5 d'Instagram). Il reste en `object-fit: contain` : la photo est toujours ENTIÈRE (verrou `photo-entiere.spec.js`).
 4. Ordre d'Instagram par `order` CSS, sans toucher au DOM de `renderPostHTML` : en-tête, média, actions, texte, puis le reste.
 
+## Défaut révélé en chemin
+
+L'aide « Touche le nom pour voir son profil » (`feed_auteur`, position fixe) restait à l'écran quand le fil se vidait sous un filtre. Avec la nouvelle géométrie, elle tombait pile sur le bouton « Voir tout mon fil » de l'écran vide (`feed-envie-filtre.spec.js` ⑤ rouge en CI). `renderFeed` la referme désormais dans sa branche « fil vide » : sa cible n'existe plus.
+
 ## Invariants
 
 - Le DOM de la carte ne bouge pas : les tests, la page de la publication et la tablette lisent toujours l'ordre d'origine.

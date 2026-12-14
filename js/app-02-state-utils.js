@@ -12419,6 +12419,12 @@ function renderFeed() {
       }
       emptyEl.style.display = "block";
     }
+    // L'aide « Touche le nom » a perdu sa cible : le fil vient de se vider (un
+    // filtre). En position fixe, la bulle flottait sur l'écran vide et
+    // recouvrait son bouton « Voir tout mon fil » (mesuré le 2026-12-14, lot 41).
+    try {
+      if (document.querySelector('.passio-hint[data-hint="feed_auteur"]')) fermerHint(false);
+    } catch (e) {}
     return;
   }
   var emptyEl2 = $("#feedEmpty");
