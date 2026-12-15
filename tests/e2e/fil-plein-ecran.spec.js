@@ -5,10 +5,12 @@
 // l'écran ». Fiche : docs/lots-ui/41-FIL-PLEIN-ECRAN-2026-12-14.md
 //   ① téléphone : la carte va d'un bord à l'autre, le média est pleine largeur
 //      et sans arrondi ;
-//   ② ordre Instagram : en-tête, média, actions, texte ;
+//   ② ordre : en-tête, média, texte, actions (texte AU-DESSUS des actions depuis
+//      le 2026-12-15, demande de Benjamin : « mets les like dessous le texte ») ;
 //   ③ la photo reste entière (`contain`) ;
 //   ④ au-delà de 600 px, la carte garde son cadre ;
-//   ⑤ (2026-12-15) « Aimé par … » juste sous les actions, avant le texte ;
+//   ⑤ (2026-12-15) « Aimé par … » juste sous les actions, elles-mêmes sous le texte ;
+//   ⑦ (2026-12-15) une publication SANS média : texte, puis actions dessous.
 //   ⑥ (2026-12-15) un repartage montre la publication citée AVANT les actions.
 // Compte de démonstration local (`bootOnboarded`) : aucune écriture réseau.
 // ═══════════════════════════════════════════════════════════════════════════
@@ -51,7 +53,7 @@ async function mesure(page) {
 test.describe("téléphone", () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
-  test("① ② ③ carte bord à bord, média pleine largeur, ordre Instagram, photo entière", async ({ page }) => {
+  test("① ② ③ carte bord à bord, média pleine largeur, texte puis actions, photo entière", async ({ page }) => {
     await filAvecPhoto(page);
     const m = await mesure(page);
     expect(Math.round(m.postL)).toBe(0);
@@ -62,8 +64,8 @@ test.describe("téléphone", () => {
     expect(m.imgRad).toBe("0px");
     expect(m.fit).toBe("contain");
     expect(m.header).toBeLessThan(m.media);
-    expect(m.media).toBeLessThan(m.actions);
-    expect(m.actions).toBeLessThan(m.body);
+    expect(m.media).toBeLessThan(m.body);
+    expect(m.body).toBeLessThan(m.actions);
   });
 });
 
@@ -82,7 +84,7 @@ test.describe("tablette", () => {
 test.describe("téléphone — likes et repartage (2026-12-15)", () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
-  test("⑤ « Aimé par … » est juste sous les actions, avant le texte", async ({ page }) => {
+  test("⑤ « Aimé par … » est juste sous les actions, sous le texte", async ({ page }) => {
     await bootOnboarded(page);
     const m = await page.evaluate(() => {
       const base = JSON.parse(JSON.stringify(state.seed.posts[0]));
@@ -97,7 +99,7 @@ test.describe("téléphone — likes et repartage (2026-12-15)", () => {
     expect(m.aime).not.toBeNull();
     expect(m.aime.top).toBeGreaterThanOrEqual(m.actions.bottom - 1);
     expect(m.aime.top - m.actions.bottom).toBeLessThan(12);
-    expect(m.aime.bottom).toBeLessThanOrEqual(m.body.top + 1);
+    expect(m.body.bottom).toBeLessThanOrEqual(m.actions.top + 1);
   });
 
   test("⑥ un repartage : la publication citée est sous l'en-tête, AVANT les actions", async ({ page }) => {
@@ -116,5 +118,21 @@ test.describe("téléphone — likes et repartage (2026-12-15)", () => {
     expect(m.citee).not.toBeNull();
     expect(m.header).toBeLessThan(m.citee);
     expect(m.citee).toBeLessThan(m.actions);
+  });
+
+  test("⑦ une publication sans média : les actions sont SOUS le texte", async ({ page }) => {
+    await bootOnboarded(page);
+    const m = await page.evaluate(() => {
+      const base = JSON.parse(JSON.stringify(state.seed.posts[0]));
+      const p = Object.assign(base, { id: "fpe_texte", type: "text", image: null, video: "", audio: "", cover: false, text: "Hello ! quelqu'un l'a déjà lu ?", createdAt: Date.now() });
+      state.userPosts = (state.userPosts || []).filter((x) => x.id !== p.id).concat([p]);
+      goTo("feed");
+      document.getElementById("feedList").insertAdjacentHTML("afterbegin", renderPostHTML(p));
+      const post = document.querySelector('#feedList .post[data-postid="fpe_texte"]');
+      const r = (s) => { const e = post.querySelector(s); return e ? e.getBoundingClientRect() : null; };
+      return { header: r(".post-header"), body: r(".post-body"), actions: r(".post-actions") };
+    });
+    expect(m.header.bottom).toBeLessThanOrEqual(m.body.top + 1);
+    expect(m.body.bottom).toBeLessThanOrEqual(m.actions.top + 1);
   });
 });
