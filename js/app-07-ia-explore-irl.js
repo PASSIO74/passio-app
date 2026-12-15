@@ -6266,8 +6266,10 @@ function shareEventExperience(id) {
   if (!ev) return;
   closeEventDetail();
   window._pendingEventPost = id;
-  const d = fmtEventDate(ev.date);
-  const prefill = `📍 ${ev.title}${ev.city ? " · " + ev.city : ""} (${d.day} ${d.month})\n\n`;
+  // 2026-12-15 : plus de ligne « 📍 Titre · Ville (date) » pré-remplie — la carte
+  // de la sortie (ui-v3-passerelle, `construireVoirActivite`) la montre déjà sous
+  // la publication, et la ligne se lisait comme une localisation.
+  const prefill = "";
   goTo("studio");
   setTimeout(() => {
     try { _peindreSouvenirStudio(); } catch (e) {}

@@ -393,7 +393,7 @@
   function nettoyer(list) {
     list = list || feedList();
     if (!list) return;
-    var poses = list.querySelectorAll("[data-v3-bridge]");
+    var poses = list.querySelectorAll("[data-v3-bridge], [data-v3-contexte]");
     for (var i = 0; i < poses.length; i++) {
       if (poses[i].parentNode) poses[i].parentNode.removeChild(poses[i]);
     }
@@ -994,25 +994,116 @@
     finally { lecture.relireApres.set(evId, Date.now() + 60000); }
   }
 
-  // La ligne basse d'une carte reliée : le MÊME gabarit qu'UI-3A (lien discret,
-  // aligné à droite, chevron), et rien d'autre. Pas de sous-carte, pas de titre
-  // recopié, pas de date, pas de bouton de participation : le contrat visuel
-  // validé le 2026-08-27 tient en un lien.
+  // La ligne basse d'une carte reliée.
+  // 2026-12-15 (Benjamin, sur capture du post de Marc) : « je ne comprends pas la
+  // présentation ». Le seul lien « Voir la sortie » ne disait pas DE QUELLE
+  // sortie il s'agissait, et le titre n'apparaissait que dans la ligne « 📍 »
+  // pré-remplie du texte, lue comme un lieu. Le lien devient donc une petite
+  // carte cliquable : tuile date, « Sortie passée » / « Sortie à venir », titre,
+  // ville, chevron. Toujours UN SEUL bouton (`data-v3-activity`), même porte,
+  // même fiche : seul son contenu change. Tout texte est d'autrui → textContent.
   function construireVoirActivite(post, ev) {
     var row = document.createElement("div");
-    row.className = "v3-bridge";
+    row.className = "v3-bridge v3-bridge-sortie";
     row.setAttribute("data-v3-bridge", String(post.id));
 
     var cta = document.createElement("button");
     cta.type = "button";
-    cta.className = "v3-tempt v3-voir";
+    cta.className = "v3-sortie-carte";
     cta.setAttribute("data-v3-activity", String(ev.id));
     cta.setAttribute("data-v3-post", String(post.id));
-    cta.textContent = LIBELLE_VOIR;
-    cta.setAttribute("aria-label", LIBELLE_VOIR);
+    var titre = String(ev.title || "").trim() || "l'activité";
+    cta.setAttribute("aria-label", LIBELLE_VOIR + " " + titre);
 
+    var d = ev.date ? new Date(typeof supaTs === "function" && typeof ev.date === "string" ? supaTs(ev.date) : ev.date) : null;
+    var dateOk = !!(d && !isNaN(d.getTime()));
+    var tuile = document.createElement("span");
+    tuile.className = "v3-sortie-tuile";
+    tuile.setAttribute("aria-hidden", "true");
+    var jour = document.createElement("span");
+    jour.className = "v3-sortie-jour";
+    jour.textContent = dateOk ? String(d.getDate()) : "•";
+    var mois = document.createElement("span");
+    mois.className = "v3-sortie-mois";
+    mois.textContent = dateOk ? d.toLocaleDateString("fr-FR", { month: "short" }).replace(".", "") : "";
+    tuile.appendChild(jour); tuile.appendChild(mois);
+
+    var corps = document.createElement("span");
+    corps.className = "v3-sortie-corps";
+    var etat = document.createElement("span");
+    etat.className = "v3-sortie-etat";
+    etat.textContent = dateOk && d.getTime() < Date.now() ? "Sortie passée" : "Sortie à venir";
+    var nom = document.createElement("span");
+    nom.className = "v3-sortie-titre";
+    // Typographie française : « Rhum ! » ne laisse pas le « ! » seul à la ligne.
+    nom.textContent = titre.replace(/ ([!?:;»])/g, "\u00a0$1");
+    corps.appendChild(etat); corps.appendChild(nom);
+    if (ev.city) {
+      var ou = document.createElement("span");
+      ou.className = "v3-sortie-ou";
+      ou.textContent = String(ev.city);
+      corps.appendChild(ou);
+    }
+    var chevron = document.createElement("span");
+    chevron.className = "v3-sortie-chevron";
+    chevron.setAttribute("aria-hidden", "true");
+    chevron.textContent = "›";
+
+    cta.appendChild(tuile); cta.appendChild(corps); cta.appendChild(chevron);
     row.appendChild(cta);
     return row;
+  }
+
+  // Le bandeau de contexte, en tête de carte : « Marc a organisé cette sortie »
+  // quand l'auteur est l'organisateur, « Souvenir de sortie » sinon. Il porte
+  // `data-v3-contexte` : le nettoyage du lot le retire avec le reste.
+  function estOrganisateur(post, ev) {
+    var org = ev && ev.organizerId ? String(ev.organizerId) : "";
+    if (!org) return false;
+    var auteur = String(post.authorId || "");
+    if (auteur && auteur === org) return true;
+    var moi = typeof MY_UID !== "undefined" ? String(MY_UID) : "";
+    var auteurEstMoi = auteur === "me" || (moi && auteur === moi);
+    return auteurEstMoi && (org === "me" || (moi && org === moi));
+  }
+  function construireContexte(post, ev) {
+    var b = document.createElement("div");
+    b.className = "v3-contexte-sortie";
+    b.setAttribute("data-v3-contexte", String(post.id));
+    var prenom = String(post.authorName || "").trim().split(/\s+/)[0] || "";
+    b.textContent = estOrganisateur(post, ev)
+      ? (prenom ? prenom + " a organisé cette sortie" : "Organisateur de cette sortie")
+      : "Souvenir de sortie";
+    return b;
+  }
+
+  // Le Studio pré-remplissait le souvenir par « 📍 Titre · Ville (9 déc) » : la
+  // carte le dit désormais. Sur les publications déjà en base, cette ligne est
+  // ENVELOPPÉE (jamais effacée) dans un span que seul le CSS du lot masque —
+  // le kill switch la rend telle quelle, sans repeinte.
+  function masquerLignePrefill(article, ev) {
+    try {
+      var body = article.querySelector(".post-body");
+      if (!body || body.querySelector(".v3-prefill-sortie")) return;
+      var titre = String(ev.title || "").trim();
+      if (!titre) return;
+      var walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+      var n = walker.nextNode();
+      while (n && !n.data.trim()) n = walker.nextNode();
+      if (!n) return;
+      var debut = n.data.indexOf("📍 " + titre);
+      if (debut < 0 || n.data.slice(0, debut).trim()) return;
+      var m = n.data.slice(debut).match(/^📍 [^\n]*(\n+|$)/);
+      if (!m) return;
+      var fin = debut + m[0].length;
+      var reste = n.splitText(fin);
+      var ligne = debut > 0 ? n.splitText(debut) : n;
+      var span = document.createElement("span");
+      span.className = "v3-prefill-sortie";
+      ligne.parentNode.insertBefore(span, ligne);
+      span.appendChild(ligne);
+      void reste;
+    } catch (e) { fail("prefill", e); }
   }
 
   // L'activité a disparu entre l'affichage du lien et le tap : on retire le lien
@@ -1023,8 +1114,7 @@
     try {
       var carte = '.post[data-postid="' + cssEscape(postId) + '"]';
       document.querySelectorAll("#feedList " + carte + ", #postDetailContent " + carte).forEach(function (art) {
-        var row = art.querySelector("[data-v3-bridge]");
-        if (row) row.remove();
+        art.querySelectorAll("[data-v3-bridge], [data-v3-contexte]").forEach(function (n) { n.remove(); });
         retirerPorteCarte(art);
         art.removeAttribute("data-v3-decore");
         art.removeAttribute("data-v3-activity-source");
@@ -1067,7 +1157,17 @@
       return;
     }
     if (!(sourceRef(post) === "shared" && porterSurCarte(article, post, ev))) {
-      article.appendChild(construireVoirActivite(post, ev));
+      var ligneSortie = construireVoirActivite(post, ev);
+      article.appendChild(ligneSortie);
+      if (sourceRef(post) === "direct") {
+        // La carte de la sortie se lit avec le texte : sous lui, AVANT les actions.
+        var actions = article.querySelector(":scope > .post-actions");
+        if (actions) article.insertBefore(ligneSortie, actions);
+        var tete = article.querySelector(".post-header") || article.firstElementChild;
+        if (tete && tete.parentNode === article) article.insertBefore(construireContexte(post, ev), tete);
+        else article.insertBefore(construireContexte(post, ev), article.firstChild);
+        masquerLignePrefill(article, ev);
+      }
     }
     // Même marqueur qu'UI-3A : c'est lui qui autorise le CSS à masquer le CTA
     // historique, borné aux cartes réellement décorées.

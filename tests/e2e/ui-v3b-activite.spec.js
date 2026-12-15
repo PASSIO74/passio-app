@@ -171,7 +171,7 @@ test("aperçu UI-3B : une publication liée est visible sans donnée persistée"
 
   const carte = page.locator('article.post[data-postid="__passio_ui3b_demo_post"]');
   await expect(carte).toBeVisible();
-  await expect(carte.locator("[data-v3-activity]")).toHaveText("Voir la sortie");
+  await expect(carte.locator("[data-v3-activity]")).toHaveAccessibleName(/^Voir la sortie /);
   expect(await carte.innerText()).not.toContain("Autour de cette passion");
 
   const avant = await page.evaluate(() => ({
@@ -238,14 +238,18 @@ test("publication reliée : un seul CTA « Voir la sortie », et rien d'autre", 
   for (const id of ["p_direct"]) {
     const carte = page.locator(`article.post[data-postid="${id}"]`);
     await expect(carte.locator("[data-v3-activity]")).toHaveCount(1);
-    await expect(carte.locator("[data-v3-activity]")).toHaveText("Voir la sortie");
-    await expect(carte.locator("[data-v3-activity]")).toHaveAccessibleName("Voir la sortie");
+    // 2026-12-15 (Benjamin) : le lien devient une carte qui DIT quelle sortie.
+    await expect(carte.locator("[data-v3-activity]")).toHaveAccessibleName("Voir la sortie Jam acoustique");
     await expect(carte.locator("[data-v3-activity]")).toHaveAttribute("data-v3-activity", "ev_jam");
+    await expect(carte.locator("[data-v3-activity] .v3-sortie-titre")).toHaveText("Jam acoustique");
+    await expect(carte.locator("[data-v3-activity] .v3-sortie-ou")).toHaveText("Lyon");
+    await expect(carte.locator("[data-v3-activity] .v3-sortie-etat")).toHaveText("Sortie à venir");
+    // Auteur ≠ organisateur : bandeau « Souvenir de sortie ».
+    await expect(carte.locator("[data-v3-contexte]")).toHaveText("Souvenir de sortie");
 
-    // ① La ligne basse ne porte QUE ce lien : un seul enfant, aucun autre texte.
+    // ① La ligne basse ne porte QUE ce bouton : un seul enfant.
     const ligne = carte.locator("[data-v3-bridge]");
     expect(await ligne.evaluate((el) => el.children.length)).toBe(1);
-    expect(await ligne.innerText()).toBe("Voir la sortie");
     await expect(ligne.locator(".v3-bridge-trace")).toHaveCount(0);
     await expect(ligne.locator(".v3-bridge-passion")).toHaveCount(0);
     // Ni « Autour de cette passion » (UI-3A), ni bouton de participation.
@@ -610,7 +614,7 @@ test("cohabitation : le lien reste à UI-3B, l'action de la fiche revient à UI-
   // ① La carte du Feed est inchangée : le lien appartient toujours à UI-3B.
   const carte = page.locator('article.post[data-postid="p_direct"]');
   await expect(carte.locator("[data-v3-activity]")).toHaveCount(1);
-  await expect(carte.locator("[data-v3-activity]")).toHaveText("Voir la sortie");
+  await expect(carte.locator("[data-v3-activity]")).toHaveAccessibleName("Voir la sortie Jam acoustique");
   await expect(carte.locator("[data-v3-tempt]")).toHaveCount(0);
 
   await carte.locator("[data-v3-activity]").click();
@@ -646,4 +650,33 @@ test("cohabitation : le lien reste à UI-3B, l'action de la fiche revient à UI-
   expect(await page.evaluate(() => (_findCanonicalEvent("ev_jam").attendees || []).length)).toBe(1);
 
   expect(errors.js, "exceptions JS").toEqual([]);
+});
+
+
+// 2026-12-15 (Benjamin, sur le post de Marc) : l'organisateur qui publie le
+// souvenir de SA sortie est annoncé, et l'ancienne ligne « 📍 Titre · Ville
+// (date) » pré-remplie n'est plus lue comme un lieu — masquée, jamais effacée.
+test("souvenir de l'organisateur : bandeau, carte de sortie, ligne 📍 masquée", async ({ page }) => {
+  await boot(page);
+  await seedFeed(page, [
+    post("p_orga", "Marc R", {
+      authorId: "u_lea", eventId: "ev_rhum",
+      text: "📍 Tous les chemins mènent au Rhum ! · Charantonnay (9 déc)\n\nTOP",
+    }),
+  ], [evenement("ev_rhum", "Tous les chemins mènent au Rhum !", { city: "Charantonnay", date: Date.now() - 6 * 86400000 })]);
+
+  const carte = page.locator('article.post[data-postid="p_orga"]');
+  await expect(carte.locator("[data-v3-contexte]")).toHaveText("Marc a organisé cette sortie");
+  await expect(carte.locator(".v3-sortie-etat")).toHaveText("Sortie passée");
+  await expect(carte.locator(".v3-sortie-titre")).toHaveText("Tous les chemins mènent au Rhum !");
+  const corps = carte.locator(".post-body");
+  await expect(corps).toContainText("TOP");
+  await expect(corps.locator(".v3-prefill-sortie")).toHaveCount(1);
+  await expect(corps.locator(".v3-prefill-sortie")).toBeHidden();
+  expect(await corps.innerText()).not.toContain("📍");
+
+  // Kill switch en mémoire : la carte d'avant revient, ligne comprise.
+  await page.evaluate(() => { window.PASSIO_UI_3 = false; window.PassioUIV3.apply(); });
+  await expect(carte.locator("[data-v3-contexte]")).toHaveCount(0);
+  await expect(corps).toContainText("📍 Tous les chemins");
 });
