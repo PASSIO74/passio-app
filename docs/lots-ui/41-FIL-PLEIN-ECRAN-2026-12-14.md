@@ -30,3 +30,13 @@ L'aide « Touche le nom pour voir son profil » (`feed_auteur`, position fixe) r
 ## Verrou
 
 `tests/e2e/fil-plein-ecran.spec.js` (2) : carte et média à 0 px du bord et à la largeur de l'écran sur téléphone, arrondis à 0, `contain`, ordre en-tête < média < actions < texte ; cadre conservé à 768 px.
+
+## Suite du 2026-12-15 — « Aimé par … » et repartages
+
+Benjamin, captures du fil à l'appui : « Aimé par toi doit être sous les like et plus petit de partout » + « applique tes remarques ».
+
+- Le lot rangeait tout ce qui n'était pas en-tête, média, actions ou texte au rang 5 : « Aimé par … » tombait donc APRÈS le texte, et la carte citée d'un repartage APRÈS les cœurs, sous un vide (le média du repartage est vide).
+- `.post-aime-par-holder` passe au rang 3 (il suit les actions dans le DOM, donc juste dessous) ; `.post-citee` au rang 2, à la place du média, avec 12 px de marge latérale (c'est une carte, pas un média bord à bord).
+- `.post-aime-par` passe de 12 à 11 px partout ; la ligne garde 28 px de haut et son `::after`, donc la cible tactile ne bouge pas.
+
+Verrous : `fil-plein-ecran.spec.js` ⑤ ⑥, `post-likers.spec.js` ⑨ (≤ 11 px).
