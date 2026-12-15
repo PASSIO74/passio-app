@@ -48,3 +48,12 @@ Benjamin, capture d'une publication SANS média : « Pourquoi les like etc sont 
 - `.post-body` passe du rang 4 au rang 3 : il précède les actions dans le DOM, donc l'ordre devient en-tête, média (ou publication citée), texte, actions, « Aimé par … » — pour toutes les publications, avec ou sans média.
 
 Verrous : `fil-plein-ecran.spec.js` ① (média < texte < actions), ⑤ (texte au-dessus des actions), ⑦ (post sans média).
+
+## Suite du 2026-12-15 (3) — le profil prend la même présentation
+
+Benjamin, capture de l'onglet « Publications » de son profil : « fais la même présentation du contenu sur le profil que le fil (même mise à jour que dernièrement) ». Les publications du profil gardaient la carte encadrée à 16 px des bords.
+
+- Bloc `PROFIL-PLEIN-ECRAN` (juste après `FIL-PLEIN-ECRAN`) : mêmes règles, sur `#screen-profiles #myPosts` (mon profil, dans `#appMain`, sortie de 16 px) et `#visitedContent` (profil d'un autre compte, dans la modale, sortie de 18 px). Les enfants qui ne sont pas des publications (état vide, grille des photos) reprennent la marge.
+- Même ordre : en-tête, média (ou publication citée), texte, actions, « Aimé par ». Téléphone seulement, sous `:root.passio-ui-v2`.
+
+Verrou : `tests/e2e/profil-plein-ecran.spec.js` ① ② ③.
