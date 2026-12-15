@@ -15781,6 +15781,44 @@ label.field > span.ev-champ-erreur {
 }
 /* ══════ FIL-PLEIN-ECRAN : FIN ══════ */
 
+/* ══════ PROFIL-PLEIN-ECRAN : DÉBUT ══════
+   2026-12-15 — Benjamin, capture de l'onglet « Publications » de son profil :
+   « fais la même présentation du contenu sur le profil que le fil (même mise à
+   jour que dernièrement) ». Mêmes règles que FIL-PLEIN-ECRAN, appliquées à
+   `#myPosts` (mon profil, dans #appMain : 16 px de marge) et à `#visitedContent`
+   (profil d'un autre compte, dans la modale : 18 px). Téléphone seulement, sous
+   :root.passio-ui-v2. Ordre : en-tête, média (ou publication citée), texte,
+   actions, « Aimé par ». Le DOM ne bouge pas. Fiche : docs/lots-ui/41-FIL-PLEIN-ECRAN-2026-12-14.md
+   Verrou : tests/e2e/profil-plein-ecran.spec.js. */
+@media (max-width: 599px) {
+  :root.passio-ui-v2 #screen-profiles #myPosts { margin-left: -16px; margin-right: -16px; }
+  :root.passio-ui-v2 #visitedContent { margin-left: -18px; margin-right: -18px; }
+  :root.passio-ui-v2 #screen-profiles #myPosts > :not(.post) { margin-left: 16px; margin-right: 16px; }
+  :root.passio-ui-v2 #visitedContent > :not(.post) { margin-left: 18px; margin-right: 18px; }
+  :root.passio-ui-v2 :is(#screen-profiles #myPosts, #visitedContent) > .post {
+    display: flex;
+    flex-direction: column;
+    padding: 0 0 14px;
+    margin: 0 0 10px;
+    border: 0;
+    border-bottom: 1px solid var(--border);
+    border-radius: 0;
+    box-shadow: none;
+  }
+  :root.passio-ui-v2 :is(#screen-profiles #myPosts, #visitedContent) > .post > * { order: 5; padding-left: 12px; padding-right: 12px; }
+  :root.passio-ui-v2 :is(#screen-profiles #myPosts, #visitedContent) > .post > .post-header { order: 1; padding-top: 10px; padding-bottom: 10px; }
+  :root.passio-ui-v2 :is(#screen-profiles #myPosts, #visitedContent) > .post > .post-media-porte { order: 2; padding-left: 0; padding-right: 0; }
+  :root.passio-ui-v2 :is(#screen-profiles #myPosts, #visitedContent) > .post > .post-citee { order: 2; margin-left: 12px; margin-right: 12px; }
+  :root.passio-ui-v2 :is(#screen-profiles #myPosts, #visitedContent) > .post > .post-body { order: 3; margin-top: 8px; }
+  :root.passio-ui-v2 :is(#screen-profiles #myPosts, #visitedContent) > .post > .post-actions { order: 3; margin-top: 4px; padding-top: 6px; border-top: 0; }
+  :root.passio-ui-v2 :is(#screen-profiles #myPosts, #visitedContent) > .post > .post-aime-par-holder { order: 3; }
+  :root.passio-ui-v2 :is(#screen-profiles #myPosts, #visitedContent) > .post .post-media-porte > .post-media,
+  :root.passio-ui-v2 :is(#screen-profiles #myPosts, #visitedContent) > .post .post-media-porte > * { margin-top: 0; border: 0; border-radius: 0 !important; }
+  :root.passio-ui-v2 :is(#screen-profiles #myPosts, #visitedContent) > .post .post-media-porte img,
+  :root.passio-ui-v2 :is(#screen-profiles #myPosts, #visitedContent) > .post .post-media-porte video { width: 100%; max-height: 125vw; border-radius: 0 !important; }
+}
+/* ══════ PROFIL-PLEIN-ECRAN : FIN ══════ */
+
 /* ══════════════════════════════════════════════════════════════════════════
    UI-3B — carte de la sortie liée et bandeau de contexte (2026-12-15)
    Demande de Benjamin sur le post de Marc : « je ne comprends pas la
