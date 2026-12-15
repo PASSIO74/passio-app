@@ -15853,3 +15853,24 @@ label.field > span.ev-champ-erreur {
   :root.passio-ui-v2.passio-ui-3 #screen-feed #feedList > .post > .v3-contexte-sortie { order: 0; padding-left: 12px; padding-right: 12px; border-radius: 0; }
   :root.passio-ui-v2.passio-ui-3 #screen-feed #feedList > .post > .v3-bridge-sortie { order: 3; padding-left: 12px; padding-right: 12px; padding-top: 10px; padding-bottom: 2px; }
 }
+
+/* 2026-12-15 (Benjamin, sur le post de Marc) : « Marc a organisé cette sortie »
+   quittait la tête de carte pour une pastille « Organisateur » à côté du nom,
+   et la tuile date de la sortie passe au corail des événements (fond porteur de
+   libellé = --v3-coral-texte, 5,3:1 avec #fff, comme la tuile des cartes IRL). */
+:root.passio-ui-3 .v3-sortie-tuile { background: var(--v3-coral-texte, #c13d28); }
+:root.passio-ui-3 .v3-sortie-etat { color: var(--v3-coral-texte, #c13d28); }
+:root.passio-ui-3 .v3-badge-orga {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 107, 87, 0.13);
+  color: var(--v3-coral-texte, #c13d28);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}

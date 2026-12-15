@@ -1056,8 +1056,9 @@
     return row;
   }
 
-  // Le bandeau de contexte, en tête de carte : « Marc a organisé cette sortie »
-  // quand l'auteur est l'organisateur, « Souvenir de sortie » sinon. Il porte
+  // Le bandeau de contexte, en tête de carte : « Souvenir de sortie » quand
+  // l'auteur n'est pas l'organisateur (l'organisateur, lui, reçoit une pastille
+  // à côté de son nom : construireBadgeOrganisateur). Il porte
   // `data-v3-contexte` : le nettoyage du lot le retire avec le reste.
   function estOrganisateur(post, ev) {
     var org = ev && ev.organizerId ? String(ev.organizerId) : "";
@@ -1072,22 +1073,33 @@
     var b = document.createElement("div");
     b.className = "v3-contexte-sortie";
     b.setAttribute("data-v3-contexte", String(post.id));
-    var nomAuteur = String(post.authorName || "").trim();
-    if (!nomAuteur && article) {
-      var n = article.querySelector(".post-author-name, .post-header .name");
-      if (n) nomAuteur = String(n.textContent || "").trim();
-    }
-    var prenom = nomAuteur.split(/\s+/)[0] || "";
     var d = ev.date ? new Date(typeof supaTs === "function" && typeof ev.date === "string" ? supaTs(ev.date) : ev.date) : null;
     var passee = !!(d && !isNaN(d.getTime()) && d.getTime() < Date.now());
-    if (estOrganisateur(post, ev)) {
-      b.textContent = prenom
-        ? prenom + (passee ? " a organisé cette sortie" : " organise cette sortie")
-        : (passee ? "Sortie organisée par l'auteur" : "Sortie proposée par l'auteur");
-    } else {
-      b.textContent = passee ? "Souvenir de sortie" : "À propos d'une sortie";
-    }
+    b.textContent = passee ? "Souvenir de sortie" : "À propos d'une sortie";
     return b;
+  }
+  // 2026-12-15 (Benjamin) : quand l'auteur EST l'organisateur, plus de bandeau
+  // en tête de carte — une pastille « Organisateur » à côté de son nom, comme
+  // les réseaux le font pour l'auteur d'un fil. Même marqueur `data-v3-contexte`
+  // : le nettoyage du lot (kill switch) la retire avec le reste.
+  function construireBadgeOrganisateur(post, ev) {
+    var b = document.createElement("span");
+    b.className = "v3-badge-orga";
+    b.setAttribute("data-v3-contexte", String(post.id));
+    var d = ev.date ? new Date(typeof supaTs === "function" && typeof ev.date === "string" ? supaTs(ev.date) : ev.date) : null;
+    var passee = !!(d && !isNaN(d.getTime()) && d.getTime() < Date.now());
+    b.title = passee ? "A organisé cette sortie" : "Organise cette sortie";
+    b.textContent = "Organisateur";
+    return b;
+  }
+  function poserContexte(article, post, ev) {
+    if (estOrganisateur(post, ev)) {
+      var nom = article.querySelector(".post-header .post-author-name");
+      if (nom) { nom.appendChild(construireBadgeOrganisateur(post, ev)); return; }
+    }
+    var tete = article.querySelector(".post-header") || article.firstElementChild;
+    if (tete && tete.parentNode === article) article.insertBefore(construireContexte(post, ev, article), tete);
+    else article.insertBefore(construireContexte(post, ev, article), article.firstChild);
   }
 
   function remasquerPrefill(article) {
@@ -1185,9 +1197,7 @@
         // La carte de la sortie se lit avec le texte : sous lui, AVANT les actions.
         var actions = article.querySelector(":scope > .post-actions");
         if (actions) article.insertBefore(ligneSortie, actions);
-        var tete = article.querySelector(".post-header") || article.firstElementChild;
-        if (tete && tete.parentNode === article) article.insertBefore(construireContexte(post, ev, article), tete);
-        else article.insertBefore(construireContexte(post, ev, article), article.firstChild);
+        poserContexte(article, post, ev);
         masquerLignePrefill(article, ev);
       }
     }
