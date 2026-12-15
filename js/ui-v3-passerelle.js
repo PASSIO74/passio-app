@@ -364,7 +364,9 @@
   function decorerArticle(article, nomsManquants) {
     var id = article.getAttribute("data-postid");
     if (!id) return;
-    if (article.querySelector("[data-v3-bridge], [data-v3-activity]")) return; // déjà décorée
+    // Déjà décorée. Le texte a pu être repeint sur place (« Lire la suite »,
+    // noms de mentions résolus) : la ligne 📍 pré-remplie se ré-enveloppe.
+    if (article.querySelector("[data-v3-bridge], [data-v3-activity]")) { remasquerPrefill(article); return; }
 
     var post = trouverPost(id);
     if (!post || !post.id) return;
@@ -1066,15 +1068,35 @@
     var auteurEstMoi = auteur === "me" || (moi && auteur === moi);
     return auteurEstMoi && (org === "me" || (moi && org === moi));
   }
-  function construireContexte(post, ev) {
+  function construireContexte(post, ev, article) {
     var b = document.createElement("div");
     b.className = "v3-contexte-sortie";
     b.setAttribute("data-v3-contexte", String(post.id));
-    var prenom = String(post.authorName || "").trim().split(/\s+/)[0] || "";
-    b.textContent = estOrganisateur(post, ev)
-      ? (prenom ? prenom + " a organisé cette sortie" : "Organisateur de cette sortie")
-      : "Souvenir de sortie";
+    var nomAuteur = String(post.authorName || "").trim();
+    if (!nomAuteur && article) {
+      var n = article.querySelector(".post-author-name, .post-header .name");
+      if (n) nomAuteur = String(n.textContent || "").trim();
+    }
+    var prenom = nomAuteur.split(/\s+/)[0] || "";
+    var d = ev.date ? new Date(typeof supaTs === "function" && typeof ev.date === "string" ? supaTs(ev.date) : ev.date) : null;
+    var passee = !!(d && !isNaN(d.getTime()) && d.getTime() < Date.now());
+    if (estOrganisateur(post, ev)) {
+      b.textContent = prenom
+        ? prenom + (passee ? " a organisé cette sortie" : " organise cette sortie")
+        : (passee ? "Sortie organisée par l'auteur" : "Sortie proposée par l'auteur");
+    } else {
+      b.textContent = passee ? "Souvenir de sortie" : "À propos d'une sortie";
+    }
     return b;
+  }
+
+  function remasquerPrefill(article) {
+    try {
+      var post = trouverPost(article.getAttribute("data-postid"));
+      if (!post || sourceRef(post) !== "direct" || !refEvenement(post)) return;
+      var ev = trouverEvenement(refEvenement(post));
+      if (ev) masquerLignePrefill(article, ev);
+    } catch (e) { fail("prefill_remasque", e); }
   }
 
   // Le Studio pré-remplissait le souvenir par « 📍 Titre · Ville (9 déc) » : la
@@ -1164,8 +1186,8 @@
         var actions = article.querySelector(":scope > .post-actions");
         if (actions) article.insertBefore(ligneSortie, actions);
         var tete = article.querySelector(".post-header") || article.firstElementChild;
-        if (tete && tete.parentNode === article) article.insertBefore(construireContexte(post, ev), tete);
-        else article.insertBefore(construireContexte(post, ev), article.firstChild);
+        if (tete && tete.parentNode === article) article.insertBefore(construireContexte(post, ev, article), tete);
+        else article.insertBefore(construireContexte(post, ev, article), article.firstChild);
         masquerLignePrefill(article, ev);
       }
     }
@@ -1183,7 +1205,8 @@
     var page = document.getElementById("postDetailPage");
     if (!page || page.style.display !== "flex") return;
     var carte = page.querySelector("#postDetailContent > .post[data-postid]");
-    if (!carte || carte.querySelector("[data-v3-activity]")) return;
+    if (!carte) return;
+    if (carte.querySelector("[data-v3-activity]")) { remasquerPrefill(carte); return; }
     var post = trouverPost(carte.getAttribute("data-postid"));
     if (post && post.mood === "irl" && sourceRef(post) === "direct") {
       decorerActivite(carte, post, refEvenement(post));

@@ -396,6 +396,8 @@
         if (temoin.innerHTML === corps.innerHTML) return;
         corps.innerHTML = temoin.innerHTML;
       });
+      // Le lot UI-3B ré-enveloppe la ligne 📍 d'un souvenir (texte repeint sur place).
+      if (window.PassioUIV3) { window.PassioUIV3.decorateFeed(); window.PassioUIV3.decorateOpenPost(); }
     } catch (e) { fail("repeindre", e); }
   }
 

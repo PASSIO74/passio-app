@@ -6269,7 +6269,10 @@ function shareEventExperience(id) {
   // 2026-12-15 : plus de ligne « 📍 Titre · Ville (date) » pré-remplie — la carte
   // de la sortie (ui-v3-passerelle, `construireVoirActivite`) la montre déjà sous
   // la publication, et la ligne se lisait comme une localisation.
-  const prefill = "";
+  // Lot UI-3 coupé (kill switch) : pas de carte, donc la ligne reste le seul repère.
+  const carteSortieActive = !!(window.PassioUIV3 && typeof PassioUIV3.isEnabled === "function" && PassioUIV3.isEnabled());
+  const d = fmtEventDate(ev.date);
+  const prefill = carteSortieActive ? "" : `📍 ${ev.title}${ev.city ? " · " + ev.city : ""} (${d.day} ${d.month})\n\n`;
   goTo("studio");
   setTimeout(() => {
     try { _peindreSouvenirStudio(); } catch (e) {}

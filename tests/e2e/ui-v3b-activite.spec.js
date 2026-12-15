@@ -244,8 +244,8 @@ test("publication reliée : un seul CTA « Voir la sortie », et rien d'autre", 
     await expect(carte.locator("[data-v3-activity] .v3-sortie-titre")).toHaveText("Jam acoustique");
     await expect(carte.locator("[data-v3-activity] .v3-sortie-ou")).toHaveText("Lyon");
     await expect(carte.locator("[data-v3-activity] .v3-sortie-etat")).toHaveText("Sortie à venir");
-    // Auteur ≠ organisateur : bandeau « Souvenir de sortie ».
-    await expect(carte.locator("[data-v3-contexte]")).toHaveText("Souvenir de sortie");
+    // Auteur ≠ organisateur, sortie à venir : bandeau « À propos d'une sortie ».
+    await expect(carte.locator("[data-v3-contexte]")).toHaveText("À propos d'une sortie");
 
     // ① La ligne basse ne porte QUE ce bouton : un seul enfant.
     const ligne = carte.locator("[data-v3-bridge]");
@@ -679,4 +679,27 @@ test("souvenir de l'organisateur : bandeau, carte de sortie, ligne 📍 masquée
   await page.evaluate(() => { window.PASSIO_UI_3 = false; window.PassioUIV3.apply(); });
   await expect(carte.locator("[data-v3-contexte]")).toHaveCount(0);
   await expect(corps).toContainText("📍 Tous les chemins");
+});
+
+// Contre-revue PR #1266 : « Lire la suite » repeint `.post-body` sur place — la
+// ligne 📍 d'un souvenir long ne doit pas réapparaître.
+test("souvenir long : « Lire la suite » ne fait pas réapparaître la ligne 📍", async ({ page }) => {
+  await boot(page);
+  const long = "Une soirée mémorable. ".repeat(20);
+  await seedFeed(page, [
+    post("p_long", "Marc R", {
+      authorId: "u_lea", eventId: "ev_rhum2",
+      text: "📍 Rhum en Isère · Charantonnay (9 déc)\n\n" + long,
+    }),
+  ], [evenement("ev_rhum2", "Rhum en Isère", { city: "Charantonnay", date: Date.now() - 6 * 86400000 })]);
+  const carte = page.locator('article.post[data-postid="p_long"]');
+  const corps = carte.locator(".post-body");
+  await expect(corps.locator(".v3-prefill-sortie")).toHaveCount(1);
+  const suite = corps.locator(".post-lire-suite");
+  if (await suite.count()) {
+    await suite.evaluate((el) => el.click());
+    await expect(corps.locator(".post-lire-suite")).toHaveCount(0);
+  }
+  await expect(corps.locator(".v3-prefill-sortie")).toHaveCount(1);
+  expect(await corps.innerText()).not.toContain("📍");
 });
