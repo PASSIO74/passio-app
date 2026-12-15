@@ -40,3 +40,11 @@ Benjamin, captures du fil à l'appui : « Aimé par toi doit être sous les like
 - `.post-aime-par` passe de 12 à 11 px partout, puis à 10 px le même jour (« encore plus petit ») ; la ligne garde 28 px de haut et son `::after`, donc la cible tactile ne bouge pas.
 
 Verrous : `fil-plein-ecran.spec.js` ⑤ ⑥, `post-likers.spec.js` ⑨ (≤ 10 px).
+
+## Suite du 2026-12-15 (2) — le texte AU-DESSUS des actions
+
+Benjamin, capture d'une publication SANS média : « Pourquoi les like etc sont sur le texte ? Mets-les dessous. » L'ordre Instagram (actions puis texte) collait les cœurs juste sous l'en-tête d'un post texte, au-dessus de ce qu'ils commentent.
+
+- `.post-body` passe du rang 4 au rang 3 : il précède les actions dans le DOM, donc l'ordre devient en-tête, média (ou publication citée), texte, actions, « Aimé par … » — pour toutes les publications, avec ou sans média.
+
+Verrous : `fil-plein-ecran.spec.js` ① (média < texte < actions), ⑤ (texte au-dessus des actions), ⑦ (post sans média).

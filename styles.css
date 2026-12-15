@@ -15706,7 +15706,7 @@ label.field > span.ev-champ-erreur {
    · la carte perd cadre, ombre, arrondi et marges : la publication va d'un bord à l'autre ;
    · le média est pleine largeur, sans arrondi, jusqu'à 4:5 de haut (toujours `contain`,
      la photo reste ENTIÈRE — verrou photo-entiere.spec.js) ;
-   · ordre Instagram par `order` CSS, le DOM ne bouge pas : en-tête, média, actions, texte.
+   · ordre par `order` CSS, le DOM ne bouge pas : en-tête, média, texte, actions.
    Verrou : tests/e2e/fil-plein-ecran.spec.js. */
 @media (max-width: 599px) {
   :root.passio-ui-v2 #screen-feed #feedList {
@@ -15759,9 +15759,12 @@ label.field > span.ev-champ-erreur {
     margin-left: 12px;
     margin-right: 12px;
   }
+  /* 2026-12-15 (2) : Benjamin, capture d'un post SANS média à l'appui : « pourquoi les
+     like etc sont sur le texte ? mets-les dessous ». Le texte passe au rang des actions ;
+     il les PRÉCÈDE dans le DOM, donc : en-tête, média, texte, actions, « Aimé par ». */
   :root.passio-ui-v2 #screen-feed #feedList > .post > .post-body {
-    order: 4;
-    margin-top: 2px;
+    order: 3;
+    margin-top: 8px;
   }
   :root.passio-ui-v2 #screen-feed #feedList > .post .post-media-porte > .post-media,
   :root.passio-ui-v2 #screen-feed #feedList > .post .post-media-porte > * {
