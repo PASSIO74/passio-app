@@ -13270,6 +13270,8 @@ function deplierTextePost(ev, id, el) {
   });
   // Le span focalisé vient de partir : le clavier garde sa place sur la carte.
   try { corps.setAttribute("tabindex", "-1"); corps.focus({ preventScroll: true }); } catch (e) {}
+  // Le lot UI-3B ré-enveloppe la ligne 📍 d'un souvenir (texte repeint sur place).
+  try { if (window.PassioUIV3) { PassioUIV3.decorateFeed(); PassioUIV3.decorateOpenPost(); } } catch (e) {}
   return false;
 }
 

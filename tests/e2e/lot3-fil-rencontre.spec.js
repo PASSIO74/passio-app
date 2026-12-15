@@ -126,7 +126,7 @@ test("⑤ « Voir l'activité » paraît dès que l'activité arrive, sans geste
     window._feedDomSig = null; renderFeed();
   });
   await page.waitForTimeout(600);
-  const porte = page.locator('#feedList article[data-postid="p_lot3d"] .v3-tempt');
+  const porte = page.locator('#feedList article[data-postid="p_lot3d"] [data-v3-activity]');
   await expect(porte).toHaveCount(0);
   // L'activité arrive du serveur, par le chemin ordinaire de la relecture.
   const repeintAvant = await page.evaluate(() => { window.__repeints = 0; const r = window.renderFeed; window.renderFeed = function () { window.__repeints++; return r.apply(this, arguments); }; return true; });
