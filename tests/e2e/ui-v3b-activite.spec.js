@@ -656,7 +656,7 @@ test("cohabitation : le lien reste à UI-3B, l'action de la fiche revient à UI-
 // 2026-12-15 (Benjamin, sur le post de Marc) : l'organisateur qui publie le
 // souvenir de SA sortie est annoncé, et l'ancienne ligne « 📍 Titre · Ville
 // (date) » pré-remplie n'est plus lue comme un lieu — masquée, jamais effacée.
-test("souvenir de l'organisateur : bandeau, carte de sortie, ligne 📍 masquée", async ({ page }) => {
+test("souvenir de l'organisateur : pastille Organisateur, carte de sortie, ligne 📍 masquée", async ({ page }) => {
   await boot(page);
   await seedFeed(page, [
     post("p_orga", "Marc R", {
@@ -666,7 +666,11 @@ test("souvenir de l'organisateur : bandeau, carte de sortie, ligne 📍 masquée
   ], [evenement("ev_rhum", "Tous les chemins mènent au Rhum !", { city: "Charantonnay", date: Date.now() - 6 * 86400000 })]);
 
   const carte = page.locator('article.post[data-postid="p_orga"]');
-  await expect(carte.locator("[data-v3-contexte]")).toHaveText("Marc a organisé cette sortie");
+  // 2026-12-15 (Benjamin) : plus de bandeau en tête — une pastille
+  // « Organisateur » à côté du nom de l'auteur, et aucun bandeau.
+  await expect(carte.locator("[data-v3-contexte]")).toHaveCount(1);
+  await expect(carte.locator(".post-header .post-author-name .v3-badge-orga")).toHaveText("Organisateur");
+  await expect(carte.locator(".v3-contexte-sortie")).toHaveCount(0);
   await expect(carte.locator(".v3-sortie-etat")).toHaveText("Sortie passée");
   await expect(carte.locator(".v3-sortie-titre")).toHaveText("Tous les chemins mènent au Rhum !");
   const corps = carte.locator(".post-body");
