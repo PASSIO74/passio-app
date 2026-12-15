@@ -5712,7 +5712,14 @@ function storyPartager(s, nom, mienne) {
 function _storyProfilAffiche(id, profs) {
   if (id && id === MY_UID) {
     var cp = (typeof currentProfile === "function" && currentProfile()) || {};
-    return { nom: cp.name || "Moi", emoji: cp.emoji || "✨", couleur: cp.color || "#7c3aed", photo: (state.user && state.user.photoUrl) || null };
+    // Ma photo de PROFIL vit dans `state.user.general.avatarPhoto` (miroir de
+    // `profiles.avatar_url`) : `state.user.photoUrl` n'existe pas, et la feuille
+    // « J'aime » montrait l'emoji de la passion active à la place de ma photo
+    // (signalé par Benjamin le 2026-12-15). Repli sur la ligne serveur résolue.
+    var g = (state.user && state.user.general) || {};
+    var srv = (profs && profs[id]) || {};
+    var maPhoto = g.avatarPhoto || srv.avatar_url || null;
+    return { nom: cp.name || g.username || "Moi", emoji: cp.emoji || "✨", couleur: cp.color || "#7c3aed", photo: maPhoto };
   }
   var p = (profs && profs[id]) || {};
   var u = (typeof userById === "function" && userById(id)) || {};

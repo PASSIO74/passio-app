@@ -173,3 +173,27 @@ test("⑨ la ligne est DISCRÈTE (10 px) mais garde une cible tactile de 44 px",
   expect(m.bas).toBe(true);
   expect(m.coeurLibre).toBe(true);
 });
+
+test("⑩ chaque ligne montre la PHOTO DE PROFIL de la personne, la mienne comprise (2026-12-15)", async ({ page }) => {
+  await preparer(page, { likers: ["aaaaaaaa-0000-4000-8000-000000000001", "autre_1"], liked: true, likes: 2 });
+  await page.evaluate(() => {
+    state.user.general = state.user.general || {};
+    state.user.general.avatarPhoto = "https://exemple.supabase.co/storage/v1/object/public/content/avatars/moi.jpg";
+    const avant = supa.from;
+    supa.from = function (table) {
+      const q = avant(table);
+      if (table !== "profiles") return q;
+      const then = q.then;
+      q.then = (yes, no) => then.call(q, (r) => yes({ data: (r.data || []).map(p => p.id === "autre_1" ? { ...p, avatar_url: "https://exemple.supabase.co/storage/v1/object/public/content/avatars/autre.jpg" } : p), error: null }), no);
+      return q;
+    };
+  });
+  await page.locator("#likers-scene .post-aime-par").click();
+  const lignes = page.locator("#likersListe .likers-ligne");
+  await expect(lignes).toHaveCount(2);
+  await expect.poll(() => page.evaluate(() => [...document.querySelectorAll("#likersListe .likers-ligne .story-feuille-avatar")]
+    .map(a => ({ photo: /url\(/.test(a.style.background), emoji: a.textContent })))).toEqual([
+    { photo: true, emoji: "" },
+    { photo: true, emoji: "" },
+  ]);
+});
