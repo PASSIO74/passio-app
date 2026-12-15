@@ -150,7 +150,7 @@ test("⑧ un nom de la feuille ouvre le profil et ferme la feuille", async ({ pa
   await expect(page.locator("#likersListe")).toBeHidden();
 });
 
-test("⑨ la ligne est DISCRÈTE (12 px) mais garde une cible tactile de 44 px", async ({ page }) => {
+test("⑨ la ligne est DISCRÈTE (11 px) mais garde une cible tactile de 44 px", async ({ page }) => {
   await preparer(page, { likers: ["autre_1"], likes: 3 });
   // `.post` est en `content-visibility: auto` : son contenu n'est peint (donc
   // touchable) qu'à la frame suivante. Un vrai doigt arrive après ; le test aussi.
@@ -168,7 +168,7 @@ test("⑨ la ligne est DISCRÈTE (12 px) mais garde une cible tactile de 44 px",
     return { taille: parseFloat(cs.fontSize), bas: touche(r.bottom + 12), hauteur: r.height,
       coeurLibre: !!auCoeur && !b.contains(auCoeur) && auCoeur !== b };
   });
-  expect(m.taille).toBeLessThanOrEqual(12);
+  expect(m.taille).toBeLessThanOrEqual(11);
   expect(m.hauteur + 16).toBeGreaterThanOrEqual(40);
   expect(m.bas).toBe(true);
   expect(m.coeurLibre).toBe(true);

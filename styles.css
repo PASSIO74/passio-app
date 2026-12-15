@@ -15546,7 +15546,8 @@ label.field > span.ev-champ-erreur {
      discrète. La cible tactile reste de 44 px grâce au ::after (inset négatif). */
   position: relative; display: block; width: 100%; min-height: 28px; margin: 0; padding: 0 2px;
   background: none; border: none; text-align: left; cursor: pointer;
-  color: var(--muted); font-weight: 600; font-size: 12px; line-height: 28px; font-family: inherit;
+  color: var(--muted); font-weight: 600; font-size: 11px; line-height: 28px; font-family: inherit;
+  /* 2026-12-15 (Benjamin : « Aimé par toi doit être sous les like et plus petit de partout ») : 11 px. */
 }
 .post-aime-par::after { content: ""; position: absolute; left: 0; right: 0; top: 0; bottom: -14px; } /* vers le BAS seulement (au-dessus : le cœur), et pas au-delà des 16 px de marge de la carte, que content-visibility découpe */
 .post-aime-par:hover, .post-aime-par:focus-visible { text-decoration: underline; }
@@ -15746,6 +15747,17 @@ label.field > span.ev-champ-erreur {
     margin-top: 4px;
     padding-top: 6px;
     border-top: 0;
+  }
+  /* 2026-12-15 : « Aimé par … » colle aux actions (même rang, il les suit dans le DOM),
+     et la publication citée d'un repartage prend la place du média, SOUS l'en-tête
+     et AVANT les actions (elle tombait sous les cœurs, derrière un vide). */
+  :root.passio-ui-v2 #screen-feed #feedList > .post > .post-aime-par-holder {
+    order: 3;
+  }
+  :root.passio-ui-v2 #screen-feed #feedList > .post > .post-citee {
+    order: 2;
+    margin-left: 12px;
+    margin-right: 12px;
   }
   :root.passio-ui-v2 #screen-feed #feedList > .post > .post-body {
     order: 4;

@@ -7,7 +7,9 @@
 //      et sans arrondi ;
 //   ② ordre Instagram : en-tête, média, actions, texte ;
 //   ③ la photo reste entière (`contain`) ;
-//   ④ au-delà de 600 px, la carte garde son cadre.
+//   ④ au-delà de 600 px, la carte garde son cadre ;
+//   ⑤ (2026-12-15) « Aimé par … » juste sous les actions, avant le texte ;
+//   ⑥ (2026-12-15) un repartage montre la publication citée AVANT les actions.
 // Compte de démonstration local (`bootOnboarded`) : aucune écriture réseau.
 // ═══════════════════════════════════════════════════════════════════════════
 const { test, expect } = require("@playwright/test");
@@ -74,5 +76,45 @@ test.describe("tablette", () => {
     expect(m.postL).toBeGreaterThan(0);
     expect(m.postRad).not.toBe("0px");
     expect(m.body).toBeLessThan(m.media);
+  });
+});
+
+test.describe("téléphone — likes et repartage (2026-12-15)", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("⑤ « Aimé par … » est juste sous les actions, avant le texte", async ({ page }) => {
+    await bootOnboarded(page);
+    const m = await page.evaluate(() => {
+      const base = JSON.parse(JSON.stringify(state.seed.posts[0]));
+      const p = Object.assign(base, { id: "fpe_aime", _source: "me", likes: 2, createdAt: Date.now() });
+      state.userPosts = (state.userPosts || []).filter((x) => x.id !== p.id).concat([p]);
+      goTo("feed");
+      document.getElementById("feedList").insertAdjacentHTML("afterbegin", renderPostHTML(p));
+      const post = document.querySelector('#feedList .post[data-postid="fpe_aime"]');
+      const r = (s) => { const e = post.querySelector(s); return e ? e.getBoundingClientRect() : null; };
+      return { actions: r(".post-actions"), aime: r(".post-aime-par"), body: r(".post-body") };
+    });
+    expect(m.aime).not.toBeNull();
+    expect(m.aime.top).toBeGreaterThanOrEqual(m.actions.bottom - 1);
+    expect(m.aime.top - m.actions.bottom).toBeLessThan(12);
+    expect(m.aime.bottom).toBeLessThanOrEqual(m.body.top + 1);
+  });
+
+  test("⑥ un repartage : la publication citée est sous l'en-tête, AVANT les actions", async ({ page }) => {
+    await bootOnboarded(page);
+    const m = await page.evaluate(() => {
+      const source = state.seed.posts[0];
+      const base = JSON.parse(JSON.stringify(source));
+      const p = Object.assign(base, { id: "fpe_repartage", text: "", sharedReel: source.id, createdAt: Date.now() });
+      state.userPosts = (state.userPosts || []).filter((x) => x.id !== p.id).concat([p]);
+      goTo("feed");
+      document.getElementById("feedList").insertAdjacentHTML("afterbegin", renderPostHTML(p));
+      const post = document.querySelector('#feedList .post[data-postid="fpe_repartage"]');
+      const r = (s) => { const e = post.querySelector(s); return e ? e.getBoundingClientRect().top : null; };
+      return { header: r(".post-header"), citee: r(".post-citee"), actions: r(".post-actions") };
+    });
+    expect(m.citee).not.toBeNull();
+    expect(m.header).toBeLessThan(m.citee);
+    expect(m.citee).toBeLessThan(m.actions);
   });
 });
