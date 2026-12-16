@@ -10110,8 +10110,65 @@ function isBlocked(id) {
 //    l'album de la fiche, jamais dans le fil. Elle se reconnaît à son lien
 //    DIRECT (`eventId`) et à sa date : publiée après le début de la sortie
 //    (le serveur ne garde pas le drapeau local `souvenirSortie`).
-// Une activité inconnue de l'appareil ne fait rien disparaître : on ne masque
-// que sur une preuve, jamais sur une absence.
+// Une activité inconnue de l'appareil ne fait rien disparaître pour de bon : on
+// ne masque que sur une preuve, jamais sur une absence. MAIS on ne montre pas
+// non plus avant d'avoir regardé (2026-12-16, Benjamin : « elle apparaît encore
+// quelques secondes ») : le fil se peint avant que les sorties ne soient lues,
+// donc une publication reliée à une sortie pas encore connue est TENUE hors du
+// fil le temps d'une lecture ciblée (`_sortieFilEnAttente`). Lue → la règle
+// ordinaire tranche ; introuvable ou lecture en échec → elle revient.
+function _idSortieDuPost(p) {
+  if (!p) return "";
+  const direct = p.eventId || p.event_id || "";
+  const sd = p.sharedReelData;
+  return String(direct || (sd && sd.kind === "event" && sd.id) || "");
+}
+
+const _sortiesFilLecture = new Map(); // evId → "attente" | "lue" | "introuvable"
+let _sortiesFilMinuteur = null;
+
+function _sortieFilEnAttente(p) {
+  const evId = _idSortieDuPost(p);
+  if (!evId) return false;
+  // Sans base réelle (démo, tests isolés), rien à attendre.
+  if (!window._supaReal || typeof supaLoadEvents !== "function") return false;
+  const etat = _sortiesFilLecture.get(evId);
+  if (etat === "introuvable" || etat === "lue") return false;
+  if (!etat) {
+    _sortiesFilLecture.set(evId, "attente");
+    if (!_sortiesFilMinuteur) _sortiesFilMinuteur = setTimeout(_lireSortiesFil, 0);
+  }
+  return true;
+}
+
+async function _lireSortiesFil() {
+  _sortiesFilMinuteur = null;
+  const ids = [];
+  _sortiesFilLecture.forEach(function (etat, id) { if (etat === "attente") ids.push(id); });
+  if (!ids.length) return;
+  ids.forEach(function (id) { _sortiesFilLecture.set(id, "en_cours"); });
+  await Promise.all(ids.map(async function (id) {
+    let trouvee = false;
+    try {
+      if (!_findCanonicalEvent(id)) {
+        const lues = await supaLoadEvents(null, id);
+        const ev = (lues || []).find(function (e) { return e && e.id === id; });
+        if (ev && typeof fusionnerEvenementsServeur === "function") fusionnerEvenementsServeur([ev]);
+      }
+      trouvee = !!_findCanonicalEvent(id);
+    } catch (e) {
+      if (typeof diagLog === "function") diagLog("fil : lecture de sortie indisponible");
+    }
+    _sortiesFilLecture.set(id, trouvee ? "lue" : "introuvable");
+  }));
+  try {
+    window._feedDomSig = null;
+    if (typeof renderFeed === "function") renderFeed();
+  } catch (e) {
+    if (typeof diagLog === "function") diagLog("fil : repeinte après lecture de sortie", e);
+  }
+}
+
 function _sortieDuPost(p) {
   if (!p || typeof _findCanonicalEvent !== "function") return null;
   const direct = p.eventId || p.event_id || "";
@@ -10137,7 +10194,8 @@ function postHorsDuFilSortie(p) {
   if (!p) return false;
   if (estSouvenirSortie(p)) return true;
   const ev = _sortieDuPost(p);
-  return !!ev && typeof _eventIsOver === "function" && _eventIsOver(ev);
+  if (!ev) return _sortieFilEnAttente(p);
+  return typeof _eventIsOver === "function" && _eventIsOver(ev);
 }
 
 function allFeedPosts() {
