@@ -6716,7 +6716,7 @@ function _notifListHtml(notifs) {
     </div>`;
   return notifs.map(n => `
     <div class="notif-row ${n.unread ? "unread" : ""}" ${n.kind === "event_update" && n.refId ? 'data-sortie-modifiee="' + escapeHtml(n.refId) + '" data-compte="' + escapeHtml(MY_UID || "") + '"' : ""} onclick="clickNotif('${escapeJsArg(n.id)}', this.dataset)">
-      <div class="notif-icon">${escapeHtml(n.emoji || "✨")}</div>
+      ${_notifVisuelHtml(n)}
       <div class="notif-body">
         <div class="notif-text">${n._texteGroupe ? n._texteGroupe : _notifTexteAfficheHtml(n)}</div>
         ${_notifDemandeAbonnementHtml(n)}${_notifDemandeParticipationHtml(n)}
@@ -6724,6 +6724,64 @@ function _notifListHtml(notifs) {
       </div>
       ${n.unread ? '<div class="notif-dot"></div>' : ""}
     </div>`).join("");
+}
+
+// PHOTO DE L'ÉMETTEUR (2026-12-16, demande de Benjamin) : une notification qui
+// vient d'une PERSONNE (j'aime, commentaire, abonnement, message, activité…)
+// montre sa photo de profil, l'emoji du type passant en pastille dans le coin.
+// Une notification sans personne (rappel, suggestion d'activités — `fromId`
+// absent, « me », « system » ou mon propre compte) garde sa tuile emoji.
+// Émetteur pas encore en mémoire : tuile emoji, puis `_notifResoudreNoms`
+// résout le profil et repeint la liste.
+function _notifEmetteurPersonne(n) {
+  var id = n && n.fromId;
+  if (!id || id === "me" || id === "system") return "";
+  if (typeof MY_UID !== "undefined" && MY_UID && id === MY_UID) return "";
+  return id;
+}
+// Notifications qui parlent d'une ACTIVITÉ elle-même (rappel, participation
+// confirmée, modification, annulation, retour) : la photo de l'activité passe
+// AVANT celle de la personne. Le résumé hebdomadaire (local, sans personne)
+// porte `eventId`, l'activité qu'il met en avant.
+var _NOTIF_KINDS_ACTIVITE = { event_reminder: 1, event_accepted: 1, event_update: 1, event_cancelled: 1, event_feedback: 1 };
+function _notifPhotoActivite(evId) {
+  try {
+    if (!evId) return "";
+    var ev = (typeof _findCanonicalEvent === "function" && _findCanonicalEvent(evId))
+      || (typeof allEvents === "function" && (allEvents() || []).find(function (e) { return e && e.id === evId; })) || null;
+    var photo = ev && typeof ev.coverUrl === "string" ? ev.coverUrl : "";
+    if (!photo) return "";
+    if (typeof urlMediaDirecte === "function") photo = urlMediaDirecte(photo);
+    return passioThumb(photo, 192) || "";
+  } catch (e) { return ""; }
+}
+// Un résumé hebdomadaire posé AVANT `eventId` (déc. 2026) : l'activité mise en
+// avant se retrouve par son titre, le dernier <b>…</b> du texte (déjà échappé).
+function _notifActiviteDuResume(n) {
+  try {
+    if (!n || typeof NOTIF_DIGEST_IRL_PREFIXE === "undefined" || String(n.id || "").indexOf(NOTIF_DIGEST_IRL_PREFIXE) !== 0) return "";
+    var m = String(n.text || "").match(/<b>([^<]*)<\/b>\s*$/);
+    if (!m || typeof allEvents !== "function") return "";
+    var ev = (allEvents() || []).find(function (e) { return e && e.title && escapeHtml(e.title) === m[1]; });
+    return ev ? ev.id : "";
+  } catch (e) { return ""; }
+}
+function _notifVisuelHtml(n) {
+  var ico = escapeHtml((n && n.emoji) || "✨");
+  var pastille = '<span class="notif-avatar-badge" aria-hidden="true">' + ico + '</span>';
+  var activite = n && (n.eventId || (_NOTIF_KINDS_ACTIVITE[n.kind] ? n.refId : "") || _notifActiviteDuResume(n));
+  var photoAct = activite ? _cssUrl(_notifPhotoActivite(activite)) : null;
+  if (photoAct) {
+    return '<div class="notif-avatar notif-avatar-activite">'
+      + '<div class="notif-activite-photo" style="background:url(\'' + _cssUrl(photoAct) + '\') center/cover, #ede9fe;"></div>'
+      + pastille + '</div>';
+  }
+  var id = _notifEmetteurPersonne(n);
+  var u = id && typeof userById === "function" ? userById(id) : null;
+  if (!u) return '<div class="notif-icon">' + ico + '</div>';
+  return '<div class="notif-avatar">'
+    + '<div class="avatar" style="background:' + avatarBg(u) + ';">' + avatarInner(u) + '</div>'
+    + pastille + '</div>';
 }
 
 // LOT-21 (audit UX/UI du 2026-11-10, TRA-C13) : au-delà d'une heure, l'heure
@@ -6799,7 +6857,9 @@ window._notifTexteAfficheHtml = _notifTexteAfficheHtml;
 function _notifResoudreNoms(ns) {
   try {
     if (!window._supaReal || typeof _resolveProfilesByIds !== "function") return Promise.resolve();
-    var ids = (ns || []).filter(function (n) { return n && n.kind === "event_join" && n.fromId && !_notifNomEmetteur(n); })
+    // Tout émetteur PERSONNE encore inconnu (photo de la notification), pas
+    // seulement celui d'une demande de participation (son nom).
+    var ids = (ns || []).filter(function (n) { return _notifEmetteurPersonne(n) && !_notifNomEmetteur(n); })
       .map(function (n) { return n.fromId; });
     if (!ids.length) return Promise.resolve();
     return _resolveProfilesByIds(ids).then(function () {
