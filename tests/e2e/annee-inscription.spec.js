@@ -45,7 +45,7 @@ async function ouvrirAuth(page) {
 
 async function remplir(page, annee) {
   await page.locator("#authTabSignup").click();
-  await page.locator("#authName").fill("Camille");
+  await page.locator("#authPrenom").fill("Camille"); await page.locator("#authNom").fill("Martin");
   if (annee !== undefined) await page.locator("#authBirthYear").fill(annee);
   await page.locator("#authEmail").fill("nouvelle@exemple.com");
   await page.locator("#authPassword").fill("motdepasse123");

@@ -2597,9 +2597,12 @@ function openEditMainProfile() {
     </div>
 
     <label class="field">
-      <span>Nom affiché</span>
-      <input type="text" class="input" id="editUsername" value="${escapeHtml(g.username || state.user.name || "")}" maxlength="40" placeholder="Ton nom sur PASSIO" aria-describedby="editUsernameErreur"/>
+      <span>Ton vrai nom</span>
+      <!-- VRAIS NOMS (2026-12-16) : le nom affiché est « Prénom Nom », écrit par le
+           serveur. Il se corrige par « Mon vrai nom », jamais en champ libre. -->
+      <input type="text" class="input" id="editUsername" value="${escapeHtml(g.username || state.user.name || "")}" maxlength="40" readonly aria-readonly="true" aria-describedby="editUsernameErreur"/>
       <span class="champ-erreur" id="editUsernameErreur" role="alert" hidden></span>
+      ${_compteAuthReel() && g.identiteStatut !== "verifie" ? `<button type="button" class="btn ghost" style="margin-top:6px;align-self:flex-start;" onclick="ouvrirVraiNom(false)">Corriger mon prénom ou mon nom</button>` : ""}
     </label>
 
     ${_compteAuthReel() ? `<label class="field">
@@ -2710,12 +2713,18 @@ function _erreurPseudo(msg) {
 }
 
 async function saveMainProfile() {
-  const username = document.getElementById("editUsername")?.value.trim() || "";
+  const _champNom = document.getElementById("editUsername");
+  // VRAIS NOMS (2026-12-16) : champ en lecture seule, le nom affiché est écrit par
+  // le serveur. On garde le nom courant tel quel et on ne bloque JAMAIS
+  // l'enregistrement du profil (bio, liens, confidentialité) sur une règle de pseudo.
+  const _nomFige = !!(_champNom && _champNom.readOnly);
+  const _g0 = (state.user && state.user.general) || {};
+  const username = _nomFige ? String(_g0.username || state.user.name || _champNom.value || "").trim() : (_champNom?.value.trim() || "");
   _erreurPseudo("");
   // LOT-6 (PRO-C03) : la même règle qu'à l'inscription (`nomCompteValide`, app-02,
   // seule autorité du nom) — un pseudo vide ou réservé (« Admin ») partait en PATCH
   // et l'écran disait « Profil mis à jour ».
-  if (typeof nomCompteValide === "function" && !nomCompteValide(username)) {
+  if (!_nomFige && typeof nomCompteValide === "function" && !nomCompteValide(username)) {
     _erreurPseudo(!username
       ? "Choisis un pseudo."
       : (typeof nomCompteReserve === "function" && nomCompteReserve(username))
@@ -2733,7 +2742,7 @@ async function saveMainProfile() {
   rsInputs.forEach(inp => { if (inp.value.trim()) rsLinks.push({ platform: inp.dataset.platform, url: inp.value.trim() }); });
 
   // CLI-01 : mêmes caractères interdits que la base (`profiles_username_forme`).
-  if (username && typeof nomCompteCaracteresInterdits === "function" && nomCompteCaracteresInterdits(username)) {
+  if (!_nomFige && username && typeof nomCompteCaracteresInterdits === "function" && nomCompteCaracteresInterdits(username)) {
     _erreurPseudo("Ton pseudo ne peut contenir ni guillemet droit, ni chevron, ni accent grave, ni barre oblique inverse.");
     return;
   }

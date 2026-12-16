@@ -62,7 +62,7 @@ async function ouvrirAuth(page, doubles = {}) {
 async function remplirInscription(page, email = "nouvelle@exemple.com") {
   await page.locator("#authTabSignup").click();
   // Nom d'utilisateur : condition d'inscription depuis le 2026-09-09.
-  await page.locator("#authName").fill("Camille");
+  await page.locator("#authPrenom").fill("Camille"); await page.locator("#authNom").fill("Martin");
   await page.locator("#authBirthYear").fill("1995");
   await page.locator("#authEmail").fill(email);
   await page.locator("#authPassword").fill("motdepasse123");
@@ -290,5 +290,5 @@ test("l’inscription par e-mail vérifie le @ avant l’envoi et conserve le ch
   await expect(champ).toBeHidden();
   const demande = await page.evaluate(() => window.__auth.signUp[0].options.data);
   expect(demande.passio_signup_handle).toBe("lea.rando74");
-  expect(demande.display_name).toBe("Camille");
+  expect(demande.display_name).toBe("Camille Martin");
 });

@@ -29,11 +29,11 @@ test("① les caractères interdits par la base sont refusés, l'apostrophe rest
   expect(r.apostrophe).toBe("Zoé d'Annecy");
 });
 
-test("② l'inscription refuse le nom en français, sans rien envoyer", async ({ page }) => {
+test("② l'inscription refuse le prénom en français, sans rien envoyer", async ({ page }) => {
   await bootOnboarded(page);
   const r = await page.evaluate(async () => {
     const champ = (id, v) => { let e = document.getElementById(id); if (!e) { e = document.createElement("input"); e.id = id; document.body.appendChild(e); } e.value = v; };
-    champ("authName", 'Léa "Lili"'); champ("authEmail", "lea@example.test"); champ("authPassword", "motdepasse1");
+    champ("authPrenom", 'Léa "Lili"'); champ("authNom", "Martin"); champ("authEmail", "lea@example.test"); champ("authPassword", "motdepasse1");
     window.__msgs = [];
     const vrai = window._showAuthMsg;
     window._showAuthMsg = function (m, k) { window.__msgs.push(String(m)); try { return vrai.apply(this, arguments); } catch (e) {} };
@@ -44,7 +44,8 @@ test("② l'inscription refuse le nom en français, sans rien envoyer", async ({
     return { msgs: window.__msgs.slice(), appels };
   });
   expect(r.appels, "aucune inscription n'est partie").toBe(0);
-  expect(r.msgs.some((m) => /guillemet droit/.test(m)), JSON.stringify(r.msgs)).toBe(true);
+  // VRAIS NOMS (2026-12-16) : un guillemet n'est pas une lettre, le prénom est refusé.
+  expect(r.msgs.some((m) => /prénom/.test(m)), JSON.stringify(r.msgs)).toBe(true);
 });
 
 test("③ les co-organisateurs envoyés à la base ne sont que des uuid en minuscules", async ({ page }) => {

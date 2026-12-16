@@ -219,14 +219,14 @@ test.describe("Exploration anonyme puis connexion à un vrai compte", () => {
   test("une identité DÉCLARÉE délibérément ne purge rien (inscription, session anonyme)", async ({ page }) => {
     await bootVisiteur(page);
     const r = await page.evaluate(async () => {
-      state.user.name = "Prénom saisi pendant l'onboarding";
+      state.user.name = "Camille Martin";
       saveStateNow();
       // Ce que font `onbSkipAuth` et la branche inscription d'`onbDoAuth`.
       const declare = attribuerEtatLocalAuCompte("11111111-2222-4333-8444-555555555555");
       // Ce que ferait ensuite le handler `onAuthStateChange` sur la même session.
       const purge = await adopterCompteConnecte("11111111-2222-4333-8444-555555555555");
       const brut = localStorage.getItem("passio_mvp_state_v1") || "";
-      return { declare, purge, garde: brut.indexOf("pendant l'onboarding") !== -1,
+      return { declare, purge, garde: brut.indexOf("Camille Martin") !== -1,
                uid: localStorage.getItem("passio_uid") };
     });
     expect(r.declare).toBe(true);
@@ -454,7 +454,9 @@ test.describe("Exploration anonyme puis connexion à un vrai compte", () => {
       // Le nom public est désormais demandé au formulaire de création : on le
       // saisit à l'identique de ce que l'onboarding avait posé, sinon c'est ce
       // champ-ci qui ferait foi et le marqueur mesuré plus bas disparaîtrait.
-      document.getElementById("authName").value = "Prénom saisi pendant l'onboarding";
+      // VRAIS NOMS (2026-12-16) : le nom affiché naît du prénom et du nom saisis.
+      document.getElementById("authPrenom").value = "Camille";
+      document.getElementById("authNom").value = "Martin";
       document.getElementById("authBirthYear").value = "1995";
       document.getElementById("authEmail").value = "neuf@exemple.test";
       // ⚠️ AVEC UN CHIFFRE (2026-09-16). En CRÉATION, `onbDoAuth` vérifie

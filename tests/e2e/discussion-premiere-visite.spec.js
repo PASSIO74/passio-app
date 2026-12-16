@@ -127,7 +127,7 @@ async function soumettreInscription(page, compteExistant = false) {
       error: null,
     });
   }, compteExistant);
-  await page.locator("#authName").fill("Camille");
+  await page.locator("#authPrenom").fill("Camille"); await page.locator("#authNom").fill("Martin");
   await page.locator("#authBirthYear").fill("1995");
   await page.locator("#authEmail").fill("lecture@example.test");
   await page.locator("#authPassword").fill("lectureDuFil123");

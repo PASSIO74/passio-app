@@ -501,9 +501,13 @@
         <div id="authInvite" role="status" style="display:none;margin:0 0 14px;padding:10px 12px;border-radius:12px;background:var(--accent-tile, #f1ebff);border:1px solid var(--accent-tile-line, #d9c8ff);font-size:13px;line-height:1.45;font-weight:600;color:var(--text, #1f1235);"></div>
 
         <label class="field" id="authNameWrap" style="display:none;">
-          <span>Nom affiché</span>
-          <input type="text" class="input" id="authName" placeholder="Benjamin" maxlength="40" autocomplete="nickname" style="font-size:16px;"/>
-          <span style="display:block;font-size:11px;line-height:1.4;color:var(--muted);margin-top:4px;">Plusieurs personnes peuvent avoir le même nom affiché.</span>
+          <span>Ton vrai prénom et ton vrai nom</span>
+          <div style="display:flex;gap:8px;">
+            <input type="text" class="input" id="authPrenom" placeholder="Prénom" maxlength="30" autocomplete="given-name" aria-label="Prénom" style="font-size:16px;min-width:0;flex:1;"/>
+            <input type="text" class="input" id="authNom" placeholder="Nom" maxlength="30" autocomplete="family-name" aria-label="Nom" style="font-size:16px;min-width:0;flex:1;"/>
+          </div>
+          <input type="hidden" id="authName"/>
+          <span style="display:block;font-size:11px;line-height:1.4;color:var(--muted);margin-top:4px;">Sur PASSIO, chacun s’inscrit sous son vrai nom : pas de pseudo, pas d’anonymat.</span>
         </label>
         <label class="field" id="authHandleWrap" style="display:none;">
           <span>Nom d’utilisateur <small>(facultatif)</small></span>

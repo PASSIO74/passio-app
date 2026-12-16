@@ -89,7 +89,7 @@ async function ouvrirAuth(page, doubles = {}, opts = {}) {
 
 async function saisirInscription(page, email = "nouvelle@exemple.com") {
   await page.locator("#authTabSignup").click();
-  await page.locator("#authName").fill("Camille");
+  await page.locator("#authPrenom").fill("Camille"); await page.locator("#authNom").fill("Martin");
   await page.locator("#authBirthYear").fill("1995");
   await page.locator("#authEmail").fill(email);
   await page.locator("#authPassword").fill("motdepasse123");

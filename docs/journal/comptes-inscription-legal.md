@@ -11,6 +11,7 @@
 
 ## Sommaire
 
+- 🪪 VRAIS NOMS — FIN DE L'ANONYMAT (2026-12-16)
 - 📲 L'INSTALLATION SE PROPOSE DE NOUVEAU DÈS LA PREMIÈRE OUVERTURE (2026-12-04)
 - 📲 L'INSTALLATION SE PROPOSE À LA CRÉATION DU COMPTE, PLUS À LA PREMIÈRE OUVERTURE (2026-12-03) — remplacée le lendemain
 - 📉 L'ENTONNOIR D'INSCRIPTION SURVIT À LA PURGE — chaque étape agrégée par appareil et par jour (2026-12-01)
@@ -1010,3 +1011,27 @@ Demande de Benjamin : « parcours d'inscription ». **Mesuré au canal ① le 01
 - Position vérifiée avec la barre du bas en pilule (NAV-PILULE, #1195) : le bandeau est à `86px + inset` du bas, la pilule occupe `72px + inset` — 14 px d'écart, rien de couvert.
 
 **Verrous** : `tests/e2e/installer-bandeau.spec.js` (tous les cas partent d'une première ouverture de visiteur ; ⑥ : visiteur sans compte → bandeau visible, au-dessus de la barre du bas ; ④ : × le tait au rechargement, avec témoin) · `tests/e2e/installation-a-l-inscription.spec.js` ④ (Android, première ouverture sans compte → bandeau ; plus de déclenchement par compte).
+
+## 🪪 VRAIS NOMS — FIN DE L'ANONYMAT (2026-12-16)
+
+**Décision** (Benjamin) : « Il faut que les comptes aient les vrais noms. Plus d'anonymat. Nom / prénom obligatoire et contrôlé. » Choix du jour : le vrai prénom et le vrai nom d'abord ; la pièce d'identité vient dans un second temps (prestataire certifié, pièce jamais conservée par Passio). Les pseudos des comptes existants sont **masqués, pas détruits**.
+
+**Serveur — l'autorité** (`migrations/migration_vrais_noms_2026-12-16.sql`, banc `tests/sql/migration-vrais-noms.test.sh`, 12 cas) :
+- `profiles.first_name`, `last_name`, `identite_statut` (`a_completer` → `declare` → `verifie`), `identite_declaree_le`.
+- Trigger `ac_profiles_vrai_nom` (BEFORE INSERT/UPDATE, SECURITY DEFINER) : **écrit lui-même `username` = « Prénom Nom »** ; sans nom déclaré, `username` = « Membre en vérification ». Le `username` envoyé par un client (ancien ou nouveau) est ignoré : un pseudo ne peut pas revenir. Le statut n'appartient pas au client (seul un appel sans `auth.uid()` peut poser `verifie`) ; un nom `verifie` est figé (`vrai_nom_verifie_fige`).
+- `vrai_nom_normaliser` : lettres latines (accents compris), séparées par un espace, un tiret ou une apostrophe ; 2 à 30 caractères par partie, 40 au total (`profiles_username_forme`) ; tout en minuscules → majuscule à chaque mot. Refus : `vrai_nom_invalide`, `vrai_nom_trop_long`.
+- À la création, le trigger lit `auth.users.raw_user_meta_data` : `first_name`/`last_name` (formulaire PASSIO) ou `given_name`/`family_name` (Google). Les comptes Google existants sont déclarés par la migration elle-même.
+- `pseudos_masques` : archive des anciens pseudos, RLS sans policy ni GRANT. Retour arrière en pied de migration.
+- ⚠️ **`trg_propager_identite` était `AFTER UPDATE OF username`** : il ne voit QUE les colonnes nommées dans la requête, jamais celle qu'un trigger BEFORE réécrit. Un compte qui n'envoie que `first_name`/`last_name` aurait gardé l'ancien nom dans `video_lives`, `event_comments`, `cdv_live_comments`, `step_interactions`. Recréé sans liste de colonnes (même `WHEN`).
+
+**Client** :
+- Inscription : `#authPrenom` + `#authNom` remplacent le champ « Nom affiché » ; `#authName` reste, CACHÉ, rempli par la concaténation (tout le reste du parcours — `nomCompteValide`, métadonnées — est inchangé). `first_name`/`last_name` partent dans `user_metadata`.
+- `vraiNomLire`/`vraiNomPartie` (app-02) disent la règle du serveur AVANT l'aller-retour.
+- Compte `a_completer` : `verifierVraiNomRequis` (appelé 1,5 s après `appliquerNomCompte` dans `boot`) → feuille OBLIGATOIRE `ouvrirVraiNom(true)`, sans croix, qui revient tant que le nom n'est pas donné ; sortie : « Me déconnecter ». Le consentement aux CGU passe avant. Pré-remplie avec l'ancien nom de l'appareil s'il a déjà la forme « Prénom Nom ».
+- `enregistrerVraiNom` n'envoie que `first_name`/`last_name`, lit `{ error }` ET la ligne rendue, puis recopie localement le nom posé par le serveur (`_appliquerVraiNomLocal`).
+- « Modifier le profil » : le nom est en lecture seule, bouton « Corriger mon prénom ou mon nom » (absent si `verifie`).
+- CGU art. 3 et politique §2 / §2 ter / §3 : versions 2026-12-16.
+
+**À trancher ensuite** : les comptes d'ORGANISATION (un club de lecture, une entreprise) n'ont pas de « vrai prénom » ; ils passent aujourd'hui par le nom de leur responsable. Une page d'organisation tenue par une personne nommée serait la suite logique.
+
+**Verrous** : `tests/e2e/vrais-noms.spec.js` (8) · banc SQL ci-dessus · suites d'inscription mises à jour (`#authPrenom`/`#authNom`).

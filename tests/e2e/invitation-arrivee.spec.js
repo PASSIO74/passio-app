@@ -188,7 +188,7 @@ test.describe("Invitation — l'inscription l'emporte", () => {
         return { data: { user: { id: "u1", identities: [{ id: "i1" }] }, session: null }, error: null };
       };
     });
-    await page.locator("#authName").fill("Sam");
+    await page.locator("#authPrenom").fill("Sam"); await page.locator("#authNom").fill("Martin");
     await page.locator("#authBirthYear").fill("1995");
     await page.locator("#authEmail").fill("sam@exemple.com");
     await page.locator("#authPassword").fill("motdepasse123");
@@ -202,7 +202,7 @@ test.describe("Invitation — l'inscription l'emporte", () => {
     await expect.poll(() => page.evaluate(() => window.__auth.signUp.length)).toBe(1);
     const d = await page.evaluate(() => window.__auth.signUp[0].options.data);
     expect(d.invite_de).toBe(INVITANT);
-    expect(d.name).toBe("Sam");
+    expect(d.name).toBe("Sam Martin");
     // Partie avec le compte, l'invitation quitte l'appareil : le compte suivant
     // créé ici ne se la verra pas reproposer.
     expect(await page.evaluate(() => localStorage.getItem("passio_invitation_v1"))).toBeNull();
