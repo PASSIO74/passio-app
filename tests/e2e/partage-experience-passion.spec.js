@@ -90,7 +90,11 @@ test.describe("partage d'expérience — la passion ne se vide jamais", () => {
     expect(r.options).toContain(r.valeur);
   });
 
-  test("le souvenir publié reste visible dans le fil de son auteur", async ({ page }) => {
+  // 2026-12-16 (Benjamin) : « quand on partage une photo de l'expérience, elle
+  // doit être seulement affichée dans la fiche activité (album) et non sur le
+  // fil ». Le souvenir garde sa passion (défaut ② ci-dessus), mais il ne va
+  // plus au fil : la personne revient sur la fiche, et l'album le montre.
+  test("le souvenir publié va dans l'album de l'activité, jamais dans le fil", async ({ page }) => {
     await bootOnboarded(page, null, 1);
     const evid = await poserActivite(page, "jardinage");
     await partagerPuisLire(page, evid);
@@ -99,16 +103,22 @@ test.describe("partage d'expérience — la passion ne se vide jamais", () => {
     await page.locator("[data-v6-publier]").click();
     await page.waitForFunction(() => (state.userPosts || []).length === 1, null, { timeout: 10000 });
 
-    // La preuve du défaut ② : le fil est filtré par défaut sur les passions des
-    // profils, un post sans passion n'y entre donc jamais.
     const etat = await page.evaluate(() => ({
       passionDuPost: (state.userPosts[0] || {}).passion,
-      filtreDuFil: (typeof _activeFeedPassions !== "undefined") ? [..._activeFeedPassions] : [],
+      eventId: (state.userPosts[0] || {}).eventId,
+      souvenir: !!(state.userPosts[0] || {}).souvenirSortie,
+      horsDuFil: postHorsDuFilSortie(state.userPosts[0]),
     }));
     expect(etat.passionDuPost, "le post publié porte une passion").not.toBe("");
-    expect(etat.filtreDuFil).toContain(etat.passionDuPost);
+    expect(etat.eventId).toBe(evid);
+    expect(etat.souvenir).toBe(true);
+    expect(etat.horsDuFil).toBe(true);
 
-    await page.evaluate(() => goTo("feed"));
-    await expect(page.locator('#feedList .post:has-text("on remet ça")')).toHaveCount(1, { timeout: 8000 });
+    // De retour sur la fiche : l'album porte le souvenir.
+    await expect(page.locator("#eventAlbum .event-album-cell")).toHaveCount(1, { timeout: 8000 });
+
+    await page.evaluate(() => { try { closeEventDetail(); } catch (e) {} goTo("feed"); });
+    await page.waitForTimeout(400);
+    await expect(page.locator('#feedList .post:has-text("on remet ça")')).toHaveCount(0);
   });
 });

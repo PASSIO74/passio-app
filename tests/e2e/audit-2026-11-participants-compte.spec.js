@@ -571,6 +571,9 @@ test.describe("Audit 2026-11 — C-04 : nombre public, liste par lien (client co
       ligne(E6, G[0], "going", note(4)), ligne(E6, G[1], "going", note(5)),
       // Notes qui ne comptent PAS (migration durcie) : un retrait et un « peut-être » non pointé.
       ligne(E6, M[0], "declined", note(1)), ligne(E6, M[1], "maybe", note(1)),
+      // 2026-12-16 : une activité terminée ne s'ouvre plus qu'à qui y était —
+      // le lecteur y était (sans noter), sinon la fiche ne s'ouvre pas du tout.
+      ligne(E6, V, "going"),
     );
     const bloc = (page) => page.evaluate((id) => {
       // Le même sélecteur que `_loadEventRatings` (le lot UI-4B déplace le bloc, sans le copier).

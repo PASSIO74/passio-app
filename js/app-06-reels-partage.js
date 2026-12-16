@@ -1740,6 +1740,8 @@ function _myProfileEvents(limit) {
     var tous = (typeof allEvents === "function") ? allEvents() : [];
     out = tous.filter(function (e) {
       if (!e) return false;
+      // Terminée : seulement si j'y étais (2026-12-16, `_etaisPresentActivite`).
+      if (typeof activiteTermineeMasqueePourMoi === "function" && activiteTermineeMasqueePourMoi(e)) return false;
       var mien = (typeof _isMyEvent === "function") ? _isMyEvent(e) : false;
       var rep = (typeof myRsvp === "function") ? myRsvp(e.id) : null;
       if (activiteEstPrivee(e) && !mien) {
@@ -5237,7 +5239,7 @@ function toggleProfileFilter(passionId) {
   // Auto-reset le mood si le mood actuel n'a plus de contenu dans la nouvelle sélection
   var mood = state.currentMood || "all";
   if (mood !== "all") {
-    var allPostsNow = allFeedPosts().filter(function(p) { return p.type !== "vlog"; });
+    var allPostsNow = allFeedPosts().filter(function(p) { return p.type !== "vlog" && !postHorsDuFilSortie(p); });
     var byPassion = _activeFeedPassions.size > 0
       ? allPostsNow.filter(function(p) { return _activeFeedPassions.has(p.passion); })
       : allPostsNow;
@@ -6422,6 +6424,9 @@ async function publishPost() {
   // UNIQUE (sinon toutes les publications suivantes seraient rattachées aussi).
   if (window._pendingEventPost) {
     post.eventId = window._pendingEventPost;
+    // Souvenir de sortie : il vit dans l'album de la fiche, jamais dans le fil
+    // (`postHorsDuFilSortie`, app-02 — 2026-12-16).
+    post.souvenirSortie = true;
     window._pendingEventPost = null;
   }
 
@@ -6443,7 +6448,15 @@ async function publishPost() {
   $("#recStatus").textContent = "Tap pour démarrer l'enregistrement";
 
   // Naviguer et afficher immédiatement. Une bobine → viewer Bobines (pas le feed).
-  if (post.isReel) {
+  if (post.souvenirSortie && !post.isReel) {
+    // Le souvenir ne va pas dans le fil : on revient à la fiche, sur son album.
+    const evSouvenir = post.eventId;
+    goTo("irl");
+    setTimeout(() => {
+      try { if (typeof openEventDetails === "function") openEventDetails(evSouvenir); } catch (e) {}
+      toast("Ajouté à l'album de l'activité");
+    }, 80);
+  } else if (post.isReel) {
     try { renderFeed(); } catch(e) {}
     setTimeout(() => { try { if (typeof openReels === "function") openReels(); } catch(e) {} }, 80);
   } else {
@@ -6533,7 +6546,9 @@ async function publishPost() {
     }
 
     // Le formulaire peut être ouvert pendant la relecture du fil.
-    if (!suiteSortie) goTo("feed");
+    // Un souvenir de sortie laisse la personne sur la fiche (son album), pas au fil.
+    if (post.souvenirSortie) { if (typeof _loadEventAlbum === "function" && window._openEventDetailId === post.eventId) _loadEventAlbum(post.eventId); }
+    else if (!suiteSortie) goTo("feed");
     else if ($("#screen-feed").classList.contains("active")) renderFeed();
     pushNotification(`Ta publication est ${syncSuccess ? "en ligne" : "en attente"}`, "✨");
   }

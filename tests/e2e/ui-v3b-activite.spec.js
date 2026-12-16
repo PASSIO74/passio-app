@@ -663,7 +663,7 @@ test("souvenir de l'organisateur : pastille Organisateur, carte de sortie, ligne
       authorId: "u_lea", eventId: "ev_rhum",
       text: "📍 Tous les chemins mènent au Rhum ! · Charantonnay (9 déc)\n\nTOP",
     }),
-  ], [evenement("ev_rhum", "Tous les chemins mènent au Rhum !", { city: "Charantonnay", date: Date.now() - 6 * 86400000 })]);
+  ], [evenement("ev_rhum", "Tous les chemins mènent au Rhum !", { city: "Charantonnay", date: Date.now() + 6 * 86400000 })]);
 
   const carte = page.locator('article.post[data-postid="p_orga"]');
   // 2026-12-15 (Benjamin) : plus de bandeau en tête — une pastille
@@ -671,7 +671,9 @@ test("souvenir de l'organisateur : pastille Organisateur, carte de sortie, ligne
   await expect(carte.locator("[data-v3-contexte]")).toHaveCount(1);
   await expect(carte.locator(".post-header .post-author-name .v3-badge-orga")).toHaveText("Organisateur");
   await expect(carte.locator(".v3-contexte-sortie")).toHaveCount(0);
-  await expect(carte.locator(".v3-sortie-etat")).toHaveText("Sortie passée");
+  // 2026-12-16 : une sortie PASSÉE ne laisse plus rien au fil (test plus bas) ;
+  // la carte n'est donc plus montrée que pour une sortie à venir.
+  await expect(carte.locator(".v3-sortie-etat")).toHaveText("Sortie à venir");
   await expect(carte.locator(".v3-sortie-titre")).toHaveText("Tous les chemins mènent au Rhum !");
   const corps = carte.locator(".post-body");
   await expect(corps).toContainText("TOP");
@@ -695,7 +697,7 @@ test("souvenir long : « Lire la suite » ne fait pas réapparaître la ligne �
       authorId: "u_lea", eventId: "ev_rhum2",
       text: "📍 Rhum en Isère · Charantonnay (9 déc)\n\n" + long,
     }),
-  ], [evenement("ev_rhum2", "Rhum en Isère", { city: "Charantonnay", date: Date.now() - 6 * 86400000 })]);
+  ], [evenement("ev_rhum2", "Rhum en Isère", { city: "Charantonnay", date: Date.now() + 6 * 86400000 })]);
   const carte = page.locator('article.post[data-postid="p_long"]');
   const corps = carte.locator(".post-body");
   await expect(corps.locator(".v3-prefill-sortie")).toHaveCount(1);
@@ -706,4 +708,25 @@ test("souvenir long : « Lire la suite » ne fait pas réapparaître la ligne �
   }
   await expect(corps.locator(".v3-prefill-sortie")).toHaveCount(1);
   expect(await corps.innerText()).not.toContain("📍");
+});
+
+// 2026-12-16 (Benjamin, sur la même capture) : « quand un événement est terminé
+// il faut qu'il soit seulement affiché dans les activités dans les profils et
+// nulle part ailleurs », et un souvenir partagé ne vit que dans l'album.
+test("sortie terminée et souvenirs : rien au fil, le reste du fil intact", async ({ page }) => {
+  await boot(page);
+  const debutVenir = Date.now() + 6 * 86400000;
+  await seedFeed(page, [
+    post("p_passe", "Marc R", { authorId: "u_lea", eventId: "ev_passe", text: "Annonce de la sortie passée" }),
+    post("p_souvenir", "Léa", { authorId: "u_lea", eventId: "ev_venir", text: "Photo du souvenir", createdAt: debutVenir + 3600000 }),
+    post("p_annonce", "Léa", { authorId: "u_lea", eventId: "ev_venir", text: "Annonce à venir" }),
+    post("p_libre", "Théo", { text: "Publication sans sortie" }),
+  ], [
+    evenement("ev_passe", "Rhum passé", { date: Date.now() - 6 * 86400000 }),
+    evenement("ev_venir", "Jam à venir", { date: debutVenir }),
+  ]);
+  await expect(page.locator('#feedList article.post[data-postid="p_libre"]')).toHaveCount(1);
+  await expect(page.locator('#feedList article.post[data-postid="p_annonce"]')).toHaveCount(1);
+  await expect(page.locator('#feedList article.post[data-postid="p_passe"]')).toHaveCount(0);
+  await expect(page.locator('#feedList article.post[data-postid="p_souvenir"]')).toHaveCount(0);
 });

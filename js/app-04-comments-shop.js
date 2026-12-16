@@ -5492,7 +5492,9 @@ function _visitedEvents(authorId, passions) {
   try {
     var tous = (typeof allEvents === "function") ? allEvents() : [];
     out = tous.filter(function (e) {
-      return e && (e.organizerId === authorId || e.authorId === authorId);
+      if (!e || !(e.organizerId === authorId || e.authorId === authorId)) return false;
+      // Une activité TERMINÉE ne se montre qu'à qui y était (2026-12-16).
+      return !(typeof activiteTermineeMasqueePourMoi === "function" && activiteTermineeMasqueePourMoi(e));
     });
   } catch (e) {
     // Jamais muet : un catch large sur un chemin d'affichage a déjà masqué un

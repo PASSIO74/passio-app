@@ -10087,6 +10087,32 @@ function isBlocked(id) {
 }
 
 // ======== FEED ========
+// ── LE FIL NE MONTRE NI LES SORTIES TERMINÉES NI LES SOUVENIRS (2026-12-16) ──
+// Benjamin, sur capture du post de Marc (« Sortie passée » dans le fil) :
+//  ① une activité TERMINÉE ne vit plus que dans les profils de ceux qui y
+//    étaient → toute publication reliée à elle (annonce, partage de la carte)
+//    quitte le fil ;
+//  ② une photo / vidéo partagée par « Partager mon expérience » ne vit que dans
+//    l'album de la fiche, jamais dans le fil. Elle se reconnaît à son lien
+//    DIRECT (`eventId`) et à sa date : publiée après le début de la sortie
+//    (le serveur ne garde pas le drapeau local `souvenirSortie`).
+// Une activité inconnue de l'appareil ne fait rien disparaître : on ne masque
+// que sur une preuve, jamais sur une absence.
+function postHorsDuFilSortie(p) {
+  if (!p) return false;
+  if (p.souvenirSortie) return true;
+  const direct = p.eventId || p.event_id || "";
+  const sd = p.sharedReelData;
+  const evId = direct || (sd && sd.kind === "event" && sd.id) || "";
+  if (!evId || typeof _findCanonicalEvent !== "function") return false;
+  let ev = null;
+  try { ev = _findCanonicalEvent(String(evId)); } catch (e) { return false; }
+  if (!ev) return false;
+  if (typeof _eventIsOver === "function" && _eventIsOver(ev)) return true;
+  const debut = Number(ev.date), publie = Number(p.createdAt);
+  return !!direct && Number.isFinite(debut) && Number.isFinite(publie) && publie >= debut;
+}
+
 function allFeedPosts() {
   // ✅ NOUVELLES SOURCES DE POSTS:
   // 1. Posts SEED de démo (faux utilisateurs)
@@ -11297,7 +11323,7 @@ function renderFeedExplorationFallback(list, absenceConfirmee) {
   var candidats = [];
   try {
     candidats = allFeedPosts().filter(function(p) {
-      if (!p || p.type === "vlog") return false;
+      if (!p || p.type === "vlog" || postHorsDuFilSortie(p)) return false;
       if (_activeFeedPassions.has(p.passion)) return false;
       return p.mood === "all" || !p.mood || !!moodsAffichables[p.mood];
     });
@@ -12117,7 +12143,7 @@ function renderFeed() {
   const intentsEnabled = feedIntentsEnabled();
 
   // Tous les posts (hors vlogs)
-  let allPosts = allFeedPosts().filter(function(p) { return p.type !== "vlog"; });
+  let allPosts = allFeedPosts().filter(function(p) { return p.type !== "vlog" && !postHorsDuFilSortie(p); });
 
   let posts = [];
   let availablePostsForMood = []; // Pour afficher les moods disponibles

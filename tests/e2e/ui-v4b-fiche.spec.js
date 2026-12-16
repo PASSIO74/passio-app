@@ -315,6 +315,9 @@ test("annulé et terminé : aucun CTA trompeur", async ({ page }) => {
   expect(await page.locator("#eventDetailCta").innerText()).toContain("annulé");
 
   await page.evaluate(() => closeEventDetail());
+  // 2026-12-16 : une activité terminée ne s'ouvre plus qu'à qui y était.
+  // (`ouvrir` vide les réponses : la présence passe ici par le pointage.)
+  await page.evaluate(() => { state.user.checkedInEvents = ["ev_old"]; });
   await ouvrir(page, [evenement("ev_old", { date: Date.now() - 10 * 86400000 })], "ev_old");
   await expect(page.locator(".v4b-fiche")).toHaveCount(1);
   await expect(page.locator("#eventDetailCta [data-v4b-rsvp]")).toHaveCount(0);

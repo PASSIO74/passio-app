@@ -210,7 +210,7 @@ test.describe("UI-7 — le parcours complet", () => {
     await expect(page.locator("#eventCommentsList")).toHaveCount(1);
   });
 
-  test("⑦ IRL → souvenir → Feed : l'expérience revient dans le fil", async ({ page }) => {
+  test("⑦ IRL → souvenir → album : l'expérience va dans l'album, pas au fil", async ({ page }) => {
     await boot(page);
     await allerA(page, "irl");
 
@@ -232,13 +232,13 @@ test.describe("UI-7 — le parcours complet", () => {
     await page.locator("[data-v6-publier]").click();
     await page.waitForFunction(() => (state.userPosts || []).length === 1, null, { timeout: 10000 });
 
-    // Et il arrive dans le fil. ⚠️ Pas forcément EN TÊTE : `rankFeedPosts`
-    // classe par PERTINENCE, pas par date (invariant du projet). Exiger la
-    // première place ferait rougir ce test au premier ajustement du
-    // classement, sans qu'aucun parcours soit cassé — ce qui compte ici est
-    // que le souvenir soit visible, et il l'est.
+    // 2026-12-16 (Benjamin) : le souvenir ne va QUE dans l'album de la fiche,
+    // jamais dans le fil. On revient sur la fiche, l'album le porte.
+    await expect(page.locator("#eventAlbum .event-album-cell")).toHaveCount(1, { timeout: 8000 });
+    await page.evaluate(() => { try { closeEventDetail(); } catch (e) {} });
     await allerA(page, "feed");
-    await expect(page.locator('#feedList .post:has-text("on remet ça")')).toHaveCount(1, { timeout: 8000 });
+    await page.waitForTimeout(400);
+    await expect(page.locator('#feedList .post:has-text("on remet ça")')).toHaveCount(0);
   });
 
   test("finition : les états vides disent quoi faire, jamais rien", async ({ page }) => {
