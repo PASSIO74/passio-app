@@ -49,3 +49,32 @@ test("une notification d'une personne montre sa photo ; un rappel garde son emoj
   expect(r.attrs.sort()).toEqual(["class", "style"]);
   expect(r.xss).toBe(false);
 });
+
+test("une notification d'ACTIVITÉ montre la photo de l'activité ; sans photo, la personne ou l'emoji", async ({ page }) => {
+  await bootOnboarded(page);
+  const r = await page.evaluate(async () => {
+    state.seed.events = state.seed.events || [];
+    state.seed.events.push({ id: "ev_photo", title: "Atelier céramique", date: "2099-01-01", coverUrl: "https://exemple.test/ceramique.jpg" });
+    state.seed.events.push({ id: "ev_nue", title: "Sans photo", date: "2099-01-01" });
+    state.seed.users.push({ id: "u_orga", name: "Orga", avatar: "#7c3aed", photoUrl: "https://exemple.test/orga.jpg" });
+    const t = Date.now();
+    state.notifications = [
+      { id: "a1", kind: "event_accepted", fromId: "u_orga", refId: "ev_photo", text: "Ta participation est confirmée.", emoji: "✨", createdAt: t, unread: false },
+      { id: "a2", kind: "event_reminder", fromId: "me", refId: "ev_photo", text: "Rappel : <b>Atelier céramique</b>", html: true, emoji: "⏰", createdAt: t - 1, unread: false },
+      { id: "irl_digest_2099-W01", kind: "local", fromId: "me", text: "<b>1 activité</b> cette semaine — à commencer par <b>Atelier céramique</b>", html: true, emoji: "📍", createdAt: t - 2, unread: false },
+      { id: "a4", kind: "event_accepted", fromId: "u_orga", refId: "ev_nue", text: "Ta participation est confirmée.", emoji: "✨", createdAt: t - 3, unread: false },
+      { id: "a5", kind: "event_reminder", fromId: "me", refId: "ev_nue", text: "Rappel", emoji: "⏰", createdAt: t - 4, unread: false },
+    ];
+    saveState();
+    openNotifications();
+    await new Promise((res) => setTimeout(res, 400));
+    return [...document.querySelectorAll(".notif-list .notif-row")].map((row) => {
+      const act = row.querySelector(".notif-activite-photo");
+      const av = row.querySelector(".notif-avatar .avatar");
+      return act ? "activite:" + (act.style.background.includes("ceramique.jpg") ? "ok" : act.style.background)
+        : av ? "personne:" + (av.style.background.includes("orga.jpg") ? "ok" : av.style.background)
+        : "emoji:" + ((row.querySelector(".notif-icon") || {}).textContent || "");
+    });
+  });
+  expect(r).toEqual(["activite:ok", "activite:ok", "activite:ok", "personne:ok", "emoji:⏰"]);
+});

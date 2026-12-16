@@ -15975,3 +15975,5 @@ label.field > span.ev-champ-erreur {
   font-size: 11px; line-height: 1;
   background: var(--bg-card, #fff); box-shadow: 0 0 0 2px var(--bg-card, #fff);
 }
+
+.notif-activite-photo { width: 40px; height: 40px; border-radius: 12px; }

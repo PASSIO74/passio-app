@@ -6800,7 +6800,12 @@ function _irlWeeklyDigest() {
     const text = `<b>${soon.length} activité${soon.length > 1 ? "s" : ""}</b> cette semaine ${escapeHtml(lieu)} — à commencer par <b>${escapeHtml(top.title || "")}</b>`;
     // Identifiant par semaine : il distingue ce résumé, compté sur le réel, de
     // ceux d'avant le 2026-11-09 que `stripLegacyEconomy` retire (app-02).
-    if (typeof pushNotification === "function") pushNotification(text, "📍", "me", { id: NOTIF_DIGEST_IRL_PREFIXE + wk });
+    if (typeof pushNotification === "function") {
+      pushNotification(text, "📍", "me", { id: NOTIF_DIGEST_IRL_PREFIXE + wk });
+      // La cloche montre la photo de l'activité mise en avant (`_notifVisuelHtml`).
+      var _digestPose = (state.notifications || [])[0];
+      if (_digestPose && _digestPose.id === NOTIF_DIGEST_IRL_PREFIXE + wk && top && top.id) { _digestPose.eventId = top.id; try { saveState(); } catch (e) { console.warn("digest IRL : saveState", e); } }
+    }
 
     // Notification système : uniquement si l'utilisateur l'a DÉJÀ acceptée.
     if (typeof Notification !== "undefined" && Notification.permission === "granted"

@@ -6739,15 +6739,49 @@ function _notifEmetteurPersonne(n) {
   if (typeof MY_UID !== "undefined" && MY_UID && id === MY_UID) return "";
   return id;
 }
+// Notifications qui parlent d'une ACTIVITÉ elle-même (rappel, participation
+// confirmée, modification, annulation, retour) : la photo de l'activité passe
+// AVANT celle de la personne. Le résumé hebdomadaire (local, sans personne)
+// porte `eventId`, l'activité qu'il met en avant.
+var _NOTIF_KINDS_ACTIVITE = { event_reminder: 1, event_accepted: 1, event_update: 1, event_cancelled: 1, event_feedback: 1 };
+function _notifPhotoActivite(evId) {
+  try {
+    if (!evId) return "";
+    var ev = (typeof _findCanonicalEvent === "function" && _findCanonicalEvent(evId))
+      || (typeof allEvents === "function" && (allEvents() || []).find(function (e) { return e && e.id === evId; })) || null;
+    var photo = ev && typeof ev.coverUrl === "string" ? ev.coverUrl : "";
+    if (!photo) return "";
+    if (typeof urlMediaDirecte === "function") photo = urlMediaDirecte(photo);
+    return passioThumb(photo, 192) || "";
+  } catch (e) { return ""; }
+}
+// Un résumé hebdomadaire posé AVANT `eventId` (déc. 2026) : l'activité mise en
+// avant se retrouve par son titre, le dernier <b>…</b> du texte (déjà échappé).
+function _notifActiviteDuResume(n) {
+  try {
+    if (!n || typeof NOTIF_DIGEST_IRL_PREFIXE === "undefined" || String(n.id || "").indexOf(NOTIF_DIGEST_IRL_PREFIXE) !== 0) return "";
+    var m = String(n.text || "").match(/<b>([^<]*)<\/b>\s*$/);
+    if (!m || typeof allEvents !== "function") return "";
+    var ev = (allEvents() || []).find(function (e) { return e && e.title && escapeHtml(e.title) === m[1]; });
+    return ev ? ev.id : "";
+  } catch (e) { return ""; }
+}
 function _notifVisuelHtml(n) {
   var ico = escapeHtml((n && n.emoji) || "✨");
+  var pastille = '<span class="notif-avatar-badge" aria-hidden="true">' + ico + '</span>';
+  var activite = n && (n.eventId || (_NOTIF_KINDS_ACTIVITE[n.kind] ? n.refId : "") || _notifActiviteDuResume(n));
+  var photoAct = activite ? _cssUrl(_notifPhotoActivite(activite)) : null;
+  if (photoAct) {
+    return '<div class="notif-avatar notif-avatar-activite">'
+      + '<div class="notif-activite-photo" style="background:url(\'' + _cssUrl(photoAct) + '\') center/cover, #ede9fe;"></div>'
+      + pastille + '</div>';
+  }
   var id = _notifEmetteurPersonne(n);
   var u = id && typeof userById === "function" ? userById(id) : null;
   if (!u) return '<div class="notif-icon">' + ico + '</div>';
   return '<div class="notif-avatar">'
     + '<div class="avatar" style="background:' + avatarBg(u) + ';">' + avatarInner(u) + '</div>'
-    + '<span class="notif-avatar-badge" aria-hidden="true">' + ico + '</span>'
-    + '</div>';
+    + pastille + '</div>';
 }
 
 // LOT-21 (audit UX/UI du 2026-11-10, TRA-C13) : au-delà d'une heure, l'heure
