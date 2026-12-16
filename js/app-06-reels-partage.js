@@ -2709,12 +2709,18 @@ function _erreurPseudo(msg) {
 }
 
 async function saveMainProfile() {
-  const username = document.getElementById("editUsername")?.value.trim() || "";
+  const _champNom = document.getElementById("editUsername");
+  // VRAIS NOMS (2026-12-16) : champ en lecture seule, le nom affiché est écrit par
+  // le serveur. On garde le nom courant tel quel et on ne bloque JAMAIS
+  // l'enregistrement du profil (bio, liens, confidentialité) sur une règle de pseudo.
+  const _nomFige = !!(_champNom && _champNom.readOnly);
+  const _g0 = (state.user && state.user.general) || {};
+  const username = _nomFige ? String(_g0.username || state.user.name || _champNom.value || "").trim() : (_champNom?.value.trim() || "");
   _erreurPseudo("");
   // LOT-6 (PRO-C03) : la même règle qu'à l'inscription (`nomCompteValide`, app-02,
   // seule autorité du nom) — un pseudo vide ou réservé (« Admin ») partait en PATCH
   // et l'écran disait « Profil mis à jour ».
-  if (typeof nomCompteValide === "function" && !nomCompteValide(username)) {
+  if (!_nomFige && typeof nomCompteValide === "function" && !nomCompteValide(username)) {
     _erreurPseudo(!username
       ? "Choisis un pseudo."
       : (typeof nomCompteReserve === "function" && nomCompteReserve(username))
@@ -2732,7 +2738,7 @@ async function saveMainProfile() {
   rsInputs.forEach(inp => { if (inp.value.trim()) rsLinks.push({ platform: inp.dataset.platform, url: inp.value.trim() }); });
 
   // CLI-01 : mêmes caractères interdits que la base (`profiles_username_forme`).
-  if (username && typeof nomCompteCaracteresInterdits === "function" && nomCompteCaracteresInterdits(username)) {
+  if (!_nomFige && username && typeof nomCompteCaracteresInterdits === "function" && nomCompteCaracteresInterdits(username)) {
     _erreurPseudo("Ton pseudo ne peut contenir ni guillemet droit, ni chevron, ni accent grave, ni barre oblique inverse.");
     return;
   }

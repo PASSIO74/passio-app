@@ -114,8 +114,29 @@ begin
 
   if new.first_name is not null and new.last_name is not null then
     if char_length(new.first_name) + 1 + char_length(new.last_name) > 40 then
-      raise exception 'vrai_nom_trop_long' using errcode = '22001';
+      if privilegie then
+        new.first_name := null; new.last_name := null;
+      else
+        raise exception 'vrai_nom_trop_long' using errcode = '22001';
+      end if;
     end if;
+  end if;
+
+  if new.first_name is not null and new.last_name is not null then
+    -- Même règle que `profiles_username_forme` : un nom qui contient un mot
+    -- réservé (admin, support…) est refusé proprement plutôt que par un 23514.
+    if public.passion_plier(new.first_name || ' ' || new.last_name)
+       ~ '\m(passio|moderation|moderateur|administrateur|admin|support|securite)\M' then
+      if privilegie then
+        new.first_name := null; new.last_name := null;
+      else
+        raise exception 'vrai_nom_invalide' using errcode = '22023',
+          hint = 'Ce nom contient un mot réservé.';
+      end if;
+    end if;
+  end if;
+
+  if new.first_name is not null and new.last_name is not null then
     new.username := new.first_name || ' ' || new.last_name;
     if new.identite_statut = 'a_completer' then
       new.identite_statut := 'declare';

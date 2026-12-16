@@ -24,6 +24,7 @@ trap nettoyer EXIT
 sql=(psql -X -qAt -v ON_ERROR_STOP=1 -h "$base" -p "$port" -U postgres -d postgres)
 "${sql[@]}" <<'SQL'
 create role anon; create role authenticated; create role service_role;
+create function public.passion_plier(t text) returns text language sql immutable as $$ select lower(t) $$;
 create schema auth;
 create table auth.users(id uuid primary key, raw_user_meta_data jsonb);
 create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true),'')::uuid $$;
@@ -71,5 +72,6 @@ membre $U3 "insert into profiles(id, username) values ('$U3','pseudoX')" >/dev/n
 attendre "création depuis l'inscription" "$("${sql[@]}" -c "select username||'|'||identite_statut from profiles where id='$U3'")" "Jean-Marc D'Alembert|declare"
 "${sql[@]}" -c "update profiles set identite_statut='verifie' where id='$U3'"
 attendre "nom vérifié figé" "$(membre $U3 "update profiles set last_name='Autre' where id='$U3'" | grep -o vrai_nom_verifie_fige | head -1)" "vrai_nom_verifie_fige"
+attendre "mot réservé refusé proprement" "$(membre $U1 "update profiles set first_name='Paul', last_name='Support' where id='$U1'" | grep -o vrai_nom_invalide | head -1)" "vrai_nom_invalide"
 attendre "archive fermée aux membres" "$(membre $U1 "select count(*) from pseudos_masques" | grep -o 'permission denied')" "permission denied"
 exit $echec

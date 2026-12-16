@@ -128,13 +128,23 @@ test("⑥ PRO-C03 : pseudo vide ou réservé : refusé sous le champ, rien n'est
   const avant = await page.evaluate(() => state.user.general && state.user.general.username);
   for (const [saisie, attendu] of [["", "Choisis un pseudo"], ["Admin", "réservé"]]) {
     // VRAIS NOMS (2026-12-16) : le champ est en lecture seule ; la garde de
-    // `saveMainProfile` reste le filet si une valeur y arrive quand même.
-    await champ.evaluate((el, v) => { el.value = v; }, saisie);
+    // `saveMainProfile` reste le filet pour un champ redevenu libre.
+    await champ.evaluate((el, v) => { el.readOnly = false; el.value = v; }, saisie);
     await page.evaluate(() => saveMainProfile());
     await expect(page.locator("#editUsernameErreur")).toContainText(attendu);
     await expect(champ).toHaveAttribute("aria-invalid", "true");
     expect(await page.evaluate(() => state.user.general && state.user.general.username)).toBe(avant);
   }
+});
+
+test("⑥ bis VRAIS NOMS : nom en lecture seule, vide en local — le profil s'enregistre quand même", async ({ page }) => {
+  await bootOnboarded(page);
+  await page.evaluate(() => { window.supaUsernameTaken = async () => null; window.supaSaveProfile = async () => true; openEditMainProfile(); });
+  const champ = page.locator("#editUsername");
+  await expect(champ).toHaveAttribute("readonly", "");
+  await champ.evaluate((el) => { el.value = ""; });
+  await page.evaluate(() => saveMainProfile());
+  await expect(page.locator("#editUsernameErreur")).toBeHidden();
 });
 
 test("⑦ BOB-C04 : « Plus » sur une bobine d'autrui propose « Signaler », qui passe par le signalement existant", async ({ page }) => {

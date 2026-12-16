@@ -28,6 +28,8 @@ declare
   envoyes int := 0;
   rnd text;
 begin
+  -- Les notifications posées ici sont celles du SERVEUR (trg_notifications_origine).
+  perform set_config('passio.notification_serveur', '1', true);
   select * into moi from public.profiles where handle = 'ben_fondateur';
   if moi.id is null then raise exception 'compte ben_fondateur introuvable'; end if;
 
