@@ -10180,6 +10180,9 @@ function allFeedPosts() {
     // filet devient inconditionnel — un carnet ancien, quelle que soit sa
     // visibilité déclarée, n'entre plus nulle part.
     if (p.type === "vlog") return false;
+    // Sortie terminée ou souvenir de sortie : hors du fil, pour TOUS ses
+    // lecteurs (rendu, comptes de passion, recalcul de mood) — 2026-12-16.
+    if (postHorsDuFilSortie(p)) return false;
     if (seenIds.has(p.id)) return false;
     seenIds.add(p.id);
     return true;
