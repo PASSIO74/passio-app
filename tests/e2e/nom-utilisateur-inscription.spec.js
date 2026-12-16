@@ -52,7 +52,12 @@ async function ouvrirAuth(page) {
 }
 
 async function remplir(page, { nom, consent = true } = {}) {
-  if (nom !== undefined) await page.locator("#authName").fill(nom);
+  // VRAIS NOMS (2026-12-16) : prénom + nom, le nom affiché en est la concaténation.
+  if (nom !== undefined) {
+    const [prenom, ...reste] = nom.trim().split(/\s+/);
+    await page.locator("#authPrenom").fill(prenom || "");
+    await page.locator("#authNom").fill(nom.trim() ? (reste.join(" ") || "Martin") : "");
+  }
   await page.locator("#authBirthYear").fill("1995");
   await page.locator("#authEmail").fill("nouvelle@exemple.com");
   await page.locator("#authPassword").fill("motdepasse123");
@@ -65,7 +70,8 @@ async function remplir(page, { nom, consent = true } = {}) {
 test("① le nom est demandé à la création, pas à la connexion", async ({ page }) => {
   await ouvrirAuth(page);
   await expect(page.locator("#authNameWrap")).toBeVisible();
-  await expect(page.locator("#authName")).toBeVisible();
+  await expect(page.locator("#authPrenom")).toBeVisible();
+  await expect(page.locator("#authNom")).toBeVisible();
 
   await page.locator("#authTabSignin").click();
   await expect(page.locator("#authNameWrap")).toBeHidden();
@@ -85,7 +91,7 @@ test("② inscription refusée sans nom, et rien n'est envoyé à Supabase", asy
 
   const msg = page.locator("#authMsg");
   await expect(msg).toBeVisible();
-  await expect(msg).toContainText(/nom d'utilisateur/i);
+  await expect(msg).toContainText(/vrai prénom et ton vrai nom/i);
   expect(await page.evaluate(() => window.__auth.signUp.length)).toBe(0);
   // Le bouton reste utilisable : on sort du refus sans recharger.
   await expect(page.locator("#authSubmitBtn")).toBeEnabled();
@@ -95,7 +101,7 @@ test("② bis un nom d'un seul caractère est refusé", async ({ page }) => {
   await ouvrirAuth(page);
   await remplir(page, { nom: "B" });
   await page.locator("#authSubmitBtn").click();
-  await expect(page.locator("#authMsg")).toContainText(/nom d'utilisateur/i);
+  await expect(page.locator("#authMsg")).toContainText(/prénom/i);
   expect(await page.evaluate(() => window.__auth.signUp.length)).toBe(0);
 });
 
@@ -104,14 +110,16 @@ test("② bis un nom d'un seul caractère est refusé", async ({ page }) => {
 // ──────────────────────────────────────────────────────────────────────────
 test("③ le nom voyage dans user_metadata (name ET display_name), normalisé", async ({ page }) => {
   await ouvrirAuth(page);
-  await remplir(page, { nom: "  Ben   jamin  " });
+  await remplir(page, { nom: "  Ben   Martin  " });
   await page.locator("#authSubmitBtn").click();
 
   const appels = await page.evaluate(() => window.__auth.signUp);
   expect(appels.length).toBe(1);
   const d = appels[0].options.data;
-  expect(d.name).toBe("Ben jamin");        // blancs de bord et doublons réduits
-  expect(d.display_name).toBe("Ben jamin"); // même valeur : deux orthographes seraient un piège
+  expect(d.name).toBe("Ben Martin");        // blancs de bord et doublons réduits
+  expect(d.display_name).toBe("Ben Martin"); // même valeur : deux orthographes seraient un piège
+  expect(d.first_name).toBe("Ben");         // vrais noms : le serveur les lit à la création
+  expect(d.last_name).toBe("Martin");
   // ⚠️ RENVERSÉ LE 2026-09-10. Ce cas exigeait `d.phone` truthy (« le lot ne
   // casse pas le champ voisin »). Le champ voisin a été RETIRÉ : il était
   // obligatoire à l'inscription et lu NULLE PART — aucun SMS, aucune
@@ -267,7 +275,7 @@ test("⑧ signUp qui rend une session : ni le nom ni l'âge ne sont redemandés"
   // ⚠️ LE POINT CENTRAL : on passe directement aux passions, le formulaire ayant
   // déjà répondu aux deux questions — et le nom saisi au formulaire est intact.
   expect(await page.evaluate(etapeActive)).toBe("passions");
-  expect(await page.evaluate(() => state.user.name)).toBe("Camille");
+  expect(await page.evaluate(() => state.user.name)).toBe("Camille Martin");
 });
 
 test("⑧ bis sauter l'étape ne saute pas ce qu'elle préparait (grille peinte)", async ({ page }) => {

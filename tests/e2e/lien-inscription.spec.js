@@ -62,7 +62,7 @@ async function ouvrirCreation(page, { dejaUtilise = false, invite = null } = {})
       return { data: { user: { id: "u1", identities: deja ? [] : [{ id: "i1" }], user_metadata: meta }, session: null }, error: null };
     };
   }, [dejaUtilise, invite]);
-  await page.locator("#authName").fill("Sam");
+  await page.locator("#authPrenom").fill("Sam"); await page.locator("#authNom").fill("Martin");
   await page.locator("#authBirthYear").fill("1995");
   await page.locator("#authEmail").fill("sam@exemple.com");
   await page.locator("#authPassword").fill("motdepasse123");

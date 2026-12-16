@@ -2593,9 +2593,12 @@ function openEditMainProfile() {
     </div>
 
     <label class="field">
-      <span>Nom affiché</span>
-      <input type="text" class="input" id="editUsername" value="${escapeHtml(g.username || state.user.name || "")}" maxlength="40" placeholder="Ton nom sur PASSIO" aria-describedby="editUsernameErreur"/>
+      <span>Ton vrai nom</span>
+      <!-- VRAIS NOMS (2026-12-16) : le nom affiché est « Prénom Nom », écrit par le
+           serveur. Il se corrige par « Mon vrai nom », jamais en champ libre. -->
+      <input type="text" class="input" id="editUsername" value="${escapeHtml(g.username || state.user.name || "")}" maxlength="40" readonly aria-readonly="true" aria-describedby="editUsernameErreur"/>
       <span class="champ-erreur" id="editUsernameErreur" role="alert" hidden></span>
+      ${_compteAuthReel() && g.identiteStatut !== "verifie" ? `<button type="button" class="btn ghost" style="margin-top:6px;align-self:flex-start;" onclick="ouvrirVraiNom(false)">Corriger mon prénom ou mon nom</button>` : ""}
     </label>
 
     ${_compteAuthReel() ? `<label class="field">

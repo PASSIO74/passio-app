@@ -79,7 +79,7 @@ async function ouvrirAuth(page, { sitekey = "", fauxWidget = true, erreur = null
 
 async function inscrire(page, email = "nouvelle@exemple.com") {
   await page.locator("#authTabSignup").click();
-  await page.locator("#authName").fill("Camille");
+  await page.locator("#authPrenom").fill("Camille"); await page.locator("#authNom").fill("Martin");
   await page.locator("#authBirthYear").fill("1995");
   await page.locator("#authEmail").fill(email);
   await page.locator("#authPassword").fill("motdepasse123");
@@ -94,7 +94,7 @@ test("① sitekey VIDE : rien n'est chargé, rien n'est montré, l'appel part co
   await expect.poll(() => page.evaluate(() => window.__auth.signUp.length)).toBe(1);
   const args = await page.evaluate(() => window.__auth.signUp[0]);
   expect(args.options).not.toHaveProperty("captchaToken");
-  expect(args.options.data.name).toBe("Camille");
+  expect(args.options.data.name).toBe("Camille Martin");
   expect(demandes).toEqual([]);
   expect(await page.evaluate(() => captchaActif())).toBe(false);
 });

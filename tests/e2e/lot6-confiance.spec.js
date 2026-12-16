@@ -127,7 +127,9 @@ test("⑥ PRO-C03 : pseudo vide ou réservé : refusé sous le champ, rien n'est
   await expect(champ).toBeVisible();
   const avant = await page.evaluate(() => state.user.general && state.user.general.username);
   for (const [saisie, attendu] of [["", "Choisis un pseudo"], ["Admin", "réservé"]]) {
-    await champ.fill(saisie);
+    // VRAIS NOMS (2026-12-16) : le champ est en lecture seule ; la garde de
+    // `saveMainProfile` reste le filet si une valeur y arrive quand même.
+    await champ.evaluate((el, v) => { el.value = v; }, saisie);
     await page.evaluate(() => saveMainProfile());
     await expect(page.locator("#editUsernameErreur")).toContainText(attendu);
     await expect(champ).toHaveAttribute("aria-invalid", "true");

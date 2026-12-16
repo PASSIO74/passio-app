@@ -46,7 +46,7 @@ async function inscrire(page) {
   await page.evaluate(() => {
     supa.auth.signUp = async () => ({ data: { user: { id: "u1", identities: [{ id: "i1" }] }, session: null }, error: null });
   });
-  await page.locator("#authName").fill("Camille");
+  await page.locator("#authPrenom").fill("Camille"); await page.locator("#authNom").fill("Martin");
   await page.locator("#authBirthYear").fill("1995");
   await page.locator("#authEmail").fill("nouvelle@exemple.com");
   await page.locator("#authPassword").fill("motdepasse123");

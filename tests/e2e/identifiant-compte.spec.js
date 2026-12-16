@@ -16,7 +16,7 @@ test("Modifier mon profil conserve la saisie après un doublon et affiche l’id
   });
   const champ = page.locator("#editHandle");
   await expect(champ).toHaveValue("lea.piano");
-  await page.locator("#editUsername").fill("Léa");
+  // VRAIS NOMS (2026-12-16) : le nom n'est plus un champ libre (lecture seule).
   await champ.fill("@Lea.Ski");
   await page.getByRole("button", { name: "Sauvegarder", exact: true }).click();
   await expect(page.locator("#editHandleErreur")).toContainText("déjà pris");

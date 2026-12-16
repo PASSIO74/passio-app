@@ -7718,6 +7718,10 @@ async function boot() {
       // `supaLoadUserState` (l'état du compte fait foi et gagne) et AVANT le
       // profil de repli ci-dessous, qui lit `state.user.name`.
       try { if (typeof appliquerNomCompte === "function") appliquerNomCompte(session); } catch (e) {}
+      // VRAIS NOMS (2026-12-16) : un compte sans vrai nom déclaré le donne avant tout
+      // (feuille obligatoire), un compte déclaré reprend le nom posé par le serveur.
+      // Hors du chemin critique : `setTimeout`, jamais d'attente ici.
+      try { if (typeof verifierVraiNomRequis === "function") setTimeout(verifierVraiNomRequis, 1500); } catch (e) {}
       if (state.onboarded) {
         // Session active + déjà onboardé → accès direct à l'app
         // Crée un profil par défaut si l'utilisateur n'en a pas (connexion sans onboarding)

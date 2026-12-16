@@ -240,7 +240,7 @@ test.describe("② le bouton Google", () => {
         // buter avant elle, et on ne mesure QUE le comportement de la garde.
         const mail = document.getElementById("authEmail"); if (mail) mail.value = "essai@exemple.com";
         const mdp = document.getElementById("authPassword"); if (mdp) mdp.value = "lavande-colibri-4917";
-        const nomChamp = document.getElementById("authName"); if (nomChamp) nomChamp.value = "Essai Capacite"; const anChamp = document.getElementById("authBirthYear"); if (anChamp) anChamp.value = "1995";
+        const nomChamp = document.getElementById("authName"); if (nomChamp) nomChamp.value = "Essai Capacite"; const prChamp = document.getElementById("authPrenom"); if (prChamp) prChamp.value = "Essai"; const nmChamp = document.getElementById("authNom"); if (nmChamp) nmChamp.value = "Capacite"; const anChamp = document.getElementById("authBirthYear"); if (anChamp) anChamp.value = "1995";
         // (Plus de champ de confirmation du mot de passe depuis le 2026-11-20 :
         // la seule prémisse avant la garde de consentement est posée ci-dessus.)
         try { await window[nom](); } catch (e) {}

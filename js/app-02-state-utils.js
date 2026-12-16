@@ -8290,6 +8290,16 @@ function appliquerNomCompte(session) {
 }
 
 async function onbDoAuth() {
+  // VRAIS NOMS (2026-12-16) : la création exige le vrai prénom et le vrai nom.
+  // Le nom affiché (`authName`, caché) en est la concaténation : tout le reste
+  // du parcours (`nomCompteValide`, métadonnées, profil local) reste inchangé.
+  let _vraiNom = null;
+  if (_authMode === "signup") {
+    _vraiNom = vraiNomDepuisChamps("authPrenom", "authNom");
+    if (_vraiNom.erreur) { _showAuthMsg(_vraiNom.erreur, "error"); return; }
+    const _champNom = document.getElementById("authName");
+    if (_champNom) _champNom.value = _vraiNom.complet;
+  }
   const email = (document.getElementById("authEmail")?.value || "").trim();
   const pwd = document.getElementById("authPassword")?.value || "";
   const nom = nomCompteValide(document.getElementById("authName")?.value || "");
@@ -8426,6 +8436,8 @@ async function onbDoAuth() {
       const _invitation = (typeof invitationPourInscription === "function") ? invitationPourInscription() : {};
       result = await supa.auth.signUp({ email, password: pwd, options: Object.assign({ data: Object.assign({
         name: nom, display_name: nom,
+        // Lues par le serveur à la création du profil (`profiles_vrai_nom`).
+        ...(_vraiNom && !_vraiNom.erreur ? { first_name: _vraiNom.prenom, last_name: _vraiNom.nom } : {}),
         ...(handle ? { passio_signup_handle: handle } : {}),
         // Relue par `admissionRappelServeur` (app-07) à la première session,
         // qui la déclare enfin au serveur (`declare_birth_year`).
@@ -13482,4 +13494,165 @@ function picto(nom) {
   var t = PICTO_TRACES[nom];
   if (!t) return "";
   return '<svg class="picto" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' + t + '</svg>';
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// VRAIS NOMS — fin de l'anonymat (2026-12-16, décision de Benjamin)
+// Sur PASSIO, chaque compte porte le vrai prénom et le vrai nom de la personne.
+// Le SERVEUR est l'autorité (`profiles_vrai_nom`, migration_vrais_noms_2026-12-16) :
+// il écrit lui-même `profiles.username` = « Prénom Nom », affiche « Membre en
+// vérification » tant que le nom n'est pas déclaré et refuse un faux nom
+// (`vrai_nom_invalide`). Ces fonctions ne font que DIRE le refus avant
+// l'aller-retour, avec la même règle : 2 à 30 lettres par partie, espaces,
+// tirets ou apostrophes, 40 caractères au total.
+// ═══════════════════════════════════════════════════════════════════════════
+var NOM_EN_VERIFICATION = "Membre en vérification";
+var _VRAI_NOM_RE = /^[A-Za-zÀ-ÖØ-öø-ÿĀ-ſ]+(?:[ '\-][A-Za-zÀ-ÖØ-öø-ÿĀ-ſ]+)*$/;
+function vraiNomPartie(v) {
+  var s = String(v == null ? "" : v).replace(/\s+/g, " ").trim().replace(/’/g, "'");
+  if (s.length < 2 || s.length > 30 || !_VRAI_NOM_RE.test(s)) return "";
+  // Tout en minuscules : majuscule à chaque mot (même règle que le serveur).
+  if (s === s.toLowerCase()) s = s.replace(/(^|[ '\-])(.)/g, function (m, sep, c) { return sep + c.toUpperCase(); });
+  return s;
+}
+// { prenom, nom, complet, erreur } — `erreur` vide quand tout est bon.
+function vraiNomLire(prenomBrut, nomBrut) {
+  var prenom = vraiNomPartie(prenomBrut), nom = vraiNomPartie(nomBrut);
+  var erreur = "";
+  if (!String(prenomBrut || "").trim() || !String(nomBrut || "").trim()) erreur = "Indique ton vrai prénom et ton vrai nom.";
+  else if (!prenom) erreur = "Ton prénom : 2 à 30 lettres, sans chiffre ni symbole.";
+  else if (!nom) erreur = "Ton nom : 2 à 30 lettres, sans chiffre ni symbole.";
+  else if ((prenom + " " + nom).length > 40) erreur = "Prénom et nom ensemble : 40 caractères au plus.";
+  return { prenom: prenom, nom: nom, complet: erreur ? "" : prenom + " " + nom, erreur: erreur };
+}
+function vraiNomDepuisChamps(idPrenom, idNom) {
+  return vraiNomLire(document.getElementById(idPrenom)?.value || "", document.getElementById(idNom)?.value || "");
+}
+
+// Copie locale du nom que le SERVEUR a posé (jamais l'inverse).
+function _appliquerVraiNomLocal(ligne) {
+  try {
+    if (!ligne || !ligne.username || typeof state === "undefined" || !state) return;
+    state.user = state.user || {};
+    state.user.general = state.user.general || {};
+    state.user.name = ligne.username;
+    state.user.general.username = ligne.username;
+    state.user.general.prenom = ligne.first_name || "";
+    state.user.general.nom = ligne.last_name || "";
+    state.user.general.identiteStatut = ligne.identite_statut || "";
+    try { saveState(); } catch (e) {}
+    try { if (typeof renderMainProfile === "function") renderMainProfile(); } catch (e) {}
+  } catch (e) { try { if (typeof diagLog === "function") diagLog("vrai_nom_local " + (e && e.message)); } catch (x) {} }
+}
+
+// Au démarrage d'une session : le compte a-t-il déclaré son vrai nom ?
+// Avant la migration (colonnes absentes), la lecture échoue : on ne fait rien.
+async function verifierVraiNomRequis() {
+  try {
+    if (typeof supa === "undefined" || !supa || !window._supaReal) return false;
+    var u = await supa.auth.getUser();
+    var user = u && u.data && u.data.user;
+    if (!user || !user.id || String(user.id) !== String(MY_UID)) return false;
+    var r = await supa.from("profiles").select("username,first_name,last_name,identite_statut").eq("id", MY_UID).maybeSingle();
+    if (r.error || !r.data) { if (r.error && typeof diagLog === "function") diagLog("vrai_nom_lecture " + r.error.message); return false; }
+    if (r.data.identite_statut === "a_completer") {
+      window._vraiNomRequis = true;
+      planifierVraiNomRequis();
+      return true;
+    }
+    window._vraiNomRequis = false;
+    _appliquerVraiNomLocal(r.data);
+    return false;
+  } catch (e) { try { if (typeof diagLog === "function") diagLog("vrai_nom_verif " + (e && e.message)); } catch (x) {} return false; }
+}
+// Même mécanique que le consentement : l'écran n'est pas prêt au retour de
+// session, et la feuille RÉAPPARAÎT tant que le nom n'est pas donné. Le
+// consentement aux conditions passe d'abord.
+function planifierVraiNomRequis() {
+  if (window._vraiNomPlanifie) return;
+  window._vraiNomPlanifie = true;
+  var tick = function () {
+    if (!window._vraiNomRequis) { window._vraiNomPlanifie = false; return; }
+    var bd = document.getElementById("modalBackdrop");
+    var pret = bd && typeof openModal === "function" && document.querySelector(".app-shell") && typeof state !== "undefined" && state && state.onboarded;
+    var consentement = typeof consentementRequis === "function" && consentementRequis();
+    if (pret && !consentement && !bd.classList.contains("active")) ouvrirVraiNom(true);
+    setTimeout(tick, 800);
+  };
+  setTimeout(tick, 600);
+}
+// `obligatoire` : compte sans vrai nom (pas de croix, la feuille revient).
+// Sinon : correction depuis « Modifier le profil ».
+function ouvrirVraiNom(obligatoire) {
+  if (typeof openModal !== "function") return;
+  var g = (typeof state !== "undefined" && state && state.user && state.user.general) || {};
+  // Pré-remplissage : l'ancien nom de CET appareil, s'il a déjà la forme
+  // « Prénom Nom » (beaucoup de comptes s'étaient inscrits sous leur vrai nom).
+  // Rien ne part sans que la personne appuie sur « Enregistrer ».
+  var pre = { prenom: g.prenom || "", nom: g.nom || "" };
+  if (!pre.prenom && !pre.nom) {
+    var ancien = String((state && state.user && state.user.name) || "").trim();
+    var morceaux = ancien.split(/\s+/);
+    if (ancien && ancien !== NOM_EN_VERIFICATION && morceaux.length >= 2) {
+      var essai = vraiNomLire(morceaux[0], morceaux.slice(1).join(" "));
+      if (!essai.erreur) pre = { prenom: essai.prenom, nom: essai.nom };
+    }
+  }
+  openModal(
+    '<div class="modal-title">' + (obligatoire ? 'PASSIO passe aux vrais noms' : 'Mon vrai nom') + '</div>' +
+    '<p style="font-size:13px;color:var(--muted);margin:8px 0 12px;line-height:1.5;">' +
+      (obligatoire
+        ? 'Sur PASSIO, plus de pseudo ni d’anonymat : chacun apparaît sous son vrai prénom et son vrai nom, et répond de ce qu’il écrit. En attendant, ton pseudo est masqué et ton compte s’affiche « ' + NOM_EN_VERIFICATION + ' ».'
+        : 'Ton nom sur PASSIO est ton vrai prénom et ton vrai nom.') +
+    '</p>' +
+    '<label class="field"><span>Prénom</span><input type="text" class="input" id="vraiPrenom" maxlength="30" autocomplete="given-name" style="font-size:16px;" value="' + escapeHtml(pre.prenom) + '"/></label>' +
+    '<label class="field"><span>Nom</span><input type="text" class="input" id="vraiNom" maxlength="30" autocomplete="family-name" style="font-size:16px;" value="' + escapeHtml(pre.nom) + '"/></label>' +
+    '<p style="font-size:11px;color:var(--muted);margin:2px 0 8px;line-height:1.4;">Ton nom pourra être confirmé plus tard par une pièce d’identité. Un faux nom peut entraîner la suspension du compte.</p>' +
+    '<div id="vraiNomMsg" role="alert" style="font-size:12px;color:#ef4444;min-height:16px;margin-top:4px;"></div>' +
+    '<button class="btn primary block vrai-nom-btn" onclick="enregistrerVraiNom(' + (obligatoire ? 'true' : 'false') + ')">Enregistrer mon vrai nom</button>' +
+    (obligatoire ? '<button class="btn ghost block vrai-nom-btn" onclick="quitterVraiNom()">Me déconnecter</button>' : '')
+  );
+  if (obligatoire) { var _croix = document.querySelector("#modalContent > .modal-close"); if (_croix) _croix.remove(); }
+}
+async function enregistrerVraiNom(obligatoire) {
+  var msg = document.getElementById("vraiNomMsg");
+  var lu = vraiNomDepuisChamps("vraiPrenom", "vraiNom");
+  if (lu.erreur) { if (msg) msg.textContent = lu.erreur; return false; }
+  var compte = MY_UID;
+  var boutons = document.querySelectorAll(".vrai-nom-btn");
+  boutons.forEach(function (b) { b.disabled = true; });
+  try {
+    // ⚠️ ON LIT `{ error }` ET la ligne rendue : un UPDATE refusé par la RLS
+    // touche 0 ligne sans lever.
+    var r = await supa.from("profiles").update({ first_name: lu.prenom, last_name: lu.nom })
+      .eq("id", compte).select("username,first_name,last_name,identite_statut").maybeSingle();
+    if (compte !== MY_UID) return false;
+    if (r.error || !r.data) {
+      var m = (r.error && (r.error.message || "")) || "";
+      if (msg) msg.textContent = /vrai_nom_invalide/.test(m) ? "Ce prénom ou ce nom n’est pas accepté : lettres, espaces, tirets ou apostrophes seulement."
+        : /vrai_nom_trop_long/.test(m) ? "Prénom et nom ensemble : 40 caractères au plus."
+        : /vrai_nom_verifie_fige/.test(m) ? "Ton nom a été vérifié : il ne peut plus être changé ici."
+        : "Enregistrement impossible — réessaie.";
+      try { if (typeof diagLog === "function") diagLog("vrai_nom_refus " + m); } catch (e) {}
+      return false;
+    }
+    window._vraiNomRequis = false;
+    _appliquerVraiNomLocal(r.data);
+    // La métadonnée voyage avec le compte (autre appareil, retour Google).
+    try { await supa.auth.updateUser({ data: { first_name: r.data.first_name, last_name: r.data.last_name, name: r.data.username, display_name: r.data.username } }); } catch (e) {}
+    try { closeModal(); } catch (e) {}
+    toast(obligatoire ? "Merci ! Tu apparaîts désormais sous ton vrai nom." : "Nom enregistré", "success");
+    return true;
+  } catch (e) {
+    if (msg) msg.textContent = "Enregistrement impossible — réessaie.";
+    return false;
+  } finally {
+    boutons.forEach(function (b) { b.disabled = false; });
+  }
+}
+async function quitterVraiNom() {
+  window._vraiNomRequis = false;
+  try { closeModal(); } catch (e) {}
+  toast("Tu pourras donner ton vrai nom à ta prochaine connexion.");
+  try { if (typeof doLogout === "function") await doLogout("signin"); } catch (e) {}
 }
