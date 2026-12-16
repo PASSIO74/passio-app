@@ -52,7 +52,13 @@ begin
     if conv is null then
       rnd := substr(replace(gen_random_uuid()::text, '-', ''), 1, 17);
       conv := 'conv_x' || rnd;
-      insert into public.conversations (id, is_group, created_by) values (conv, false, moi.id);
+      -- ⚠️ `trg_rate_limit` borne à 10 conversations par minute et par `created_by`,
+      -- et la minute est celle de la TRANSACTION (now()) : une boucle sur tous les
+      -- membres depuis le seul compte du fondateur dépasse ce plafond et annule tout
+      -- (premier essai du 16/12 : 14 conversations à créer). Une conversation à deux
+      -- est posée au nom du MEMBRE (une par membre, donc jamais au-delà du plafond) ;
+      -- les deux participants y sont membres à part égale.
+      insert into public.conversations (id, is_group, created_by) values (conv, false, m.id);
       insert into public.conv_members (conv_id, user_id) values (conv, moi.id), (conv, m.id);
     end if;
 
