@@ -10921,7 +10921,7 @@ function carteCiteeHTML(p) {
   const image = !visuel && (original ? original.poster || original.photo || original.coverPhotoUrl : copie.media);
   const media = visuel || (image && !heritage.candidat(image) && !/^data:/i.test(image) ? '<div class="post-media"><img class="post-citee-media" '
     + passioMediaProteges.attributImage(image) + '="' + safeUrlAttr(image) + '" alt="" loading="lazy" decoding="async" onerror="imageFilIndisponible(this)"></div>' : "");
-  return '<div class="post-citee" data-citee="' + escapeHtml(id) + '" data-bobine="' + (bobine ? "1" : "0") + '"'
+  return '<div class="post-citee' + (activite ? ' post-citee--activite' : '') + '" data-citee="' + escapeHtml(id) + '" data-bobine="' + (bobine ? "1" : "0") + '"'
     + ' onclick="event.stopPropagation();if(!event.target.closest(\'button,a,audio,video,[role=button]\'))ouvrirPublicationCitee(this)">'
     + '<button type="button" class="post-citee-entete" onclick="event.stopPropagation();ouvrirPublicationCitee(this.parentElement)">'
     + '<span class="avatar" style="background:' + avatarBg(profil) + '">' + avatarInner(profil) + '</span>'
@@ -13206,7 +13206,7 @@ function renderPostHTML(p) {
   // ligne, et deux lignes vides sous un texte court — trois lignes de 22 px
   // perdues par publication (7 lignes peintes pour 4 écrites). `openPost`
   // écrivait déjà le texte collé. Verrou : `controle-general-2026-11-10.spec.js` ①.
-  return `<article class="post" data-postid="${escapeHtml(p.id)}">
+  return `<article class="post${p.sharedReelData && p.sharedReelData.kind === "event" ? " post--activite" : ""}" data-postid="${escapeHtml(p.id)}">
     <div class="post-header">
       <div class="avatar" role="button" tabindex="0" aria-label="Profil de ${escapeHtml(author.name || "Moi")}" style="background:${avatarBg(author)};cursor:pointer;" onclick="_contexteDepuisPublication('${escapeJsArg(p.id)}');openUserProfile('${escapeJsArg(p.authorId)}','${escapeJsArg(p._source)}')">${avatarInner(author)}</div>
       <div class="post-author" ${_roleAuteurPost(p.passion, passion)} tabindex="0" style="cursor:pointer;" onclick="_contexteDepuisPublication('${escapeJsArg(p.id)}');openUserProfile('${escapeJsArg(p.authorId)}','${escapeJsArg(p._source)}')">
