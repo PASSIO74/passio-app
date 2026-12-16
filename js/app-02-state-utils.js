@@ -10098,19 +10098,32 @@ function isBlocked(id) {
 //    (le serveur ne garde pas le drapeau local `souvenirSortie`).
 // Une activité inconnue de l'appareil ne fait rien disparaître : on ne masque
 // que sur une preuve, jamais sur une absence.
-function postHorsDuFilSortie(p) {
-  if (!p) return false;
-  if (p.souvenirSortie) return true;
+function _sortieDuPost(p) {
+  if (!p || typeof _findCanonicalEvent !== "function") return null;
   const direct = p.eventId || p.event_id || "";
   const sd = p.sharedReelData;
   const evId = direct || (sd && sd.kind === "event" && sd.id) || "";
-  if (!evId || typeof _findCanonicalEvent !== "function") return false;
-  let ev = null;
-  try { ev = _findCanonicalEvent(String(evId)); } catch (e) { return false; }
+  if (!evId) return null;
+  try { return _findCanonicalEvent(String(evId)); } catch (e) { return null; }
+}
+
+// Souvenir de sortie (« Partager mon expérience ») : il ne vit QUE dans l'album
+// de la fiche — ni au fil, ni dans les publications des profils (2026-12-16).
+function estSouvenirSortie(p) {
+  if (!p) return false;
+  if (p.souvenirSortie) return true;
+  if (!(p.eventId || p.event_id)) return false;
+  const ev = _sortieDuPost(p);
   if (!ev) return false;
-  if (typeof _eventIsOver === "function" && _eventIsOver(ev)) return true;
   const debut = Number(ev.date), publie = Number(p.createdAt);
-  return !!direct && Number.isFinite(debut) && Number.isFinite(publie) && publie >= debut;
+  return Number.isFinite(debut) && Number.isFinite(publie) && publie >= debut;
+}
+
+function postHorsDuFilSortie(p) {
+  if (!p) return false;
+  if (estSouvenirSortie(p)) return true;
+  const ev = _sortieDuPost(p);
+  return !!ev && typeof _eventIsOver === "function" && _eventIsOver(ev);
 }
 
 function allFeedPosts() {

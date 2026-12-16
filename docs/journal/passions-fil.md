@@ -1219,6 +1219,9 @@ Demande de Benjamin, sur capture du post de Marc (« Sortie passée » dans le f
   sortie TERMINÉE sort ; un souvenir sort toujours — drapeau local `souvenirSortie`, ou, pour la copie
   serveur qui ne le porte pas, lien direct + publié après le début. Une sortie inconnue de l'appareil
   ne masque rien (on ne masque que sur preuve) ; `chargerSortieDuFil` repeint si la sortie lue est finie.
+- **Profils** (ajout du même jour, demande de Benjamin) : `estSouvenirSortie(p)` (app-02) retire aussi
+  le souvenir des publications de MON profil (liste + compteur) et du profil visité. Une annonce
+  publiée avant la sortie reste au profil.
 - **Studio** : un souvenir publié ramène sur la fiche (Rencontrer + `openEventDetails`), pas au fil.
 - Rencontrer masquait déjà les terminées (`irlShowPast` sans porte). Verrous :
   `sortie-terminee-visibilite.spec.js`, `ui-v3b-activite.spec.js` (dernier test),

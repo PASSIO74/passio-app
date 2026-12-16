@@ -1461,7 +1461,8 @@ function renderMainProfile() {
   // publication. Les badges continuent de se débloquer et de s'annoncer par
   // toast (`_announceNewBadges`) : c'est un jalon fêté, plus un compteur exposé.
 
-  var postCount = state.userPosts.length;
+  // Les souvenirs de sortie vivent dans l'album, pas dans les publications (2026-12-16).
+  var postCount = state.userPosts.filter(function (p) { return !estSouvenirSortie(p); }).length;
   document.getElementById("mainStatPosts").textContent = postCount;
   // Abonnements : vraie donnée locale (les gens que je suis)
   var foEl = document.getElementById("mainStatFollowing"); if (foEl) foEl.textContent = (state.user.following || []).length;
@@ -1945,7 +1946,8 @@ function renderProfileContent() {
   // afficherait avec un `onclick` vers un viewer qui n'existe plus.
   // ⚠️ `mesPublicationsConnues()` ET NON `state.userPosts` SEUL (2026-11-14) :
   // la copie locale peut avoir perdu un post que la base, elle, a gardé.
-  var mine = mesPublicationsConnues().filter(function (p) { return p && p.type !== "vlog"; });
+  // Un souvenir de sortie ne vit que dans l'album de la fiche (2026-12-16).
+  var mine = mesPublicationsConnues().filter(function (p) { return p && p.type !== "vlog" && !estSouvenirSortie(p); });
   mine.sort(function (a, b) { return (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0); });
 
   if (passionsUnifieesActives()) {
