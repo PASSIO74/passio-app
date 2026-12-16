@@ -397,7 +397,7 @@ async function lireRemplissage(admin: Admin) {
   return r;
 }
 
-/** Rappels d'activité (J-1, H-2) sur les appareils des participants, appli fermée comprise. */
+/** Rappels d'activité (J-3, J-1, H-2) sur les appareils des participants, appli fermée comprise. */
 async function rappels(admin: Admin) {
   // Un geste de la veille comme les autres : il pousse ET oublie les abonnements
   // morts — sous la politique (revue adversariale du 2026-11-06).

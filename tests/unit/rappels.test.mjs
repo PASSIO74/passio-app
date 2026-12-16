@@ -35,7 +35,9 @@ test("① paliers : H-2 jusqu'à 2 h pile, la veille jusqu'à 24 h pile, rien au
   assert.equal(palierDu(1).cle, "h2");
   assert.equal(palierDu(2 * H + 1).cle, "j1");
   assert.equal(palierDu(24 * H).cle, "j1");
-  assert.equal(palierDu(24 * H + 1), null);
+  assert.equal(palierDu(24 * H + 1).cle, "j3", "J-3 (2026-12-16) : relancer avant la veille");
+  assert.equal(palierDu(72 * H).cle, "j3");
+  assert.equal(palierDu(72 * H + 1), null);
   assert.equal(palierDu(0), null, "commencée : plus de rappel");
   assert.equal(palierDu(-5), null);
   assert.equal(palierDu(NaN), null, "date illisible : rien");
@@ -81,11 +83,11 @@ test("④ une fois, pas plus : une marque existante tait le rappel ; H-2 n'est p
   assert.equal(rappelsDus({ maintenant: T0, activites: [activite(T0 + H, { author_id: null })], participants: p, dejaEnvoyes: new Set([marque]) }).length, 1);
 });
 
-test("⑤ activité annulée, identifiant douteux, au-delà de 24 h : rien", () => {
+test("⑤ activité annulée, identifiant douteux, au-delà de 72 h : rien", () => {
   const p = [inscrit(A), inscrit(A, "going", T0 - 864e5, "x/../y")];
   assert.equal(rappelsDus({ maintenant: T0, activites: [activite(T0 + H, { status: "cancelled" })], participants: p, dejaEnvoyes: [] }).length, 0);
   assert.equal(rappelsDus({ maintenant: T0, activites: [activite(T0 + H, { id: "x/../y", author_id: null })], participants: p, dejaEnvoyes: [] }).length, 0);
-  assert.equal(rappelsDus({ maintenant: T0, activites: [activite(T0 + 25 * H)], participants: p, dejaEnvoyes: [] }).length, 0);
+  assert.equal(rappelsDus({ maintenant: T0, activites: [activite(T0 + 73 * H)], participants: p, dejaEnvoyes: [] }).length, 0);
 });
 
 test("⑥ la veille dit « demain » ou « aujourd'hui » selon le calendrier de PARIS, pas d'UTC", () => {
@@ -737,4 +739,22 @@ test("⑭ service worker : une push d'ACTIVITÉ (type notif) ouvre l'activité ;
   assert.equal(sw.notifs[3].opts.data.url, "./");
   await sw.clic(sw.notifs[0].opts);
   assert.deepEqual(sw.ouverts, ["./#irl-event-ev_9"]);
+});
+
+test("J-3 (2026-12-16) : un rappel deux à trois jours avant, jour de Paris, éteint à l'ouverture de J-1 ; inscrit trop tard → silence", () => {
+  const depart = T0 + 50 * H;
+  const dus = rappelsDus({ maintenant: T0, activites: [activite(depart, { author_id: null })],
+    participants: [inscrit(A, "going", depart - 80 * H), inscrit(B, "going", depart - 60 * H)], dejaEnvoyes: [] });
+  assert.deepEqual(dus.map((r) => r.uid), [A], "B s'est inscrit après l'ouverture de J-3");
+  const [r] = dus;
+  assert.equal(r.palier, "j3");
+  assert.equal(r.cle, cleRappel("ev_1", "j3", A));
+  assert.match(r.texte, /^C'est \S+ à \d\d:\d\d · Annecy — note-le !$/);
+  assert.equal(r.urgence, "normal");
+  assert.ok(r.ttl >= 60 && r.ttl <= 12 * 3600 && r.ttl * 1000 <= depart - T0 - 24 * H, "J-3 ne survit pas à l'ouverture de J-1");
+  // La marque J-3 ne tait pas la veille.
+  const veille = rappelsDus({ maintenant: depart - 20 * H, activites: [activite(depart, { author_id: null })],
+    participants: [inscrit(A, "going", depart - 80 * H)], dejaEnvoyes: [cleRappel("ev_1", "j3", A)] });
+  assert.equal(veille.length, 1);
+  assert.equal(veille[0].palier, "j1");
 });
