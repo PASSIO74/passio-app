@@ -90,6 +90,9 @@
     try {
       if (!ev || !(Number(ev.maxAttendees) > 0)) return null;
       if (ev.status === "cancelled") return null;
+      // Une activité PASSÉE n'a plus de places à vendre (contre-revue PR #1273).
+      var quand = Number(ev.date);
+      if (isFinite(quand) && quand > 0 && quand < Date.now()) return null;
       if (typeof _inscritsInconnus === "function" && _inscritsInconnus(ev)) return null;
       var n = (typeof _eventSpotsLeft === "function") ? _eventSpotsLeft(ev) : null;
       if (n === null || n === undefined || !isFinite(n)) return null;
@@ -374,7 +377,12 @@
       try { closeModal(); } catch (e) {}
       meOpen("story");
       var ed = document.getElementById("mediaEditor");
-      if (!ed || !ed.classList.contains("open")) return false;   // visiteur : la porte d'inscription a pris la main
+      if (!ed || !ed.classList.contains("open")) {
+        // Visiteur : la porte d'inscription a normalement pris la main ; sinon, on le dit.
+        if (!document.querySelector(".modal.open, .modal-overlay.open, #authModal.open") && typeof toast === "function")
+          toast("Connecte-toi pour publier dans ta story PASSIO.");
+        return false;
+      }
       meSetMedia(donnees, "photo");
       if (ID_STICKER.test(String(ev.id || "")) && typeof meAddOverlay === "function") {
         meAddOverlay({ type: "evenement", eid: String(ev.id), titre: String(ev.title || "Activité").slice(0, 80),

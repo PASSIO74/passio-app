@@ -131,6 +131,7 @@ test("③ les places : 4, dernière, complet, inconnu — et le message de parta
     out.illimite = PassioStoryRencontre.places(sans);
     const inconnu = Object.assign({}, ev, { attendees: [], counts: null, fromSupabase: true, _comptesLus: false, _listesLues: false });
     out.inconnu = PassioStoryRencontre.places(inconnu);
+    out.passee = PassioStoryRencontre.places(Object.assign({}, ev, { date: Date.now() - 86400000 }));
     return out;
   });
   expect(r.quatre.texte).toBe("🔥 Plus que 4 places !");
@@ -139,6 +140,7 @@ test("③ les places : 4, dernière, complet, inconnu — et le message de parta
   expect(r.complet.n).toBe(0);
   expect(r.illimite, "une activité sans limite affiche des places").toBeNull();
   expect(r.inconnu, "un nombre d'inscrits inconnu devient un nombre de places inventé").toBeNull();
+  expect(r.passee, "une activité passée affiche encore des places").toBeNull();
 
   // La feuille de partage met les places dans le message envoyé.
   await page.evaluate(() => {
