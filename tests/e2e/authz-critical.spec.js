@@ -93,12 +93,25 @@ test.describe("AUTHZ-CRITICAL — séparation entre comptes", () => {
         const p = await rest(acc.token, "profiles", {
           method: "POST",
           headers: { Prefer: "return=representation,resolution=merge-duplicates" },
-          // VRAIS NOMS (2026-12-16) : le serveur écrit `username` = « Prénom Nom » ;
-          // sans prénom ni nom, le compte s'afficherait « Membre en vérification ».
-          body: JSON.stringify({ id: acc.uid, username: `e2e_authz_${tag.toLowerCase()}`, first_name: "Essai", last_name: `Authz${tag}` }),
+          body: JSON.stringify({ id: acc.uid, username: `e2e_authz_${tag.toLowerCase()}` }),
         });
         expect(p.status, `profil ${tag} en place`).toBeLessThan(300);
+        // VRAIS NOMS (2026-12-16) : là où la migration est passée, le serveur écrit
+        // `username` = « Prénom Nom » et affiche « Membre en vérification » sans nom.
+        // Le prénom et le nom partent À PART : sur une base sans ces colonnes
+        // (staging avant migration), PostgREST refuserait la requête ENTIÈRE.
+        await rest(acc.token, `profiles?id=eq.${acc.uid}`, {
+          method: "PATCH",
+          body: JSON.stringify({ first_name: "Essai", last_name: `Authz${tag}` }),
+        });
       }
+      // Le nom AFFICHÉ de chacun, tel que la base le tient (pseudo ou vrai nom).
+      const nomAffiche = {};
+      for (const [tag, acc] of [["A", A], ["B", B]]) {
+        const r = await rest(acc.token, `profiles?id=eq.${acc.uid}&select=username`, { method: "GET" });
+        nomAffiche[tag] = (Array.isArray(r.body) ? r.body[0] : r.body)?.username;
+      }
+      expect(nomAffiche.A, "A et B s'affichent sous deux noms distincts").not.toBe(nomAffiche.B);
       log("profils A et B en place");
 
       // ── 0. B ne peut PAS se fabriquer un profil portant l'identité de A ────
@@ -201,13 +214,13 @@ test.describe("AUTHZ-CRITICAL — séparation entre comptes", () => {
         body: JSON.stringify({
           id: liveId, author_id: B.uid, status: "live",
           started_at: new Date().toISOString(), last_seen: new Date().toISOString(),
-          author_name: "Essai AuthzA", author_photo: "https://exemple.test/victime.jpg",
+          author_name: nomAffiche.A, author_photo: "https://exemple.test/victime.jpg",
         }),
       });
       expect(usurpe.status, "B crée un live").toBeLessThan(300);
       const ligne = Array.isArray(usurpe.body) ? usurpe.body[0] : usurpe.body;
       expect(ligne.author_name, "le nom proposé par le client doit être RÉÉCRIT depuis profiles")
-        .toBe("Essai AuthzB");
+        .toBe(nomAffiche.B);
       expect(ligne.author_photo, "la photo proposée par le client doit être écrasée")
         .not.toBe("https://exemple.test/victime.jpg");
       log("usurpation d'identité d'affichage neutralisée à l'INSERT");
@@ -217,11 +230,11 @@ test.describe("AUTHZ-CRITICAL — séparation entre comptes", () => {
       // victime ».
       const renomme = await rest(B.token, `video_lives?id=eq.${liveId}`, {
         method: "PATCH",
-        body: JSON.stringify({ author_name: "Essai AuthzA" }),
+        body: JSON.stringify({ author_name: nomAffiche.A }),
       });
       const apres = Array.isArray(renomme.body) ? renomme.body[0] : renomme.body;
       expect(apres && apres.author_name, "le nom doit être RÉÉCRIT aussi à l'UPDATE")
-        .toBe("Essai AuthzB");
+        .toBe(nomAffiche.B);
       log("usurpation neutralisée à l'UPDATE aussi");
       await rest(B.token, `video_lives?id=eq.${liveId}`, { method: "DELETE" }).catch(() => {});
 
