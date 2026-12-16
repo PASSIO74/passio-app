@@ -93,7 +93,9 @@ test.describe("AUTHZ-CRITICAL — séparation entre comptes", () => {
         const p = await rest(acc.token, "profiles", {
           method: "POST",
           headers: { Prefer: "return=representation,resolution=merge-duplicates" },
-          body: JSON.stringify({ id: acc.uid, username: `e2e_authz_${tag.toLowerCase()}` }),
+          // VRAIS NOMS (2026-12-16) : le serveur écrit `username` = « Prénom Nom » ;
+          // sans prénom ni nom, le compte s'afficherait « Membre en vérification ».
+          body: JSON.stringify({ id: acc.uid, username: `e2e_authz_${tag.toLowerCase()}`, first_name: "Essai", last_name: `Authz${tag}` }),
         });
         expect(p.status, `profil ${tag} en place`).toBeLessThan(300);
       }
@@ -199,13 +201,13 @@ test.describe("AUTHZ-CRITICAL — séparation entre comptes", () => {
         body: JSON.stringify({
           id: liveId, author_id: B.uid, status: "live",
           started_at: new Date().toISOString(), last_seen: new Date().toISOString(),
-          author_name: "e2e_authz_a", author_photo: "https://exemple.test/victime.jpg",
+          author_name: "Essai AuthzA", author_photo: "https://exemple.test/victime.jpg",
         }),
       });
       expect(usurpe.status, "B crée un live").toBeLessThan(300);
       const ligne = Array.isArray(usurpe.body) ? usurpe.body[0] : usurpe.body;
       expect(ligne.author_name, "le nom proposé par le client doit être RÉÉCRIT depuis profiles")
-        .toBe("e2e_authz_b");
+        .toBe("Essai AuthzB");
       expect(ligne.author_photo, "la photo proposée par le client doit être écrasée")
         .not.toBe("https://exemple.test/victime.jpg");
       log("usurpation d'identité d'affichage neutralisée à l'INSERT");
@@ -215,11 +217,11 @@ test.describe("AUTHZ-CRITICAL — séparation entre comptes", () => {
       // victime ».
       const renomme = await rest(B.token, `video_lives?id=eq.${liveId}`, {
         method: "PATCH",
-        body: JSON.stringify({ author_name: "e2e_authz_a" }),
+        body: JSON.stringify({ author_name: "Essai AuthzA" }),
       });
       const apres = Array.isArray(renomme.body) ? renomme.body[0] : renomme.body;
       expect(apres && apres.author_name, "le nom doit être RÉÉCRIT aussi à l'UPDATE")
-        .toBe("e2e_authz_b");
+        .toBe("Essai AuthzB");
       log("usurpation neutralisée à l'UPDATE aussi");
       await rest(B.token, `video_lives?id=eq.${liveId}`, { method: "DELETE" }).catch(() => {});
 
