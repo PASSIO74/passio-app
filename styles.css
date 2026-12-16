@@ -15952,3 +15952,15 @@ label.field > span.ev-champ-erreur {
   }
 }
 /* ══════ ACTIVITE-CADRE-CORAIL : FIN ══════ */
+/* STORY DE LA RENCONTRE (2026-12-16, js/story-rencontre.js) — image 9:16 à partager. */
+.story-rencontre-sous { font-size: 13px; color: var(--muted); margin: -4px 0 12px; }
+.story-rencontre-sous b { color: #f97316; }
+.story-rencontre-apercu {
+  display: block; margin: 0 auto 12px; width: auto; max-width: 100%; max-height: 52vh;
+  aspect-ratio: 9 / 16; border-radius: 14px; box-shadow: 0 6px 24px rgba(0,0,0,.25);
+}
+.story-rencontre-aide { font-size: 12px; color: var(--muted); margin: 0 0 12px; line-height: 1.45; }
+.story-rencontre-btn { margin-top: 8px; }
+.story-rencontre-rangee { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.story-rencontre-rangee .btn { text-align: center; justify-content: center; }
+.story-rencontre-porte { margin-top: 8px; }

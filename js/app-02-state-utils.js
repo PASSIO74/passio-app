@@ -4906,7 +4906,7 @@ function unlockBodyScroll(owner) {
 // _shareEvOutBtn, _shareEvInFeedBtn) sont gardés : le code de republication les
 // désactive pendant l'écriture, et des suites les visent.
 //   o = { quoi: "publication"|"bobine"|"activité"|"profil"|"passion", titre, auteur, extrait,
-//         vignette, url, message, voit, idEnvoyer, idRepublier, republier, inviter }
+//         vignette, url, message, voit, idEnvoyer, idRepublier, republier, inviter, story }
 // ═══════════════════════════════════════════════════════════════════════════
 function ouvrirFeuillePartage(o) {
   o = o || {};
@@ -4929,6 +4929,7 @@ function ouvrirFeuillePartage(o) {
     + '<p class="partage-qui-voit">' + escapeHtml(o.voit || "La personne qui reçoit le lien l'ouvre dans PASSIO, même sans compte.") + '</p>'
     + (signe ? '<p class="partage-signe">Le lien porte ton nom : si la personne s\'inscrit, elle te suivra.</p>' : "")
     + '<button type="button" class="btn primary block partage-btn" id="' + escapeHtml(o.idEnvoyer || "_partageEnvoyer") + '">' + shareIconSvg(16) + " Envoyer à quelqu'un</button>"
+    + (typeof o.story === "function" ? '<button type="button" class="btn secondary block partage-btn partage-btn-story" id="_partageStory" data-tel="partage_story">📸 Partager en story (image)</button>' : "")
     + '<button type="button" class="btn secondary block partage-btn" id="_partageCopier">Copier le lien</button>'
     + (typeof o.republier === "function" ? '<button type="button" class="btn secondary block partage-btn" id="' + escapeHtml(o.idRepublier || "_partageRepublier") + '">Republier dans mon fil</button>' : "")
     + (typeof o.inviter === "function" ? '<button type="button" class="btn secondary block partage-btn" id="_partageInviter">Inviter mes abonnements</button>' : "");
@@ -4952,6 +4953,7 @@ function ouvrirFeuillePartage(o) {
     o.republier();
   });
   if (typeof o.inviter === "function") brancher("_partageInviter", function () { o.inviter(); });
+  if (typeof o.story === "function") brancher("_partageStory", function () { o.story(); });
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
