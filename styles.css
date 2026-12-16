@@ -15546,7 +15546,7 @@ label.field > span.ev-champ-erreur {
      discrète. La cible tactile reste de 44 px grâce au ::after (inset négatif). */
   position: relative; display: block; width: 100%; min-height: 28px; margin: 0; padding: 0 2px;
   background: none; border: none; text-align: left; cursor: pointer;
-  color: var(--muted); font-weight: 600; font-size: 11px; line-height: 28px; font-family: inherit;
+  color: var(--muted); font-weight: 600; font-size: 10px; line-height: 28px; font-family: inherit;
   /* 2026-12-16 (2) : sur le téléphone de Benjamin, 10 px puis 5 px s'affichaient IDENTIQUES (~16 px) :
      l'agrandissement automatique du texte de Chrome Android (réglage « Mise à l'échelle du texte »)
      gonfle d'autant plus un texte qu'il est petit. On le coupe ICI seulement, et la taille vraie est
@@ -15560,7 +15560,7 @@ label.field > span.ev-champ-erreur {
 /* 2026-12-16 (3) : Benjamin, deux photos : « sur ordinateur c'est beaucoup trop petit (8 px) et sur mobile
    rien n'a changé ». Son téléphone impose une TAILLE MINIMALE de police (le « 3 j » à 11 px s'y affiche
    aussi gros que « Aimé par ») : aucune font-size plus petite n'y passe, text-size-adjust non plus.
-   Ordinateur : 11 px. Tactile : le texte est écrit à 16 px (au-dessus de tout minimum) puis RÉDUIT
+   Ordinateur : 10 px (borne du test post-likers ⑨). Tactile : le texte est écrit à 16 px (au-dessus de tout minimum) puis RÉDUIT
    visuellement de moitié par transform, que le minimum ne touche pas : ~7 px à l'œil.
    La boîte garde 28 px de layout, d'où la marge négative ; la cible tactile (::after) est agrandie
    d'autant, la réduction la divisant aussi. */
