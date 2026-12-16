@@ -10110,8 +10110,96 @@ function isBlocked(id) {
 //    l'album de la fiche, jamais dans le fil. Elle se reconnaît à son lien
 //    DIRECT (`eventId`) et à sa date : publiée après le début de la sortie
 //    (le serveur ne garde pas le drapeau local `souvenirSortie`).
-// Une activité inconnue de l'appareil ne fait rien disparaître : on ne masque
-// que sur une preuve, jamais sur une absence.
+// Une activité inconnue de l'appareil ne fait rien disparaître pour de bon : on
+// ne masque que sur une preuve, jamais sur une absence. MAIS on ne montre pas
+// non plus avant d'avoir regardé (2026-12-16, Benjamin : « elle apparaît encore
+// quelques secondes ») : le fil se peint avant que les sorties ne soient lues,
+// donc une publication reliée à une sortie pas encore connue est TENUE hors du
+// fil le temps d'une lecture ciblée (`_sortieFilEnAttente`). Lue → la règle
+// ordinaire tranche ; introuvable ou lecture en échec → elle revient.
+function _idSortieDuPost(p) {
+  if (!p) return "";
+  const direct = p.eventId || p.event_id || "";
+  const sd = p.sharedReelData;
+  return String(direct || (sd && sd.kind === "event" && sd.id) || "");
+}
+
+// Verdicts PAR COMPTE : une sortie lisible par A n'est pas lue pour B.
+// evId → { etat: "attente" | "en_cours" | "lue" | "introuvable" | "echec", reprise }
+let _sortiesFilLecture = new Map();
+let _sortiesFilCompte = null;
+let _sortiesFilMinuteur = null;
+const SORTIE_FIL_DELAI_MS = 8000;     // une lecture qui pend rend la publication
+const SORTIE_FIL_REPRISE_MS = 30000;  // un échec se relit, jamais un verdict définitif
+const SORTIE_FIL_LOT = 4;             // lectures de front, au plus
+
+function _sortiesFilDuCompte() {
+  if (_sortiesFilCompte !== state || _sortiesFilLecture._compte !== MY_UID) {
+    _sortiesFilCompte = state;
+    _sortiesFilLecture = new Map();
+    _sortiesFilLecture._compte = MY_UID;
+  }
+  return _sortiesFilLecture;
+}
+
+function _sortieFilEnAttente(p) {
+  const evId = _idSortieDuPost(p);
+  if (!evId) return false;
+  // Sans base réelle (démo, tests isolés), rien à attendre.
+  if (!window._supaReal || typeof supaLoadEvents !== "function") return false;
+  const lectures = _sortiesFilDuCompte();
+  const l = lectures.get(evId);
+  if (l && (l.etat === "lue" || l.etat === "introuvable")) return false;
+  if (l && l.etat === "echec" && Date.now() < l.reprise) return false;
+  if (!l || l.etat === "echec") {
+    lectures.set(evId, { etat: "attente" });
+    if (!_sortiesFilMinuteur) _sortiesFilMinuteur = setTimeout(_lireSortiesFil, 0);
+  }
+  return true;
+}
+
+function _lireUneSortieFil(id) {
+  return Promise.race([
+    supaLoadEvents(null, id),
+    new Promise(function (res, rej) { setTimeout(function () { rej(new Error("délai dépassé")); }, SORTIE_FIL_DELAI_MS); }),
+  ]);
+}
+
+async function _lireSortiesFil() {
+  _sortiesFilMinuteur = null;
+  const lectures = _sortiesFilDuCompte();
+  const ids = [];
+  lectures.forEach(function (l, id) { if (l.etat === "attente") ids.push(id); });
+  if (!ids.length) return;
+  ids.forEach(function (id) { lectures.set(id, { etat: "en_cours" }); });
+  for (let i = 0; i < ids.length; i += SORTIE_FIL_LOT) {
+    await Promise.all(ids.slice(i, i + SORTIE_FIL_LOT).map(async function (id) {
+      let verdict;
+      try {
+        if (!_findCanonicalEvent(id)) {
+          const lues = await _lireUneSortieFil(id);
+          // Compte changé pendant la lecture : ce résultat n'est pas le sien.
+          if (_sortiesFilLecture !== lectures) return;
+          const ev = (lues || []).find(function (e) { return e && e.id === id; });
+          if (ev && typeof fusionnerEvenementsServeur === "function") fusionnerEvenementsServeur([ev]);
+        }
+        verdict = { etat: _findCanonicalEvent(id) ? "lue" : "introuvable" };
+      } catch (e) {
+        if (typeof diagLog === "function") diagLog("fil : lecture de sortie indisponible", e);
+        verdict = { etat: "echec", reprise: Date.now() + SORTIE_FIL_REPRISE_MS };
+      }
+      if (_sortiesFilLecture === lectures) lectures.set(id, verdict);
+    }));
+  }
+  if (_sortiesFilLecture !== lectures) return;
+  try {
+    window._feedDomSig = null;
+    if (typeof renderFeed === "function") renderFeed();
+  } catch (e) {
+    if (typeof diagLog === "function") diagLog("fil : repeinte après lecture de sortie", e);
+  }
+}
+
 function _sortieDuPost(p) {
   if (!p || typeof _findCanonicalEvent !== "function") return null;
   const direct = p.eventId || p.event_id || "";
@@ -10137,7 +10225,8 @@ function postHorsDuFilSortie(p) {
   if (!p) return false;
   if (estSouvenirSortie(p)) return true;
   const ev = _sortieDuPost(p);
-  return !!ev && typeof _eventIsOver === "function" && _eventIsOver(ev);
+  if (!ev) return _sortieFilEnAttente(p);
+  return typeof _eventIsOver === "function" && _eventIsOver(ev);
 }
 
 function allFeedPosts() {

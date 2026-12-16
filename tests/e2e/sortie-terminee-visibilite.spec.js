@@ -63,3 +63,53 @@ test("souvenir de sortie : ni dans les publications de mon profil, ni dans celle
   await expect(page.locator('#myPosts :text("Souvenir du soir")')).toHaveCount(0);
 });
 
+
+// 2026-12-16 (Benjamin, capture à l'appui) : « elle apparaît encore quelques
+// secondes ». Le fil se peignait AVANT que la sortie ne soit lue : un souvenir
+// d'une sortie encore inconnue passait le filtre, puis disparaissait. Il est
+// désormais tenu hors du fil le temps d'une lecture ciblée.
+test("souvenir d'une sortie pas encore lue : jamais peint, même un instant", async ({ page }) => {
+  await bootOnboarded(page, null, 1);
+  const pendant = await page.evaluate(() => {
+    const debut = Date.now() - 6 * 86400000;
+    window.__lues = [];
+    window.__lecture = new Promise(res => { window.__liberer = res; });
+    window.__souvenir = { id: "p_tard", eventId: "ev_tard", createdAt: debut + 3600000 };
+    window.__orphelin = { id: "p_orph", eventId: "ev_disparue", createdAt: Date.now() };
+    window._supaReal = true;
+    supaLoadEvents = async function (auteur, id) {
+      window.__lues.push(id);
+      await window.__lecture;
+      if (id === "ev_tard") return [{ id: "ev_tard", title: "Tard", passion: "musique", city: "Annecy",
+        date: debut, attendees: [], organizerId: "u_autre" }];
+      return [];
+    };
+    return [postHorsDuFilSortie(window.__souvenir), postHorsDuFilSortie(window.__orphelin)];
+  });
+  // Pendant la lecture : les deux sont tenus hors du fil.
+  expect(pendant).toEqual([true, true]);
+  await page.evaluate(() => window.__liberer());
+  // Après : le souvenir reste dehors, l'orphelin (sortie introuvable) revient.
+  await expect.poll(() => page.evaluate(() =>
+    [postHorsDuFilSortie(window.__souvenir), postHorsDuFilSortie(window.__orphelin)]), { timeout: 10000 })
+    .toEqual([true, false]);
+  expect(await page.evaluate(() => window.__lues.slice().sort())).toEqual(["ev_disparue", "ev_tard"]);
+});
+
+test("sortie du fil : une lecture en échec rend la publication, sans verdict définitif", async ({ page }) => {
+  await bootOnboarded(page, null, 1);
+  const pendant = await page.evaluate(() => {
+    window.__n = 0;
+    window._supaReal = true;
+    supaLoadEvents = async function () { window.__n++; throw new Error("réseau coupé"); };
+    window.__post = { id: "p_ech", eventId: "ev_echec", createdAt: Date.now() };
+    return postHorsDuFilSortie(window.__post);
+  });
+  expect(pendant).toBe(true);
+  // L'échec rend la publication (on ne masque jamais sur une absence)…
+  await expect.poll(() => page.evaluate(() => postHorsDuFilSortie(window.__post)), { timeout: 10000 }).toBe(false);
+  // …et une nouvelle session de compte repart de zéro : la sortie se relit.
+  const relu = await page.evaluate(() => { MY_UID = "u_autre_compte"; return postHorsDuFilSortie(window.__post); });
+  expect(relu).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.__n), { timeout: 10000 }).toBe(2);
+});
