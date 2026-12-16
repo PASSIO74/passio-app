@@ -15912,3 +15912,43 @@ label.field > span.ev-champ-erreur {
   letter-spacing: 0.01em;
   white-space: nowrap;
 }
+
+/* ══════ ACTIVITE-CADRE-CORAIL : DÉBUT ══════
+   2026-12-16 — Benjamin, capture du fil à l'appui : « Il faut mettre plus en avant
+   une fiche activité ! Il n'y a pas assez de différence avec les autres posts sur le
+   fil ! Rajoute un encadrement complet corail pour qu'on comprenne bien les posts
+   événements ». Une publication d'activité (`.post--activite`, posée par
+   renderPostHTML quand sharedReelData.kind === "event") et la publication citée
+   d'un repartage d'activité (`.post-citee--activite`) portent un cadre corail
+   complet. Sur téléphone, la carte d'activité garde son cadre même dans le fil
+   plein écran (FIL-PLEIN-ECRAN la mettait bord à bord, sans bordure). */
+.post.post--activite,
+.post-citee.post-citee--activite {
+  border: 2px solid var(--v3-coral, #ff6b57);
+  background: linear-gradient(180deg, #fff4f1 0%, var(--bg-card, #fff) 140px);
+  box-shadow: 0 6px 22px rgba(255, 107, 87, 0.18);
+}
+.post-citee.post-citee--activite { border-radius: 18px; }
+.post--activite .post-activite.post-vlog-card,
+.post-citee--activite .post-activite.post-vlog-card {
+  border-color: rgba(255, 107, 87, 0.35);
+}
+@media (max-width: 599px) {
+  :root.passio-ui-v2 :is(#screen-feed #feedList, #screen-profiles #myPosts, #visitedContent) > .post.post--activite {
+    margin: 4px 10px 16px;
+    padding-bottom: 12px;
+    border: 2px solid var(--v3-coral, #ff6b57);
+    border-radius: 20px;
+    box-shadow: 0 6px 22px rgba(255, 107, 87, 0.18);
+    overflow: hidden;
+  }
+  :root.passio-ui-v2 :is(#screen-feed #feedList, #screen-profiles #myPosts, #visitedContent) > .post.post--activite .post-media-porte > .post-activite {
+    margin: 0 12px;
+    border: 1px solid rgba(255, 107, 87, 0.35);
+    border-radius: 16px !important;
+  }
+  :root.passio-ui-v2 :is(#screen-feed #feedList, #screen-profiles #myPosts, #visitedContent) > .post.post--activite .post-media-porte > .post-activite img {
+    border-radius: 0 !important;
+  }
+}
+/* ══════ ACTIVITE-CADRE-CORAIL : FIN ══════ */
