@@ -1307,3 +1307,8 @@ marquer les utilisateurs avec le @ dans les posts ». Fiche du lot :
 - **Verrous** : `tests/e2e/mentions-publications.spec.js` (18) ;
   `tests/sql/migration-mentions-publication.test.sh` (86 contrôles, six mutations, retour arrière
   gardé, garde).
+
+## 2026-12-16 — Rappels d'activité : palier J-3 ajouté
+
+Retour de testeurs relayé par Benjamin : « pas assez de notifications pour les événements, on oublie ». Mesure en base (canal ①) : les rappels serveur partaient bien (15 J-1, 14 H-2 depuis fin novembre), mais rien avant la veille — le J-7 ne vit que dans la cloche, donc seulement si l'appli est ouverte.
+Correctif : `PALIERS` de `_shared/rappels.js` gagne `j3` (fenêtre H-72 → H-24), poussé par la même veille de 5 min, même marque `rappel_activite` posée avant l'envoi. Texte « C'est <jour> à <heure> · <ville> — note-le ! », urgence normale, TTL borné à l'ouverture de J-1 (≤ 12 h). Règle ② inchangée : inscrit après l'ouverture de J-3 → pas de J-3. Lecture des activités élargie à 72 h ; la fenêtre de lecture des marques (3 jours) couvre toute la vie du palier. Banc : `tests/unit/rappels.test.mjs` (palier, texte, TTL, marque J-3 qui ne tait pas J-1).

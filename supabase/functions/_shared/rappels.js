@@ -16,9 +16,12 @@
 //
 // LES RÈGLES, toutes tenues par `rappelsDus` (PURE, éprouvée en Node par
 // tests/unit/rappels.test.mjs — le même fichier que Deno déploie) :
-//   ① deux paliers poussés : la veille (J-1, entre H-24 et H-2) et H-2. Le J-7
-//      reste dans la cloche de l'application : une push une semaine avant est
-//      du bruit, et le bruit fait couper les notifications ;
+//   ① trois paliers poussés : J-3 (entre H-72 et H-24), la veille (J-1, entre
+//      H-24 et H-2) et H-2. J-3 ajouté le 2026-12-16 (retour testeurs : « pas
+//      assez de relances, on oublie les événements ») — assez tôt pour
+//      s'organiser, assez près pour ne pas être du bruit. Le J-7 reste dans la
+//      cloche de l'application : une push une semaine avant est du bruit, et le
+//      bruit fait couper les notifications ;
 //   ② on ne rappelle JAMAIS ce qu'on vient de faire : une inscription prise
 //      APRÈS l'ouverture du palier ne reçoit pas ce palier (s'inscrire à H-20
 //      ne doit pas faire sonner le téléphone dans la seconde) ;
@@ -78,6 +81,7 @@ const HEURE = 3600e3;
 export const PALIERS = [
   { cle: "h2", ouvreMs: 2 * HEURE },
   { cle: "j1", ouvreMs: 24 * HEURE },
+  { cle: "j3", ouvreMs: 72 * HEURE },
 ];
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -92,7 +96,7 @@ export function dateUtc(s) {
   return Date.parse(t);
 }
 
-/** Le palier dû à `diff` ms du départ, ou null (passé, ou plus de 24 h). */
+/** Le palier dû à `diff` ms du départ, ou null (passé, ou plus de 72 h). */
 export function palierDu(diff) {
   if (!(diff > 0)) return null;
   for (const p of PALIERS) if (diff <= p.ouvreMs) return p;
@@ -143,7 +147,9 @@ export function textesRappel(activite, debut, maintenant, palier) {
   const jour = jourRelatif(debut, maintenant);
   const texte = palier === "h2"
     ? "Ça commence dans " + duree(debut - maintenant) + " (à " + heure + ")" + ou
-    : "C'est " + jour + " à " + heure + ou;
+    : palier === "j3"
+      ? "C'est " + jour + " à " + heure + ou + " — note-le !"
+      : "C'est " + jour + " à " + heure + ou;
   return { titre, texte };
 }
 
@@ -197,8 +203,10 @@ export function rappelsDus({ maintenant, activites, participants, dejaEnvoyes, m
       const reste = debut - maintenant;
       dus.push({
         cle, uid: d.uid, idActivite: a.id, palier: palier.cle, titre, texte, debut,
-        // Le rappel de la veille n'a plus de sens une fois celui de H-2 dû.
-        ttl: Math.max(60, Math.floor((palier.cle === "h2" ? reste : Math.min(reste - 2 * HEURE, 6 * HEURE)) / 1000)),
+        // Un rappel n'a plus de sens une fois le palier suivant dû (J-3 → J-1, J-1 → H-2).
+        ttl: Math.max(60, Math.floor((palier.cle === "h2" ? reste
+          : palier.cle === "j3" ? Math.min(reste - 24 * HEURE, 12 * HEURE)
+          : Math.min(reste - 2 * HEURE, 6 * HEURE)) / 1000)),
         urgence: palier.cle === "h2" ? "high" : "normal",
       });
       if (dus.length >= max) return dus;
@@ -240,7 +248,7 @@ const paquets = (l, n) => { const r = []; for (let i = 0; i < l.length; i += n) 
 export async function envoyerRappels(admin, envoyer, maintenant = Date.now(), secret = "", accuse = null) {
   const activites = await toutesLesPages(() => admin.from("events")
     .select("id,title,city,date_at,status,author_id,created_at")
-    .gte("date_at", isoNaif(maintenant)).lte("date_at", isoNaif(maintenant + 24 * HEURE + 60e3))
+    .gte("date_at", isoNaif(maintenant)).lte("date_at", isoNaif(maintenant + 72 * HEURE + 60e3))
     .neq("status", "cancelled").order("date_at", { ascending: true }).order("id", { ascending: true }));
   if (!activites.length) return { activites: 0, dus: 0, envoyes: 0 };
 

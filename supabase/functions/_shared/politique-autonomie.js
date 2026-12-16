@@ -119,8 +119,8 @@ export const POLITIQUE = Object.freeze({
       escalade: "plafond atteint : le message reste en échec, visible", appliquePar: "js/app-04-comments-shop.js (_sendTextToSupa, _flushOutbox)",
     }),
     rappels_activite: rb({
-      libelle: "Rappeler une activité aux participants (J-1, H-2)", circuit: "A", autonome: true,
-      symptome: "une activité commence dans 24 h ou 2 h", action: "un push par participant inscrit (going, maybe), une marque par rappel ; oubli d'un abonnement refusé pour toujours (404/410)",
+      libelle: "Rappeler une activité aux participants (J-3, J-1, H-2)", circuit: "A", autonome: true,
+      symptome: "une activité commence dans 72 h, 24 h ou 2 h", action: "un push par participant inscrit (going, maybe), une marque par rappel ; oubli d'un abonnement refusé pour toujours (404/410)",
       preconditions: ["clés VAPID posées", "marque posée AVANT l'envoi (idempotent)"], limites: { parTour: 300, codesOubli: "404,410" },
       verification: "la marque `rappel_activite` existe ; un second tour ne renvoie rien", retour: "aucun nécessaire : un rappel ne modifie aucune donnée de l'utilisateur",
       escalade: "panne : marque `rappels_echec` (analytics_events)", appliquePar: "supabase/functions/_shared/rappels.js (envoyerRappels)",
