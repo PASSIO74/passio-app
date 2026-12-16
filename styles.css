@@ -15546,7 +15546,12 @@ label.field > span.ev-champ-erreur {
      discrète. La cible tactile reste de 44 px grâce au ::after (inset négatif). */
   position: relative; display: block; width: 100%; min-height: 28px; margin: 0; padding: 0 2px;
   background: none; border: none; text-align: left; cursor: pointer;
-  color: var(--muted); font-weight: 600; font-size: 5px; line-height: 28px; font-family: inherit;
+  color: var(--muted); font-weight: 600; font-size: 8px; line-height: 28px; font-family: inherit;
+  /* 2026-12-16 (2) : sur le téléphone de Benjamin, 10 px puis 5 px s'affichaient IDENTIQUES (~16 px) :
+     l'agrandissement automatique du texte de Chrome Android (réglage « Mise à l'échelle du texte »)
+     gonfle d'autant plus un texte qu'il est petit. On le coupe ICI seulement, et la taille vraie est
+     la moitié de ce qui s'affichait : 8 px. Mesuré en production : la règle servie valait bien 5 px. */
+  -webkit-text-size-adjust: none; text-size-adjust: none;
   /* 2026-12-15 (Benjamin : « Aimé par toi doit être sous les like et plus petit de partout ») : 11 px, puis 10 px (« encore plus petit », même jour).
      2026-12-16 (Benjamin, capture Android : « beaucoup trop gros, fais-le 2 fois plus petit ») : 5 px. */
 }
