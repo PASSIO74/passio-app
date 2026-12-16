@@ -7256,12 +7256,26 @@ function shareEvent(id) {
     quoi: "activité", titre: ev.title || "Activité", extrait: quand + (ev.city ? " · " + ev.city : ""),
     url: url,
     // Texte court et engageant (2026-11-14) : l'aperçu montre déjà titre et photo.
-    message: "Ça te dit ? " + (ev.title || "Une activité") + ", " + quand + (ev.city ? " à " + ev.city : "") + " 👇",
+    message: _messagePartageActivite(ev, quand),
     voit: "La personne qui reçoit le lien voit l'activité et peut s'y inscrire, même sans compte.",
     idEnvoyer: "_shareEvOutBtn", idRepublier: "_shareEvInFeedBtn",
     republier: function () { shareEventInFeed(id); },
     inviter: function () { closeModal(); openEventInvite(id); },
+    // 2026-12-16 (« le partager où on veut, en story ») : l'image 9:16 avec les places restantes.
+    story: (window.PassioStoryRencontre && PassioStoryRencontre.actif())
+      ? function () { try { closeModal(); } catch (e) {} PassioStoryRencontre.ouvrir(id); } : null,
   });
+}
+// Le message d'un partage d'activité DIT les places quand il en reste peu
+// (« 🔥 Plus que 4 places ! ») — c'est ce qui fait venir du monde. Rien
+// d'inventé : `PassioStoryRencontre.places` se tait quand le nombre est inconnu.
+function _messagePartageActivite(ev, quand) {
+  let tete = "Ça te dit ? ";
+  try {
+    const p = window.PassioStoryRencontre && PassioStoryRencontre.places(ev);
+    if (p && p.n > 0 && p.n <= 10) tete = p.court + " ";
+  } catch (e) { try { diagLog("partage activité : places — " + (e && e.message)); } catch (_) {} }
+  return tete + (ev.title || "Une activité") + ", " + quand + (ev.city ? " à " + ev.city : "") + " 👇";
 }
 
 // Crée un post « repost » de l'événement dans le feed (miroir de sharePostInFeed

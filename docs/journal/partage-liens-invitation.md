@@ -474,3 +474,22 @@ lien mort gardé, retour arrière qui réarme le routeur, changement d'écran ig
 ⚠️ La mutation « retour arrière qui réarme » restait VERTE tant que le cas ⑤ comptait les toasts au bout de 2,5 s
 (le second cycle n'en sort qu'après ~8 s) : il lit désormais l'état du routeur (`_lienPartage` nul).
 `liens-partage-post-profil.spec.js` ⑪ suit la branche du service worker.
+
+## Story de la rencontre — 2026-12-16
+
+Benjamin : « quand je crée un événement il faut pouvoir le partager où on veut, en story par exemple ! S'il
+reste 4 places et que je veux faire la promotion, il faut pouvoir le montrer et le partager où on veut ».
+
+`js/story-rencontre.js` (`window.PassioStoryRencontre`) : une image 9:16 (1080 × 1920) — passion, titre,
+date, lieu, prix, badge des places (« 🔥 Plus que 4 places ! », « Dernière place », « Complet · liste
+d'attente »), QR + lien. Fenêtre « 📣 Faire la promo » : partager l'image (feuille du téléphone, image SEULE
+pour qu'Instagram reste proposé), publier dans sa story PASSIO (image + sticker 📍 Activité), enregistrer,
+copier le lien (sticker « Lien » d'Instagram), envoyer le message de promo. Portes : bouton « 📸 Partager en
+story » de la feuille de partage d'une activité (option `story` d'`ouvrirFeuillePartage`), et pour
+l'organisateur « 📣 Faire la promo en story » juste AVANT le QR d'accueil (l'affiche A4 garde sa place après).
+Le message de partage d'une activité dit aussi les places quand il en reste ≤ 10 (`_messagePartageActivite`).
+
+Invariants : un nombre d'inscrits INCONNU (`_inscritsInconnus`) ou une activité sans limite ne dessine aucun
+badge ; titre et lieu sont DESSINÉS, jamais injectés ; une couverture qui teinte le canevas → image redessinée
+sans photo ; le partage n'est compté (`tel.linkShare`) qu'au clic. Coupure : `passio_story_rencontre="0"`.
+Verrou : `tests/e2e/story-rencontre.spec.js` (6).
