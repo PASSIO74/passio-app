@@ -28,6 +28,7 @@
 - 🧷 « MA PASSION ET MON POST ONT DISPARU À LA RÉOUVERTURE » — L'APPAREIL PERDAIT CE QUE LA BASE GARDAIT (2026-11-14)
 - 📍 UNE ACTIVITÉ PARTAGÉE SE MET EN AVANT : PHOTO + BLOC DATE CORAIL, PAREIL AU FIL ET AU PROFIL (2026-11-14)
 - 🎯 « CRÉER UNE ACTIVITÉ » NE PROPOSE QUE LES PASSIONS DU PROFIL (2026-11-15)
+- 🏁 UNE SORTIE TERMINÉE QUITTE LE FIL ; LES SOUVENIRS VONT À L'ALBUM (2026-12-16)
 - 🖼️ UNE PHOTO PAR PASSION, LA MÊME POUR TOUT LE MONDE (2026-12-02) — migration à appliquer AVANT le client
 
 ---
@@ -1199,4 +1200,30 @@ Demande de Benjamin : « associer une photo à une bulle et que tout le monde vo
 ⚠️ **Wikimedia bride l'IP partagée du conteneur** (429 + Retry-After, ~1 image / 5 s) : l'API de recherche passion par passion est inutilisable à cette échelle ; une requête SPARQL résout 250 libellés d'un coup.
 ⚠️ **Ordre de livraison** : la migration AVANT le client — sans la colonne `photo_url`, `chargerPhotosPassions` reçoit un 400, le journalise et garde le catalogue (rien ne casse, mais rien ne se pose).
 Coupure : `localStorage.passio_photo_passion_partagee_v1 = "0"` (ou `window.PASSIO_PHOTO_PASSION_PARTAGEE = false`) — retour à la photo personnelle. Verrou : `tests/e2e/photo-passion-partagee.spec.js` (6), `fil-bulle-photo-passion.spec.js` (2, dont la règle du 12-01 sous la coupure).
+
+## 🏁 UNE SORTIE TERMINÉE QUITTE LE FIL ; LES SOUVENIRS VONT À L'ALBUM (2026-12-16)
+
+Demande de Benjamin, sur capture du post de Marc (« Sortie passée » dans le fil) :
+① une activité terminée n'est plus montrée que dans les profils, et seulement à qui y était ;
+② une photo / vidéo publiée par « Partager mon expérience » ne vit que dans l'album de la fiche.
+
+- **Présent** = `_etaisPresentActivite(ev)` (app-07) : organisation (co-organisateurs compris),
+  pointage, ou réponse « je viens ». `activiteTermineeMasqueePourMoi(ev)` est la SEULE autorité ;
+  « peut-être », liste d'attente ou aucune réponse → l'activité terminée disparaît.
+- **Profils** : `_myProfileEvents` (app-06) et `_visitedEvents` (app-04) filtrent par cette autorité
+  (un co-participant voit encore la sortie sur le profil de l'organisateur).
+- **Fiche** : `openEventDetails` refuse d'OUVRIR une terminée à qui n'y était pas (lien, notification,
+  recherche) — toast « Cette activité est terminée. ». Un re-rendu d'une fiche déjà ouverte passe.
+- **Fil** : `postHorsDuFilSortie(p)` (app-02), appliqué dans `renderFeed`, la section des autres
+  passions et le recalcul de mood : toute publication reliée (eventId direct ou carte partagée) à une
+  sortie TERMINÉE sort ; un souvenir sort toujours — drapeau local `souvenirSortie`, ou, pour la copie
+  serveur qui ne le porte pas, lien direct + publié après le début. Une sortie inconnue de l'appareil
+  ne masque rien (on ne masque que sur preuve) ; `chargerSortieDuFil` repeint si la sortie lue est finie.
+- **Profils** (ajout du même jour, demande de Benjamin) : `estSouvenirSortie(p)` (app-02) retire aussi
+  le souvenir des publications de MON profil (liste + compteur) et du profil visité. Une annonce
+  publiée avant la sortie reste au profil.
+- **Studio** : un souvenir publié ramène sur la fiche (Rencontrer + `openEventDetails`), pas au fil.
+- Rencontrer masquait déjà les terminées (`irlShowPast` sans porte). Verrous :
+  `sortie-terminee-visibilite.spec.js`, `ui-v3b-activite.spec.js` (dernier test),
+  `partage-experience-passion.spec.js`, `ui-v7-parcours.spec.js` ⑦.
 

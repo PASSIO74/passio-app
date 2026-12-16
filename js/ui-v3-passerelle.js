@@ -990,6 +990,15 @@
         return;
       }
       if (!trouverEvenement(evId)) fusionnerEvenementsServeur(sorties);
+      // Sortie terminée découverte après coup : ses publications quittent le
+      // fil (`postHorsDuFilSortie`, 2026-12-16) — on repeint au lieu de décorer.
+      try {
+        var lue = trouverEvenement(evId);
+        if (lue && typeof _eventIsOver === "function" && _eventIsOver(lue) && typeof renderFeed === "function") {
+          window._feedDomSig = null;
+          renderFeed();
+        }
+      } catch (x) { fail("sortie_terminee_repeint", x); }
       planifierScan();
       decorerSortieDuPostOuvert();
     } catch (e) { fail("event_lookup", "lecture ciblée indisponible"); }

@@ -1336,6 +1336,23 @@ function _canManageEvent(ev) {
   return _isMyEvent(ev) || ((ev && ev.coOrganizers) || []).indexOf(meId) > -1;
 }
 
+// ── UNE ACTIVITÉ TERMINÉE N'APPARTIENT PLUS QU'À CEUX QUI Y ÉTAIENT (2026-12-16)
+// Benjamin : « quand un événement est terminé il faut qu'il soit seulement
+// affiché dans les activités dans les profils et nulle part ailleurs », et
+// « seulement visible par les personnes qui ont été présentes, dans leur
+// profil ». Présent = l'organisation (co-organisateurs compris), qui a pointé
+// sur place, ou qui avait répondu « je viens ». Une activité À VENIR n'est
+// pas concernée : elle reste visible partout comme avant.
+function _etaisPresentActivite(ev) {
+  if (!ev) return false;
+  if (_canManageEvent(ev)) return true;
+  if (((state.user && state.user.checkedInEvents) || []).includes(ev.id)) return true;
+  return myRsvp(ev.id) === "going";
+}
+function activiteTermineeMasqueePourMoi(ev) {
+  return !!ev && _eventIsOver(ev) && !_etaisPresentActivite(ev);
+}
+
 // ===== Check-in sur place =====
 // Fenêtre de pointage : 1 h avant le début et jusqu'à la fin. Au-delà, pointer
 // n'a plus de sens (et récompenserait un simple clic depuis le canapé).
@@ -5786,6 +5803,14 @@ function openEventDetails(id, remplaceModale = false) {
     && document.getElementById("eventDetailPage").style.display !== "none";
   // Lu AVANT toute écriture dans la fiche (héros compris) : voir sujet 195 plus bas.
   const _memoRerendu = _isRerender ? _ficheMemoAvantRerendu(id) : null;
+  // Terminée et je n'y étais pas : la fiche ne s'OUVRE plus d'aucune porte
+  // (lien, notification, recherche) — elle n'existe plus que dans le profil de
+  // ceux qui y étaient (2026-12-16). Une fiche déjà ouverte qui passe au passé
+  // sous mes yeux se repeint normalement (sans « Je participe »).
+  if (!_isRerender && activiteTermineeMasqueePourMoi(ev)) {
+    toast("Cette activité est terminée.");
+    return;
+  }
   // ⚠️ La fiche (z-index 200) s'ouvre SOUS une conversation (#conv-fullpage,
   // 1200). Profil visité depuis un fil de messages → onglet « Activité » → tap :
   // la modale se fermait, la fiche s'ouvrait derrière, et l'on voyait… la

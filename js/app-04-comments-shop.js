@@ -5234,6 +5234,8 @@ async function openUserProfile(authorId, source) {
     // suis pas, supprimé, masqué) n'a rien à montrer : même règle que le fil
     // (`repartageMasquePourMoi`, app-02, 2026-12-11).
     if (typeof repartageMasquePourMoi === "function" && repartageMasquePourMoi(p)) return false;
+    // Un souvenir de sortie ne vit que dans l'album de la fiche (2026-12-16).
+    if (typeof estSouvenirSortie === "function" && estSouvenirSortie(p)) return false;
     seenIds.add(p.id);
     return true;
   }).sort(function(a,b) { return (b.createdAt||0) - (a.createdAt||0); });
@@ -5492,7 +5494,9 @@ function _visitedEvents(authorId, passions) {
   try {
     var tous = (typeof allEvents === "function") ? allEvents() : [];
     out = tous.filter(function (e) {
-      return e && (e.organizerId === authorId || e.authorId === authorId);
+      if (!e || !(e.organizerId === authorId || e.authorId === authorId)) return false;
+      // Une activité TERMINÉE ne se montre qu'à qui y était (2026-12-16).
+      return !(typeof activiteTermineeMasqueePourMoi === "function" && activiteTermineeMasqueePourMoi(e));
     });
   } catch (e) {
     // Jamais muet : un catch large sur un chemin d'affichage a déjà masqué un

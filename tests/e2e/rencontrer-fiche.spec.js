@@ -155,8 +155,9 @@ test.describe("Rencontrer — carte et fiche d'activité", () => {
       // Un tiers ne voit aucun retour (la base ne lui rend rien, le client n'ouvre rien).
       await charger(t.page);
       await t.page.evaluate(() => openEventDetails("evt_fic_2"));
-      await expect(t.page.locator("#eventDetailContent .v4b-fiche")).toHaveCount(1);
+      // 2026-12-16 : terminée et le tiers n'y était pas → la fiche ne s'ouvre même plus.
       await t.page.waitForTimeout(800);
+      expect(await t.page.evaluate(() => window._openEventDetailId)).not.toBe("evt_fic_2");
       await expect(t.page.locator("#eventDetailContent")).not.toContainText("on n'entendait rien");
       await expect(t.page.locator("#eventDetailContent")).not.toContainText("Retours des participants");
     } finally { await o.ctx.close(); await t.ctx.close(); }
@@ -239,7 +240,8 @@ test.describe("Rencontrer — carte et fiche d'activité", () => {
     srv.compte(ORGA, "orga_fic"); srv.compte(B, "bob_fic");
     activite(srv, "evt_fic_5a", { title: "Annulée", max_attendees: 5, status: "cancelled" });
     activite(srv, "evt_fic_5b", { title: "Terminée", max_attendees: 5, date_at: iso(Date.now() - 6 * 3600000), end_at: iso(Date.now() - 4 * 3600000) });
-    srv.t.event_attendees.push(ligne("evt_fic_5a", ORGA, "going"), ligne("evt_fic_5b", ORGA, "going"));
+    // 2026-12-16 : une terminée ne s'ouvre qu'à qui y était — Bob y était.
+    srv.t.event_attendees.push(ligne("evt_fic_5a", ORGA, "going"), ligne("evt_fic_5b", ORGA, "going"), ligne("evt_fic_5b", B, "going"));
     const { ctx, page } = await ouvrir(browser, srv, B, "bob_fic");
     try {
       await charger(page);
@@ -370,7 +372,8 @@ test.describe("Rencontrer — carte et fiche d'activité", () => {
     try {
       const id = await page.evaluate(() => {
         goTo("irl");
-        const ex = allEvents().filter((e) => /^e\d+$/.test(e.id));
+        // Une activité terminée ne s'ouvre plus qu'à qui y était (2026-12-16).
+        const ex = allEvents().filter((e) => /^e\d+$/.test(e.id) && !_eventIsOver(e));
         // La démonstration ne se pose que sur un cache encore vierge.
         ex.forEach((x) => { delete window._eventCommentsCache[x.id]; });
         _seedDemoEventInteractions(ex);
@@ -511,7 +514,7 @@ test.describe("Rencontrer — carte et fiche d'activité", () => {
 
   test("⑯ une seule icône de partage sur le héros, le bouton retour garde sa flèche", async ({ page }) => {
     await bootOnboarded(page);
-    await page.evaluate(() => openEventDetails(allEvents()[0].id));
+    await page.evaluate(() => openEventDetails(allEvents().find((e) => !_eventIsOver(e)).id));
     const r = await page.evaluate(() => {
       const share = document.getElementById("eventDetailShareBtn");
       const back = document.querySelector("#eventDetailPage .event-detail-back:not(#eventDetailShareBtn)");
