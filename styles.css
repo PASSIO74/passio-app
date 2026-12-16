@@ -15546,7 +15546,7 @@ label.field > span.ev-champ-erreur {
      discrète. La cible tactile reste de 44 px grâce au ::after (inset négatif). */
   position: relative; display: block; width: 100%; min-height: 28px; margin: 0; padding: 0 2px;
   background: none; border: none; text-align: left; cursor: pointer;
-  color: var(--muted); font-weight: 600; font-size: 8px; line-height: 28px; font-family: inherit;
+  color: var(--muted); font-weight: 600; font-size: 11px; line-height: 28px; font-family: inherit;
   /* 2026-12-16 (2) : sur le téléphone de Benjamin, 10 px puis 5 px s'affichaient IDENTIQUES (~16 px) :
      l'agrandissement automatique du texte de Chrome Android (réglage « Mise à l'échelle du texte »)
      gonfle d'autant plus un texte qu'il est petit. On le coupe ICI seulement, et la taille vraie est
@@ -15557,6 +15557,20 @@ label.field > span.ev-champ-erreur {
 }
 .post-aime-par::after { content: ""; position: absolute; left: 0; right: 0; top: 0; bottom: -14px; } /* vers le BAS seulement (au-dessus : le cœur), et pas au-delà des 16 px de marge de la carte, que content-visibility découpe */
 .post-aime-par:hover, .post-aime-par:focus-visible { text-decoration: underline; }
+/* 2026-12-16 (3) : Benjamin, deux photos : « sur ordinateur c'est beaucoup trop petit (8 px) et sur mobile
+   rien n'a changé ». Son téléphone impose une TAILLE MINIMALE de police (le « 3 j » à 11 px s'y affiche
+   aussi gros que « Aimé par ») : aucune font-size plus petite n'y passe, text-size-adjust non plus.
+   Ordinateur : 11 px. Tactile : le texte est écrit à 16 px (au-dessus de tout minimum) puis RÉDUIT
+   visuellement de moitié par transform, que le minimum ne touche pas : ~7 px à l'œil.
+   La boîte garde 28 px de layout, d'où la marge négative ; la cible tactile (::after) est agrandie
+   d'autant, la réduction la divisant aussi. */
+@media (pointer: coarse) {
+  .post-aime-par {
+    font-size: 16px; width: 222%; transform: scale(0.45); transform-origin: 0 0;
+    margin-bottom: -15px;
+  }
+  .post-aime-par::after { bottom: -34px; }
+}
 .likers-liste { gap: 6px; }
 .likers-suivre { flex-shrink: 0; min-height: 44px; padding: 0 14px; border-radius: 14px; font-size: 13px; font-weight: 700; }
 #likersPlus[hidden] { display: none !important; }
