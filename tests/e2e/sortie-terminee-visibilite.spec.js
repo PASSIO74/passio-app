@@ -95,3 +95,21 @@ test("souvenir d'une sortie pas encore lue : jamais peint, même un instant", as
     .toEqual([true, false]);
   expect(await page.evaluate(() => window.__lues.slice().sort())).toEqual(["ev_disparue", "ev_tard"]);
 });
+
+test("sortie du fil : une lecture en échec rend la publication, sans verdict définitif", async ({ page }) => {
+  await bootOnboarded(page, null, 1);
+  const pendant = await page.evaluate(() => {
+    window.__n = 0;
+    window._supaReal = true;
+    supaLoadEvents = async function () { window.__n++; throw new Error("réseau coupé"); };
+    window.__post = { id: "p_ech", eventId: "ev_echec", createdAt: Date.now() };
+    return postHorsDuFilSortie(window.__post);
+  });
+  expect(pendant).toBe(true);
+  // L'échec rend la publication (on ne masque jamais sur une absence)…
+  await expect.poll(() => page.evaluate(() => postHorsDuFilSortie(window.__post)), { timeout: 10000 }).toBe(false);
+  // …et une nouvelle session de compte repart de zéro : la sortie se relit.
+  const relu = await page.evaluate(() => { MY_UID = "u_autre_compte"; return postHorsDuFilSortie(window.__post); });
+  expect(relu).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.__n), { timeout: 10000 }).toBe(2);
+});
