@@ -6450,12 +6450,17 @@ async function publishPost() {
   $("#recStatus").textContent = "Tap pour démarrer l'enregistrement";
 
   // Naviguer et afficher immédiatement. Une bobine → viewer Bobines (pas le feed).
-  if (post.souvenirSortie && !post.isReel) {
+  if (post.souvenirSortie) {
     // Le souvenir ne va pas dans le fil : on revient à la fiche, sur son album.
     const evSouvenir = post.eventId;
     goTo("irl");
     setTimeout(() => {
-      try { if (typeof openEventDetails === "function") openEventDetails(evSouvenir); } catch (e) {}
+      // Sur une sortie terminée où je n'étais pas, la fiche reste fermée :
+      // pas de toast « terminée » juste après avoir publié.
+      try {
+        const evA = typeof _findCanonicalEvent === "function" ? _findCanonicalEvent(evSouvenir) : null;
+        if (typeof openEventDetails === "function" && !(evA && activiteTermineeMasqueePourMoi(evA))) openEventDetails(evSouvenir);
+      } catch (e) {}
       toast("Ajouté à l'album de l'activité");
     }, 80);
   } else if (post.isReel) {

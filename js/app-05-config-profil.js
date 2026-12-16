@@ -3277,6 +3277,8 @@ function buildReels(pinnedId) {
       // relit les trois mêmes tableaux que le fil, et le lecteur les affiche
       // sans repasser par `allFeedPosts`.
       if (typeof postSupprime === "function" && postSupprime(p.id)) return false;
+      // Un souvenir de sortie (même en bobine) ne vit que dans l'album (2026-12-16).
+      if (typeof estSouvenirSortie === "function" && estSouvenirSortie(p)) return false;
       if (seen.has(p.id)) return false;
       seen.add(p.id);
       if (blocked.length && blocked.includes(p.authorId)) return false;
