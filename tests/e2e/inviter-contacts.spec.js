@@ -9,7 +9,11 @@
 //      installer ; le nom est du texte, jamais du HTML ;
 //   ③ sans sélecteur (iPhone, ordinateur) : la feuille de partage du système ;
 //   ④ la coupure retire le bloc ;
-//   ⑤ numéros : 06… → 33…, +/00 retirés, un texte qui n'est pas un numéro → rien.
+//   ⑤ numéros : 06… → 33…, +/00 retirés, un texte qui n'est pas un numéro → rien ;
+//   ⑥ CRÉATION : « 📱 Mes contacts » dans le formulaire change le bouton de
+//      publication ; une fois publiée, la fenêtre propose d'abord les contacts,
+//      et ce bouton ouvre « Inviter des personnes » ET le carnet, dans le geste ;
+//   ⑦ sans l'avoir demandé, le bouton contacts reste proposé, en second.
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
 
@@ -92,4 +96,57 @@ test("⑤ numéros", async ({ page }) => {
     sms: _numeroSms("+33 (6) 12-34-56-78"),
   }));
   expect(r).toEqual({ fr: "33612345678", plus: "33612345678", zero: "33612345678", court: "", texte: "", sms: "+33612345678" });
+});
+
+async function bancCreation(page) {
+  await bootOnboarded(page);
+  await page.evaluate(() => {
+    ["supaUpdateEvent", "supaJoinEvent", "supaLeaveEvent", "supaSetEventRsvp", "supaLoadEvents",
+      "supaLoadMyRsvps", "supaLoadEventCommentCounts", "supaCreateEventConversation",
+      "supaJoinEventConversation", "supaLeaveEventConversation",
+    ].forEach((fn) => { window[fn] = async () => null; });
+    window.supaPublishEvent = async () => true;
+    window.passioGeocode = async () => null;
+    window._geocodeAddress = async () => null;
+    window._supaReal = true;
+    window.__selections = 0;
+    Object.defineProperty(navigator, "contacts", { configurable: true, value: {
+      select: async () => { window.__selections++; return [{ name: ["Maman"], tel: ["0612345678"] }]; },
+    } });
+    state.userEvents = [];
+    state.seed.events = [];
+    goTo("irl");
+    renderIRL();
+    openCreateEvent();
+    document.getElementById("evTitle").value = "Rando au lac";
+    document.getElementById("evTime").value = "18:00";
+    document.getElementById("evCity").value = "Annecy";
+  });
+}
+
+test("⑥ création : « Mes contacts » demandé → après publication, le carnet s'ouvre", async ({ page }) => {
+  await bancCreation(page);
+  const btn = page.locator("#evInviteBandeau .ev-invite-contacts-creation");
+  await expect(btn).toBeVisible();
+  await btn.click();
+  await expect(btn).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator('#modalContent button[onclick^="submitEvent"]')).toHaveText("Publier et inviter mes contacts");
+  await page.evaluate(() => submitEvent());
+  await expect(page.locator("#modalBackdrop.active .modal-title")).toContainText("Ton activité est en ligne");
+  const premier = page.locator("#modalContent .btn.primary").first();
+  await expect(premier).toHaveAttribute("id", "_inviteEvContacts");
+  await premier.click();
+  await expect(page.locator("#modalContent .modal-title")).toHaveText("Inviter des personnes");
+  await expect(page.locator("#modalContent .ev-invite-contact")).toHaveCount(1);
+  expect(await page.evaluate(() => window.__selections)).toBe(1);
+  const sms = await page.locator("#modalContent .ev-invite-contact a", { hasText: "SMS" }).getAttribute("href");
+  expect(decodeURIComponent(sms)).toContain("Rando au lac");
+});
+
+test("⑦ création sans contacts demandés : le bouton contacts reste proposé, en second", async ({ page }) => {
+  await bancCreation(page);
+  await page.evaluate(() => submitEvent());
+  await expect(page.locator("#modalBackdrop.active .modal-title")).toContainText("Ton activité est en ligne");
+  await expect(page.locator("#modalContent .btn.primary").first()).toHaveAttribute("id", "_inviteEvBtn");
+  await expect(page.locator("#_inviteEvContacts")).toBeVisible();
 });

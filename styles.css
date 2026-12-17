@@ -16010,3 +16010,5 @@ label.field > span.ev-champ-erreur {
 .ev-invite-contact-nom { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .ev-invite-contact.envoye .ev-invite-contact-nom { color: var(--muted); }
 .ev-invite-contact-act { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+.ev-invite-contacts-creation { min-height:44px; padding:0 14px; border-radius:999px; border:1px dashed rgba(124,58,237,0.5); background:transparent; color:var(--accent, #7c3aed); font-weight:700; font-size:13px; cursor:pointer; }
+.ev-invite-contacts-creation.actif { border-style: solid; background: rgba(124,58,237,0.10); }

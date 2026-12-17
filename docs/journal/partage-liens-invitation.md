@@ -514,3 +514,13 @@ de qui invite (RGPD — les contacts sont des tiers ; et zéro coût). Ne pas «
 au serveur. Les numéros passent par `_numeroSms` / `_numeroWhatsApp` (chiffres seuls) avant tout `href` (socle
 d'échappement). Coupures : `localStorage.passio_invite_contacts_v1="0"`, `window.PASSIO_INVITE_CONTACTS=false`.
 Verrou : `tests/e2e/inviter-contacts.spec.js` (4).
+
+> **2026-12-17 (suite, retour de Benjamin : « je ne peux pas envoyer à mes contacts » depuis le formulaire de
+> création)** : le bouton n'existait que sur la fiche d'une activité DÉJÀ créée. Le formulaire « Créer une
+> activité » (bandeau d'invitation directe) porte désormais **📱 Mes contacts (SMS, WhatsApp)** : l'activité n'a
+> pas encore de lien, on note l'intention (`ctx.contacts`, bouton de publication « Publier et inviter mes
+> contacts ») ; la fenêtre d'après publication (`proposerInvitationActivite(ev, null, true)`) met alors
+> **📱 Inviter mes contacts** en premier, qui ouvre « Inviter des personnes » ET le carnet dans le même geste.
+> Sans demande, ce bouton y reste proposé en second. ⚠️ Classe propre `ev-invite-contacts-creation`, JAMAIS
+> `ev-invite-ajouter` (les suites de l'invitation directe la visent en mode strict). Verrou : ⑥ ⑦ de
+> `tests/e2e/inviter-contacts.spec.js`.
