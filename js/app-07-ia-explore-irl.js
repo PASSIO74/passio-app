@@ -11962,8 +11962,17 @@ function reprendreInvitationActivite() {
 }
 window.addEventListener("hashchange", function () { _capterInvitationActivite(); });
 window.addEventListener("passio:app-ready", function () { if (!_capterInvitationActivite()) reprendreInvitationActivite(); });
+// 2026-12-17 : le lien peut avoir quitté l'adresse avant ce script (access-gate.js
+// l'a gardé), et `passio:app-ready` peut être déjà passé : on retente, borné,
+// jusqu'à ce que la reprise parte ou qu'il n'y ait plus rien en attente.
 (function _invitationActiviteBoot() {
-  if (INVITATION_ACTIVITE_RE.test(location.hash || "")) setTimeout(_capterInvitationActivite, 1200);
+  var essais = 0;
+  function tenter() {
+    if (!INVITATION_ACTIVITE_RE.test(location.hash || "") && !_lireInvitationActivite()) return;
+    if (_capterInvitationActivite() || reprendreInvitationActivite()) return;
+    if (++essais < 30) setTimeout(tenter, 1000);
+  }
+  setTimeout(tenter, 1200);
 })();
 function _inviterParLien(eventId) {
   var ev = _findCanonicalEvent(eventId) || allEvents().find(function (e) { return e.id === eventId; });

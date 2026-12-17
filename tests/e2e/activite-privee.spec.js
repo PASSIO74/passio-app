@@ -31,7 +31,7 @@
 //      visibilité et retire la carte du fil (pierre tombale + file serveur) ;
 //      revenir en publique ne republie rien.
 const { test, expect } = require("@playwright/test");
-const { bootOnboarded } = require("./app-helper");
+const { bootOnboarded, sansDonneesDistantes } = require("./app-helper");
 
 const CONV = "ap_nina";
 const NINA = "7a1f0c3e-5b2d-4e8f-9a6b-1c2d3e4f5a6b";
@@ -354,6 +354,36 @@ test.describe("Activité privée, sur invitation", () => {
     expect(await page.evaluate(() => JSON.parse(localStorage.getItem("passio_invitation_activite_v1")).id)).toBe("ev_w");
     await page.evaluate(() => { window._compteAuthReel = () => true; reprendreInvitationActivite(); });
     await expect.poll(() => page.evaluate(() => window.__ouvertes)).toEqual(["ev_x", "ev_w"]);
+  });
+
+  test("⑪bis lien #ic- ouvert à froid : gardé même si l'adresse est réécrite avant l'application", async ({ page }) => {
+    // 2026-12-17 : le lien partagé sur WhatsApp ouvrait le Fil. Le hash peut
+    // quitter l'adresse avant que app-07 ne le lise : access-gate.js le garde.
+    await banc(page);
+    const CODE = "ef".repeat(32);
+    await page.addInitScript(() => {
+      // Juste APRÈS access-gate.js (premier script), avant tout le reste.
+      const mo = new MutationObserver(() => {
+        if (!document.querySelector('script[src*="legal-textes"]')) return;
+        mo.disconnect();
+        if (/^#ic-/.test(location.hash)) history.replaceState(null, "", location.pathname + location.search);
+      });
+      mo.observe(document, { childList: true, subtree: true });
+    });
+    await sansDonneesDistantes(page);
+    await page.goto("/index.html?froid=1#ic-ev_froid." + CODE);
+    await expect.poll(() => page.evaluate(() => {
+      try { return JSON.parse(localStorage.getItem("passio_invitation_activite_v1") || "null"); } catch (e) { return null; }
+    })).toMatchObject({ id: "ev_froid", code: CODE });
+    await page.evaluate(() => {
+      window.__ouvertes = []; window._compteAuthReel = () => true; window._supaReal = true;
+      window.supaRejoindreParCode = async () => true;
+      window._ouvrirActiviteDepuisNotification = (id) => { window.__ouvertes.push(id); return true; };
+    });
+    // L'adresse est vide : sans la capture de access-gate.js, plus rien à reprendre.
+    expect(await page.evaluate(() => location.hash)).toBe("");
+    await page.evaluate(() => reprendreInvitationActivite());
+    await expect.poll(() => page.evaluate(() => window.__ouvertes)).toEqual(["ev_froid"]);
   });
 
   test("⑫ l'invité ne gère pas les invités ; les cartes disent « Privée »", async ({ page }) => {
