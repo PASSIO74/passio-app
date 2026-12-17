@@ -288,6 +288,14 @@
     {
       "cle": "js/app-08-ui-modals-tour.js | style | (st.ombre ? 'text-shadow:' + st.ombre + ';' : '')",
       "raison": "_storyTexteStyles (app-08) : ombre néon assemblée de littéraux et de `couleur` = _cssColor(o.color) (qui refuse ; \" ' < > { } & \\\\ et url())."
+    },
+    {
+      "cle": "js/app-07-ia-explore-irl.js | url | g.tel",
+      "raison": "Numéro passé par _numeroSms (app-07) : ne garde que /^\\+?\\d{6,15}$/ — chiffres et « + » initial, aucun « : », guillemet ni schéma possible ; affecté par propriété DOM (href), jamais concaténé dans du HTML."
+    },
+    {
+      "cle": "js/app-07-ia-explore-irl.js | url | wa",
+      "raison": "Numéro passé par _numeroWhatsApp (app-07) : /^\\d{8,15}$/, chiffres seuls ; URL https://wa.me/ affectée par propriété DOM (href), jamais concaténée dans du HTML."
     }
   ]
 }

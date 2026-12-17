@@ -105,7 +105,7 @@ test("③ PAR-C13 : inviter mes abonnements — un seul ×, 44 px, 5 s pour annu
     openEventInvite("ev_l12");
   }, AMI);
   const m = page.locator("#modalContent");
-  await expect(m.locator(".modal-title")).toHaveText("Inviter mes abonnements");
+  await expect(m.locator(".modal-title")).toHaveText("Inviter des personnes");
   expect(await m.locator(".modal-close").count(), "un seul ×").toBe(1);
   const bouton = m.locator(".event-invite-btn").first();
   expect((await bouton.boundingBox()).height).toBeGreaterThanOrEqual(44);

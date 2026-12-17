@@ -261,7 +261,7 @@ test.describe("Rencontrer — carte et fiche d'activité", () => {
         await expect(page.locator("#eventDetailCta")).not.toContainText("Je participe");
       }
       await page.evaluate(() => { closeEventDetail(); window.__toasts = []; openEventInvite("evt_fic_5a"); });
-      await expect(page.locator(".modal-title", { hasText: "Inviter mes abonnements" })).toHaveCount(0);
+      await expect(page.locator(".modal-title", { hasText: "Inviter des personnes" })).toHaveCount(0);
     } finally { await ctx.close(); }
   });
 

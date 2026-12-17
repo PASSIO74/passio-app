@@ -11694,9 +11694,11 @@ function openEventInvite(eventId) {
   // On n'invite personne à une activité qui n'aura pas lieu (sujet 204).
   if (_eventIsCancelled(ev)) { toast("Cette activité a été annulée", "warning"); return; }
   window._inviteEventId = eventId;
-  openModal('<div class="modal-title">Inviter mes abonnements</div>'
+  openModal('<div class="modal-title">Inviter des personnes</div>'
     + '<div style="font-size:12px;color:var(--muted);margin-bottom:12px;">'
     + escapeHtml(ev.title || "") + '</div>'
+    + _blocInviterContacts(eventId)
+    + '<div class="ev-invite-contacts-titre">Mes abonnements sur PASSIO</div>'
     + '<input type="search" class="input" id="eventInviteSearch" aria-label="Chercher parmi tes abonnements" placeholder="Chercher parmi tes abonnements…" '
     + 'oninput="_renderEventInviteList()" style="margin-bottom:10px;"/>'
     + '<div id="eventInviteList"></div>'
@@ -11888,6 +11890,159 @@ function _inviterParLien(eventId) {
   if (!ev) return;
   var d = fmtEventDate(ev.date);
   inviterActivite(ev, d.day + " " + d.month + " à " + _eventTimeLabel(ev));
+}
+
+// ── Inviter ses CONTACTS DU TÉLÉPHONE, qui n'ont pas encore PASSIO (2026-12-17) ──
+// Demande de Benjamin : « inviter des gens à un événement qui n'ont pas l'app, et
+// les pousser à la télécharger ». Le message part DU TÉLÉPHONE de la personne qui
+// invite (SMS ou WhatsApp) : PASSIO ne lit pas le répertoire, ne stocke AUCUN
+// numéro et n'envoie aucun SMS (RGPD : les contacts sont des tiers qui n'ont rien
+// demandé ; et zéro coût). Le lien est celui du partage (`lienPartageDe`, signé
+// `?inv=` : l'invité suit l'invitant à la création du compte) — ou le lien privé
+// `#ic-` pour une activité privée. Le bandeau « Installer » fait le reste.
+// - Android (Chrome) : sélecteur de contacts du système (`navigator.contacts`),
+//   plusieurs à la fois, puis un bouton SMS et un bouton WhatsApp par contact.
+// - iPhone / ordinateur : pas de sélecteur sur le Web → feuille de partage du
+//   système (Messages, WhatsApp… y proposent les contacts).
+// Coupure : `localStorage.passio_invite_contacts_v1 = "0"` ou
+// `window.PASSIO_INVITE_CONTACTS = false`.
+function _inviteContactsActif() {
+  try {
+    if (window.PASSIO_INVITE_CONTACTS === false) return false;
+    if (localStorage.getItem("passio_invite_contacts_v1") === "0") return false;
+  } catch (e) {}
+  return true;
+}
+function _selecteurContactsDispo() {
+  return !!(navigator.contacts && typeof navigator.contacts.select === "function");
+}
+function _blocInviterContacts(eventId) {
+  if (!_inviteContactsActif()) return "";
+  return '<div class="ev-invite-contacts">'
+    + '<div class="ev-invite-contacts-titre">Pas encore sur PASSIO ?</div>'
+    + '<div class="ev-invite-contacts-txt">Envoie-leur l\'invitation par SMS ou WhatsApp : le lien ouvre l\'activité et leur propose d\'installer l\'app.</div>'
+    + '<button type="button" class="btn primary block ev-invite-contacts-btn" onclick="inviterContactsTelephone(\'' + escapeJsArg(eventId) + '\')">📱 Inviter mes contacts</button>'
+    + '<div id="eventInviteContacts" class="ev-invite-contacts-liste"></div>'
+    + '</div>';
+}
+// Numéro lisible par wa.me : chiffres seuls, indicatif international, sans « + ».
+// Un 06/07… français à 10 chiffres prend +33. Vide si ce n'est pas un numéro.
+function _numeroWhatsApp(tel) {
+  var s = String(tel || "").replace(/[^\d+]/g, "");
+  if (/^\+/.test(s)) s = s.slice(1);
+  else if (/^00/.test(s)) s = s.slice(2);
+  else if (/^0\d{9}$/.test(s)) s = "33" + s.slice(1);
+  s = s.replace(/\D/g, "");
+  return /^\d{8,15}$/.test(s) ? s : "";
+}
+function _numeroSms(tel) {
+  var s = String(tel || "").replace(/[^\d+]/g, "");
+  return /^\+?\d{6,15}$/.test(s) ? s : "";
+}
+// Le lien et le texte de l'invitation. Promesse de { url, texte } ou null.
+function _messageInvitationContacts(ev) {
+  var d = fmtEventDate(ev.date);
+  var quand = d.day + " " + d.month + " à " + _eventTimeLabel(ev);
+  var fabriquer = function (url) {
+    return {
+      url: url,
+      texte: "Je t'invite ! " + (ev.title || "Une activité") + ", " + quand + (ev.city ? " à " + ev.city : "")
+        + ". Dis-moi si tu viens 👉 " + url
+        + "\nInstalle PASSIO (gratuit) pour voir qui vient et discuter avec le groupe 😉",
+    };
+  };
+  if (_gererInvitesPrives(ev)) {
+    if (typeof supaCodeInvitationActivite !== "function") return Promise.resolve(null);
+    return supaCodeInvitationActivite(ev.id, false).then(function (code) {
+      return code ? fabriquer(location.origin + location.pathname + "#ic-" + ev.id + "." + code) : null;
+    }, function () { return null; });
+  }
+  var brut = (typeof lienPartageDe === "function")
+    ? lienPartageDe("event", ev.id) : location.origin + location.pathname + "#irl-event-" + ev.id;
+  var url = (window.tel && tel.shareLink) ? tel.shareLink(brut, "event", ev.id, "contacts") : brut;
+  if (typeof compacterLienPartage === "function") url = compacterLienPartage(url);
+  return Promise.resolve(fabriquer(url));
+}
+function inviterContactsTelephone(eventId) {
+  var ev = _findCanonicalEvent(eventId) || allEvents().find(function (e) { return e.id === eventId; });
+  if (!ev) { toast("Activité introuvable"); return; }
+  if (!_selecteurContactsDispo()) {
+    // iPhone, ordinateur : la feuille de partage du système (dans le geste).
+    try { if (window.tel && tel.action) tel.action("activite_invite_contacts", { v: 1, voie: "partage" }); } catch (e) {}
+    if (_gererInvitesPrives(ev)) { _inviterParLienPrive(eventId, false); return; }
+    _inviterParLien(eventId);
+    return;
+  }
+  // Le sélecteur s'ouvre DANS le geste (activation utilisateur exigée) ; le lien après.
+  var choix;
+  try { choix = navigator.contacts.select(["name", "tel"], { multiple: true }); }
+  catch (e) { choix = Promise.reject(e); }
+  Promise.resolve(choix).then(function (liste) {
+    liste = Array.isArray(liste) ? liste : [];
+    var gens = [];
+    liste.forEach(function (c) {
+      var nom = String((c && c.name && c.name[0]) || "").trim().slice(0, 60);
+      var numero = ((c && c.tel) || []).map(_numeroSms).filter(Boolean)[0] || "";
+      if (numero) gens.push({ nom: nom || numero, tel: numero });
+    });
+    if (!gens.length) {
+      if (liste.length) toast("Aucun numéro de téléphone pour ces contacts", "warning");
+      return;
+    }
+    try { if (window.tel && tel.action) tel.action("activite_invite_contacts", { v: 1, voie: "selecteur", n: gens.length }); } catch (e) {}
+    return _messageInvitationContacts(ev).then(function (m) {
+      if (!m) { toast("Lien d'invitation indisponible — réessaie", "warning"); return; }
+      if (window._inviteEventId !== eventId) return;
+      _peindreContactsChoisis(gens, m);
+    });
+  }).catch(function (e) {
+    if (e && (e.name === "AbortError" || e.name === "InvalidStateError")) return;
+    try { diagLog("inviter contacts — " + (e && e.message)); } catch (_) {}
+    toast("Tes contacts ne s'ouvrent pas ici — envoie le lien", "warning");
+    if (_gererInvitesPrives(ev)) _inviterParLienPrive(eventId, false); else _inviterParLien(eventId);
+  });
+}
+// Rendu DOM (textContent) : un nom de contact n'est jamais du HTML.
+function _peindreContactsChoisis(gens, m) {
+  var box = document.getElementById("eventInviteContacts");
+  if (!box) return;
+  box.textContent = "";
+  var corps = encodeURIComponent(m.texte);
+  gens.forEach(function (g) {
+    var ligne = document.createElement("div");
+    ligne.className = "ev-invite-contact";
+    var nom = document.createElement("div");
+    nom.className = "ev-invite-contact-nom";
+    nom.textContent = g.nom;
+    ligne.appendChild(nom);
+    var marquer = function (canal) {
+      return function () {
+        ligne.classList.add("envoye");
+        nom.textContent = "✓ " + g.nom;
+        try { if (window.tel && tel.action) tel.action("activite_invite_contact_envoye", { v: 1, canal: canal }); } catch (e) {}
+      };
+    };
+    var sms = document.createElement("a");
+    sms.className = "btn small primary ev-invite-contact-act";
+    sms.href = "sms:" + g.tel + "?body=" + corps;
+    sms.textContent = "SMS";
+    sms.setAttribute("aria-label", "Inviter " + g.nom + " par SMS");
+    sms.addEventListener("click", marquer("sms"));
+    ligne.appendChild(sms);
+    var wa = _numeroWhatsApp(g.tel);
+    if (wa) {
+      var w = document.createElement("a");
+      w.className = "btn small ghost ev-invite-contact-act";
+      w.href = "https://wa.me/" + wa + "?text=" + corps;
+      w.target = "_blank";
+      w.rel = "noopener";
+      w.textContent = "WhatsApp";
+      w.setAttribute("aria-label", "Inviter " + g.nom + " sur WhatsApp");
+      w.addEventListener("click", marquer("whatsapp"));
+      ligne.appendChild(w);
+    }
+    box.appendChild(ligne);
+  });
 }
 
 function _ligneInvite(eventId, id, etat) {

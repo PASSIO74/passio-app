@@ -23,6 +23,7 @@
 - 🤝 « TU Y VAS AVEC QUELQU'UN ? » — le participant invite à son tour (2026-11-30)
 - 📲 BANDEAU « INSTALLER » — un lien partagé, puis UN bouton (2026-12-01)
 - 🧲 LA PAGE D'UNE PASSION SE PARTAGE — `/passion/<id>`, et on y publie (2026-12-12)
+- 📱 INVITER SES CONTACTS DU TÉLÉPHONE — SMS / WhatsApp, rien n'est stocké (2026-12-17)
 
 ---
 
@@ -493,3 +494,23 @@ Invariants : un nombre d'inscrits INCONNU (`_inscritsInconnus`) ou une activité
 badge ; titre et lieu sont DESSINÉS, jamais injectés ; une couverture qui teinte le canevas → image redessinée
 sans photo ; le partage n'est compté (`tel.linkShare`) qu'au clic. Coupure : `passio_story_rencontre="0"`.
 Verrou : `tests/e2e/story-rencontre.spec.js` (6).
+
+---
+
+## 📱 INVITER SES CONTACTS DU TÉLÉPHONE — SMS / WhatsApp, rien n'est stocké (2026-12-17)
+
+Demande de Benjamin : inviter à une activité des gens qui n'ont pas encore PASSIO, et les pousser à installer l'app.
+`openEventInvite` (app-07) s'appelle désormais « Inviter des personnes » et ouvre sur un bloc « Pas encore sur
+PASSIO ? » → **📱 Inviter mes contacts** (`inviterContactsTelephone`).
+- **Android (Chrome)** : sélecteur de contacts du SYSTÈME (`navigator.contacts.select`, ouvert DANS le geste — le
+  lien est fabriqué après), plusieurs à la fois ; une ligne par contact AVEC numéro, boutons `sms:` et `wa.me`
+  préremplis. Le nom est peint en `textContent`.
+- **iPhone / ordinateur** : aucun sélecteur sur le Web → la feuille de partage (`_inviterParLien`, ou le lien
+  privé `#ic-` pour une activité privée gérée).
+- Le message porte le lien de partage signé `?inv=` (canal de suivi `contacts`) et « Installe PASSIO (gratuit)
+  pour voir qui vient » ; l'arrivée reprend le circuit existant (aperçu, bandeau Installer, invitant suivi).
+⚠️ **PASSIO ne lit pas le répertoire, ne stocke AUCUN numéro et n'envoie aucun SMS** : le message part du téléphone
+de qui invite (RGPD — les contacts sont des tiers ; et zéro coût). Ne pas « améliorer » en remontant les contacts
+au serveur. Les numéros passent par `_numeroSms` / `_numeroWhatsApp` (chiffres seuls) avant tout `href` (socle
+d'échappement). Coupures : `localStorage.passio_invite_contacts_v1="0"`, `window.PASSIO_INVITE_CONTACTS=false`.
+Verrou : `tests/e2e/inviter-contacts.spec.js` (4).
