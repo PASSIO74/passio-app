@@ -5,7 +5,7 @@
 //        garde ces trois choses.
 //   ② SOC-C02 : le panneau de conversation fermé n'est ni tabulable ni exposé.
 //   ③ SOC-C01 : les commandes relevées par l'audit font 44 px de haut.
-//   ④ un j'aime reçu d'un autre compte peint le cœur rouge (2026-11-23).
+//   ④ le cœur n'est rouge que si J'aime ; un j'aime d'un autre compte le laisse blanc (2026-12-17).
 // Compte de démonstration local (`bootOnboarded`) : aucune écriture réseau.
 // ═══════════════════════════════════════════════════════════════════════════
 const { test, expect } = require("@playwright/test");
@@ -88,7 +88,7 @@ test("③ SOC-C01 : les commandes relevées font 44 px de haut", async ({ page }
   for (const [k, v] of Object.entries(hauteurs)) expect(v, k).toBeGreaterThanOrEqual(44);
 });
 
-test("④ un j'aime d'un AUTRE compte peint le cœur rouge plein ; zéro j'aime le laisse vide", async ({ page }) => {
+test("④ le cœur est rouge plein seulement si J'aime ; un j'aime d'un AUTRE compte le laisse vide", async ({ page }) => {
   await bootOnboarded(page);
   const r = await page.evaluate(() => {
     const lire = (liked, n) => {
@@ -102,8 +102,7 @@ test("④ un j'aime d'un AUTRE compte peint le cœur rouge plein ; zéro j'aime 
       return out;
     };
     // Le REPEINT réel : je retire mon j'aime d'une publication qu'un autre aime
-    // encore (2 → 1) → cœur toujours rouge, nombre plus rouge ; dernier retrait
-    // (1 → 0) → cœur vide.
+    // encore (2 → 1) → cœur vide (blanc) ; dernier retrait (1 → 0) → cœur vide.
     const d = document.createElement("span");
     d.className = "post-action";
     document.body.appendChild(d);
@@ -115,10 +114,12 @@ test("④ un j'aime d'un AUTRE compte peint le cœur rouge plein ; zéro j'aime 
     return { autre: lire(false, 1), moi: lire(true, 1), zero: lire(false, 0), aime, retire, vide };
   });
   expect(r.aime).toEqual({ fill: "currentColor", color: "rgb(239, 68, 68)", liked: true });
-  expect(r.retire).toEqual({ fill: "currentColor", color: "rgb(239, 68, 68)", liked: false });
+  expect(r.retire.fill).toBe("none");
+  expect(r.retire.liked).toBe(false);   // (la couleur passe par une transition : l'icône vide suffit)
   expect(r.vide.fill).toBe("none");
   expect(r.vide.liked).toBe(false);
-  expect(r.autre).toEqual({ fill: "currentColor", color: "rgb(239, 68, 68)" });
+  expect(r.autre.fill).toBe("none");
+  expect(r.autre.color).not.toBe("rgb(239, 68, 68)");
   expect(r.moi).toEqual({ fill: "currentColor", color: "rgb(239, 68, 68)" });
   expect(r.zero.fill).toBe("none");
   expect(r.zero.color).not.toBe("rgb(239, 68, 68)");

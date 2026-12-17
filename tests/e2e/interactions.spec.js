@@ -613,7 +613,7 @@ test.describe("Interactions — like d'un commentaire", () => {
     // L'état survit à un re-rendu du fil (calcul « aimé » sur toutes mes identités).
     await page.evaluate(() => { window._feedDomSig = null; renderFeed(); });
     await expect(page.locator(`#feedList [data-postid="${id}"] [data-cmtlike="${cid}"]`)).toHaveText(/❤️\s*1/);
-    // Le cœur rouge ne dit plus « aimé par moi » (rouge dès un j'aime) : la classe, si.
+    // Cœur rouge ET classe `liked` = aimé par moi (2026-12-17).
     await expect(page.locator(`#feedList [data-postid="${id}"] [data-cmtlike="${cid}"]`)).toHaveClass(/\bliked\b/);
   });
 
