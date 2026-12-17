@@ -2522,6 +2522,9 @@ function openMainProfileMenu(ev) {
           return n ? " (" + n + " archivée" + (n > 1 ? "s" : "") + ")" : "";
         } catch (e) { return ""; }
       })(), run: function() { if (typeof openPassionManager === "function") openPassionManager(); } },
+    // Pages pro (2026-12-17) : club, association, entreprise, artiste — le nom
+    // de la structure en principal, « Géré par Prénom Nom » dessous.
+    { label: "Mes Pages pro", run: function() { if (window.PassioPages) PassioPages.ouvrirMesPages(); } },
     { label: "Affichage", run: function() { if (typeof openConfigurator === "function") openConfigurator(); }, sep: true },
     // L'invitation avait pour seule porte Paramètres → Support (2026-11-09).
     // `run` est appelé dans le clic même : le partage natif garde son geste.
@@ -5841,6 +5844,8 @@ function renderStudio() {
   try { proposerBrouillonStudio(); } catch (e) {}
   // LOT-15 (CRE-C10) : qui verra la publication.
   try { var _bp = document.querySelector('#screen-studio button[onclick="publishPost()"]'); if (_bp) peindreLigneAudience(_bp.parentNode, "publication"); } catch (e) {}
+  // Pages pro (2026-12-17) : « Publier au nom de », si je gère une page.
+  try { if (window.PassioPages) PassioPages.peindreStudio(); } catch (e) {}
 }
 
 function applyTemplate(kind) {
@@ -6428,6 +6433,10 @@ async function publishPost() {
 
   // ⚠️ Les champs de carnet (destination, étapes, budget, transport…) ont été
   // retirés du post publié avec la fonctionnalité (§6).
+
+  // Pages pro (2026-12-17) : « Publier au nom de » une page que je gère.
+  // L'auteur reste la personne ; seule l'étiquette de la page est ajoutée.
+  try { if (window.PassioPages) PassioPages.preparerPublication(post); } catch (e) {}
 
   // Album d'événement : le Studio a été ouvert depuis « Partager mon expérience »
   // sur la fiche d'un événement (window._pendingEventPost) → on rattache le post

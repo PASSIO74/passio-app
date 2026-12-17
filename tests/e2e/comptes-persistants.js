@@ -110,6 +110,7 @@ const TABLES_CONTENU = [
   { table: "cdv_live_steps",       colonnes: ["author_id"] },
   { table: "cdv_lives",            colonnes: ["author_id"] },
   { table: "video_lives",          colonnes: ["author_id"] },
+  { table: "page_membres",         colonnes: ["user_id"] },
   { table: "blocks",               colonnes: ["blocker_id", "blocked_id"] },
   { table: "reports",              colonnes: ["reporter_id"] },
   { table: "push_subscriptions",   colonnes: ["user_id"] },

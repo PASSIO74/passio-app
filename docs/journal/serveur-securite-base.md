@@ -39,6 +39,7 @@
 - 🔒 ACTIVITÉS PRIVÉES, SUR INVITATION — UNE INVITATION CIBLÉE N'EST PLUS UNE ANNONCE PUBLIQUE (2026-11-26)
 - ⭐ STORIES « AMIS PROCHES » ET « À LA UNE » — RESSERRER SANS TOUCHER LA POLICY FIGÉE (2026-11-26)
 - 🔁 UN REPARTAGE D'UN COMPTE PRIVÉ NE SE LIT QUE PAR SES ABONNÉS (2026-12-11)
+- 🏷️ PAGES PRO — LE CLUB EN PRINCIPAL, LA PERSONNE DESSOUS (2026-12-17)
 
 ---
 
@@ -2611,3 +2612,35 @@ afficher dans le fil le post pour les gens qui ne suivent pas la personne ».
   la modération n'entre pas dans la règle serveur ; le client retire le repartage.
 - **Piège** : un repartage ne porte AUCUN texte propre. Juger sa visibilité, c'est juger celle de son original — et
   `shared_data` en est une COPIE, lisible par quiconque lit le repartage.
+
+## 🏷️ PAGES PRO — LE CLUB EN PRINCIPAL, LA PERSONNE DESSOUS (2026-12-17)
+
+**Demande de Benjamin** (le lendemain des vrais noms obligatoires) : « comment gérer les pages pro ? Des
+clubs ne parlent pas en nom propre. Mettre le nom des pros / clubs en principal et les nom et prénom
+dessous. Je ne veux pas pénaliser les pros. »
+
+**Modèle** (`migration_pages_pro_2026-12-17.sql`, client `js/pages-pro.js`) :
+- un COMPTE reste une personne ; une PAGE (`pages`) est une entité — club, association, entreprise,
+  indépendant, artiste — et n'existe pas sans propriétaire réel (`page_membres`). Sans propriétaire
+  (compte supprimé, purgé), elle part (`trg_pages_sans_proprietaire`), ses attributions avec elle ;
+- une publication « en tant que » page reste écrite par la personne (`posts.author_id` inchangé, toute
+  la RLS de `posts` s'applique) ; `publications_pages` ne fait que la RATTACHER. La carte affiche
+  « Nom de la page » puis « Club · via Prénom N. » : jamais d'anonymat par une page ;
+- création par `creer_page` SEULEMENT (identité `declare`/`verifie`, 5 pages au plus) ; le nom est
+  contrôlé au serveur (`pages_valider`) : ni lien, ni balise, ni mot réservé, et **jamais le nom d'une
+  autre personne inscrite** ; `verification` et `handle` n'appartiennent pas au client.
+
+**Pièges payés à l'écriture :**
+- une table qui porte un compte (`page_membres.user_id`) entre dans QUATRE listes qui se surveillent :
+  `TABLES_COMPTE` (purge-compte.js), la copie SQL de la barrière (`migration_barriere_suppression_…`),
+  le socle d'export (`rencontres_prive.export_compte_socle`, redéfini À L'IDENTIQUE + une paire, et sa
+  copie dans `migration_export_instantane_…`) et `TABLES_CONTENU` (comptes persistants des e2e) ;
+- la carte du fil n'est PAS réécrite : `renderPostHTML` est intact, les cartes `.post[data-postid]` sont
+  DÉCORÉES après coup par un observateur de mutations, depuis un cache d'attributions lu par lots. Seules
+  les publications lues du serveur (`fromSupabase`) sont demandées — une carte d'exemple ne coûte
+  aucune requête (verrou ⑧ de `pages-pro.spec.js`) ;
+- `#fieldPublierEnTantQue` est un `.field` (display: flex) : l'attribut `hidden` seul ne le cachait pas.
+- le libellé est « Publier au nom de », PAS « Publier en tant que » : cette phrase désigne l'ancienne ligne
+  d'identité multi-profil retirée par le lot UI-6, et `ui-v6-composer.spec.js` verrouille son absence du Studio
+  (texte compris, même caché).
+- le nouveau `supaLoadPosts(…, { pageIds })` ne touche ni au curseur ni au cache du fil (`memoriserPage`).

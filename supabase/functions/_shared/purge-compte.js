@@ -66,6 +66,10 @@ export const TABLES_COMPTE = [
   ["push_subscriptions", "user_id"], ["user_state", "user_id"], ["user_safety", "user_id"],
   ["user_passions", "user_id"], ["passion_quotas", "user_id"], ["passion_requests", "user_id"],
   ["step_interactions", "user_id"], ["video_lives", "author_id"],
+  // Pages pro (2026-12-17) : l'appartenance à une page. La page elle-même ne porte
+  // aucun identifiant de compte ; sans propriétaire, elle part avec ses attributions
+  // (`trg_pages_sans_proprietaire`, migration_pages_pro_2026-12-17.sql).
+  ["page_membres", "user_id"],
   // ⚠️ ASTRA-27, ET CELLES-CI N'ÉTAIENT NOMMÉES NULLE PART. Le Carnet de voyage
   // a été RETIRÉ (ADR-011 §6) en conservant délibérément ses données : les
   // tables `cdv_*` sont donc toujours en production — mesuré le 15/09 : 13
