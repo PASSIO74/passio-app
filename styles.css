@@ -15562,15 +15562,15 @@ label.field > span.ev-champ-erreur {
    aussi gros que « Aimé par ») : aucune font-size plus petite n'y passe, text-size-adjust non plus.
    Ordinateur : 10 px (borne du test post-likers ⑨). Tactile : le texte est écrit à 16 px (au-dessus de tout minimum) puis RÉDUIT
    visuellement par transform, que le minimum ne touche pas : ~10 px à l'œil
-   (0.45 = ~7 px, « trop petit » le soir même : 0.62).
+   (0.45 = ~7 px, « trop petit » le soir même : 0.62 ; « un peu plus gros » le 17/12 : 0.75, ~12 px).
    La boîte garde 28 px de layout, d'où la marge négative ; la cible tactile (::after) est agrandie
    d'autant, la réduction la divisant aussi. */
 @media (pointer: coarse) {
   .post-aime-par {
-    font-size: 16px; width: 161%; transform: scale(0.62); transform-origin: 0 0;
-    margin-bottom: -11px;
+    font-size: 16px; width: 134%; transform: scale(0.75); transform-origin: 0 0;
+    margin-bottom: -7px;
   }
-  .post-aime-par::after { bottom: -20px; }
+  .post-aime-par::after { bottom: -12px; }
 }
 .likers-liste { gap: 6px; }
 .likers-suivre { flex-shrink: 0; min-height: 44px; padding: 0 14px; border-radius: 14px; font-size: 13px; font-weight: 700; }
