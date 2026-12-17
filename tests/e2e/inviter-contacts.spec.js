@@ -10,7 +10,9 @@
 //   ③ sans sélecteur (iPhone, ordinateur) : la feuille de partage du système ;
 //   ④ la coupure retire le bloc ;
 //   ⑤ numéros : 06… → 33…, +/00 retirés, un texte qui n'est pas un numéro → rien ;
-//   ⑥ CRÉATION : « 📱 Mes contacts » dans le formulaire change le bouton de
+//   ⑥ CRÉATION (Android) : le répertoire s'ouvre DANS le formulaire, avant la
+//      publication ; après, la fenêtre a déjà un SMS / WhatsApp par contact.
+//      Sans répertoire (iPhone) : « 📱 Mes contacts » change le bouton de
 //      publication ; une fois publiée, la fenêtre propose d'abord les contacts,
 //      et ce bouton ouvre « Inviter des personnes » ET le carnet, dans le geste ;
 //   ⑦ sans l'avoir demandé, le bouton contacts reste proposé, en second.
@@ -124,23 +126,50 @@ async function bancCreation(page) {
   });
 }
 
-test("⑥ création : « Mes contacts » demandé → après publication, le carnet s'ouvre", async ({ page }) => {
+test("⑥ création (Android) : les contacts se choisissent dans le répertoire AVANT la publication", async ({ page }) => {
   await bancCreation(page);
   const btn = page.locator("#evInviteBandeau .ev-invite-contacts-creation");
-  await expect(btn).toBeVisible();
+  await expect(btn).toHaveText("📱 Choisir dans mes contacts");
+  await btn.click();
+  expect(await page.evaluate(() => window.__selections), "le répertoire s'ouvre dans le formulaire").toBe(1);
+  const chip = page.locator("#evInviteBandeau .ev-invite-chip-contact");
+  await expect(chip).toHaveCount(1);
+  await expect(chip.locator(".ev-invite-chip-nom")).toHaveText("Maman");
+  await expect(btn).toHaveText("📱 Ajouter d'autres contacts");
+  await expect(page.locator('#modalContent button[onclick^="submitEvent"]')).toHaveText("Publier et inviter 1 personne");
+  // Un second choix du même numéro ne crée pas de doublon.
+  await btn.click();
+  await expect(chip).toHaveCount(1);
+  await page.evaluate(() => submitEvent());
+  await expect(page.locator("#modalBackdrop.active .modal-title")).toHaveText("Inviter des personnes");
+  await expect(page.locator("#modalContent .ev-invite-contact")).toHaveCount(1);
+  expect(await page.evaluate(() => window.__selections), "pas de second passage par le répertoire").toBe(2);
+  const sms = await page.locator("#modalContent .ev-invite-contact a", { hasText: "SMS" }).getAttribute("href");
+  expect(sms.startsWith("sms:0612345678?body=")).toBe(true);
+  expect(decodeURIComponent(sms)).toContain("Rando au lac");
+});
+
+test("⑥b création : une pastille de contact se retire", async ({ page }) => {
+  await bancCreation(page);
+  await page.locator("#evInviteBandeau .ev-invite-contacts-creation").click();
+  await page.locator("#evInviteBandeau .ev-invite-chip-contact .ev-invite-chip-x").click();
+  await expect(page.locator("#evInviteBandeau .ev-invite-chip-contact")).toHaveCount(0);
+  await expect(page.locator('#modalContent button[onclick^="submitEvent"]')).not.toContainText("inviter");
+});
+
+test("⑥c création sans répertoire (iPhone) : « Mes contacts » reste proposé après la publication", async ({ page }) => {
+  await bancCreation(page);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "contacts", { configurable: true, value: undefined });
+    _inviteRepeindre(window._evInviteCtx);
+  });
+  const btn = page.locator("#evInviteBandeau .ev-invite-contacts-creation");
   await btn.click();
   await expect(btn).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator('#modalContent button[onclick^="submitEvent"]')).toHaveText("Publier et inviter mes contacts");
   await page.evaluate(() => submitEvent());
   await expect(page.locator("#modalBackdrop.active .modal-title")).toContainText("Ton activité est en ligne");
-  const premier = page.locator("#modalContent .btn.primary").first();
-  await expect(premier).toHaveAttribute("id", "_inviteEvContacts");
-  await premier.click();
-  await expect(page.locator("#modalContent .modal-title")).toHaveText("Inviter des personnes");
-  await expect(page.locator("#modalContent .ev-invite-contact")).toHaveCount(1);
-  expect(await page.evaluate(() => window.__selections)).toBe(1);
-  const sms = await page.locator("#modalContent .ev-invite-contact a", { hasText: "SMS" }).getAttribute("href");
-  expect(decodeURIComponent(sms)).toContain("Rando au lac");
+  await expect(page.locator("#modalContent .btn.primary").first()).toHaveAttribute("id", "_inviteEvContacts");
 });
 
 test("⑦ création sans contacts demandés : le bouton contacts reste proposé, en second", async ({ page }) => {
