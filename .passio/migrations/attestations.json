@@ -3337,5 +3337,26 @@
       "fournisseur": "github",
       "auto_revue_mainteneur_unique": true
     }
+  },
+  {
+    "fichier": "migrations/migration_pages_pro_2026-12-17.sql",
+    "empreinte": "42b1c146eeb5001e6833f47c6f2877927182426201bdb4d13f5b6f5610ddfb92",
+    "cibles": [
+      "njkiyoklssvefstljemx"
+    ],
+    "pr": "#1289",
+    "commit": "d2d8c61cb7ef2ef76d61b514b8dadd85fc588149",
+    "revue_id": 6388756425,
+    "relecteur": "PASSIO74",
+    "revue_le": "2026-12-17",
+    "consigne_le": "2026-12-17",
+    "source": "https://github.com/PASSIO74/passio-app/pull/1289#pullrequestreview-6388756425",
+    "revue": {
+      "etat": "COMMENTED",
+      "soumise_le": "2026-12-17T09:48:20Z",
+      "auteur_pr": "PASSIO74",
+      "fournisseur": "github",
+      "auto_revue_mainteneur_unique": true
+    }
   }
 ]
