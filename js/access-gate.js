@@ -19,6 +19,17 @@
    blanche, invitations) : remplacer verifyCode() par un appel
    à une Edge Function Supabase — voir docs/SECURITE_CODE_ACCES.md.
    ============================================================ */
+// Lien d'invitation privée `#ic-<id>.<code>` (2026-12-17) : capté DÈS ce
+// premier script, avant qu'un routage ne réécrive l'adresse. Sinon le lien
+// ouvert depuis WhatsApp retombait sur le Fil, sans un mot. Même clé et même
+// forme que `_capterInvitationActivite` (app-07), qui reprend le lien à
+// `passio:app-ready`.
+(function () {
+  try {
+    var m = /^#ic-([\w-]{1,100})\.([0-9a-f]{64})$/.exec(location.hash || "");
+    if (m) localStorage.setItem("passio_invitation_activite_v1", JSON.stringify({ id: m[1], code: m[2], at: Date.now() }));
+  } catch (e) {}
+})();
 (function () {
   "use strict";
 
