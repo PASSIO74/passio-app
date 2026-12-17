@@ -2640,4 +2640,7 @@ dessous. Je ne veux pas pénaliser les pros. »
   les publications lues du serveur (`fromSupabase`) sont demandées — une carte d'exemple ne coûte
   aucune requête (verrou ⑧ de `pages-pro.spec.js`) ;
 - `#fieldPublierEnTantQue` est un `.field` (display: flex) : l'attribut `hidden` seul ne le cachait pas.
+- le libellé est « Publier au nom de », PAS « Publier en tant que » : cette phrase désigne l'ancienne ligne
+  d'identité multi-profil retirée par le lot UI-6, et `ui-v6-composer.spec.js` verrouille son absence du Studio
+  (texte compris, même caché).
 - le nouveau `supaLoadPosts(…, { pageIds })` ne touche ni au curseur ni au cache du fil (`memoriserPage`).

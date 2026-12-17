@@ -134,7 +134,7 @@
     return m ? m.role : null;
   }
 
-  // ── Studio : « Publier en tant que » ──────────────────────────────────────
+  // ── Studio : « Publier au nom de » ──────────────────────────────────────
   function peindreStudio() {
     var champ = document.getElementById("fieldPublierEnTantQue");
     var sel = document.getElementById("postPublierEnTantQue");
