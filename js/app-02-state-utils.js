@@ -13631,31 +13631,37 @@ function picto(nom) {
 
 // ═══════════════════════════════════════════════════════════════════════════
 // VRAIS NOMS — fin de l'anonymat (2026-12-16, décision de Benjamin)
-// Sur PASSIO, chaque compte porte le vrai prénom et le vrai nom de la personne.
-// Le SERVEUR est l'autorité (`profiles_vrai_nom`, migration_vrais_noms_2026-12-16) :
-// il écrit lui-même `profiles.username` = « Prénom Nom », affiche « Membre en
-// vérification » tant que le nom n'est pas déclaré et refuse un faux nom
-// (`vrai_nom_invalide`). Ces fonctions ne font que DIRE le refus avant
-// l'aller-retour, avec la même règle : 2 à 30 lettres par partie, espaces,
-// tirets ou apostrophes, 40 caractères au total.
+// Sur PASSIO, chaque compte porte un prénom et un nom (OBLIGATOIRES).
+// Le SERVEUR est l'autorité (`profiles_vrai_nom`) : il écrit lui-même
+// `profiles.username` = « Prénom Nom » et affiche « Membre en vérification »
+// tant que le nom n'est pas déclaré.
+// ⚠️ PAS DE CONTRÔLE DE FORME POUR L'INSTANT (2026-12-17, Benjamin : « enlève le
+// contrôle de vérification, on contrôlera plus tard ») : chiffres, symboles,
+// une seule lettre — tout passe, il faut seulement un prénom ET un nom. Restent
+// les seules protections techniques, appliquées EN SILENCE comme au serveur
+// (migration_vrais_noms_sans_controle_2026-12-17) : caractères de contrôle et
+// `" < > ` \` retirés (le nom est recopié dans du HTML), 30 caractères par
+// partie, 40 au total (le nom est coupé, jamais refusé). Seul refus : un mot
+// réservé (admin, support…), que la contrainte `profiles_username_forme` exige.
 // ═══════════════════════════════════════════════════════════════════════════
 var NOM_EN_VERIFICATION = "Membre en vérification";
-var _VRAI_NOM_RE = /^[A-Za-zÀ-ÖØ-öø-ÿĀ-ſ]+(?:[ '\-][A-Za-zÀ-ÖØ-öø-ÿĀ-ſ]+)*$/;
 function vraiNomPartie(v) {
-  var s = String(v == null ? "" : v).replace(/\s+/g, " ").trim().replace(/’/g, "'");
-  if (s.length < 2 || s.length > 30 || !_VRAI_NOM_RE.test(s)) return "";
+  var s = String(v == null ? "" : v).replace(/[\u0000-\u001f\u007f-\u009f"<>`\\]/g, " ")
+    .replace(/\s+/g, " ").trim().replace(/’/g, "'");
+  s = s.slice(0, 30).trim();
+  if (!s) return "";
   // Tout en minuscules : majuscule à chaque mot (même règle que le serveur).
   if (s === s.toLowerCase()) s = s.replace(/(^|[ '\-])(.)/g, function (m, sep, c) { return sep + c.toUpperCase(); });
   return s;
 }
 // { prenom, nom, complet, erreur } — `erreur` vide quand tout est bon.
+// Seule exigence : un prénom ET un nom.
 function vraiNomLire(prenomBrut, nomBrut) {
   var prenom = vraiNomPartie(prenomBrut), nom = vraiNomPartie(nomBrut);
   var erreur = "";
-  if (!String(prenomBrut || "").trim() || !String(nomBrut || "").trim()) erreur = "Indique ton vrai prénom et ton vrai nom.";
-  else if (!prenom) erreur = "Ton prénom : 2 à 30 lettres, sans chiffre ni symbole.";
-  else if (!nom) erreur = "Ton nom : 2 à 30 lettres, sans chiffre ni symbole.";
-  else if ((prenom + " " + nom).length > 40) erreur = "Prénom et nom ensemble : 40 caractères au plus.";
+  if (!prenom || !nom) erreur = "Indique ton vrai prénom et ton vrai nom.";
+  // 40 caractères au total : le nom est coupé (même règle que le serveur).
+  else if ((prenom + " " + nom).length > 40) nom = nom.slice(0, 40 - prenom.length - 1).trim();
   return { prenom: prenom, nom: nom, complet: erreur ? "" : prenom + " " + nom, erreur: erreur };
 }
 function vraiNomDepuisChamps(idPrenom, idNom) {
@@ -13762,7 +13768,7 @@ async function enregistrerVraiNom(obligatoire) {
     if (compte !== MY_UID) return false;
     if (r.error || !r.data) {
       var m = (r.error && (r.error.message || "")) || "";
-      if (msg) msg.textContent = /vrai_nom_invalide/.test(m) ? "Ce prénom ou ce nom n’est pas accepté : lettres, espaces, tirets ou apostrophes seulement."
+      if (msg) msg.textContent = /vrai_nom_invalide/.test(m) ? "Ce prénom ou ce nom n’est pas accepté (mot réservé : admin, support…)."
         : /vrai_nom_trop_long/.test(m) ? "Prénom et nom ensemble : 40 caractères au plus."
         : /vrai_nom_verifie_fige/.test(m) ? "Ton nom a été vérifié : il ne peut plus être changé ici."
         : "Enregistrement impossible — réessaie.";

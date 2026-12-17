@@ -97,12 +97,16 @@ test("② inscription refusée sans nom, et rien n'est envoyé à Supabase", asy
   await expect(page.locator("#authSubmitBtn")).toBeEnabled();
 });
 
-test("② bis un nom d'un seul caractère est refusé", async ({ page }) => {
+// ⚠️ RENVERSÉ LE 2026-12-17 (Benjamin : « enlève le contrôle de vérification, on
+// contrôlera plus tard ») : un prénom d'une seule lettre n'est plus refusé.
+test("② bis un prénom d'un seul caractère est accepté (pas de contrôle de forme)", async ({ page }) => {
   await ouvrirAuth(page);
   await remplir(page, { nom: "B" });
   await page.locator("#authSubmitBtn").click();
-  await expect(page.locator("#authMsg")).toContainText(/prénom/i);
-  expect(await page.evaluate(() => window.__auth.signUp.length)).toBe(0);
+  await expect.poll(() => page.evaluate(() => window.__auth.signUp.length)).toBe(1);
+  const d = await page.evaluate(() => window.__auth.signUp[0].options.data);
+  expect(d.first_name).toBe("B");
+  expect(d.last_name).toBe("Martin");
 });
 
 // ──────────────────────────────────────────────────────────────────────────
