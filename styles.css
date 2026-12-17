@@ -16034,3 +16034,5 @@ label.field > span.ev-champ-erreur {
 .page-pro-ligne-texte { display: flex; flex-direction: column; min-width: 0; }
 .page-pro-ligne-texte small { color: var(--muted); }
 .page-pro-form .field textarea { resize: vertical; }
+.ev-invite-chip-contact { padding-left:12px; }
+.ev-invite-chip-ico { font-size:15px; }

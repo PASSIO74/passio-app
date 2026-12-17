@@ -8877,8 +8877,11 @@ function _inviteRepeindre(ctx) {
   var strong = b.querySelector(".ev-invite-bandeau-txt strong");
   var span = b.querySelector(".ev-invite-bandeau-txt span");
   if (ctx.direct) {
-    if (strong) strong.textContent = n ? "Tu invites " + n + " personne" + (n > 1 ? "s" : "") : "Inviter des personnes";
-    if (span) span.textContent = n
+    var nc = (ctx.contactsChoisis || []).length;
+    if (strong) strong.textContent = (n + nc) ? "Tu invites " + (n + nc) + " personne" + ((n + nc) > 1 ? "s" : "") : "Inviter des personnes";
+    if (span) span.textContent = nc
+      ? "Dès la publication, l'invitation est prête pour tes contacts : un appui sur SMS ou WhatsApp à côté de chaque nom, avec le lien et l'invitation à installer PASSIO."
+      : n
       ? "Chacun la reçoit dès la publication, dans votre conversation s'il y en a une, sinon en notification. Personne ne voit la liste des invités."
       : ctx.contacts ? "Juste après la publication, choisis tes contacts : ils reçoivent le lien par SMS ou WhatsApp, avec l'invitation à installer PASSIO."
       : "Choisis parmi tes conversations et tes abonnements, ou tes contacts du téléphone (même sans PASSIO) : l'invitation part dès la publication.";
@@ -8941,7 +8944,45 @@ function _inviteRepeindre(ctx) {
     // Contacts du téléphone (2026-12-17) : l'activité n'existe pas encore, donc
     // pas de lien ; on note l'intention et la fenêtre d'après publication ouvre
     // le carnet de contacts (`proposerInvitationActivite(ev, null, true)`).
-    if (ctx.direct && _inviteContactsActif()) {
+    // Contacts CHOISIS dans le répertoire AVANT la publication (2026-12-17,
+    // Benjamin : « il faut pouvoir sélectionner directement les contacts dans le
+    // répertoire avant la publication ») : une pastille par contact, nom en
+    // textContent ; le numéro reste en mémoire, jamais stocké ni envoyé à PASSIO.
+    (ctx.direct ? (ctx.contactsChoisis || []) : []).forEach(function (g) {
+      var chip = document.createElement("span");
+      chip.className = "ev-invite-chip ev-invite-chip-contact";
+      chip.setAttribute("data-contact", g.tel);
+      var ico = document.createElement("span");
+      ico.className = "ev-invite-chip-ico";
+      ico.setAttribute("aria-hidden", "true");
+      ico.textContent = "📱";
+      chip.appendChild(ico);
+      var nom = document.createElement("span");
+      nom.className = "ev-invite-chip-nom";
+      nom.textContent = g.nom;
+      chip.appendChild(nom);
+      var x = document.createElement("button");
+      x.type = "button";
+      x.className = "ev-invite-chip-x";
+      x.setAttribute("aria-label", "Ne pas inviter " + g.nom);
+      x.textContent = "×";
+      x.addEventListener("click", function () {
+        ctx.contactsChoisis = (ctx.contactsChoisis || []).filter(function (q) { return q.tel !== g.tel; });
+        ctx.contacts = ctx.contactsChoisis.length > 0;
+        _inviteRepeindre(ctx);
+      });
+      chip.appendChild(x);
+      chips.appendChild(chip);
+    });
+    if (ctx.direct && _inviteContactsActif() && _selecteurContactsDispo()) {
+      // Android : le répertoire s'ouvre TOUT DE SUITE, dans le geste.
+      var rep = document.createElement("button");
+      rep.type = "button";
+      rep.className = "ev-invite-contacts-creation" + ((ctx.contactsChoisis || []).length ? " actif" : "");
+      rep.textContent = (ctx.contactsChoisis || []).length ? "📱 Ajouter d'autres contacts" : "📱 Choisir dans mes contacts";
+      rep.addEventListener("click", function () { _choisirContactsCreation(ctx); });
+      chips.appendChild(rep);
+    } else if (ctx.direct && _inviteContactsActif()) {
       var ctc = document.createElement("button");
       ctc.type = "button";
       ctc.className = "ev-invite-contacts-creation" + (ctx.contacts ? " actif" : "");
@@ -8959,9 +9000,10 @@ function _inviteRepeindre(ctx) {
   if (publier && ctx.direct) {
     // Le libellé d'origine (« Publier l'activité », posé par UI-6A0) revient
     // quand la dernière pastille part.
-    if (n || ctx.contacts) {
+    var tot = n + (ctx.contactsChoisis || []).length;
+    if (tot || ctx.contacts) {
       if (!ctx.libelleAvant) ctx.libelleAvant = publier.textContent;
-      publier.textContent = n ? "Publier et inviter " + n + " personne" + (n > 1 ? "s" : "")
+      publier.textContent = tot ? "Publier et inviter " + tot + " personne" + (tot > 1 ? "s" : "")
         : "Publier et inviter mes contacts";
     } else if (ctx.libelleAvant) { publier.textContent = ctx.libelleAvant; ctx.libelleAvant = null; }
   } else if (publier) {
@@ -10735,6 +10777,7 @@ async function _submitEventCorps(editId, relacher) {
     const c = window._evInviteCtx, b = document.getElementById("evInviteBandeau");
     return !!(c && c.direct && c.contacts && b && b.getAttribute("data-jeton") === c.jeton);
   })();
+  const contactsChoisis = contactsApres ? ((window._evInviteCtx.contactsChoisis || []).slice()) : [];
   const g = (id) => document.getElementById(id);
   const title = (g("evTitle")?.value || "").trim();
   const passion = g("evPassion")?.value || "";
@@ -11110,8 +11153,12 @@ async function _submitEventCorps(editId, relacher) {
   // (carte d'activité) à la place de la fenêtre « Inviter mes amis ».
   if (inviteConv) {
     envoyerInvitationActivite(ev, inviteConv, ok && backend);
-    if (contactsApres && ok && backend) proposerInvitationActivite(ev, null, true);
-  } else if (ok && backend && !editId && !sourceStudio) proposerInvitationActivite(ev, null, contactsApres);
+    if (contactsApres && ok && backend) {
+      if (!(contactsChoisis.length && ouvrirContactsChoisis(ev, contactsChoisis))) proposerInvitationActivite(ev, null, true);
+    }
+  } else if (ok && backend && !editId && !sourceStudio) {
+    if (!(contactsChoisis.length && ouvrirContactsChoisis(ev, contactsChoisis))) proposerInvitationActivite(ev, null, contactsApres);
+  }
   // …et sa carte arrive dans le fil, sans geste de plus (cf. `publierActiviteAuFil`).
   // …seulement si la personne l'a choisi (« Publier aussi dans le fil »). Refusée,
   // l'activité est notée HORS FIL : le rattrapage ne la publiera jamais non plus.
@@ -12012,12 +12059,7 @@ function inviterContactsTelephone(eventId) {
   catch (e) { choix = Promise.reject(e); }
   Promise.resolve(choix).then(function (liste) {
     liste = Array.isArray(liste) ? liste : [];
-    var gens = [];
-    liste.forEach(function (c) {
-      var nom = String((c && c.name && c.name[0]) || "").trim().slice(0, 60);
-      var numero = ((c && c.tel) || []).map(_numeroSms).filter(Boolean)[0] || "";
-      if (numero) gens.push({ nom: nom || numero, tel: numero });
-    });
+    var gens = _contactsDepuisSelection(liste);
     if (!gens.length) {
       if (liste.length) toast("Aucun numéro de téléphone pour ces contacts", "warning");
       return;
@@ -12034,6 +12076,66 @@ function inviterContactsTelephone(eventId) {
     toast("Tes contacts ne s'ouvrent pas ici — envoie le lien", "warning");
     if (_gererInvitesPrives(ev)) _inviterParLienPrive(eventId, false); else _inviterParLien(eventId);
   });
+}
+// Contacts du répertoire -> [{ nom, tel }] (numéro SMS valide seulement).
+function _contactsDepuisSelection(liste) {
+  var gens = [];
+  (Array.isArray(liste) ? liste : []).forEach(function (c) {
+    var nom = String((c && c.name && c.name[0]) || "").trim().slice(0, 60);
+    var numero = ((c && c.tel) || []).map(_numeroSms).filter(Boolean)[0] || "";
+    if (numero) gens.push({ nom: nom || numero, tel: numero });
+  });
+  return gens;
+}
+var INVITE_CONTACTS_MAX = 50;
+// Formulaire de création : le répertoire s'ouvre AVANT la publication. Les
+// contacts choisis restent en mémoire dans le formulaire (jamais stockés).
+function _choisirContactsCreation(ctx) {
+  var choix;
+  try { choix = navigator.contacts.select(["name", "tel"], { multiple: true }); }
+  catch (e) { choix = Promise.reject(e); }
+  Promise.resolve(choix).then(function (liste) {
+    var gens = _contactsDepuisSelection(liste);
+    if (!gens.length) {
+      if (Array.isArray(liste) && liste.length) toast("Aucun numéro de téléphone pour ces contacts", "warning");
+      return;
+    }
+    var deja = {};
+    (ctx.contactsChoisis || []).forEach(function (g) { deja[g.tel] = 1; });
+    ctx.contactsChoisis = (ctx.contactsChoisis || []).concat(gens.filter(function (g) {
+      if (deja[g.tel]) return false; deja[g.tel] = 1; return true;
+    })).slice(0, INVITE_CONTACTS_MAX);
+    ctx.contacts = ctx.contactsChoisis.length > 0;
+    try { if (window.tel && tel.action) tel.action("activite_invite_contacts_creation", { v: 2, n: ctx.contactsChoisis.length }); } catch (e) {}
+    _inviteRepeindre(ctx);
+  }).catch(function (e) {
+    if (e && (e.name === "AbortError" || e.name === "InvalidStateError")) return;
+    try { diagLog("contacts création — " + (e && e.message)); } catch (_) {}
+    // Pas de répertoire ici : on garde l'invitation « après la publication ».
+    ctx.contacts = true;
+    toast("Tes contacts ne s'ouvrent pas ici — tu pourras envoyer le lien juste après la publication", "warning");
+    _inviteRepeindre(ctx);
+  });
+}
+// Après publication avec des contacts déjà choisis : la fenêtre « Inviter des
+// personnes » s'ouvre avec, en tête, un SMS / WhatsApp prêt par contact.
+function ouvrirContactsChoisis(ev, gens) {
+  if (!ev || !ev.id || !gens || !gens.length) return false;
+  var fond = document.getElementById("modalBackdrop");
+  if (fond && fond.classList.contains("active")) return false;
+  openEventInvite(ev.id);
+  var titre = document.querySelector("#modalContent .ev-invite-contacts-titre");
+  if (titre) titre.textContent = "Envoie l'invitation à tes contacts";
+  var txt = document.querySelector("#modalContent .ev-invite-contacts-txt");
+  if (txt) txt.textContent = "Un appui sur SMS ou WhatsApp par personne : le message est déjà écrit, avec le lien de l'activité et l'invitation à installer PASSIO.";
+  var btn = document.querySelector("#modalContent .ev-invite-contacts-btn");
+  if (btn) btn.textContent = "📱 Ajouter d'autres contacts";
+  _messageInvitationContacts(ev).then(function (m) {
+    if (!m) { toast("Lien d'invitation indisponible — réessaie", "warning"); return; }
+    if (window._inviteEventId !== ev.id) return;
+    _peindreContactsChoisis(gens, m);
+  });
+  return true;
 }
 // Rendu DOM (textContent) : un nom de contact n'est jamais du HTML.
 function _peindreContactsChoisis(gens, m) {
