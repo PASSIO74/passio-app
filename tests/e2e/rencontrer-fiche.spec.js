@@ -527,15 +527,16 @@ test.describe("Rencontrer — carte et fiche d'activité", () => {
   });
 
   test("⑰ « #event-<id> » (posé par la fiche, puis rechargé ou copié) rouvre la fiche au démarrage", async ({ page }) => {
+    // e2 (demain), pas e1 (aujourd'hui) : une activité terminée ne s'ouvre plus.
     // Le hash que pose la fiche ouverte…
     await bootOnboarded(page);
-    const pose = await page.evaluate(() => { goTo("irl"); openEventDetails("e1"); return location.hash; });
-    expect(pose, "prémisse : la fiche pose #event-<id>").toBe("#event-e1");
+    const pose = await page.evaluate(() => { goTo("irl"); openEventDetails("e2"); return location.hash; });
+    expect(pose, "prémisse : la fiche pose #event-<id>").toBe("#event-e2");
     // …relu par un démarrage neuf (rechargement, adresse copiée dans un autre onglet).
     const neuf = await page.context().newPage();
-    await bootOnboarded(neuf, undefined, 1, { query: "#event-e1" });
+    await bootOnboarded(neuf, undefined, 1, { query: "#event-e2" });
     await expect(neuf.locator("#eventDetailPage")).toBeVisible({ timeout: 20000 });
-    expect(await neuf.evaluate(() => window._openEventDetailId)).toBe("e1");
+    expect(await neuf.evaluate(() => window._openEventDetailId)).toBe("e2");
   });
 
   // ⑲ 2026-11-30 — base migrée (`migration_participants_confirmes_2026-11-30.sql`) :

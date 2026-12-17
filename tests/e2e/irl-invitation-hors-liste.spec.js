@@ -142,7 +142,7 @@ test("après inscription, une fiche hors du cache revient sans inscrire à la so
 test("une réponse en retard laisse ouverte la dernière invitation choisie", async ({ page }) => {
   await bootOnboarded(page);
   await page.evaluate(id => {
-    const recente = allEvents().find(e => e.id === "e1");
+    const recente = allEvents().find(e => e.id === "e2");
     const premiere = { ...recente, id, title: "Première invitation", fromSupabase: true };
     const lire = window.supaLoadEvents;
     window.supaLoadEvents = function (auteur, cibleId) {
@@ -154,15 +154,16 @@ test("une réponse en retard laisse ouverte la dernière invitation choisie", as
     location.hash = "#irl-event-" + id;
   }, cible.id);
   await page.waitForFunction(() => typeof window.__livrerPremiereInvitation === "function");
-  await page.evaluate(() => { location.hash = "#irl-event-e1"; });
+  // e2 = demain : e1 (aujourd'hui) ne s'ouvre plus une fois terminée.
+  await page.evaluate(() => { location.hash = "#irl-event-e2"; });
   const fiche = page.locator("#eventDetailPage");
   await expect(fiche).toBeVisible();
-  await expect(fiche).toContainText("Jam session");
+  await expect(fiche).toContainText("Balade photo");
 
   const apres = await page.evaluate(async id => {
     window.__livrerPremiereInvitation();
     await new Promise(resolve => setTimeout(resolve, 0));
     return { ouverte: window._openEventDetailId, ancienneFusionnee: allEvents().some(ev => ev.id === id) };
   }, cible.id);
-  expect(apres).toEqual({ ouverte: "e1", ancienneFusionnee: false });
+  expect(apres).toEqual({ ouverte: "e2", ancienneFusionnee: false });
 });

@@ -17,7 +17,7 @@
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
 
-const EVENT_SEED = "e1"; // « Jam session guitaristes débutants », présent dès le boot
+const EVENT_SEED = "e2"; // « Balade photo », DEMAIN : e1 (aujourd'hui 18 h 30) ne s'ouvre plus une fois terminée (règle du 2026-12-16)
 
 function ficheOuverte(page, timeout = 15000) {
   return page.waitForFunction(() => {
@@ -42,7 +42,7 @@ test.describe("Rappels d'activité — le tap ouvre l'activité", () => {
     await messageDuServiceWorker(page, { type: "OUVRIR_ACTIVITE", id: EVENT_SEED });
     await ficheOuverte(page);
     const texte = await page.evaluate(() => document.getElementById("eventDetailPage").textContent);
-    expect(texte).toContain("Jam session");
+    expect(texte).toContain("Balade photo");
   });
 
   test("② le hash désigne déjà l'activité : elle s'ouvre quand même", async ({ page }) => {
@@ -80,7 +80,7 @@ test.describe("Rappels d'activité — le tap ouvre l'activité", () => {
     expect(n, "un rappel est posé dans la cloche").toBeTruthy();
     expect(n.kind).toBe("event_reminder");
     expect(n.refId).toBe(EVENT_SEED);
-    expect(n.text).toMatch(/^Rappel : <b>Jam session/);
+    expect(n.text).toMatch(/^Rappel : <b>Balade photo/);
 
     await page.evaluate(() => openNotifications());
     await page.locator(".notif-row").first().click();
@@ -142,7 +142,7 @@ test.describe("Rappels d'activité — le tap ouvre l'activité", () => {
     await expect(page.locator("#modalBackdrop.active")).toHaveCount(0);
     const sous = await page.locator("#bandeauRappels .bandeau-rappels-sous").textContent();
     expect(sous).toContain("la veille et 2 h avant");
-    expect(sous).toContain("Jam session");
+    expect(sous).toContain("Balade photo");
     await page.locator("#_rappelsOuiBtn").click();
     await page.waitForFunction(() => window.__abonnements === 1);
     const r = await page.evaluate(() => ({ demandes: window.__demandes, tel: window.__telCap.map((t) => t.name),
