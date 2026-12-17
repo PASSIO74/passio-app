@@ -26,24 +26,22 @@ function libelleLikePost(liked, n) {
 }
 // Contenu ET attributs, posés par les gabarits (`attrsLikePost`) et par les repeints
 // (`peindreLikePost`). `data-n` porte le nombre, `aria-pressed` l'état.
-// 2026-11-23 (retour de Benjamin, capture d'une publication aimée par un AUTRE
-// compte : « ♡ 1 », cœur blanc) : dès qu'une publication a au moins un j'aime,
-// le cœur est ROUGE et plein, que ce j'aime soit le mien ou celui d'un autre.
-// « Aimé par moi » garde sa marque propre : la classe `liked` (nombre en rouge)
-// et `aria-pressed`. Le cœur reste vide et à l'encre à zéro j'aime.
+// 2026-12-17 (demande de Benjamin : « les cœurs doivent être blancs si moi je
+// n'ai pas liké et rouges quand moi j'ai liké, partout sur l'app ») : le cœur est
+// ROUGE et plein SEULEMENT si J'aime, quel que soit le nombre ; sinon il reste
+// vide (blanc), même quand d'autres comptes aiment. Remplace la règle du
+// 2026-11-23 (« rouge dès un j'aime, le mien ou celui d'un autre »).
 function contenuLikePost(liked, n) {
-  var rouge = !!liked || (Number(n) || 0) > 0;
+  var rouge = !!liked;
   var ico = _icoAction(_CHEMIN_COEUR, rouge);
   if (rouge) ico = ico.replace('class="pa-ico"', 'class="pa-ico pa-coeur-rouge"');
   return ico + '<span class="pa-n">' + escapeHtml(String(Number(n) || 0)) + '</span>';
 }
-// 2026-11-30 (retour de Benjamin, capture d'une activité IRL : « 🤍 1 » sous un
-// commentaire aimé par un AUTRE compte) : même règle que `contenuLikePost` pour
-// les commentaires, réponses et commentaires de bobine — dès qu'il y a au moins
-// un j'aime, le cœur est ROUGE. « Aimé par moi » garde la classe `liked`.
-// SEULE source de l'emoji du cœur d'un commentaire.
+// Même règle que `contenuLikePost` (2026-12-17) pour les commentaires, réponses
+// et commentaires de bobine : ❤️ seulement si J'aime, 🤍 sinon — même si un
+// autre compte aime. SEULE source de l'emoji du cœur d'un commentaire.
 function coeurCommentaire(liked, n) {
-  return (!!liked || (Number(n) || 0) > 0) ? "❤️" : "🤍";
+  return liked ? "❤️" : "🤍";
 }
 function attrsLikePost(liked, n) {
   return ' role="button" tabindex="0" aria-pressed="' + (liked ? "true" : "false") + '" aria-label="' + escapeHtml(libelleLikePost(liked, n)) + '" data-n="' + escapeHtml(String(Number(n) || 0)) + '"';

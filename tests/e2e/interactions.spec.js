@@ -576,7 +576,7 @@ test.describe("Interactions — like d'un commentaire", () => {
     await expect(visible).toHaveText(/🤍\s*0/);
     await visible.click();
     await expect(visible).toHaveText(/❤️\s*1/);
-    // Le cœur est rouge dès un j'aime (2026-11-30) : « aimé par MOI » se lit à la classe.
+    // Cœur rouge = aimé par MOI (2026-12-17), et la classe `liked` le dit aussi.
     await expect(visible).toHaveClass(/\bliked\b/);
 
     // TOUTES les copies suivent (sinon rouvrir l'autre vue afficherait l'ancien état).
@@ -613,7 +613,7 @@ test.describe("Interactions — like d'un commentaire", () => {
     // L'état survit à un re-rendu du fil (calcul « aimé » sur toutes mes identités).
     await page.evaluate(() => { window._feedDomSig = null; renderFeed(); });
     await expect(page.locator(`#feedList [data-postid="${id}"] [data-cmtlike="${cid}"]`)).toHaveText(/❤️\s*1/);
-    // Le cœur rouge ne dit plus « aimé par moi » (rouge dès un j'aime) : la classe, si.
+    // Cœur rouge ET classe `liked` = aimé par moi (2026-12-17).
     await expect(page.locator(`#feedList [data-postid="${id}"] [data-cmtlike="${cid}"]`)).toHaveClass(/\bliked\b/);
   });
 
