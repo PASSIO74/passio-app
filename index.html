@@ -1137,6 +1137,13 @@
         <div id="studioPassionNote" style="display:none;font-size:11px;color:var(--muted);margin-top:6px;line-height:1.45;"></div>
       </label>
 
+      <!-- Pages pro (2026-12-17) : rempli par js/pages-pro.js, `hidden` tant que
+           le compte ne gère aucune page. Vide = « Moi » (la personne). -->
+      <label class="field" id="fieldPublierEnTantQue" hidden>
+        <span>Publier en tant que</span>
+        <select class="input" id="postPublierEnTantQue"></select>
+      </label>
+
       <div style="display:flex;gap:8px;margin-top:10px;">
         <button class="btn primary" style="flex:1;" onclick="publishPost()">Publier</button>
       </div>
@@ -1864,6 +1871,13 @@
      la feuille de finition de bobine ne publie RIEN elle-même — elle renseigne
      meState.details puis appelle mePublish(), seul moteur de publication. -->
 <script src="js/ui-v7-lot.js"></script>
+
+<!-- PAGES PRO (2026-12-17) — clubs, associations, entreprises, artistes.
+     Composant autonome (IIFE window.PassioPages) : le nom de la structure en
+     principal, « Géré par Prénom Nom » dessous ; une publication « en tant
+     que » page reste écrite par la personne (« via Prénom N. »). Coupé par
+     localStorage.passio_pages_pro="0" ou window.PASSIO_PAGES_PRO=false. -->
+<script src="js/pages-pro.js"></script>
 
 <!-- ══ LOT flat_passions_v1 — référentiel PLAT des passions ═══════════════════
      « Recherche et choisis directement ce qui te passionne. »

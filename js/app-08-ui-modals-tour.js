@@ -9205,6 +9205,9 @@ async function _publierAvecEssais(post, maxRetries) {
     // publication EN BASE — `notifier_mentions` exige qu'elle existe et les nomme
     // (js/mentions-publications.js, 2026-12-12). Les quatre producteurs passent ici.
     if (ok === true) { try { if (window.PassioMentions) PassioMentions.apresPublication(post); } catch (e) {} }
+    // Pages pro (2026-12-17) : « publiée en tant que » une page — l'attribution
+    // part une fois la publication EN BASE (js/pages-pro.js).
+    if (ok === true) { try { if (window.PassioPages) PassioPages.apresPublication(post); } catch (e) {} }
     return ok;
   }
   // ── Politique `posts` : la passion est OBLIGATOIRE (ADR-010) ─────────────
@@ -9749,7 +9752,7 @@ async function supaLoadPosts(offset = 0, authorId = null, options = {}) {
     const owner = typeof MY_UID !== "undefined" ? MY_UID : null;
     const cacheGeneration = typeof _profileCacheGeneration !== "undefined" ? _profileCacheGeneration : 0;
     const paginationAvant = _feedPagination;
-    teteSeq = (!authorId && !options.pagePassions && offset === 0 && !options.cursor) ? ++_feedTeteSeq : 0;
+    teteSeq = (!authorId && !options.pagePassions && !options.pageIds && offset === 0 && !options.cursor) ? ++_feedTeteSeq : 0;
     const lectureValide = () => owner === (typeof MY_UID !== "undefined" ? MY_UID : null)
       && cacheGeneration === (typeof _profileCacheGeneration !== "undefined" ? _profileCacheGeneration : 0)
       && (options.generation === undefined || options.generation === _feedRefreshGeneration)
@@ -9765,7 +9768,7 @@ async function supaLoadPosts(offset = 0, authorId = null, options = {}) {
       }
     };
     const pageSize = authorId ? 60 : FEED_SERVER_PAGE_SIZE;
-    const extraAvant = !authorId && !options.pagePassions && offset === 0 ? new Set((window._feedExtraPosts || []).map(p => p.id)) : null;
+    const extraAvant = !authorId && !options.pagePassions && !options.pageIds && offset === 0 ? new Set((window._feedExtraPosts || []).map(p => p.id)) : null;
     // ⚠️ `event_id` fait partie du SELECT depuis le 2026-08-28. Il était ÉCRIT
     // par `supaPublishPostWithRetry` mais jamais RELU : une publication reliée
     // à une activité perdait son lien au premier rechargement, et le
@@ -9788,6 +9791,9 @@ async function supaLoadPosts(offset = 0, authorId = null, options = {}) {
       }
       if (authorId) q = q.eq("author_id", authorId);
       if (options.pagePassions) q = q.in("passion_id", options.pagePassions.ids);
+      // Pages pro (2026-12-17) : les publications d'UNE page, par identifiants
+      // (`publications_pages`, js/pages-pro.js). Ni curseur ni cache du fil.
+      if (options.pageIds) q = q.in("id", options.pageIds);
       if (options.postId) q = q.eq("id", options.postId);
       // Le curseur porte la dernière ligne BRUTE, même si le filtre local la
       // cache. Une insertion/suppression récente ne décale plus la page suivante.
@@ -9851,7 +9857,7 @@ async function supaLoadPosts(offset = 0, authorId = null, options = {}) {
     const lignesBrutes = data || [];
     // Ne publier ni curseur ni cache avant le dernier await d'hydratation.
     function memoriserPage() {
-      if (authorId || !lectureValide()) return;
+      if (authorId || options.pageIds || !lectureValide()) return;
       if (teteSeq) {
         const page = resultat.cache;
         if (page) {

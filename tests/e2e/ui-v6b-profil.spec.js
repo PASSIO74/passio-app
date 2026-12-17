@@ -196,7 +196,8 @@ test.describe("UI-6B — Profil et multi-profils", () => {
     });
 
     // Six depuis le 2026-11-09 : « Inviter des amis » (invitation-amis.spec.js ③).
-    expect(vu.nb, "les six entrées sont toujours là").toBe(6);
+    // Sept depuis le 2026-12-17 : « Mes Pages pro » (pages-pro.spec.js).
+    expect(vu.nb, "les sept entrées sont toujours là").toBe(7);
     expect(vu.exotiques, "aucun emoji dans les libellés du menu").toEqual([]);
     expect(vu.icones, "et aucune colonne d'icônes, même vide").toBe(0);
   });
