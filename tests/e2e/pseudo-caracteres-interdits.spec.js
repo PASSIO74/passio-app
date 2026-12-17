@@ -7,7 +7,7 @@
 // erreur de contrainte.
 //
 //   ① `nomCompteValide` refuse chacun de ces caractères, garde l'apostrophe ;
-//   ② l'inscription le dit en clair, sans rien envoyer ;
+//   ② l'inscription retire ces caractères du prénom et du nom (2026-12-17), sans refuser ;
 //   ③ les co-organisateurs écrits en base ne sont que des uuid en minuscules.
 // ═════════════════════════════════════════════════════════════════════
 const { test, expect } = require("@playwright/test");
@@ -29,7 +29,7 @@ test("① les caractères interdits par la base sont refusés, l'apostrophe rest
   expect(r.apostrophe).toBe("Zoé d'Annecy");
 });
 
-test("② l'inscription refuse le prénom en français, sans rien envoyer", async ({ page }) => {
+test("② l'inscription RETIRE les caractères interdits du prénom, sans refuser (2026-12-17)", async ({ page }) => {
   await bootOnboarded(page);
   const r = await page.evaluate(async () => {
     const champ = (id, v) => { let e = document.getElementById(id); if (!e) { e = document.createElement("input"); e.id = id; document.body.appendChild(e); } e.value = v; };
@@ -43,9 +43,11 @@ test("② l'inscription refuse le prénom en français, sans rien envoyer", asyn
     try { await onbDoAuth(); } catch (e) {}
     return { msgs: window.__msgs.slice(), appels };
   });
-  expect(r.appels, "aucune inscription n'est partie").toBe(0);
-  // VRAIS NOMS (2026-12-16) : un guillemet n'est pas une lettre, le prénom est refusé.
-  expect(r.msgs.some((m) => /prénom/.test(m)), JSON.stringify(r.msgs)).toBe(true);
+  // VRAIS NOMS SANS CONTRÔLE DE FORME (2026-12-17) : le guillemet est retiré en
+  // silence (comme au serveur), l'inscription n'est plus refusée pour ça.
+  expect(r.msgs.some((m) => /prénom|guillemet/.test(m)), JSON.stringify(r.msgs)).toBe(false);
+  const nom = await page.evaluate(() => document.getElementById("authName")?.value || "");
+  expect(nom).toBe("Léa Lili Martin");
 });
 
 test("③ les co-organisateurs envoyés à la base ne sont que des uuid en minuscules", async ({ page }) => {

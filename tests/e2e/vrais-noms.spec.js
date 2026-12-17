@@ -2,8 +2,8 @@
 //
 // Le serveur est l'autorité (`profiles_vrai_nom`, banc tests/sql/migration-vrais-noms.test.sh).
 // Ce que cette suite exige du CLIENT :
-//   ① la règle du nom dite AVANT l'aller-retour : lettres, espaces, tirets, apostrophes,
-//      2 à 30 caractères par partie, 40 au total, majuscules posées sur un nom tout en minuscules ;
+//   ① la règle du nom dite AVANT l'aller-retour : prénom ET nom exigés,
+//      obligatoire mais SANS contrôle de forme (2026-12-17) : 30 par partie et 40 au total COUPÉS, majuscules posées sur un nom tout en minuscules ;
 //   ② l'inscription refuse un compte sans prénom ou sans nom, et envoie `first_name`/`last_name` ;
 //   ③ un compte « a_completer » voit la feuille OBLIGATOIRE (sans croix, avec une sortie :
 //      se déconnecter) ; un compte déclaré, non, et son nom local suit celui du serveur ;
@@ -55,26 +55,32 @@ async function banc(page, ligne) {
   }, { uid: UID, ligne });
 }
 
-test("① la règle du nom, avant l'aller-retour", async ({ page }) => {
+test("① la règle du nom, avant l'aller-retour : obligatoire, mais sans contrôle de forme (2026-12-17)", async ({ page }) => {
   await bootOnboarded(page);
   const r = await page.evaluate(() => ({
     ok: vraiNomLire("  benoît ", "le gall’ec"),
     tiret: vraiNomLire("Jean-Marc", "D'Alembert"),
     majuscules: vraiNomLire("Léa", "DUPONT"),
     vide: vraiNomLire("", "Martin").erreur,
-    chiffre: vraiNomLire("Z0rro", "Martin").erreur,
-    court: vraiNomLire("Léa", "X").erreur,
-    symbole: vraiNomLire('Léa "Lili"', "Martin").erreur,
-    long: vraiNomLire("Marie-Christine-Anne", "De La Tour Du Pin Montauban").erreur,
+    blanc: vraiNomLire("Léa", "   ").erreur,
+    chiffre: vraiNomLire("Z0rro", "Martin"),
+    court: vraiNomLire("Léa", "X"),
+    symbole: vraiNomLire('Léa "<b>"', "Martin"),
+    long: vraiNomLire("Marie-Christine-Anne", "De La Tour Du Pin Montauban"),
   }));
   expect(r.ok.complet).toBe("Benoît Le Gall'Ec");
   expect(r.tiret.complet).toBe("Jean-Marc D'Alembert");
   expect(r.majuscules.complet, "un nom en capitales est gardé tel quel").toBe("Léa DUPONT");
   expect(r.vide).toMatch(/vrai prénom et ton vrai nom/);
-  expect(r.chiffre).toMatch(/prénom/);
-  expect(r.court).toMatch(/nom/);
-  expect(r.symbole).toMatch(/prénom/);
-  expect(r.long).toMatch(/40 caractères/);
+  expect(r.blanc).toMatch(/vrai prénom et ton vrai nom/);
+  // Plus de contrôle de forme : rien de tout cela n'est refusé.
+  expect(r.chiffre.erreur).toBe("");
+  expect(r.chiffre.complet).toBe("Z0rro Martin");
+  expect(r.court.complet).toBe("Léa X");
+  expect(r.symbole.erreur).toBe("");
+  expect(r.symbole.complet, "les caractères dangereux sont retirés, pas refusés").toBe("Léa b Martin");
+  expect(r.long.erreur).toBe("");
+  expect(r.long.complet, "trop long : coupé à 40, pas refusé").toBe("Marie-Christine-Anne De La Tour Du Pin M");
 });
 
 test("② l'inscription exige le prénom et le nom, et les envoie au serveur", async ({ page }) => {
@@ -142,7 +148,7 @@ test("④ bis le refus du serveur se dit en français, la feuille reste", async 
   await page.locator("#vraiPrenom").fill("Léa");
   await page.locator("#vraiNom").fill("Martin");
   await page.getByRole("button", { name: "Enregistrer mon vrai nom" }).click();
-  await expect(page.locator("#vraiNomMsg")).toContainText("n’est pas accepté");
+  await expect(page.locator("#vraiNomMsg")).toContainText("mot réservé");
   expect(await page.evaluate(() => window._vraiNomRequis)).toBe(true);
 });
 
