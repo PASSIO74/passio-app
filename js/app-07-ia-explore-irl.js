@@ -8880,7 +8880,8 @@ function _inviteRepeindre(ctx) {
     if (strong) strong.textContent = n ? "Tu invites " + n + " personne" + (n > 1 ? "s" : "") : "Inviter des personnes";
     if (span) span.textContent = n
       ? "Chacun la reçoit dès la publication, dans votre conversation s'il y en a une, sinon en notification. Personne ne voit la liste des invités."
-      : "Choisis parmi tes conversations et tes abonnements : l'invitation part dès la publication.";
+      : ctx.contacts ? "Juste après la publication, choisis tes contacts : ils reçoivent le lien par SMS ou WhatsApp, avec l'invitation à installer PASSIO."
+      : "Choisis parmi tes conversations et tes abonnements, ou tes contacts du téléphone (même sans PASSIO) : l'invitation part dès la publication.";
   } else if (ctx.groupe) {
     if (strong) strong.textContent = "Invitation pour " + ctx.nom;
     if (span) span.textContent = "Elle part dans la discussion du groupe"
@@ -8937,14 +8938,31 @@ function _inviteRepeindre(ctx) {
       }
     });
     chips.appendChild(ajout);
+    // Contacts du téléphone (2026-12-17) : l'activité n'existe pas encore, donc
+    // pas de lien ; on note l'intention et la fenêtre d'après publication ouvre
+    // le carnet de contacts (`proposerInvitationActivite(ev, null, true)`).
+    if (ctx.direct && _inviteContactsActif()) {
+      var ctc = document.createElement("button");
+      ctc.type = "button";
+      ctc.className = "ev-invite-contacts-creation" + (ctx.contacts ? " actif" : "");
+      ctc.setAttribute("aria-pressed", ctx.contacts ? "true" : "false");
+      ctc.textContent = ctx.contacts ? "✓ 📱 Mes contacts — après la publication" : "📱 Mes contacts (SMS, WhatsApp)";
+      ctc.addEventListener("click", function () {
+        ctx.contacts = !ctx.contacts;
+        try { if (window.tel && tel.action) tel.action("activite_invite_contacts_creation", { v: 1, actif: !!ctx.contacts }); } catch (e) {}
+        _inviteRepeindre(ctx);
+      });
+      chips.appendChild(ctc);
+    }
   }
   var publier = document.querySelector('#modalContent button[onclick^="submitEvent"]');
   if (publier && ctx.direct) {
     // Le libellé d'origine (« Publier l'activité », posé par UI-6A0) revient
     // quand la dernière pastille part.
-    if (n) {
+    if (n || ctx.contacts) {
       if (!ctx.libelleAvant) ctx.libelleAvant = publier.textContent;
-      publier.textContent = "Publier et inviter " + n + " personne" + (n > 1 ? "s" : "");
+      publier.textContent = n ? "Publier et inviter " + n + " personne" + (n > 1 ? "s" : "")
+        : "Publier et inviter mes contacts";
     } else if (ctx.libelleAvant) { publier.textContent = ctx.libelleAvant; ctx.libelleAvant = null; }
   } else if (publier) {
     var total = _inviteTotal(ctx);
@@ -10713,6 +10731,10 @@ async function _submitEventCorps(editId, relacher) {
     const c = window._evInviteCtx, b = document.getElementById("evInviteBandeau");
     return c && c.direct && (c.extras || []).length && b && b.getAttribute("data-jeton") === c.jeton ? c : null;
   })();
+  const contactsApres = editId ? false : (function () {
+    const c = window._evInviteCtx, b = document.getElementById("evInviteBandeau");
+    return !!(c && c.direct && c.contacts && b && b.getAttribute("data-jeton") === c.jeton);
+  })();
   const g = (id) => document.getElementById(id);
   const title = (g("evTitle")?.value || "").trim();
   const passion = g("evPassion")?.value || "";
@@ -11086,8 +11108,10 @@ async function _submitEventCorps(editId, relacher) {
   // publiée côté serveur (`backend && ok`), et jamais à l'édition.
   // Créée depuis une conversation : l'invitation part DANS la conversation
   // (carte d'activité) à la place de la fenêtre « Inviter mes amis ».
-  if (inviteConv) envoyerInvitationActivite(ev, inviteConv, ok && backend);
-  else if (ok && backend && !editId && !sourceStudio) proposerInvitationActivite(ev);
+  if (inviteConv) {
+    envoyerInvitationActivite(ev, inviteConv, ok && backend);
+    if (contactsApres && ok && backend) proposerInvitationActivite(ev, null, true);
+  } else if (ok && backend && !editId && !sourceStudio) proposerInvitationActivite(ev, null, contactsApres);
   // …et sa carte arrive dans le fil, sans geste de plus (cf. `publierActiviteAuFil`).
   // …seulement si la personne l'a choisi (« Publier aussi dans le fil »). Refusée,
   // l'activité est notée HORS FIL : le rattrapage ne la publiera jamais non plus.
@@ -11167,7 +11191,7 @@ function _inviteApresCreationActive() {
   return true;
 }
 
-function proposerInvitationActivite(ev, studio) {
+function proposerInvitationActivite(ev, studio, contacts) {
   if (!ev || !ev.id || !_inviteApresCreationActive()) return false;
   const fond = document.getElementById("modalBackdrop");
   if (!fond || fond.classList.contains("active")) return false;
@@ -11179,6 +11203,9 @@ function proposerInvitationActivite(ev, studio) {
   const attente = studio?.lien === "attente";
   const actionStudio = liee || attente;
   const titre = studio ? (liee ? titreLie : "Ta sortie est créée") : "Ton activité est en ligne 🎉";
+  // Contacts du téléphone (2026-12-17) : hors Studio seulement ; `contacts` = la
+  // personne l'avait demandé dans le formulaire, le bouton passe alors en premier.
+  const avecContacts = !studio && typeof _inviteContactsActif === "function" && _inviteContactsActif();
   const precision = studio ? (attente ? "Il reste à la relier à ton message." : refus)
     : "Une activité se remplit d'abord avec les gens que tu connais. Envoie-la à ton groupe ou à tes amis : le lien les amène directement dessus.";
   openModal(`
@@ -11190,13 +11217,19 @@ function proposerInvitationActivite(ev, studio) {
       <strong style="color:var(--text);">${escapeHtml(ev.title || "Activité")}</strong><br>${escapeHtml(quand)}${ev.city ? " · " + escapeHtml(ev.city) : ""}
     </div>
     ${actionStudio ? `<button type="button" class="btn primary block" id="actionLienStudio" style="margin-bottom:10px;">${liee ? "Voir mon message" : "Réessayer le lien"}</button>` : ""}
-    <button type="button" class="btn ${actionStudio ? "ghost" : "primary"} block" id="_inviteEvBtn" style="margin-bottom:10px;">${shareIconSvg(16)} Inviter mes amis</button>
+    ${avecContacts && contacts ? `<button type="button" class="btn primary block" id="_inviteEvContacts" style="margin-bottom:10px;">📱 Inviter mes contacts (SMS, WhatsApp)</button>` : ""}
+    <button type="button" class="btn ${actionStudio || (avecContacts && contacts) ? "ghost" : "primary"} block" id="_inviteEvBtn" style="margin-bottom:10px;">${shareIconSvg(16)} Inviter mes amis</button>
+    ${avecContacts && !contacts ? `<button type="button" class="btn ghost block" id="_inviteEvContacts" style="margin-bottom:10px;">📱 Inviter mes contacts (SMS, WhatsApp)</button>` : ""}
     ${studio ? "" : '<button type="button" class="btn ghost block" id="_inviteEvPlusTard">Plus tard</button>'}
   `);
   try { if (window.tel && tel.action) tel.action("activite_invite_proposee", { v: 1 }); } catch (e) {}
   // Écouteurs posés en code : aucun texte d'autrui dans un onclick inline.
   const inviter = document.getElementById("_inviteEvBtn");
   inviter.onclick = () => { if (!studio || MY_UID === studio.auteur) inviterActivite(ev, quand); };
+  const parContacts = document.getElementById("_inviteEvContacts");
+  // Dans le MÊME geste : la fenêtre « Inviter des personnes », puis le carnet
+  // de contacts (le sélecteur exige l'activation utilisateur).
+  if (parContacts) parContacts.onclick = () => { openEventInvite(ev.id); inviterContactsTelephone(ev.id); };
   const tard = document.getElementById("_inviteEvPlusTard");
   if (tard) tard.onclick = () => {
     try { if (window.tel && tel.action) tel.action("activite_invite_plus_tard", { v: 1 }); } catch (e) {}
