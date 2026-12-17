@@ -139,10 +139,12 @@ test.describe("Entrée", () => {
   });
 
   test("un lien profond garde sa destination, le tour est différé", async ({ page }) => {
-    await bootVisiteur(page, { hash: "#irl-event-e1" });
+    // e2 (demain) et pas e1 (aujourd'hui 18 h 30) : passé l'heure de fin, e1 sort
+    // d'`allEvents()` et le test échouait chaque soir (main rouge le 2026-12-17).
+    await bootVisiteur(page, { hash: "#irl-event-e2" });
 
     // La DESTINATION est ouverte. ⚠️ On ne mesure pas le hash : `openEventDetails`
-    // repose `#event-e1` par-dessus `#irl-event-e1`, donc un test ancré sur la
+    // repose `#event-e2` par-dessus `#irl-event-e2`, donc un test ancré sur la
     // forme d'ENTRÉE conclurait à tort que le lien est perdu.
     expect(await page.evaluate(() => {
       const e = document.getElementById("eventDetailPage");

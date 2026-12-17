@@ -22,7 +22,7 @@
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
 
-const EVENT_SEED = "e1"; // « Jam session guitaristes débutants », présent dès le boot
+const EVENT_SEED = "e2"; // « Balade photo », DEMAIN : e1 (aujourd'hui 18 h 30) ne s'ouvre plus une fois terminée (règle du 2026-12-16)
 
 // Reproduit la fenêtre réelle : `state` est remis à null, le lien est posé (ce
 // qui déclenche le routage), PUIS l'application devient prête.
@@ -63,7 +63,7 @@ test.describe("Liens profonds IRL et fenêtre « application pas encore prête �
       const el = document.getElementById("eventDetailPage");
       return el ? el.textContent : "";
     });
-    expect(titre).toContain("Jam session");
+    expect(titre).toContain("Balade photo");
   });
 
   test("#irl-checkin-<id>-<code> posé avant que state existe ouvre quand même la fiche", async ({ page }) => {
