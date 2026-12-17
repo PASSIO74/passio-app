@@ -144,10 +144,15 @@ test.describe("Entrée", () => {
     // La DESTINATION est ouverte. ⚠️ On ne mesure pas le hash : `openEventDetails`
     // repose `#event-e1` par-dessus `#irl-event-e1`, donc un test ancré sur la
     // forme d'ENTRÉE conclurait à tort que le lien est perdu.
-    expect(await page.evaluate(() => {
+    // ⚠️ ATTENDRE, ne pas lire une seule fois (CI du 2026-12-17, run 50148104584) :
+    // le routeur `#irl-event-` (app-07) revérifie toutes les 700 ms que
+    // l'application est prête (`_irlLienAppPrete`). Sur un runner chargé (shard
+    // à 2 workers), le boot dépasse les 3,2 s forfaitaires de `bootVisiteur` et
+    // une lecture unique tombait AVANT l'ouverture : faux rouge, lien pourtant tenu.
+    await expect.poll(() => page.evaluate(() => {
       const e = document.getElementById("eventDetailPage");
       return !!e && e.style.display !== "none" && e.style.display !== "";
-    })).toBe(true);
+    }), { timeout: 15000 }).toBe(true);
     expect(await page.evaluate(() => (document.querySelector(".screen.active") || {}).id)).toBe("screen-irl");
 
     // Et RIEN du parcours n'est posé par-dessus : ni la carte de bienvenue, ni
