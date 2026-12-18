@@ -16036,3 +16036,19 @@ label.field > span.ev-champ-erreur {
 .page-pro-form .field textarea { resize: vertical; }
 .ev-invite-chip-contact { padding-left:12px; }
 .ev-invite-chip-ico { font-size:15px; }
+
+/* Page d'une invitation privée, sans compte (2026-12-18, app-07). Sous le
+   formulaire de compte (10000), au-dessus du bandeau Installer (900). */
+.irl-chip[hidden] { display: none; }
+.inv-apercu { position: fixed; inset: 0; z-index: 950; background: #f7f5fc; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.inv-apercu-x { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 12px); right: 14px; z-index: 1; width: 44px; height: 44px; border: 0; border-radius: 50%; background: rgba(30, 10, 60, .62); color: #fff; font-size: 24px; line-height: 1; cursor: pointer; }
+.inv-apercu-photo { height: 34vh; min-height: 180px; max-height: 340px; display: flex; align-items: center; justify-content: center; font-size: 72px; background: linear-gradient(135deg, #6d28d9, #8b5cf6); }
+.inv-apercu-photo img { width: 100%; height: 100%; object-fit: cover; }
+.inv-apercu-corps { max-width: 560px; margin: 0 auto; padding: 20px 20px calc(32px + env(safe-area-inset-bottom, 0px)); }
+.inv-apercu-sur { font-size: 14px; font-weight: 700; color: #5b21b6; }
+.inv-apercu-titre { margin: 6px 0 14px; font-size: 26px; line-height: 1.2; color: #1e0a3c; overflow-wrap: anywhere; }
+.inv-apercu-infos { display: grid; gap: 8px; font-size: 16px; color: #1f1235; overflow-wrap: anywhere; }
+.inv-apercu-texte { margin: 16px 0 0; font-size: 15px; line-height: 1.5; color: #4b4560; white-space: pre-line; overflow-wrap: anywhere; }
+.inv-apercu-actions { display: grid; gap: 10px; margin-top: 22px; }
+.inv-apercu-aide { margin: 0; font-size: 14px; line-height: 1.45; color: #1f1235; }
+.inv-apercu-aide:empty { display: none; }

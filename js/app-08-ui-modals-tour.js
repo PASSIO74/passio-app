@@ -11179,6 +11179,17 @@ async function supaRejoindreParCode(eventId, code) {
   } catch (e) { return null; }
 }
 
+// Ce qu'un lien d'invitation privée montre SANS compte (2026-12-18). `undefined` =
+// pas de réponse (réseau, migration pas encore passée), `null` = lien refusé.
+async function supaApercuInvitation(eventId, code) {
+  if (!eventId || !code || !window._supaReal) return undefined;
+  try {
+    const { data, error } = await supa.rpc("apercu_invitation_activite", { p_event_id: eventId, p_code: code });
+    if (error) { console.warn("supaApercuInvitation:", error.code || error.message); return undefined; }
+    return data && typeof data === "object" ? data : null;
+  } catch (e) { return undefined; }
+}
+
 // Édition d'un événement par son organisateur OU un co-organisateur.
 // ⚠️ PAS de `.eq("author_id", MY_UID)` : ce filtre écartait la ligne AVANT que la
 // policy RLS ne statue, donc un co-organisateur touchait 0 ligne — `error` restait

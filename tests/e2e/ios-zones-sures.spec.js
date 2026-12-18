@@ -50,6 +50,7 @@ const HAUT = [
   [".story-viewer-header",  "la croix qui ferme une story"],
   [".reels-header",         "la croix qui ferme le viewer Bobines"],
   [".reel-sound-btn",       "coupure du son d'une bobine"],
+  [".inv-apercu-x",         "la croix qui ferme une invitation privée"],
   // « .reel-tag-mood » retirée (LOT-14, BOB-C14) : l'envie rejoint la ligne de passion, sous le nom.
 ];
 
@@ -62,6 +63,7 @@ const BAS = [
   [".reel-actions",         "J'aime / Commenter / Partager d'une bobine"],
   [".reels-hint",           "indice de défilement des Bobines"],
   [".reel-comments-panel",  "saisie des commentaires d'une bobine"],
+  [".inv-apercu-corps",     "participer / se connecter / installer depuis une invitation privée"],
 ];
 
 test.describe("iPhone — zones sûres des panneaux plein écran", () => {
@@ -129,9 +131,11 @@ test.describe("iPhone — zones sûres des panneaux plein écran", () => {
     expect(panneaux.length,
       "un panneau plein écran a été ajouté ou retiré : vérifie que ses commandes " +
       "de bord d'écran portent env(safe-area-inset-*), puis ajuste ce nombre.\n" +
-      panneaux.join("\n")).toBe(17);
+      panneaux.join("\n")).toBe(18);
   });
 
+  // 🔒 18ᵉ panneau (2026-12-18), arbitré : `.inv-apercu`, la page d'une invitation
+  // privée sans compte. Sa croix et son corps portent les insets (HAUT et BAS).
   // 🌐 17ᵉ panneau (2026-12-03), arbitré : `.langue-feuille-fond`, le fond du
   // sélecteur de langue quand l'application n'est pas encore là (js/i18n.js).
   // Aucune commande en haut ; la feuille, collée en bas, porte déjà

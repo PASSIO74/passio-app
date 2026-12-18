@@ -625,6 +625,7 @@
       if (lienProfond()) return true;
       if (typeof reelsState !== "undefined" && reelsState && reelsState.open) return true;
     } catch (e) {}
+    if (document.getElementById("invitationApercu")) return true;   // invitation privée sans compte (app-07)
     var m = document.getElementById("modalBackdrop");
     if (m && m.classList.contains("active")) return true;
     // ⚠️ La fiche d'activité N'A PAS de classe d'état : elle reste dans le DOM et

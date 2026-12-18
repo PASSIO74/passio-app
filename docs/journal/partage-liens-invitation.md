@@ -524,3 +524,27 @@ Verrou : `tests/e2e/inviter-contacts.spec.js` (4).
 > Sans demande, ce bouton y reste proposé en second. ⚠️ Classe propre `ev-invite-contacts-creation`, JAMAIS
 > `ev-invite-ajouter` (les suites de l'invitation directe la visent en mode strict). Verrou : ⑥ ⑦ de
 > `tests/e2e/inviter-contacts.spec.js`.
+
+---
+
+## 🔒 INVITATION PRIVÉE — LA PAGE S'OUVRE SANS COMPTE (2026-12-18)
+
+Demande de Benjamin : le lien d'une activité doit ouvrir SA page, même sans l'app ; puis on installe pour s'inscrire.
+**Cas vécu** : sur iPhone, une personne qui a l'app touche un lien `#ic-` → Safari s'ouvre, SANS session, sur le Fil.
+
+- **Page `#invitationApercu`** (app-07, `_ouvrirApercuInvitation`) : montrée dès le chargement quand l'appareil n'a
+  aucune session ; titre, date, lieu, description, « Je participe », « J'ai déjà un compte », « Installer l'app ».
+  Contenu d'autrui en `textContent`. Enfant de `<body>`, z-index 950 (bandeau 900 < page < formulaire 10000).
+- **`apercu_invitation_activite(id, code)`** (`migration_apercu_invitation_2026-12-18.sql`) : SEULE lecture ouverte à
+  `anon`, sur présentation du code du lien. Jamais l'adresse exacte, le contact, ni les inscrits ; n'inscrit personne.
+  Sans la migration, la page s'ouvre quand même, sans les détails.
+- ⚠️ **iPhone : un site ne peut PAS ouvrir l'app de l'écran d'accueil depuis un lien**, et elle ne partage pas sa
+  session avec Safari. `webapp://` (iOS 26) a été écarté : non documenté, chemin ignoré, erreurs rapportées dans Safari.
+  Contournement : « J'ai déjà l'app sur mon iPhone » copie le lien ; dans l'app installée, Rencontrer porte
+  « Coller une invitation » (`collerInvitation`, liens privés ET publics). Android ouvre les liens dans l'app
+  installée par le système.
+- ⚠️ Le lien est un secret AU PORTEUR : une personne retirée qui l'a gardé revoit l'aperçu hors connexion tant que
+  l'organisation n'a pas touché « Renouveler le lien ». Elle ne rejoint pas pour autant (`rejoindre_par_code`).
+- ⚠️ Une session présente mais pas encore prête n'est pas un visiteur : on lui laisse ~8 s avant de montrer la page.
+
+Verrous : `tests/e2e/invitation-sans-compte.spec.js` (7), ⑨ de `tests/sql/migration-activites-privees.test.sh`.
