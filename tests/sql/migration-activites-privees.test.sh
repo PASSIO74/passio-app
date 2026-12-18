@@ -492,6 +492,7 @@ verifier "visiteur, mauvais code : rien" "" "$(ANON "select public.apercu_invita
 verifier "visiteur, code nul : rien" "" "$(ANON "select public.apercu_invitation_activite('ev_priv', null);")"
 verifier "bon code, autre activité : rien" "" "$(ANON "select public.apercu_invitation_activite('ev_pub', '$CODE9');")"
 verifier "le visiteur ne lit toujours pas l'activité elle-même" "0" "$(ANON "select count(*) from public.events where id = 'ev_priv';")"
+verifier "un compte retiré ne revoit pas l'aperçu" "" "$(Q "begin; insert into public.event_invites_retires (event_id, user_id) values ('ev_priv', '$KEVIN') on conflict do nothing; set local role authenticated; set local request.jwt.claim.sub='$KEVIN'; select public.apercu_invitation_activite('ev_priv', '$CODE9'); rollback;")"
 INVITES9="$(Q "select count(*) from public.event_invites;")"
 EN "$KEVIN" "select public.apercu_invitation_activite('ev_priv', '$CODE9');" >/dev/null
 verifier "l'aperçu n'inscrit personne" "$INVITES9" "$(Q "select count(*) from public.event_invites;")"

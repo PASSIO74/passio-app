@@ -25,8 +25,8 @@ set local statement_timeout = '30s';
 
 do $garde$
 begin
-  if to_regclass('public.event_codes_invitation') is null then
-    raise exception 'apercu_invitation : event_codes_invitation absente (migration_activites_privees_suite_2026-11-26.sql)';
+  if to_regclass('public.event_codes_invitation') is null or to_regclass('public.event_invites_retires') is null then
+    raise exception 'apercu_invitation : event_codes_invitation ou event_invites_retires absente (migrations activites_privees suite et retraits)';
   end if;
 end
 $garde$;
@@ -52,7 +52,11 @@ as $$
     and e.id = p_event_id
     and k.code = p_code
     and e.visibilite = 'privee'
-    and e.status = 'active';
+    and e.status = 'active'
+    -- Un compte retiré par l'organisation ne revoit pas l'aperçu une fois
+    -- connecté. Sans compte, le lien est un secret au porteur : le renouveler.
+    and not exists (select 1 from public.event_invites_retires r
+                     where r.event_id = e.id and r.user_id = (auth.uid())::text);
 $$;
 revoke all on function public.apercu_invitation_activite(text, text) from public;
 grant execute on function public.apercu_invitation_activite(text, text) to anon, authenticated, service_role;
