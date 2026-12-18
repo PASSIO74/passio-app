@@ -543,6 +543,8 @@ Demande de Benjamin : le lien d'une activité doit ouvrir SA page, même sans l'
   Contournement : « J'ai déjà l'app sur mon iPhone » copie le lien ; dans l'app installée, Rencontrer porte
   « Coller une invitation » (`collerInvitation`, liens privés ET publics). Android ouvre les liens dans l'app
   installée par le système.
+- ⚠️ Le lien est un secret AU PORTEUR : une personne retirée qui l'a gardé revoit l'aperçu hors connexion tant que
+  l'organisation n'a pas touché « Renouveler le lien ». Elle ne rejoint pas pour autant (`rejoindre_par_code`).
 - ⚠️ Une session présente mais pas encore prête n'est pas un visiteur : on lui laisse ~8 s avant de montrer la page.
 
-Verrous : `tests/e2e/invitation-sans-compte.spec.js` (6), ⑨ de `tests/sql/migration-activites-privees.test.sh`.
+Verrous : `tests/e2e/invitation-sans-compte.spec.js` (7), ⑨ de `tests/sql/migration-activites-privees.test.sh`.

@@ -48,6 +48,17 @@ test.describe("Invitation privée sans compte", () => {
     expect(await page.evaluate((k) => JSON.parse(localStorage.getItem(k)).id, CLE), "reprise à la connexion").toBe("ev_noel");
   });
 
+  test("①bis connecté : la page s'en va même si le lien n'a pas pu être gardé", async ({ page }) => {
+    await ouvrir(page, APERCU);
+    await expect(page.locator("#invitationApercu h1")).toHaveText(APERCU.titre, { timeout: 20000 });
+    await page.evaluate((k) => {
+      localStorage.removeItem(k);
+      window._compteAuthReel = () => true;
+      reprendreInvitationActivite();
+    }, CLE);
+    await expect(page.locator("#invitationApercu")).toHaveCount(0);
+  });
+
   test("② lien refusé : dit et oublié", async ({ page }) => {
     await ouvrir(page, null);
     await expect(page.locator("#invitationApercu h1")).toContainText("n'est plus valable", { timeout: 20000 });

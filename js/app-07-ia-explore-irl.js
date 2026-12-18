@@ -11938,8 +11938,10 @@ function _capterInvitationActivite() {
 }
 function reprendreInvitationActivite() {
   var o = _lireInvitationActivite();
-  if (!o || _invitationActiviteEnCours) return false;
   var compte = typeof _compteAuthReel === "function" && _compteAuthReel();
+  // Connecté : la page d'un visiteur s'en va, même si le lien n'a pas pu être gardé.
+  if (compte) _fermerApercuInvitation();
+  if (!o || _invitationActiviteEnCours) return false;
   // Compte présent, client pas encore prêt : on attend `passio:app-ready`, en silence.
   if (compte && (typeof supaRejoindreParCode !== "function" || !window._supaReal)) return false;
   if (!compte) {
@@ -11948,7 +11950,6 @@ function reprendreInvitationActivite() {
     if (_aucuneSessionIci() || ++_invitationAttentesSession > 8) _ouvrirApercuInvitation(o);
     return false;
   }
-  _fermerApercuInvitation();
   _invitationActiviteEnCours = true;
   supaRejoindreParCode(o.id, o.code).then(function (ok) {
     _invitationActiviteEnCours = false;
@@ -12015,7 +12016,7 @@ function _hashInvitation(o) { return "#ic-" + o.id + "." + o.code; }
 function _ouvrirApercuInvitation(o) {
   if (!document.body || o.ferme) return;
   var p = document.getElementById("invitationApercu");
-  if (p && p.getAttribute("data-invitation") === o.id) return;
+  if (p && p.getAttribute("data-invitation") === o.id && p._code === o.code) return;
   _fermerApercuInvitation();
   var el = function (balise, classe, texte) {
     var n = document.createElement(balise);
@@ -12032,6 +12033,7 @@ function _ouvrirApercuInvitation(o) {
   p = el("div", "inv-apercu");
   p.id = "invitationApercu";
   p.setAttribute("data-invitation", o.id);
+  p._code = o.code;   // lien renouvelé : même activité, autre code
   p.setAttribute("role", "dialog");
   p.setAttribute("aria-label", "Invitation à une activité");
   var x = bouton("inv-apercu-x", "×", function () {
@@ -12087,17 +12089,18 @@ function _ouvrirApercuInvitation(o) {
   (function lire() {
     if (!p.parentNode) return;
     var encore = function () {
-      if (++essais < 20) { setTimeout(lire, 500); return; }
+      if (++essais < 60) { setTimeout(lire, 500); return; }
       infos.textContent = "Connecte-toi ou crée ton compte (gratuit) pour voir la date et le lieu.";
     };
     if (!window._supaReal || typeof supaApercuInvitation !== "function") { encore(); return; }
     supaApercuInvitation(o.id, o.code).then(function (a) {
       if (!p.parentNode) return;
-      if (a === undefined) { essais = Math.max(essais, 16); encore(); return; }
+      if (a === undefined) { essais = Math.max(essais, 50); encore(); return; }
       if (a === null) {
         titre.textContent = "Ce lien d'invitation n'est plus valable";
         infos.textContent = "Demande un nouveau lien à la personne qui t'a invité·e.";
-        _oublierInvitationActivite();
+        var garde = _lireInvitationActivite();
+        if (garde && garde.id === o.id && garde.code === o.code) _oublierInvitationActivite();
         actions.textContent = "";
         actions.appendChild(bouton("btn primary block", "Découvrir PASSIO", _fermerApercuInvitation));
         return;
