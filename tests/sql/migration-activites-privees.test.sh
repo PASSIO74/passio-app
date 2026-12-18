@@ -24,10 +24,11 @@ SUITE="$RACINE/migrations/migration_activites_privees_suite_2026-11-26.sql"
 RETRAITS="$RACINE/migrations/migration_activites_privees_retraits_2026-11-26.sql"
 RESTES="$RACINE/migrations/migration_activites_privees_restes_2026-11-27.sql"
 VISITEUR="$RACINE/migrations/migration_activites_privees_visiteur_2026-11-27.sql"
+APERCU="$RACINE/migrations/migration_apercu_invitation_2026-12-18.sql"
 PGBIN="$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | tail -1 || true)"
 [ -n "$PGBIN" ] && PATH="$PGBIN:$PATH"
 command -v initdb >/dev/null || { echo "❌ binaires serveur PostgreSQL introuvables"; exit 1; }
-for f in "$MIG" "$SUITE" "$RETRAITS" "$RESTES" "$VISITEUR"; do [ -f "$f" ] || { echo "❌ introuvable : $f"; exit 1; }; done
+for f in "$MIG" "$SUITE" "$RETRAITS" "$RESTES" "$VISITEUR" "$APERCU"; do [ -f "$f" ] || { echo "❌ introuvable : $f"; exit 1; }; done
 
 PORT=$(( 6200 + RANDOM % 120 ))
 if [ "$(id -u)" -eq 0 ]; then
@@ -472,6 +473,31 @@ verifier "…post_is_visible : faux pour l'album, vrai pour une publication libr
 verifier "…un compte n'est pas touché par cette règle" "t" "$(EN "$KEVIN" "select public.post_is_visible('p_album');")"
 verifier "la garde refuse une post_is_visible inattendue" "1" "$(Q "begin; create or replace function public.post_is_visible(pid text) returns boolean language sql stable security definer as \$x\$ select true \$x\$; rollback;" >/dev/null; sed 's/^begin;$/begin; create or replace function public.post_is_visible(pid text) returns boolean language sql stable security definer as $x$ select true $x$;/' "$VISITEUR" | psql -h "$BASE" -p "$PORT" -U postgres -d "$DB" -q -v ON_ERROR_STOP=1 2>&1 | grep -c "définition attendue" || true)"
 verifier "…et rien n'a changé (transaction annulée)" "f" "$(ANON "select public.post_is_visible('p_album');")"
+
+echo "⑨ APERÇU — un visiteur voit l'activité avec le bon lien, et rien d'autre"
+Q "alter table public.events add column if not exists emoji text, add column if not exists date_at timestamp,
+     add column if not exists end_at timestamp, add column if not exists city text, add column if not exists venue text,
+     add column if not exists description text, add column if not exists cover_url text, add column if not exists price double precision;
+   alter table public.profiles add column if not exists first_name text;
+   update public.profiles set first_name = 'Léa' where id = '$LEA';
+   update public.events set city = 'Barraux', address = '3 rue secrète' where id = 'ev_priv';" >/dev/null
+SORTIE7="$(APPLIQUER "$APERCU")"
+if echo "$SORTIE7" | grep -q "ERROR"; then echo "$SORTIE7"; fi
+verifier "l'aperçu passe (4 OK)" "4" "$(echo "$SORTIE7" | grep -cE '\| *OK *$' || true)"
+verifier "…et se REJOUE" "4" "$(APPLIQUER "$APERCU" | grep -cE '\| *OK *$' || true)"
+CODE9="$(EN "$LEA" "select public.code_invitation_activite('ev_priv');")"
+verifier "visiteur, bon code : la ville et le prénom" "Barraux|Léa" "$(ANON "select (a->>'ville')||'|'||(a->>'organisateur') from public.apercu_invitation_activite('ev_priv', '$CODE9') a;")"
+verifier "…jamais l'adresse exacte" "0" "$(ANON "select public.apercu_invitation_activite('ev_priv', '$CODE9');" | grep -c 'secrète' || true)"
+verifier "visiteur, mauvais code : rien" "" "$(ANON "select public.apercu_invitation_activite('ev_priv', repeat('a', 64));")"
+verifier "visiteur, code nul : rien" "" "$(ANON "select public.apercu_invitation_activite('ev_priv', null);")"
+verifier "bon code, autre activité : rien" "" "$(ANON "select public.apercu_invitation_activite('ev_pub', '$CODE9');")"
+verifier "le visiteur ne lit toujours pas l'activité elle-même" "0" "$(ANON "select count(*) from public.events where id = 'ev_priv';")"
+INVITES9="$(Q "select count(*) from public.event_invites;")"
+EN "$KEVIN" "select public.apercu_invitation_activite('ev_priv', '$CODE9');" >/dev/null
+verifier "l'aperçu n'inscrit personne" "$INVITES9" "$(Q "select count(*) from public.event_invites;")"
+EN "$LEA" "select public.code_invitation_activite('ev_priv', true);" >/dev/null
+verifier "lien renouvelé : l'ancien n'ouvre plus l'aperçu" "" "$(ANON "select public.apercu_invitation_activite('ev_priv', '$CODE9');")"
+verifier "activité annulée : plus d'aperçu" "" "$(Q "begin; update public.events set status = 'cancelled' where id = 'ev_priv'; select public.apercu_invitation_activite(event_id, code) from public.event_codes_invitation where event_id = 'ev_priv'; rollback;")"
 
 echo
 echo "Banc activités privées : $ok OK, $ko ÉCHEC"
