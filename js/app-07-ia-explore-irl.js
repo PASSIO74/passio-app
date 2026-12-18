@@ -11917,6 +11917,7 @@ var INVITATION_ACTIVITE_RE = /^#ic-([\w-]{1,100})\.([0-9a-f]{64})$/;
 var INVITATION_ACTIVITE_CLE = "passio_invitation_activite_v1";
 var INVITATION_ACTIVITE_TTL_MS = 7 * 864e5;
 var _invitationActiviteEnCours = false;
+var _invitationAttentesSession = 0;
 function _lireInvitationActivite() {
   try {
     var o = JSON.parse(localStorage.getItem(INVITATION_ACTIVITE_CLE) || "null");
@@ -11942,13 +11943,12 @@ function reprendreInvitationActivite() {
   // Compte présent, client pas encore prêt : on attend `passio:app-ready`, en silence.
   if (compte && (typeof supaRejoindreParCode !== "function" || !window._supaReal)) return false;
   if (!compte) {
-    if (!o.dit) {
-      o.dit = true;
-      try { localStorage.setItem(INVITATION_ACTIVITE_CLE, JSON.stringify(o)); } catch (e) {}
-      toast("Invitation privée : connecte-toi ou crée ton compte pour la voir");
-    }
+    // Une session existe mais n'a pas encore parlé (démarrage) : on lui laisse
+    // ~8 s avant de montrer la page d'un visiteur (session expirée).
+    if (_aucuneSessionIci() || ++_invitationAttentesSession > 8) _ouvrirApercuInvitation(o);
     return false;
   }
+  _fermerApercuInvitation();
   _invitationActiviteEnCours = true;
   supaRejoindreParCode(o.id, o.code).then(function (ok) {
     _invitationActiviteEnCours = false;
@@ -11972,8 +11972,205 @@ window.addEventListener("passio:app-ready", function () { if (!_capterInvitation
     if (_capterInvitationActivite() || reprendreInvitationActivite()) return;
     if (++essais < 30) setTimeout(tenter, 1000);
   }
+  // Visiteur certain (aucune session sur l'appareil) : sa page tout de suite,
+  // sans passer par le Fil. Avec une session, on attend le compte.
+  if (_aucuneSessionIci()) {
+    var m = INVITATION_ACTIVITE_RE.exec(location.hash || "");
+    var o = m ? { id: m[1], code: m[2] } : _lireInvitationActivite();
+    if (o) _ouvrirApercuInvitation(o);
+  }
   setTimeout(tenter, 1200);
 })();
+
+// ── La page d'une invitation privée, SANS compte (2026-12-18) ───────────────
+// Benjamin : « il faut que ça ouvre direct la page de l'événement, même si la
+// personne n'a pas l'app ». Les détails viennent de `apercu_invitation_activite`
+// (le code du lien suffit ; ni adresse exacte, ni participants). Page enfant de
+// <body>, z-index 950 : au-dessus du fil et du bandeau « Installer » (900), sous
+// le formulaire de compte (10000). Contenu d'autrui : `textContent` seulement.
+// ⚠️ iPhone : Apple n'ouvre jamais un lien dans l'app de l'écran d'accueil, et
+// celle-ci ne partage pas sa session avec Safari. D'où « J'ai déjà l'app » : le
+// lien est copié, et l'app le reprend par « Coller une invitation » (Rencontrer).
+function _aucuneSessionIci() {
+  if (typeof _compteAuthReel === "function" && _compteAuthReel()) return false;
+  try {
+    for (var i = 0; i < localStorage.length; i++) {
+      if (/^sb-.+-auth-token$/.test(localStorage.key(i) || "")) return false;
+    }
+    return true;
+  } catch (e) { return false; }
+}
+function _iphoneOuIpad() {
+  return /iphone|ipad|ipod/i.test(navigator.userAgent || "")
+    || (/Macintosh/.test(navigator.userAgent || "") && navigator.maxTouchPoints > 1);
+}
+function _appInstalleeOuverte() {
+  try { return navigator.standalone === true || window.matchMedia("(display-mode: standalone)").matches; } catch (e) { return false; }
+}
+function _fermerApercuInvitation() {
+  var p = document.getElementById("invitationApercu");
+  if (p && p.parentNode) p.parentNode.removeChild(p);
+}
+function _hashInvitation(o) { return "#ic-" + o.id + "." + o.code; }
+function _ouvrirApercuInvitation(o) {
+  if (!document.body || o.ferme) return;
+  var p = document.getElementById("invitationApercu");
+  if (p && p.getAttribute("data-invitation") === o.id) return;
+  _fermerApercuInvitation();
+  var el = function (balise, classe, texte) {
+    var n = document.createElement(balise);
+    if (classe) n.className = classe;
+    if (texte) n.textContent = texte;
+    return n;
+  };
+  var bouton = function (classe, texte, action) {
+    var b = el("button", classe, texte);
+    b.type = "button";
+    b.addEventListener("click", action);
+    return b;
+  };
+  p = el("div", "inv-apercu");
+  p.id = "invitationApercu";
+  p.setAttribute("data-invitation", o.id);
+  p.setAttribute("role", "dialog");
+  p.setAttribute("aria-label", "Invitation à une activité");
+  var x = bouton("inv-apercu-x", "×", function () {
+    // Fermée : plus de page au prochain chargement, mais l'invitation reste
+    // gardée et reprise si la personne crée son compte.
+    var garde = _lireInvitationActivite();
+    if (garde && garde.id === o.id) {
+      garde.ferme = true;
+      try { localStorage.setItem(INVITATION_ACTIVITE_CLE, JSON.stringify(garde)); } catch (e) {}
+    }
+    _fermerApercuInvitation();
+  });
+  x.setAttribute("aria-label", "Fermer l'invitation");
+  var photo = el("div", "inv-apercu-photo", "🎉");
+  var corps = el("div", "inv-apercu-corps");
+  var sur = el("div", "inv-apercu-sur", "🔒 Invitation privée");
+  var titre = el("h1", "inv-apercu-titre", "Tu es invité·e à une activité");
+  var infos = el("div", "inv-apercu-infos", "Chargement de l'invitation…");
+  var texte = el("p", "inv-apercu-texte");
+  var actions = el("div", "inv-apercu-actions");
+  actions.appendChild(bouton("btn primary block", "Je participe", function () {
+    if (window.PassioFirstRun && PassioFirstRun.allerInscription) PassioFirstRun.allerInscription("rejoindre");
+  }));
+  actions.appendChild(bouton("btn secondary block", "J'ai déjà un compte", function () {
+    if (window.PassioFirstRun && PassioFirstRun.allerConnexion) PassioFirstRun.allerConnexion("rejoindre");
+  }));
+  if (!_appInstalleeOuverte()) {
+    if (_iphoneOuIpad()) {
+      var aide = el("p", "inv-apercu-aide");
+      aide.setAttribute("role", "status");
+      actions.appendChild(bouton("btn ghost block", "J'ai déjà l'app sur mon iPhone", function () {
+        _copierInvitation(o).then(function (ok) {
+          aide.textContent = ok
+            ? "Lien copié ✅ Ouvre PASSIO depuis ton écran d'accueil, va dans Rencontrer, puis touche « Coller une invitation »."
+            : "Copie le lien reçu dans ton message, ouvre PASSIO depuis ton écran d'accueil, va dans Rencontrer, puis touche « Coller une invitation ».";
+        });
+      }));
+      actions.appendChild(aide);
+    }
+    // `PassioInstaller` se charge APRÈS ce script : on le lit au toucher.
+    actions.appendChild(bouton("btn ghost block", "📲 Installer l'app", function () {
+      // Le lien repasse dans l'adresse : « Ouvrir dans Safari » l'emporte avec lui.
+      try { history.replaceState(null, "", location.pathname + location.search + _hashInvitation(o)); } catch (e) {}
+      if (window.PassioInstaller) PassioInstaller.installer();
+    }));
+  }
+  [sur, titre, infos, texte, actions].forEach(function (n) { corps.appendChild(n); });
+  [x, photo, corps].forEach(function (n) { p.appendChild(n); });
+  document.body.appendChild(p);
+  try { if (window.tel && tel.action) tel.action("activite_privee_apercu", { v: 1 }); } catch (e) {}
+
+  var essais = 0;
+  (function lire() {
+    if (!p.parentNode) return;
+    var encore = function () {
+      if (++essais < 20) { setTimeout(lire, 500); return; }
+      infos.textContent = "Connecte-toi ou crée ton compte (gratuit) pour voir la date et le lieu.";
+    };
+    if (!window._supaReal || typeof supaApercuInvitation !== "function") { encore(); return; }
+    supaApercuInvitation(o.id, o.code).then(function (a) {
+      if (!p.parentNode) return;
+      if (a === undefined) { essais = Math.max(essais, 16); encore(); return; }
+      if (a === null) {
+        titre.textContent = "Ce lien d'invitation n'est plus valable";
+        infos.textContent = "Demande un nouveau lien à la personne qui t'a invité·e.";
+        _oublierInvitationActivite();
+        actions.textContent = "";
+        actions.appendChild(bouton("btn primary block", "Découvrir PASSIO", _fermerApercuInvitation));
+        return;
+      }
+      titre.textContent = a.titre || "Une activité";
+      if (a.organisateur) sur.textContent = "🔒 " + a.organisateur + " t'invite";
+      infos.textContent = "";
+      var debut = a.debut ? supaTs(a.debut) : 0;
+      if (debut) {
+        infos.appendChild(el("div", "", "📅 " + new Date(debut).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })
+          + " à " + fmtEventDate(debut).time));
+      }
+      var lieu = [a.lieu, a.ville].filter(Boolean).join(", ");
+      if (lieu) infos.appendChild(el("div", "", "📍 " + lieu));
+      infos.appendChild(el("div", "", "🎟️ " + fmtEventPrice(a.prix)));
+      texte.textContent = a.description || "";
+      photo.textContent = a.emoji || "🎉";
+      if (/^https:\/\//.test(a.photo || "")) {
+        var img = el("img");
+        img.alt = "";
+        img.onload = function () { photo.textContent = ""; photo.appendChild(img); };
+        img.src = typeof cdnUrl === "function" ? cdnUrl(a.photo) : a.photo;
+      }
+    });
+  })();
+}
+function _copierInvitation(o) {
+  try {
+    return navigator.clipboard.writeText(location.origin + location.pathname + _hashInvitation(o))
+      .then(function () { return true; }, function () { return false; });
+  } catch (e) { return Promise.resolve(false); }
+}
+// Le lien reçu, collé DANS l'app installée : privé (`#ic-`) ou public.
+function ouvrirInvitationCollee(texte) {
+  var s = String(texte || "");
+  var prive = /#ic-([\w-]{1,100})\.([0-9a-f]{64})(?![0-9a-f])/.exec(s);
+  if (prive) {
+    try { localStorage.setItem(INVITATION_ACTIVITE_CLE, JSON.stringify({ id: prive[1], code: prive[2], at: Date.now() })); } catch (e) {}
+    reprendreInvitationActivite();
+    return true;
+  }
+  var pub = /#irl-event-([\w-]{1,100})/.exec(s) || /:\/\/[^\s\/]+\/e\/([\w-]{1,100})/.exec(s);
+  if (pub) return _ouvrirActiviteDepuisNotification(pub[1]);
+  return false;
+}
+function collerInvitation() {
+  var manuel = function () {
+    openModal('<div class="modal-handle"></div><div class="modal-title">Coller une invitation</div>'
+      + '<div class="modal-subtitle">Colle ici le message ou le lien que tu as reçu.</div>'
+      + '<input type="text" class="input" id="invitationCollee" aria-label="Lien d\'invitation" placeholder="Lien d\'invitation" autocomplete="off"/>'
+      + '<button type="button" class="btn primary block" style="margin-top:12px;" onclick="validerInvitationCollee()">Ouvrir l\'activité</button>');
+  };
+  // iOS n'autorise la lecture que DANS le geste, après son bouton « Coller ».
+  var lu;
+  try { lu = navigator.clipboard.readText(); } catch (e) { lu = null; }
+  if (!lu) { manuel(); return; }
+  lu.then(function (t) { if (!ouvrirInvitationCollee(t)) manuel(); }, manuel);
+}
+function validerInvitationCollee() {
+  var champ = document.getElementById("invitationCollee");
+  if (!champ) return;
+  var v = champ.value;
+  if (!/#ic-|#irl-event-|\/e\//.test(v)) { toast("Ce n'est pas un lien d'invitation PASSIO", "warning"); return; }
+  closeModal();
+  if (!ouvrirInvitationCollee(v)) toast("Ce lien est incomplet — recopie-le en entier", "warning");
+}
+// « Coller une invitation » n'a de sens que dans l'app installée d'un iPhone.
+function _poserCollerInvitation() {
+  var b = document.getElementById("irlCollerInvitation");
+  if (b) b.hidden = !(_iphoneOuIpad() && _appInstalleeOuverte());
+}
+window.addEventListener("passio:app-ready", _poserCollerInvitation);
+_poserCollerInvitation();
 function _inviterParLien(eventId) {
   var ev = _findCanonicalEvent(eventId) || allEvents().find(function (e) { return e.id === eventId; });
   if (!ev) return;
