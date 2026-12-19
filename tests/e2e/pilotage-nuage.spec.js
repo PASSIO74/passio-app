@@ -735,6 +735,21 @@ test("toucher une personne ouvre son profil dans l'app (2026-12-19) : les quatre
   }
 });
 
+test.describe("sur Android", () => {
+  test.use({ userAgent: "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36" });
+  test("toucher une personne vise l'app installée (fr.passio.app), avec repli sur le site, sans onglet vide", async ({ page }) => {
+    const A = "44444444-4444-4444-8444-444444444444";
+    const x = { uid: A, nom: "Lou", nomLu: true, cree: new Date().toISOString(), confirme: true, voie: "Google", actif: null };
+    await poserSession(page);
+    await routerFonction(page, [], etat({ activation: { ...BASE.activation, nouveaux: [x] } }));
+    await page.goto("/pilotage/");
+    const lien = page.locator("#nouveauxComptes li.compte a");
+    const { host, origin } = new URL(page.url());
+    await expect(lien).toHaveAttribute("href", "intent://" + host + "/#user-" + A + "#Intent;scheme=https;package=fr.passio.app;S.browser_fallback_url=" + encodeURIComponent(origin + "/#user-" + A) + ";end");
+    expect(await lien.getAttribute("target")).toBeNull();
+  });
+});
+
 test("connectés aujourd'hui : de grands nombres restent dans l'écran au gabarit iPhone (le second passe dessous s'il le faut), jamais de barre horizontale", async ({ page }) => {
   await poserSession(page);
   const envois = [];
