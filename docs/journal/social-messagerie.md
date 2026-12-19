@@ -44,6 +44,7 @@
 
 ---
 - 🧹 PLUS DE PASSIONS SOUS LES PSEUDOS — messagerie et commentaires (2026-11-13)
+- 👤 « MEMBRE » À LA PLACE D'UN NOM DANS UN GROUPE — tous les profils rapportés sont gardés (2026-12-19)
 
 ## 🔒 SUIVRE UN COMPTE PRIVÉ — « quand je clique dessus il ne se passe rien » (2026-09-22)
 
@@ -1312,3 +1313,9 @@ marquer les utilisateurs avec le @ dans les posts ». Fiche du lot :
 
 Retour de testeurs relayé par Benjamin : « pas assez de notifications pour les événements, on oublie ». Mesure en base (canal ①) : les rappels serveur partaient bien (15 J-1, 14 H-2 depuis fin novembre), mais rien avant la veille — le J-7 ne vit que dans la cloche, donc seulement si l'appli est ouverte.
 Correctif : `PALIERS` de `_shared/rappels.js` gagne `j3` (fenêtre H-72 → H-24), poussé par la même veille de 5 min, même marque `rappel_activite` posée avant l'envoi. Texte « C'est <jour> à <heure> · <ville> — note-le ! », urgence normale, TTL borné à l'ouverture de J-1 (≤ 12 h). Règle ② inchangée : inscrit après l'ouverture de J-3 → pas de J-3. Lecture des activités élargie à 72 h ; la fenêtre de lecture des marques (3 jours) couvre toute la vie du palier. Banc : `tests/unit/rappels.test.mjs` (palier, texte, TTL, marque J-3 qui ne tait pas J-1).
+
+## 👤 « MEMBRE » À LA PLACE D'UN NOM DANS UN GROUPE — tous les profils rapportés sont gardés (2026-12-19)
+
+Benjamin, capture de la discussion « Réveillon de Noël » : une des huit personnes s'affichait « Membre ». Les huit comptes ont prénom et nom en base (lu le jour même).
+Cause : la liste ne lisait que les profils en mémoire, et les lectures de conversations, qui rapportent le profil de CHAQUE membre, n'en gardaient qu'un (le premier « autre »).
+Correctif : `_memoriserProfilsMembres` (app-05) les garde tous, aux trois lectures d'app-08, sans requête de plus ; ce qui manque encore à l'ouverture se lit en UNE requête (`_resolveProfilesByIds`) et seules ces lignes sont repeintes. « Membre » ne reste que si la lecture échoue. Les mentions @ du groupe en profitent (`_groupMemberName`). Verrou : `tests/e2e/groupe-noms-membres.spec.js` (3).

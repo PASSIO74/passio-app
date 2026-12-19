@@ -2281,7 +2281,61 @@ function showGroupMembers(convId) {
   var convs = getConversations();
   var c = convs.find(function(x) { return x.id === convId; });
   if (!c) return;
+  var manquants = membresAutresGroupe(c).filter(function(id) {
+    return _RE_UUID_MEMBRE.test(String(id)) && !_identiteMembreGroupe(id).nom;
+  });
   _renderGroupMembersModal(convId);
+  if (manquants.length) return _completerNomsMembres(convId, manquants);
+}
+
+// LE NOM D'UN MEMBRE, JAMAIS « Membre » (2026-12-19). La liste ne lisait que les
+// profils déjà en mémoire : quelqu'un qu'on n'avait croisé nulle part ailleurs
+// (inscrit du jour, profil privé) s'affichait « Membre » alors que son prénom et
+// son nom sont en base. `_memoriserProfilsMembres` garde TOUS les profils que les
+// lectures de conversations rapportent déjà (aucune requête de plus) ; ce qui
+// manque encore à l'ouverture se lit en une requête, et seules ces lignes sont
+// repeintes. « Membre » ne reste que si la lecture échoue.
+function _memoriserProfilsMembres(lignes) {
+  (lignes || []).forEach(function(m) {
+    var p = m && m.profiles;
+    if (!p || !p.username || !m.user_id || m.user_id === MY_UID) return;
+    try { cacheRemoteProfile({ id: m.user_id, username: p.username, emoji: p.emoji, color: p.color, avatar_url: p.avatar_url }); } catch (e) {}
+  });
+}
+function _identiteMembreGroupe(uid) {
+  var u = (state.seed.users || []).find(function(x) { return x.id === uid; });
+  var p = (!u && typeof _profileCache !== "undefined" && _profileCache && _profileCache.get) ? _profileCache.get(uid) : null;
+  return { u: u, p: p, nom: (u && u.name) || (p && p.username) || "" };
+}
+async function _completerNomsMembres(convId, ids) {
+  var peindre = function(enAttente) {
+    var c = getConversations().find(function(x) { return x.id === convId; });
+    var bd = document.getElementById("modalBackdrop");
+    if (!c || window._grpConvId !== convId || !bd || !bd.classList.contains("active")) return;
+    document.querySelectorAll("#grpPanel_members .grp-membre").forEach(function(el) {
+      var id = el.getAttribute("data-membre");
+      if (ids.indexOf(id) >= 0) el.outerHTML = _ligneMembreGroupe(c, id, enAttente);
+    });
+  };
+  peindre(true);
+  try { await _resolveProfilesByIds(ids); } catch (e) { try { diagLog("groupe_noms_membres: " + (e && e.message)); } catch (_e) {} }
+  peindre(false);
+}
+function _ligneMembreGroupe(c, uid, enAttente) {
+  var convId = c.id;
+  var jeCree = estCreateurGroupe(c) && !_convActivite(convId);
+  var qui = _identiteMembreGroupe(uid), u = qui.u, p = qui.p;
+  var nom = qui.nom || (enAttente ? "Chargement…" : "Membre");
+  var avatar = u ? '<span style="width:40px;height:40px;border-radius:50%;background:' + avatarBg(u) + ';display:flex;align-items:center;justify-content:center;font-size:18px;">' + avatarInner(u) + '</span>'
+    : '<span style="width:40px;height:40px;border-radius:50%;background:' + escapeHtml((p && p.color) || "#8b5cf6") + ';display:flex;align-items:center;justify-content:center;font-size:18px;">' + escapeHtml((p && p.emoji) || "👤") + '</span>';
+  var estCreateur = !!(c.createdBy && c.createdBy === uid);
+  return '<div class="grp-membre" data-membre="' + escapeHtml(uid) + '" style="display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border);">' +
+    `<button type="button" class="grp-membre-profil" aria-label="Voir le profil de ${escapeHtml(nom)}" onclick="openUserProfile('${escapeJsArg(uid)}','seed')">` +
+      avatar + '<span><strong>' + escapeHtml(nom) + '</strong>' +
+      (estCreateur ? '<small>A créé le groupe</small>' : '') +
+    '</span></button>' +
+    ((jeCree && !estCreateur) ? '<button class="btn ghost grp-retirer" style="min-height:44px;font-size:13px;padding:0 14px;color:#b91c1c;border-color:rgba(185,28,28,0.35);" onclick="confirmerRetraitMembre(\'' + escapeJsArg(convId) + '\',\'' + escapeJsArg(uid) + '\',\'' + escapeJsArg(nom) + '\')">Retirer</button>' : '') +
+  '</div>';
 }
 
 function _renderGroupMembersModal(convId) {
@@ -2305,21 +2359,7 @@ function _renderGroupMembersModal(convId) {
     '<div style="flex:1;"><div style="font-weight:700;font-size:13px;">Toi</div>' + (estCreateurGroupe(c) ? '<div style="font-size:11px;color:var(--muted);">A créé le groupe</div>' : '') + '</div>' +
   '</div>';
 
-  membersHTML += memberIds.map(function(uid) {
-    var u = seedUsers.find(function(x) { return x.id === uid; });
-    var p = (!u && typeof _profileCache !== "undefined" && _profileCache && _profileCache.get) ? _profileCache.get(uid) : null;
-    var nom = (u && u.name) || (p && p.username) || "Membre";
-    var avatar = u ? '<span style="width:40px;height:40px;border-radius:50%;background:' + avatarBg(u) + ';display:flex;align-items:center;justify-content:center;font-size:18px;">' + avatarInner(u) + '</span>'
-      : '<span style="width:40px;height:40px;border-radius:50%;background:' + escapeHtml((p && p.color) || "#8b5cf6") + ';display:flex;align-items:center;justify-content:center;font-size:18px;">' + escapeHtml((p && p.emoji) || "👤") + '</span>';
-    var estCreateur = !!(c.createdBy && c.createdBy === uid);
-    return '<div class="grp-membre" data-membre="' + escapeHtml(uid) + '" style="display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border);">' +
-      `<button type="button" class="grp-membre-profil" aria-label="Voir le profil de ${escapeHtml(nom)}" onclick="openUserProfile('${escapeJsArg(uid)}','seed')">` +
-        avatar + '<span><strong>' + escapeHtml(nom) + '</strong>' +
-        (estCreateur ? '<small>A créé le groupe</small>' : '') +
-      '</span></button>' +
-      ((jeCree && !estCreateur) ? '<button class="btn ghost grp-retirer" style="min-height:44px;font-size:13px;padding:0 14px;color:#b91c1c;border-color:rgba(185,28,28,0.35);" onclick="confirmerRetraitMembre(\'' + escapeJsArg(convId) + '\',\'' + escapeJsArg(uid) + '\',\'' + escapeJsArg(nom) + '\')">Retirer</button>' : '') +
-    '</div>';
-  }).join("");
+  membersHTML += memberIds.map(function(uid) { return _ligneMembreGroupe(c, uid); }).join("");
 
   var passionsHTML = (c.groupPassions || (c.passion ? [c.passion] : [])).filter(Boolean).map(function(pid) {
     var p = passionById(pid);
