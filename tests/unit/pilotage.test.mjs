@@ -616,7 +616,7 @@ test("㉛ aFaire sans jeton GitHub : aucun geste GitHub, le bouton mène à la p
 // lire `email` dans la fonction → ㉝ rougit.
 import { comptesRecents, COMPTES_RECENTS_MAX } from "../../supabase/functions/_shared/pilotage.js";
 
-test("㉜ comptesRecents : le NOM seul (jamais l'e-mail ni l'identifiant), les plus récents d'abord, bornés", () => {
+test("㉜ comptesRecents : le NOM et le profil (jamais l'e-mail), les plus récents d'abord, bornés", () => {
   const recents = [
     { id: "u1", cree: "2026-10-20T10:00:00Z", confirme: true, voie: "google", email: "lea@exemple.fr" },
     { id: "u2", cree: "2026-10-22T10:00:00Z", confirme: false, voie: "email" },
@@ -626,12 +626,12 @@ test("㉜ comptesRecents : le NOM seul (jamais l'e-mail ni l'identifiant), les p
   const profils = [{ id: "u1", username: "Léa".padEnd(80, "a") }, { id: "u3", username: '<img src=x onerror="alert(1)">' }];
   const l = comptesRecents(recents, profils, { avecGeste: new Set(["u1"]), mesures: new Set(["u1", "u3"]) });
   assert.deepEqual(l.map((x) => x.cree), ["2026-10-22T10:00:00.000Z", "2026-10-21T10:00:00.000Z", "2026-10-20T10:00:00.000Z"], "triés, date illisible écartée");
-  assert.deepEqual(l[0], { nom: null, nomLu: true, cree: "2026-10-22T10:00:00.000Z", confirme: false, voie: "e-mail", actif: null });
+  assert.deepEqual(l[0], { uid: null, nom: null, nomLu: true, cree: "2026-10-22T10:00:00.000Z", confirme: false, voie: "e-mail", actif: null });
   assert.equal(l[1].nom, '<img src=x onerror="alert(1)">', "transporté tel quel : la page le rend en TEXTE");
   assert.equal(l[1].voie, "autre"); assert.equal(l[1].actif, false);
   assert.ok(l[2].nom.length <= 61 && l[2].nom.startsWith("Léa"), "nom borné"); assert.equal(l[2].voie, "Google"); assert.equal(l[2].actif, true);
   for (const x of l) {
-    assert.deepEqual(Object.keys(x).sort(), ["actif", "confirme", "cree", "nom", "nomLu", "voie"], "ni identifiant ni e-mail ne sortent");
+    assert.deepEqual(Object.keys(x).sort(), ["actif", "confirme", "cree", "nom", "nomLu", "uid", "voie"], "l'e-mail ne sort pas");
     assert.ok(!JSON.stringify(x).includes("@"), "aucune adresse");
   }
   // Noms illisibles : dit (`nomLu: false`), jamais un faux « profil pas rempli ».
@@ -3038,16 +3038,16 @@ test("connectés du jour : passage d'ouverture OU connexion depuis minuit, compt
   assert.deepEqual(connectesDuJour([], vus, depuis), []);
 });
 
-test("connectés du jour : le NOM seul (jamais l'e-mail ni l'identifiant), pages par heure de passage", () => {
+test("connectés du jour : le NOM et le profil (jamais l'e-mail), pages par heure de passage", () => {
   const liste = [
     { id: "a", vu: "2026-11-26T11:00:00Z", cree: "2026-10-01T00:00:00Z", confirme: true, voie: "google" },
     { id: "b", vu: "2026-11-26T08:00:00Z", cree: "2026-10-02T00:00:00Z", confirme: false, voie: "email" },
   ];
   const n = nommerConnectes(liste, [{ id: "a", username: "Lou" }]);
-  assert.deepEqual(n[0], { nom: "Lou", nomLu: true, vu: "2026-11-26T11:00:00.000Z", cree: "2026-10-01T00:00:00.000Z", confirme: true, voie: "Google" });
+  assert.deepEqual(n[0], { uid: null, nom: "Lou", nomLu: true, vu: "2026-11-26T11:00:00.000Z", cree: "2026-10-01T00:00:00.000Z", confirme: true, voie: "Google" });
   assert.equal(n[1].nom, null, "profil pas rempli");
   assert.equal(n[1].voie, "e-mail");
-  for (const x of n) assert.ok(!("id" in x) && !("email" in x), "ni identifiant ni e-mail");
+  for (const x of n) assert.ok(!("email" in x), "pas d'e-mail");
   assert.equal(nommerConnectes(liste, [], { nomsLus: false })[0].nomLu, false);
   const p = pageConnectes([...liste].reverse(), 1, 1, "vu");
   assert.deepEqual(p.ids, ["a"], "trié par passage, pas par inscription");
@@ -3093,20 +3093,32 @@ test("ouvertures du jour : appareils du public depuis minuit, avec ou sans compt
   assert.deepEqual(ouverturesDuJour([], depuis, comptes), []);
 });
 
-test("ouvertures du jour : le NOM du compte seul, jamais l'appareil ni l'identifiant", () => {
+test("ouvertures du jour : le NOM du compte et son profil, jamais l'appareil", () => {
   const liste = [
     { id: "d2", uid: "a", ouvertures: 2, premier: "2026-11-27T07:00:00Z", vu: "2026-11-27T10:00:00Z", plateforme: "android", source: "direct" },
     { id: "d1", uid: null, ouvertures: 1, premier: "2026-11-27T08:00:00Z", vu: "2026-11-27T08:00:00Z", plateforme: "playstation", source: null },
   ];
   const n = nommerOuvertures(liste, [{ id: "a", username: "Lou" }]);
-  assert.deepEqual(n[0], { compte: true, nom: "Lou", nomLu: true, ouvertures: 2, premier: "2026-11-27T07:00:00.000Z", vu: "2026-11-27T10:00:00.000Z", plateforme: "Android", source: "direct", lieu: null });
+  assert.deepEqual(n[0], { compte: true, uid: null, nom: "Lou", nomLu: true, ouvertures: 2, premier: "2026-11-27T07:00:00.000Z", vu: "2026-11-27T10:00:00.000Z", plateforme: "Android", source: "direct", lieu: null });
   assert.equal(n[1].compte, false);
   assert.equal(n[1].nom, null);
   assert.equal(n[1].plateforme, "autre");
-  for (const x of n) assert.ok(!("id" in x) && !("uid" in x), "ni appareil ni identifiant");
+  for (const x of n) assert.ok(!("id" in x), "pas d'appareil");
   const nl = nommerOuvertures(liste, [], { nomsLus: false });
   assert.equal(nl[0].nomLu, false);
   assert.equal(nl[1].nomLu, true, "sans compte : rien à lire");
+});
+
+// ─── Toucher un nom ouvre son profil (2026-12-19) ───────────────────────────
+test("profil à ouvrir : l'uuid du compte dans les trois listes ; sans ligne `profiles`, mal formé ou sans compte → null", () => {
+  const A = "44444444-4444-4444-8444-444444444444", B = "55555555-5555-4555-8555-555555555555";
+  const t = "2026-12-19T10:00:00Z", profils = [{ id: A, username: "Lou" }, { id: "x\" onclick=", username: "Forgé" }];
+  const comptes = [A, B, "x\" onclick="].map((id) => ({ id, uid: id, cree: t, vu: t, premier: t }));
+  const attendu = [A, null, null];
+  assert.deepEqual(comptesRecents(comptes, profils).map((x) => x.uid), attendu);
+  assert.deepEqual(nommerConnectes(comptes, profils).map((x) => x.uid), attendu);
+  assert.deepEqual(nommerOuvertures([...comptes, { id: "d", uid: null, vu: t, premier: t }], profils).map((x) => x.uid), [...attendu, null]);
+  assert.equal(nommerConnectes(comptes, [], { nomsLus: false })[1].uid, B, "noms illisibles : le lien reste");
 });
 
 // ─── Ouvertures : le compte lu sur TOUT événement, et la ville (2026-12-01) ──

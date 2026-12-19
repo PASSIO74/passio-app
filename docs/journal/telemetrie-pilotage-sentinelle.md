@@ -3214,3 +3214,14 @@ listes illisibles. Les quatre listes (ouvertures, connectés, inscrits, derniers
 
 **Règle : ce nom est pour le pilotage seul et n'est jamais écrit en base ; il n'est pas une déclaration du
 membre, et une valeur qui contient « @ » n'est jamais un nom.**
+
+## 👤 PILOTAGE — TOUCHER UNE PERSONNE OUVRE SON PROFIL (2026-12-19)
+
+Demande de Benjamin : « cliquer sur les profils et que ça ouvre leur page profil dans l'app direct ». Les
+listes ne rendaient délibérément aucun identifiant ; elles rendent désormais `uid` (`uidProfil`), l'uuid que
+l'app publie déjà dans ses liens de profil, à la seule adresse autorisée du pilotage. La page en fait un lien
+`/#user-<uuid>` (`zoneProfil`), après avoir revérifié la forme. Verrous : `pilotage.test.mjs` (« profil à
+ouvrir »), `pilotage-chemins.test.mjs`, `pilotage-nuage.spec.js` (« toucher une personne »).
+
+**Règle : l'e-mail et l'identifiant d'APPAREIL ne sortent toujours pas ; l'app garde ses propres règles
+(compte privé, blocage, « Membre en vérification ») : le pilotage ouvre un profil, il n'y donne aucun droit.**

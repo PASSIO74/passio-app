@@ -789,6 +789,17 @@
   // jamais l'e-mail (_shared/pilotage.js, comptesRecents). Écrit par la
   // personne : rendu en TEXTE. Accueil : les 3 derniers, nom et date ; « Utilisateurs » : tous, avec le détail.
   const ACCUEIL_COMPTES = 3;
+  // Toucher une personne ouvre son profil dans l'app (2026-12-19) : le lien de
+  // profil de l'app (`_ouvrirLienPartage`, app-06), dans un autre onglet pour que
+  // le pilotage reste ouvert. Sans profil connu, la ligne reste du texte.
+  const RE_COMPTE = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+  function zoneProfil(li, x) {
+    if (typeof x.uid !== "string" || !RE_COMPTE.test(x.uid)) return li;
+    const a = el("a", "compte-lien");
+    a.href = "/#user-" + x.uid; a.target = "_blank"; a.rel = "noopener";
+    li.append(a);
+    return a;
+  }
   function listeComptes(liste, compacte) {
     const c = el("article", "carte");
     const ul = el("ul", "liste-comptes");
@@ -797,7 +808,8 @@
       const tete = el("div", "compte-tete");
       tete.append(x.nom ? el("span", "compte-nom", x.nom) : el("span", "compte-nom sans-nom", x.nomLu === false ? "Nom non lu" : "Profil pas encore rempli"));
       tete.append(el("span", "compte-quand", ilYA(x.cree)));
-      li.append(tete);
+      const zone = zoneProfil(li, x);
+      zone.append(tete);
       if (!compacte) {
         const det = el("p", "compte-detail");
         const morceaux = [];
@@ -806,7 +818,7 @@
         if (x.actif === true) morceaux.push(el("span", "vert", "a fait un geste"));
         else if (x.actif === false) morceaux.push(el("span", null, "aucun geste pour l'instant"));
         morceaux.forEach((m, i) => { if (i) det.append(document.createTextNode(" · ")); det.append(m); });
-        if (morceaux.length) li.append(det);
+        if (morceaux.length) zone.append(det);
       }
       ul.append(li);
     });
@@ -902,7 +914,8 @@
       const tete = el("div", "compte-tete");
       tete.append(x.nom ? el("span", "compte-nom", x.nom) : el("span", "compte-nom sans-nom", x.nomLu === false ? "Nom non lu" : "Profil pas encore rempli"));
       tete.append(el("span", "compte-quand", "vu à " + heureParis(x.vu)));
-      li.append(tete);
+      const zone = zoneProfil(li, x);
+      zone.append(tete);
       const morceaux = [];
       if (x.cree) morceaux.push(el("span", null, "inscrit " + ilYA(x.cree)));
       if (x.voie) morceaux.push(el("span", null, x.voie === "e-mail" ? "par e-mail" : "par " + x.voie));
@@ -910,7 +923,7 @@
       if (morceaux.length) {
         const det = el("p", "compte-detail");
         morceaux.forEach((m, i) => { if (i) det.append(document.createTextNode(" · ")); det.append(m); });
-        li.append(det);
+        zone.append(det);
       }
       ul.append(li);
     });
@@ -1026,7 +1039,8 @@
       if (!x.compte) tete.append(el("span", "compte-nom sans-nom", "Sans compte"));
       else tete.append(x.nom ? el("span", "compte-nom", x.nom) : el("span", "compte-nom sans-nom", x.nomLu === false ? "Nom non lu" : "Compte, profil pas encore rempli"));
       tete.append(el("span", "compte-quand", "vu à " + heureParis(x.vu)));
-      li.append(tete);
+      const zone = zoneProfil(li, x);
+      zone.append(tete);
       const n = Number(x.ouvertures) || 0;
       const morceaux = [el("span", null, n ? n + " ouverture" + (n > 1 ? "s" : "") + (n > 1 ? ", la première à " + heureParis(x.premier) : "") : "app déjà ouverte avant minuit")];
       if (x.plateforme) morceaux.push(el("span", null, x.plateforme === "autre" ? "autre appareil" : x.plateforme));
@@ -1035,7 +1049,8 @@
       if (x.source) morceaux.push(el("span", null, "venu par " + (Object.hasOwn(SOURCES, x.source) ? SOURCES[x.source] : x.source)));
       const det = el("p", "compte-detail");
       morceaux.forEach((m, i) => { if (i) det.append(document.createTextNode(" · ")); det.append(m); });
-      li.append(det, detailsOuverture(x));
+      zone.append(det);
+      li.append(detailsOuverture(x));
       ul.append(li);
     });
     c.append(ul);
