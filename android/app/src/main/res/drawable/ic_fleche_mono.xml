@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Flèche d'icon-512.png (512 unités = 72 dp, centrées) : tient dans la zone sûre. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="768" android:viewportHeight="768">
+    <group android:translateX="128" android:translateY="128">
+        <path android:pathData="M123,123 H389 L123,389" android:strokeColor="#FFFFFF" android:strokeWidth="66" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:pathData="M389,123 V389" android:strokeColor="#FFFFFF" android:strokeWidth="66" android:strokeLineCap="round" />
+    </group>
+</vector>
