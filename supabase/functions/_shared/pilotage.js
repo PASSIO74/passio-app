@@ -1909,11 +1909,35 @@ export function sqlActivation(cohorteJours = COHORTE_ACTIVATION_JOURS) {
 // ─── LES COMPTES CRÉÉS, PAR LEUR NOM (2026-10-23) ───────────────────────────
 // Demande de Benjamin : voir sur le téléphone QUI s'est inscrit. Le pilote voit
 // le NOM choisi dans l'app (`profiles.username`) — jamais l'adresse e-mail, ni
-// l'identifiant, ni le nom du compte Google : seulement ce que les autres
-// membres voient déjà. Mêmes exclusions que l'entonnoir (`compteCree` : ni
+// l'identifiant. Un membre qui n'a pas encore déclaré son nom est masqué dans
+// l'app ; ici, et ici seulement, il garde un nom (`demasquerProfils`). Mêmes exclusions que l'entonnoir (`compteCree` : ni
 // tests e2e, ni éditeur, ni anonymes, ni supprimés). Le nom est écrit par la
 // personne : la page le rend en TEXTE.
 export const COMPTES_RECENTS_MAX = 30;
+
+// ─── LE NOM, PAS « MEMBRE EN VÉRIFICATION » (2026-12-19) ────────────────────
+// Demande de Benjamin : « affiche directement les noms ». Le serveur écrit ce
+// libellé dans `profiles.username` tant que prénom et nom ne sont pas déclarés
+// (migration_vrais_noms_2026-12-16) : au pilotage, toute la liste se ressemblait.
+// Pour le pilote seul, on rend le nom du compte (Google ou inscription), à
+// défaut l'ancien pseudo archivé (`pseudos_masques`). Rien n'est écrit en base :
+// dans l'app, les autres membres voient toujours le libellé.
+export const NOM_MASQUE = "Membre en vérification";
+/** Un nom montrable, ou null : jamais une adresse e-mail (certains comptes en portent une pour nom). */
+const nomMontrable = (v) => (typeof v === "string" && !v.includes("@") && borne(v, 60)) || null;
+/** Le nom que porte un compte d'auth (`user_metadata`, écrit par la personne ou par Google). */
+export function nomDuCompte(u) {
+  const m = (u && u.user_metadata) || {};
+  return nomMontrable(m.full_name) || nomMontrable(m.name) || nomMontrable(m.display_name);
+}
+/** Les profils, `username` masqué remplacé. `nomsCompte` / `pseudos` : Map id → nom. Sans nom connu, le libellé reste. */
+export function demasquerProfils(profils, nomsCompte = new Map(), pseudos = new Map()) {
+  return (profils || []).map((p) => {
+    if (!p || p.username !== NOM_MASQUE) return p;
+    const id = String(p.id);
+    return { ...p, username: nomMontrable(nomsCompte.get(id)) || nomMontrable(pseudos.get(id)) || NOM_MASQUE };
+  });
+}
 const VOIES = { google: "Google", email: "e-mail" };
 /**
  * `recents` : `{ id, cree, confirme, voie }` (comptes créés, déjà filtrés) ;

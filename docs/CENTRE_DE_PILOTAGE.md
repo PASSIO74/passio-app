@@ -20,6 +20,10 @@
   de la semaine, qui est là maintenant, et les 3 derniers arrivés par leur nom. Toucher le nombre
   ouvre TOUS les utilisateurs par leur nom, 100 par page, lus à la demande (action `inscrits`) — le
   nom choisi dans l'app, `profiles.username`, jamais l'e-mail (`comptesRecents`).
+- **Le nom, pas « Membre en vérification » (2026-12-19).** Un membre qui n'a pas déclaré son prénom et
+  son nom reste masqué dans l'app ; dans les listes du pilotage, il paraît sous le nom de son compte
+  (Google ou inscription), à défaut sous son ancien pseudo (`pseudos_masques`, lu par `service_role`).
+  Jamais l'e-mail. Rien n'est écrit en base. Logique : `demasquerProfils` ; lecture : `demasquer`.
 - **À côté, les connectés du jour (2026-11-26).** Les comptes venus depuis minuit, heure de Paris
   (`debutJourParis`), remis à zéro chaque nuit. Toucher le nombre ouvre la liste par nom, le dernier
   venu d'abord avec son heure (action `connectes`, lue à la demande). « Venu » = un passage

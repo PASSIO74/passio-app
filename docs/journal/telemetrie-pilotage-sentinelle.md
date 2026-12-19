@@ -67,6 +67,7 @@
 - 📥 « INGESTION : LECTURES EN ÉCHEC » PARLAIT D'AUTRE CHOSE — UN `catch` QUI COUVRAIT AUSSI L'INGESTION (2026-11-23)
 - 🎬 UNE BOBINE SE COMPTAIT « PUBLICATION » — LE LIBELLÉ LISAIT LE NOM DE LA COLONNE (2026-11-27)
 - 📍 OUVERTURES DU JOUR — UN MEMBRE CLASSÉ « SANS COMPTE », ET LA VILLE DE CHAQUE APPAREIL (2026-12-01)
+- 🪪 PILOTAGE — LE NOM, PAS « MEMBRE EN VÉRIFICATION » (2026-12-19)
 
 ## 🤖 SENTINELLE AUTONOME — la chaîne tourne dans GitHub, et voici COMMENT ELLE MEURT (2026-09-09)
 
@@ -3202,3 +3203,14 @@ rouvre avec `SENTINELLE_TOKEN` et arme l'auto-fusion liée au commit publié. R�
 le COMMIT transmis par le job `claude`, jamais sur une recherche par branche (un fork peut ouvrir une PR du
 même nom — revue adverse du jour) ; coupure `vars.SENTINELLE_AUTOFUSION=0`. Détail : `docs/SENTINELLE_AUTONOME.md`.
 Verrou : `tests/unit/relance-ci-sentinelle.test.mjs` (7).
+
+## 🪪 PILOTAGE — LE NOM, PAS « MEMBRE EN VÉRIFICATION » (2026-12-19)
+
+Demande de Benjamin : « affiche directement les noms ». Depuis la fin des pseudos (16/12), un compte sans
+prénom ni nom déclarés porte ce libellé dans `profiles.username` : mesuré le 19/12, 22 comptes, donc des
+listes illisibles. Les quatre listes (ouvertures, connectés, inscrits, derniers arrivés) passent par
+`demasquer` (`pilotage/index.ts`) : nom du compte d'auth (Google ou inscription), à défaut l'ancien pseudo
+(`pseudos_masques`). Les 22 ont l'un ou l'autre. Verrou : `pilotage-chemins.test.mjs` (« le nom, pas… »).
+
+**Règle : ce nom est pour le pilotage seul et n'est jamais écrit en base ; il n'est pas une déclaration du
+membre, et une valeur qui contient « @ » n'est jamais un nom.**
