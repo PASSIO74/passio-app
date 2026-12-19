@@ -5180,6 +5180,14 @@ function _relirePromotionPlusTard(id) {
   }
 }
 
+// Ma participation est-elle validée ? true / false = réponse de la base ; null = non lue.
+async function _accordActivite(id) {
+  try {
+    const r = await supa.rpc("vient_a_activite", { p_event_id: id });
+    return r && !r.error && typeof r.data === "boolean" ? r.data : null;
+  } catch (e) { return null; }
+}
+
 // ===== Discussion de groupe des participants =====
 // S'inscrire fait entrer dans une conversation de groupe dédiée : c'est ce qui
 // transforme une liste d'inscrits en vrai groupe (Meetup, Facebook Events).
@@ -5202,6 +5210,12 @@ async function _joinEventConversation(ev, opts) {
       ev.convId = convId;
       saveState();
     } else {
+      // ⚠️ PAS D'ENTRÉE AVANT L'ACCORD (2026-12-19, enquête 5004e39a). S'inscrire ne vaut pas
+      // validation : demander l'entrée dès « Je participe » était refusé (403) à CHAQUE
+      // inscription en attente — sept comptes en trois jours. On lit d'abord l'accord ; seul un
+      // `false` explicite retient la demande (lecture en panne : le serveur tranche, comme avant).
+      // Après la validation, `_entrerDiscussionValidee` fait entrer.
+      if (!_canManageEvent(ev) && await _accordActivite(ev.id) === false) return false;
       const membre = await supaJoinEventConversation(ev.convId);
       if (!membre) {
         try { if (typeof diagLog === "function") diagLog("discussion refusée " + ev.convId); } catch (e) {}
