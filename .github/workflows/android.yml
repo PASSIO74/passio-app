@@ -21,6 +21,8 @@ jobs:
     name: Compiler et essayer l'app Android
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    permissions:
+      contents: write # publier l'APK d'essai en préversion (lien direct, sans compte GitHub)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,6 +60,17 @@ jobs:
             adb devices; tail -60 emulateur.log; df -h /; ls -l /dev/kvm; exit 1
           fi
           android/outils/essai-emulateur.sh android/app/build/outputs/apk/debug/app-debug.apk captures
+
+      - name: Publier l'APK d'essai (préversion « android-essai », seulement si l'essai est vert)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          apk=android/app/build/outputs/apk/debug/PASSIO.apk
+          if gh release view android-essai > /dev/null 2>&1; then
+            gh release upload android-essai "$apk" --clobber
+          else
+            gh release create android-essai "$apk" --prerelease --target "$GITHUB_SHA" --title "PASSIO Android (version d'essai)" --notes "Version d'essai, signée d'une clé de test. Pas la version du Play Store."
+          fi
 
       - name: Garder le bundle et les captures
         if: always()
