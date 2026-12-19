@@ -1076,6 +1076,35 @@ test("ouvertures aujourd'hui (2026-11-27) : le 3ᵉ nombre compte TOUT appareil 
   assert.deepEqual(ecrituresHorsMarque(), [], "lire n'écrit rien");
 });
 
+test("le nom, pas « Membre en vérification » (2026-12-19) : les quatre listes rendent le nom du compte, à défaut l'ancien pseudo, jamais une adresse", async () => {
+  const iso = (ms) => new Date(ms).toISOString(), maintenant = Date.now();
+  const M = "Membre en vérification";
+  const compte = (n, meta) => ({ id: n + n.repeat(7) + "-4444-4444-8444-444444444444", email: "u" + n + "@exemple.fr", email_confirmed_at: iso(maintenant - 864e5), created_at: iso(maintenant - 864e5), app_metadata: { provider: "google" }, user_metadata: meta });
+  const google = compte("1", { full_name: "Julie Martin", name: "autre" }), pseudo = compte("2", { full_name: "\u200b", name: M }), adresse = compte("3", { name: "u3@exemple.fr" }), declare = compte("4", { full_name: "Nom Google" });
+  const tous = [google, pseudo, adresse, declare];
+  const tables = () => ({
+    profiles: [{ id: google.id, username: M }, { id: pseudo.id, username: M }, { id: adresse.id, username: M }, { id: declare.id, username: "Zoé Durand" }],
+    pseudos_masques: [{ id: google.id, username: "ju74" }, { id: pseudo.id, username: "Léane" }, { id: adresse.id, username: "vieux@exemple.fr" }],
+    telemetry_events: tous.map((u, i) => ({ env: "production", type: "session", action: "start", device_id: "app-" + i, auth_uid: u.id, received_at: iso(maintenant - 1000 - i), meta: {} })),
+  });
+  await monter({ utilisateurs: [PILOTE, ...tous], tables: tables() });
+  const attendu = ["Julie Martin", "Léane", M, "Zoé Durand"].sort();
+  const lire = async () => ({
+    ouvertures: (await action({ action: "ouvertures", page: 1 })).corps.appareils,
+    connectes: (await action({ action: "connectes", page: 1 })).corps.comptes,
+    inscrits: (await action({ action: "inscrits", page: 1 })).corps.comptes,
+    accueil: (await action({ action: "etat" })).corps.activation.nouveaux,
+  });
+  const l = await lire();
+  for (const [ou, liste] of Object.entries(l)) assert.deepEqual(liste.map((c) => c.nom).sort(), attendu, ou);
+  assert.ok(!JSON.stringify(l).includes("@"), "jamais une adresse, même écrite à la place du nom");
+  assert.deepEqual(ecrituresHorsMarque(), [], "lire n'écrit rien : dans l'app, le membre reste masqué");
+  banc.base.panne = (q) => (q.table === "pseudos_masques" ? { message: "inaccessible" } : null);
+  const d = await action({ action: "ouvertures", page: 1 });
+  assert.equal(d.status, 200);
+  assert.deepEqual(d.corps.appareils.map((c) => c.nom).sort(), ["Julie Martin", M, M, "Zoé Durand"].sort(), "archive illisible : la liste reste, le libellé aussi");
+});
+
 // ═══ LA VEILLE — ce qui fait sonner le téléphone ════════════════════════════
 
 test("㉗ veille : réservée au secret serveur, elle ne rend que { ok: true } ; elle prend son créneau, note l'état, bat — et ne sonne pas quand tout va bien", async () => {

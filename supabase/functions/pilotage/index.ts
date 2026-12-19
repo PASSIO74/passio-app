@@ -42,7 +42,7 @@ import {
   aReparer, titreReparation, corpsReparation, estReparation, REPARATIONS_MAX, COMMENTAIRE_CONFIER, dejaConfiee, compterAudience,
   activation, compteMesurable, dateUtc, GESTES_ACTIVATION, COHORTE_ACTIVATION_JOURS,
   PLAFONDS, bornesJours, estObjetAbsent, MAX_LIGNES_POSTGREST, COMPTE_PILOTE, estAveugle, mesureAveugle,
-  tenirVerdict, verdictAffiche, tendance, fenetreMiseEnLigne, aFaire, compteCree, comptesRecents, COMPTES_RECENTS_MAX,
+  tenirVerdict, verdictAffiche, tendance, fenetreMiseEnLigne, aFaire, compteCree, comptesRecents, COMPTES_RECENTS_MAX, NOM_MASQUE, nomDuCompte, demasquerProfils,
   pageInscrits, INSCRITS_PAR_PAGE, debutJourParis, connectesDuJour, nommerConnectes, CONNECTES_PAR_PAGE, ouverturesDuJour, resumerOuvertures, nommerOuvertures, resumerDetailOuverture, canariDu, ligneCanari, bandePassanteEstimee, coutMensuel, resumerPr, croissanceInscrits,
   EVT_GESTE, RELANCE_SUIVIE_MS, resumerRuns, tentativesARelire, runATranche, TENTATIVES_RELUES_MAX, EVENEMENTS_RUNS, partielGithub, RUNS_DU_VOYANT, ISSUES_PAR_FILTRE_MAX, LABELS_SUIVIS, shaValide, PILOTE_GITHUB, seuilsLancement,
   EVT_CANARI, CANARI_LECTURE_MS, CANARI_MARQUES_MAX, marqueCanari, bilanCanari, MIGRATION_TELEMETRIE_CLASSES, remplissage, remplissageAveugle, jaugeRemplissage,
@@ -1398,6 +1398,7 @@ async function lireActivation(admin: Admin) {
   let inscrits = 0, inscritsTronque = false;
   // La marche des utilisateurs (2026-11-04, croissanceInscrits) : les mêmes comptes, par date d'arrivée.
   const arrivees: string[] = [];
+  const nomsCompte = new Map<string, string | null>();
   for (let page = 1; page <= 20; page++) {
     const { data, error } = await admin.auth.admin.listUsers({ page, perPage: 1000 });
     if (error) throw error;
@@ -1409,6 +1410,7 @@ async function lireActivation(admin: Admin) {
       arrivees.push(u.created_at);
       if (dateUtc(u.created_at) < depuis) continue;
       crees++;
+      nomsCompte.set(String(u.id), nomDuCompte(u));
       recents.push({ id: u.id, cree: u.created_at, confirme: !!(u.email_confirmed_at || u.confirmed_at), voie: String((u.app_metadata && u.app_metadata.provider) || "") });
       if (compteMesurable(u, EXTRA)) comptes.push({ id: u.id, cree: u.created_at });
     }
@@ -1443,7 +1445,7 @@ async function lireActivation(admin: Admin) {
     for (const l of lots) gestes.push(...l);
   }
   // Les noms des derniers comptes créés (30 au plus, donc 30 identifiants dans
-  // l'URL) : `username` seulement — jamais l'e-mail. Lecture ratée : la liste
+  // l'URL) : `username`, ou le nom de `demasquer` — jamais l'e-mail. Lecture ratée : la liste
   // part sans les noms et le DIT (`nomLu: false`), elle n'emporte pas le reste.
   const derniers = [...recents].sort((x, y) => dateUtc(y.cree) - dateUtc(x.cree)).slice(0, COMPTES_RECENTS_MAX);
   let profils: { id: string; username: string | null }[] = [], nomsLus = true;
@@ -1451,15 +1453,32 @@ async function lireActivation(admin: Admin) {
     const { data: pr, error: ep } = await admin.from("profiles").select("id,username").in("id", derniers.map((c) => c.id));
     if (ep) nomsLus = false; else profils = (pr || []) as { id: string; username: string | null }[];
   }
+  profils = await demasquer(admin, profils, nomsCompte);
   const nouveaux = comptesRecents(derniers, profils, { nomsLus, avecGeste: new Set(gestes.map((g) => g.uid)), mesures: new Set(pris.map((c) => String(c.id))) });
   return { ...activation(pris, gestes, maintenant), echantillon: sur > ECHANTILLON_MAX ? { sur, pris: pris.length } : null, partiel, crees, nouveaux,
     // Tronquée, la liste ne dirait plus la vérité sur le passé : pas de courbe, plutôt qu'une fausse.
     inscrits: { total: inscrits, tronque: inscritsTronque, ...(inscritsTronque ? {} : croissanceInscrits(arrivees, maintenant)) } };
 }
 
+// ─── Le nom d'un membre masqué (2026-12-19, demasquerProfils) ───────────────
+// Les quatre listes du pilotage passent par ici. Les pseudos archivés ne sont
+// lus que pour les masqués dont le compte ne porte aucun nom ; une lecture ratée
+// laisse le libellé, elle n'emporte pas la liste.
+const nomsDesComptes = (comptes: Record<string, unknown>[]) => new Map<string, string | null>(comptes.map((c) => [String(c.id), nomDuCompte(c)]));
+async function demasquer<T extends { id?: unknown; username?: unknown }>(admin: Admin, profils: T[], nomsCompte: Map<string, string | null>): Promise<T[]> {
+  const restants = profils.filter((p) => p.username === NOM_MASQUE && !nomsCompte.get(String(p.id))).map((p) => String(p.id));
+  const pseudos = new Map<string, string>();
+  if (restants.length) {
+    const { data, error } = await admin.from("pseudos_masques").select("id,username").in("id", restants);
+    if (error) console.warn("pilotage : pseudos archivés illisibles " + String(error.message || error).slice(0, 120));
+    for (const l of data || []) pseudos.set(String(l.id), String(l.username || ""));
+  }
+  return demasquerProfils(profils, nomsCompte, pseudos) as T[];
+}
+
 // ─── Tous les inscrits, par leur NOM (2026-10-24) ───────────────────────────
 // Le toucher sur « inscrits au total » : une page de 100, les plus récents
-// d'abord (pageInscrits), le nom choisi dans l'app et rien d'autre
+// d'abord (pageInscrits), le nom choisi dans l'app ou celui de `demasquer`
 // (comptesRecents : jamais l'e-mail ni l'identifiant). Lue À LA DEMANDE,
 // jamais à chaque relecture de l'état. Au-delà de 50 000 comptes, la liste
 // est tronquée et le dit.
@@ -1467,12 +1486,14 @@ const INSCRITS_PAGES_COMPTES_MAX = 50;
 async function listerInscrits(admin: Admin, corps: Record<string, unknown>) {
   try {
     const tous: { id: string; cree: string; confirme: boolean; voie: string }[] = [];
+    const nomsCompte = new Map<string, string | null>();
     let tronque = false;
     for (let p = 1; p <= INSCRITS_PAGES_COMPTES_MAX; p++) {
       const { data, error } = await admin.auth.admin.listUsers({ page: p, perPage: 1000 });
       if (error) throw error;
       const lot = (data && data.users) || [];
       for (const u of lot) {
+        nomsCompte.set(String(u.id), nomDuCompte(u));
         if (compteCree(u, EXTRA)) tous.push({ id: u.id, cree: u.created_at, confirme: !!(u.email_confirmed_at || u.confirmed_at), voie: String((u.app_metadata && u.app_metadata.provider) || "") });
       }
       if (lot.length < 1000) break;
@@ -1484,6 +1505,7 @@ async function listerInscrits(admin: Admin, corps: Record<string, unknown>) {
       const { data: pr, error: ep } = await admin.from("profiles").select("id,username").in("id", tranche.ids);
       if (ep) nomsLus = false; else profils = (pr || []) as { id: string; username: string | null }[];
     }
+    profils = await demasquer(admin, profils, nomsCompte);
     return json({ total: tranche.total, tronque, page: tranche.page, pages: tranche.pages, parPage: tranche.parPage,
       comptes: comptesRecents(tranche.comptes, profils, { nomsLus, max: tranche.parPage }) });
   } catch (err) {
@@ -1531,13 +1553,13 @@ async function lireConnectesJour(admin: Admin) {
     if (page === INSCRITS_PAGES_COMPTES_MAX) tronque = true;
   }
   const liste = connectesDuJour(comptes, vus, depuis, EXTRA);
-  return { total: liste.length, tronque, depuis: depuisIso, liste };
+  return { total: liste.length, tronque, depuis: depuisIso, liste, nomsCompte: nomsDesComptes(comptes) };
 }
 // Le toucher sur le nombre : les connectés du jour par leur NOM, le dernier venu
 // d'abord, 100 par page, lus À LA DEMANDE.
 async function listerConnectes(admin: Admin, corps: Record<string, unknown>) {
   try {
-    const { tronque, depuis, liste } = await lireConnectesJour(admin);
+    const { tronque, depuis, liste, nomsCompte } = await lireConnectesJour(admin);
     const tranche = pageInscrits(liste, Number(corps.page) || 1, CONNECTES_PAR_PAGE, "vu");
     let profils: { id: string; username: string | null }[] = [], nomsLus = true;
     if (tranche.ids.length) {
@@ -1545,7 +1567,7 @@ async function listerConnectes(admin: Admin, corps: Record<string, unknown>) {
       if (ep) nomsLus = false; else profils = (pr || []) as { id: string; username: string | null }[];
     }
     return json({ total: tranche.total, tronque, depuis, page: tranche.page, pages: tranche.pages, parPage: tranche.parPage,
-      comptes: nommerConnectes(tranche.comptes, profils, { nomsLus }) });
+      comptes: nommerConnectes(tranche.comptes, await demasquer(admin, profils, nomsCompte), { nomsLus }) });
   } catch (err) {
     return json({ error: "Connexions illisibles : " + String((err as { message?: string })?.message || err).slice(0, 120) }, 502);
   }
@@ -1624,7 +1646,7 @@ async function lireOuverturesJour(admin: Admin, avecProfils = false) {
   }
   const liste = ouverturesDuJour(lignes, depuis, comptes, EXTRA);
   const comptesParId = avecProfils ? new Map(comptes.map((c) => [String(c.id), { created_at: c.created_at }])) : null;
-  return { resume: resumerOuvertures(liste), tronque, depuis: depuisIso, liste, comptesParId };
+  return { resume: resumerOuvertures(liste), tronque, depuis: depuisIso, liste, comptesParId, nomsCompte: nomsDesComptes(comptes) };
 }
 
 // Seulement à l'ouverture de la liste et pour la page demandée. Instant figé et
@@ -1660,7 +1682,7 @@ async function lireDetailsOuvertures(admin: Admin, ids: string[], depuis: string
 // d'abord, le NOM du compte quand il y en a un, sinon « sans compte ».
 async function listerOuvertures(admin: Admin, corps: Record<string, unknown>) {
   try {
-    const { resume, tronque, depuis, liste, comptesParId } = await lireOuverturesJour(admin, true);
+    const { resume, tronque, depuis, liste, comptesParId, nomsCompte } = await lireOuverturesJour(admin, true);
     const tranche = pageInscrits(liste, Number(corps.page) || 1, CONNECTES_PAR_PAGE, "vu");
     const uids = [...new Set(tranche.comptes.map((a) => a.uid).filter(Boolean))];
     const details = await lireDetailsOuvertures(admin, tranche.ids, depuis).catch(() => new Map());
@@ -1675,7 +1697,7 @@ async function listerOuvertures(admin: Admin, corps: Record<string, unknown>) {
       }
     }
     return json({ ...resume, tronque, depuis, page: tranche.page, pages: tranche.pages, parPage: tranche.parPage,
-      appareils: nommerOuvertures(tranche.comptes, profils, { nomsLus, details, comptesParId: profilsLus ? comptesParId : null }) });
+      appareils: nommerOuvertures(tranche.comptes, await demasquer(admin, profils, nomsCompte), { nomsLus, details, comptesParId: profilsLus ? comptesParId : null }) });
   } catch (err) {
     return json({ error: "Ouvertures illisibles : " + String((err as { message?: string })?.message || err).slice(0, 120) }, 502);
   }
