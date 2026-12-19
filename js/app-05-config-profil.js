@@ -2330,11 +2330,11 @@ function _ligneMembreGroupe(c, uid, enAttente) {
     : '<span style="width:40px;height:40px;border-radius:50%;background:' + escapeHtml((p && p.color) || "#8b5cf6") + ';display:flex;align-items:center;justify-content:center;font-size:18px;">' + escapeHtml((p && p.emoji) || "👤") + '</span>';
   var estCreateur = !!(c.createdBy && c.createdBy === uid);
   return '<div class="grp-membre" data-membre="' + escapeHtml(uid) + '" style="display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border);">' +
-    `<button type="button" class="grp-membre-profil" aria-label="Voir le profil de ${escapeHtml(nom)}" onclick="openUserProfile('${escapeJsArg(uid)}','seed')">` +
+    `<button type="button" class="grp-membre-profil" aria-label="Voir le profil de ${escapeHtml(qui.nom || "ce membre")}" onclick="openUserProfile('${escapeJsArg(uid)}','seed')">` +
       avatar + '<span><strong>' + escapeHtml(nom) + '</strong>' +
       (estCreateur ? '<small>A créé le groupe</small>' : '') +
     '</span></button>' +
-    ((jeCree && !estCreateur) ? '<button class="btn ghost grp-retirer" style="min-height:44px;font-size:13px;padding:0 14px;color:#b91c1c;border-color:rgba(185,28,28,0.35);" onclick="confirmerRetraitMembre(\'' + escapeJsArg(convId) + '\',\'' + escapeJsArg(uid) + '\',\'' + escapeJsArg(nom) + '\')">Retirer</button>' : '') +
+    ((jeCree && !estCreateur) ? '<button class="btn ghost grp-retirer" style="min-height:44px;font-size:13px;padding:0 14px;color:#b91c1c;border-color:rgba(185,28,28,0.35);" onclick="confirmerRetraitMembre(\'' + escapeJsArg(convId) + '\',\'' + escapeJsArg(uid) + '\',\'' + escapeJsArg(qui.nom) + '\')">Retirer</button>' : '') +
   '</div>';
 }
 
@@ -2367,7 +2367,7 @@ function _renderGroupMembersModal(convId) {
   }).join(" ");
 
   // Utilisateurs non encore membres
-  var nonMembers = seedUsers.filter(function(u) { return !memberIds.includes(u.id); });
+  var nonMembers = seedUsers.filter(function(u) { return !memberIds.includes(u.id) && !(typeof isBlocked === "function" && isBlocked(u.id)); });
 
   function buildNonMembersHTML(filter) {
     var filtered = filter ? nonMembers.filter(function(u) {
