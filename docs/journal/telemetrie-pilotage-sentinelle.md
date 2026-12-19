@@ -3226,3 +3226,14 @@ dans le code (`.from("x")`, `.rpc("x")`) : `endpoint` vient du client et ne se r
 elle attendait pour toujours. `fusionner()` la ferme et la rouvre d'abord au nom du pilote (`relancerTests`),
 seulement sur une branche `claude/issue-<n>-<run>` de ce dépôt dont aucune exécution n'est partie.
 Bancs : `sentinelle-detecter.test.mjs` (« appel api en clair »), `pilotage-chemins.test.mjs` ⑱ ter.
+
+## 👤 PILOTAGE — TOUCHER UNE PERSONNE OUVRE SON PROFIL (2026-12-19)
+
+Demande de Benjamin : « cliquer sur les profils et que ça ouvre leur page profil dans l'app direct ». Les
+listes ne rendaient délibérément aucun identifiant ; elles rendent désormais `uid` (`uidProfil`), l'uuid que
+l'app publie déjà dans ses liens de profil, à la seule adresse autorisée du pilotage. La page en fait un lien
+`/#user-<uuid>` (`zoneProfil`), après avoir revérifié la forme. Verrous : `pilotage.test.mjs` (« profil à
+ouvrir »), `pilotage-chemins.test.mjs`, `pilotage-nuage.spec.js` (« toucher une personne »).
+
+**Règle : l'e-mail et l'identifiant d'APPAREIL ne sortent toujours pas ; l'app garde ses propres règles
+(compte privé, blocage, « Membre en vérification ») : le pilotage ouvre un profil, il n'y donne aucun droit.**

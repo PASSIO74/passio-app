@@ -1021,7 +1021,7 @@ test("㉕ retour arrière : sans jeton Netlify → 501 ; cible mal formée → 4
   assert.deepEqual(banc.netlify.restaurations, ["aaaaaaaaaaaaaaaaaaaaaaa1"], "un double appui ne retire pas deux versions");
 });
 
-test("㉖ inscrits : des noms, jamais une adresse ni un identifiant ; les comptes de test et l'éditeur n'y sont pas", async () => {
+test("㉖ inscrits : des noms et leur profil, jamais une adresse ; les comptes de test et l'éditeur n'y sont pas", async () => {
   const membre = { id: "44444444-4444-4444-8444-444444444444", email: "zoe@exemple.fr", email_confirmed_at: "2026-11-01T00:00:00Z", created_at: "2026-11-01T00:00:00Z", app_metadata: { provider: "google" } };
   const e2e = { id: "55555555-5555-4555-8555-555555555555", email: "robot@passio-e2e.test", email_confirmed_at: "2026-11-02T00:00:00Z", created_at: "2026-11-02T00:00:00Z" };
   await monter({ utilisateurs: [PILOTE, membre, e2e], tables: { profiles: [{ id: membre.id, username: "Zoé d'Annecy" }, { id: PILOTE.id, username: "Benjamin" }] } });
@@ -1030,7 +1030,8 @@ test("㉖ inscrits : des noms, jamais une adresse ni un identifiant ; les compte
   assert.equal(r.corps.total, 1);
   assert.deepEqual(r.corps.comptes.map((c) => c.nom), ["Zoé d'Annecy"]);
   const texte = JSON.stringify(r.corps);
-  assert.ok(!texte.includes("@") && !texte.includes(membre.id), "ni e-mail ni identifiant");
+  assert.ok(!texte.includes("@"), "pas d'e-mail");
+  assert.equal(r.corps.comptes[0].uid, membre.id, "le profil à ouvrir");
 });
 
 const { debutJourParis } = M_PILOTAGE;
@@ -1072,7 +1073,8 @@ test("connectés aujourd'hui (2026-11-26) : le nombre à l'accueil, la liste par
   assert.equal(r.corps.total, 3);
   assert.deepEqual(r.corps.comptes.map((c) => c.nom), ["Max", "Zoé d'Annecy", "Nina"], "le dernier venu d'abord ; le battement compte");
   const texte = JSON.stringify(r.corps);
-  assert.ok(!texte.includes("@") && !texte.includes(venu.id), "ni e-mail ni identifiant");
+  assert.ok(!texte.includes("@"), "pas d'e-mail");
+  assert.equal(r.corps.comptes[1].uid, venu.id, "le profil à ouvrir");
   assert.deepEqual(ecrituresHorsMarque(), [], "lire n'écrit rien");
 });
 
@@ -1142,7 +1144,9 @@ test("ouvertures aujourd'hui (2026-11-27) : le 3ᵉ nombre compte TOUT appareil 
   const degrade = await action({ action: "ouvertures", page: 2 });
   assert.equal(degrade.status, 200);
   assert.ok(degrade.corps.appareils.some(a => a.nom === "Marc R" && !a.profil && a.detail === null));
-  assert.ok(!texte.includes("@") && !texte.includes(zoe.id) && !texte.includes("app-"), "ni e-mail, ni identifiant, ni appareil");
+  assert.ok(!texte.includes("@") && !texte.includes("app-"), "ni e-mail ni appareil");
+  assert.equal(vus.find((a) => a.nom === "Zoé d'Annecy").uid, zoe.id, "le profil à ouvrir");
+  assert.ok(vus.filter((a) => !a.compte).every((a) => a.uid === null), "sans compte : rien à ouvrir");
   assert.deepEqual(ecrituresHorsMarque(), [], "lire n'écrit rien");
 });
 

@@ -1908,8 +1908,8 @@ export function sqlActivation(cohorteJours = COHORTE_ACTIVATION_JOURS) {
 
 // ─── LES COMPTES CRÉÉS, PAR LEUR NOM (2026-10-23) ───────────────────────────
 // Demande de Benjamin : voir sur le téléphone QUI s'est inscrit. Le pilote voit
-// le NOM choisi dans l'app (`profiles.username`) — jamais l'adresse e-mail, ni
-// l'identifiant. Un membre qui n'a pas encore déclaré son nom est masqué dans
+// le NOM choisi dans l'app (`profiles.username`) — jamais l'adresse e-mail —, et
+// l'identifiant du profil (`uid`, 2026-12-19), pour l'ouvrir dans l'app. Un membre qui n'a pas encore déclaré son nom est masqué dans
 // l'app ; ici, et ici seulement, il garde un nom (`demasquerProfils`). Mêmes exclusions que l'entonnoir (`compteCree` : ni
 // tests e2e, ni éditeur, ni anonymes, ni supprimés). Le nom est écrit par la
 // personne : la page le rend en TEXTE.
@@ -1942,6 +1942,12 @@ export function demasquerProfils(profils, nomsCompte = new Map(), pseudos = new 
     return { ...p, username: nomMontrable(nomsCompte.get(id)) || nomMontrable(pseudos.get(id)) || NOM_MASQUE };
   });
 }
+// ─── TOUCHER UN NOM OUVRE SON PROFIL (2026-12-19) ───────────────────────────
+// Demande de Benjamin. L'identifiant est celui que l'app publie déjà dans ses
+// liens de profil (`/#user-<uuid>`). Sans ligne `profiles`, rien à ouvrir : null.
+// Noms illisibles : on ne sait pas, le lien reste (l'app dira si le profil manque).
+const RE_COMPTE = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const uidProfil = (id, profils, nomsLus) => (id != null && RE_COMPTE.test(String(id)) && (!nomsLus || profils.has(String(id))) ? String(id) : null);
 const VOIES = { google: "Google", email: "e-mail" };
 /**
  * `recents` : `{ id, cree, confirme, voie }` (comptes créés, déjà filtrés) ;
@@ -1957,6 +1963,7 @@ export function comptesRecents(recents, profils, { nomsLus = true, avecGeste = n
     .map((c) => {
       const id = String(c.id);
       return {
+        uid: uidProfil(id, noms, nomsLus),
         nom: nomsLus ? (borne(noms.get(id), 60) || null) : null,
         nomLu: !!nomsLus,
         cree: new Date(dateUtc(c.cree)).toISOString(),
@@ -2082,6 +2089,7 @@ export function connectesDuJour(comptes, vus, depuis, extra = "") {
 export function nommerConnectes(liste, profils, { nomsLus = true } = {}) {
   const noms = new Map((profils || []).filter((p) => p && p.id != null).map((p) => [String(p.id), p.username]));
   return (liste || []).filter((c) => c && c.id != null && Number.isFinite(dateUtc(c.vu))).map((c) => ({
+    uid: uidProfil(c.id, noms, nomsLus),
     nom: nomsLus ? (borne(noms.get(String(c.id)), 60) || null) : null,
     nomLu: !!nomsLus,
     vu: new Date(dateUtc(c.vu)).toISOString(),
@@ -2175,11 +2183,12 @@ export function resumerOuvertures(liste) {
   const l = liste || [];
   return { total: l.length, avecCompte: l.filter((a) => a && a.uid).length, ouvertures: l.reduce((n, a) => n + (Number(a && a.ouvertures) || 0), 0) };
 }
-/** Les appareils pour l'écran : le NOM du compte s'il y en a un, jamais l'appareil ni l'identifiant. */
+/** Les appareils pour l'écran : le NOM du compte s'il y en a un et son profil (`uid`), jamais l'appareil. */
 export function nommerOuvertures(liste, profils, { nomsLus = true, details = null, comptesParId = null } = {}) {
   const parId = new Map((profils || []).filter((p) => p && p.id != null).map((p) => [String(p.id), p]));
   return (liste || []).filter((a) => a && Number.isFinite(dateUtc(a.vu))).map((a) => ({
     compte: !!a.uid,
+    uid: uidProfil(a.uid, parId, nomsLus),
     nom: a.uid && nomsLus ? (borne(parId.get(String(a.uid))?.username, 60) || null) : null,
     nomLu: !a.uid || !!nomsLus,
     ouvertures: Math.max(0, Number(a.ouvertures) || 0),

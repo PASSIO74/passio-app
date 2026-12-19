@@ -1479,7 +1479,7 @@ async function demasquer<T extends { id?: unknown; username?: unknown }>(admin: 
 // ─── Tous les inscrits, par leur NOM (2026-10-24) ───────────────────────────
 // Le toucher sur « inscrits au total » : une page de 100, les plus récents
 // d'abord (pageInscrits), le nom choisi dans l'app ou celui de `demasquer`
-// (comptesRecents : jamais l'e-mail ni l'identifiant). Lue À LA DEMANDE,
+// (comptesRecents : jamais l'e-mail). Lue À LA DEMANDE,
 // jamais à chaque relecture de l'état. Au-delà de 50 000 comptes, la liste
 // est tronquée et le dit.
 const INSCRITS_PAGES_COMPTES_MAX = 50;

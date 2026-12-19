@@ -24,6 +24,9 @@
   son nom reste masqué dans l'app ; dans les listes du pilotage, il paraît sous le nom de son compte
   (Google ou inscription), à défaut sous son ancien pseudo (`pseudos_masques`, lu par `service_role`).
   Jamais l'e-mail. Rien n'est écrit en base. Logique : `demasquerProfils` ; lecture : `demasquer`.
+- **Toucher une personne ouvre son profil dans l'app (2026-12-19).** Dans les quatre listes, la ligne est
+  un lien `/#user-<uuid>` (routeur `_ouvrirLienPartage`, app-06), ouvert dans un autre onglet. La fonction
+  rend donc `uid`, `null` sans ligne `profiles` : la ligne reste alors du texte, comme « Sans compte ».
 - **À côté, les connectés du jour (2026-11-26).** Les comptes venus depuis minuit, heure de Paris
   (`debutJourParis`), remis à zéro chaque nuit. Toucher le nombre ouvre la liste par nom, le dernier
   venu d'abord avec son heure (action `connectes`, lue à la demande). « Venu » = un passage
