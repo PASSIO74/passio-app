@@ -1445,7 +1445,7 @@ async function lireActivation(admin: Admin) {
     for (const l of lots) gestes.push(...l);
   }
   // Les noms des derniers comptes créés (30 au plus, donc 30 identifiants dans
-  // l'URL) : `username` seulement — jamais l'e-mail. Lecture ratée : la liste
+  // l'URL) : `username`, ou le nom de `demasquer` — jamais l'e-mail. Lecture ratée : la liste
   // part sans les noms et le DIT (`nomLu: false`), elle n'emporte pas le reste.
   const derniers = [...recents].sort((x, y) => dateUtc(y.cree) - dateUtc(x.cree)).slice(0, COMPTES_RECENTS_MAX);
   let profils: { id: string; username: string | null }[] = [], nomsLus = true;
@@ -1478,7 +1478,7 @@ async function demasquer<T extends { id?: unknown; username?: unknown }>(admin: 
 
 // ─── Tous les inscrits, par leur NOM (2026-10-24) ───────────────────────────
 // Le toucher sur « inscrits au total » : une page de 100, les plus récents
-// d'abord (pageInscrits), le nom choisi dans l'app et rien d'autre
+// d'abord (pageInscrits), le nom choisi dans l'app ou celui de `demasquer`
 // (comptesRecents : jamais l'e-mail ni l'identifiant). Lue À LA DEMANDE,
 // jamais à chaque relecture de l'état. Au-delà de 50 000 comptes, la liste
 // est tronquée et le dit.

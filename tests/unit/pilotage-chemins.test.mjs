@@ -1080,7 +1080,7 @@ test("le nom, pas « Membre en vérification » (2026-12-19) : les quatre listes
   const iso = (ms) => new Date(ms).toISOString(), maintenant = Date.now();
   const M = "Membre en vérification";
   const compte = (n, meta) => ({ id: n + n.repeat(7) + "-4444-4444-8444-444444444444", email: "u" + n + "@exemple.fr", email_confirmed_at: iso(maintenant - 864e5), created_at: iso(maintenant - 864e5), app_metadata: { provider: "google" }, user_metadata: meta });
-  const google = compte("1", { full_name: "Julie Martin", name: "autre" }), pseudo = compte("2", {}), adresse = compte("3", { name: "u3@exemple.fr" }), declare = compte("4", { full_name: "Nom Google" });
+  const google = compte("1", { full_name: "Julie Martin", name: "autre" }), pseudo = compte("2", { full_name: "\u200b", name: M }), adresse = compte("3", { name: "u3@exemple.fr" }), declare = compte("4", { full_name: "Nom Google" });
   const tous = [google, pseudo, adresse, declare];
   const tables = () => ({
     profiles: [{ id: google.id, username: M }, { id: pseudo.id, username: M }, { id: adresse.id, username: M }, { id: declare.id, username: "Zoé Durand" }],

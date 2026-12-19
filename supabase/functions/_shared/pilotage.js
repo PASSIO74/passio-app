@@ -1924,7 +1924,11 @@ export const COMPTES_RECENTS_MAX = 30;
 // dans l'app, les autres membres voient toujours le libellé.
 export const NOM_MASQUE = "Membre en vérification";
 /** Un nom montrable, ou null : jamais une adresse e-mail (certains comptes en portent une pour nom). */
-const nomMontrable = (v) => (typeof v === "string" && !v.includes("@") && borne(v, 60)) || null;
+const nomMontrable = (v) => {
+  if (typeof v !== "string") return null;
+  const t = borne(v.replace(/\p{C}/gu, ""), 60);   // ni contrôle, ni caractère invisible
+  return t && t !== NOM_MASQUE && !/[@＠]/.test(t) ? t : null;
+};
 /** Le nom que porte un compte d'auth (`user_metadata`, écrit par la personne ou par Google). */
 export function nomDuCompte(u) {
   const m = (u && u.user_metadata) || {};
