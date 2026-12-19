@@ -704,6 +704,37 @@ test("connectés aujourd'hui (2026-11-26) : à côté du total, ils ouvrent la l
   await expect(page.locator("#accueil")).toBeVisible();
 });
 
+test("toucher une personne ouvre son profil dans l'app (2026-12-19) : les quatre listes, dans un autre onglet ; identifiant absent ou forgé = simple texte", async ({ page, context }) => {
+  const A = "44444444-4444-4444-8444-444444444444", FORGE = 'javascript:alert(1)//' + A;
+  const t = new Date().toISOString();
+  const c = (uid) => ({ uid, compte: true, nom: "Lou", nomLu: true, vu: t, premier: t, ouvertures: 1, cree: t, confirme: true, voie: "Google", actif: null });
+  const lot = [c(A), c(null), c(FORGE)];
+  const r = { total: 3, tronque: false, page: 1, pages: 1, parPage: 100, comptes: lot, appareils: lot };
+  await poserSession(page);
+  await routerFonction(page, [], etat({ activation: { ...BASE.activation, nouveaux: lot }, connectes: { total: 3 }, ouvertures: { total: 3 } }), { connectes: r, ouvertures: r, inscrits: r });
+  await page.goto("/pilotage/");
+  const verifier = async (zone) => {
+    const liens = page.locator(zone + " li.compte a");
+    await expect(page.locator(zone + " li.compte")).toHaveCount(3);
+    await expect(liens, zone).toHaveCount(1);
+    await expect(liens).toHaveAttribute("href", "/#user-" + A);
+    expect((await liens.boundingBox()).height, "zone tactile").toBeGreaterThanOrEqual(44);
+    return liens;
+  };
+  await verifier("#nouveauxComptes");
+  for (const [bouton, zone] of [["#ouverturesJour", "#ouverturesListe"], ["#totalUtilisateurs", "#inscritsListe"], ["#connectesJour", "#connectesListe"]]) {
+    await page.click(bouton);
+    const lien = await verifier(zone);
+    if (zone === "#connectesListe") {
+      // L'app elle-même n'est pas l'objet du test (liens-partage-post-profil l'éprouve) : page vide à sa place.
+      await context.route((u) => u.pathname === "/", (x) => x.fulfill({ contentType: "text/html", body: "app" }));
+      const [onglet] = await Promise.all([context.waitForEvent("page"), lien.click()]);
+      await expect(onglet).toHaveURL(new RegExp("/#user-" + A + "$"));
+      await expect(page.locator(zone), "le pilotage reste ouvert").toBeVisible();
+    } else await page.click("#retour");
+  }
+});
+
 test("connectés aujourd'hui : de grands nombres restent dans l'écran au gabarit iPhone (le second passe dessous s'il le faut), jamais de barre horizontale", async ({ page }) => {
   await poserSession(page);
   const envois = [];
