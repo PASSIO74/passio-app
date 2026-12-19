@@ -104,7 +104,7 @@ test("③ un compte sans vrai nom voit la feuille obligatoire, sans croix, avec 
   const requis = await page.evaluate(() => verifierVraiNomRequis());
   expect(requis).toBe(true);
   await expect(page.locator("#modalContent")).toContainText("PASSIO passe aux vrais noms", { timeout: 5000 });
-  await expect(page.locator("#modalContent")).toContainText("Membre en vérification");
+  await expect(page.locator("#modalContent"), "plus de libellé d'attente (2026-12-19)").not.toContainText("en vérification");
   await expect(page.locator("#modalContent > .modal-close")).toHaveCount(0);
   await expect(page.locator("#modalContent")).toContainText("Me déconnecter");
 });
@@ -171,4 +171,18 @@ test("③ ter la feuille reprend l'ancien nom de l'appareil s'il a la forme « P
   // Un pseudo n'est jamais proposé comme nom.
   await page.evaluate(() => { closeModal(); state.user.name = "Dodie0225"; window._vraiNomPlanifie = false; ouvrirVraiNom(true); });
   await expect(page.locator("#vraiPrenom")).toHaveValue("");
+});
+
+test("③ quater le nom d'attente du serveur remplace l'ancien libellé de l'appareil ; « Nouveau membre » n'est pas proposé (2026-12-19)", async ({ page }) => {
+  await banc(page, { username: "Camille", first_name: null, last_name: null, identite_statut: "a_completer" });
+  const r = await page.evaluate(async () => {
+    state.user.name = "Membre en vérification";
+    const requis = await verifierVraiNomRequis();
+    return { requis, nom: state.user.name };
+  });
+  expect(r).toEqual({ requis: true, nom: "Camille" });
+  await expect(page.locator("#vraiPrenom")).toBeVisible({ timeout: 5000 });
+  await page.evaluate(() => { closeModal(); state.user.name = "Nouveau membre"; ouvrirVraiNom(true); });
+  await expect(page.locator("#vraiPrenom")).toHaveValue("");
+  await expect(page.locator("#vraiNom")).toHaveValue("");
 });
