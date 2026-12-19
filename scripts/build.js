@@ -605,7 +605,9 @@ if (fs.existsSync(presentationDir)) {
 // 11. PAGES PUBLIQUES À ADRESSE FIXE (2026-12-19) — confidentialité, conditions,
 //     mentions légales, suppression de compte, aide : exigées par les stores.
 //     Générées depuis js/legal-textes.js, seule source (scripts/generer-pages-publiques.js).
-if (fs.existsSync(path.join(root, "js", "legal-textes.js"))) {
+//     Les petits projets de test du build ne copient que build.js : sans le
+//     générateur à côté, l'étape se tait (le dépôt, lui, l'a toujours — verrou ⑤).
+if (fs.existsSync(path.join(__dirname, "generer-pages-publiques.js")) && fs.existsSync(path.join(root, "js", "legal-textes.js"))) {
   const nPages = require("./generer-pages-publiques.js").ecrire(root, path.dirname(outPath));
   console.log("  + pages publiques :", nPages, "page(s) générée(s)");
 }

@@ -49,6 +49,7 @@ test("⑤ le build les écrit : <sortie>/<page>/index.html", () => {
     assert.equal(ecrire(racine, sortie), PAGES.length);
     for (const p of PAGES) assert.equal(fs.readFileSync(path.join(sortie, p.dossier, "index.html"), "utf8"), pages[p.dossier]);
     const build = fs.readFileSync(path.join(racine, "scripts", "build.js"), "utf8");
+    assert.ok(fs.existsSync(path.join(racine, "scripts", "generer-pages-publiques.js")), "le générateur est à côté de build.js");
     assert.match(build, /require\("\.\/generer-pages-publiques\.js"\)\.ecrire\(root, path\.dirname\(outPath\)\)/);
   } finally { fs.rmSync(sortie, { recursive: true, force: true }); }
 });
