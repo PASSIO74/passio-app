@@ -602,6 +602,13 @@ if (fs.existsSync(presentationDir)) {
   fs.cpSync(presentationDir, path.join(path.dirname(outPath), "presentation"), { recursive: true });
   console.log("  + presentation/ : copié");
 }
+// 11. PAGES PUBLIQUES À ADRESSE FIXE (2026-12-19) — confidentialité, conditions,
+//     mentions légales, suppression de compte, aide : exigées par les stores.
+//     Générées depuis js/legal-textes.js, seule source (scripts/generer-pages-publiques.js).
+if (fs.existsSync(path.join(root, "js", "legal-textes.js"))) {
+  const nPages = require("./generer-pages-publiques.js").ecrire(root, path.dirname(outPath));
+  console.log("  + pages publiques :", nPages, "page(s) générée(s)");
+}
 console.log("Build OK →", outPath,
   "(", taillePage, "octets servis ) + app/ :", appScripts.length, "scripts (", Buffer.byteLength(appJs),
   "octets, ensemble v=" + appHash + ") + styles.css (", tailleFeuille,
