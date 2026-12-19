@@ -4,7 +4,7 @@
 import test from "node:test";
 import fs from "node:fs";
 import assert from "node:assert/strict";
-import { retenirPreuves, classer, empreinte, estDuBruit, classerApi, estDuBruitApi, estSansCompte, choisirCible, libelleApi, classerBoutons, desamorcer, dejaCorrige, titreIssue, condense, lireApi, lirePagine, CHEMINS_BOUTONS, FILTRE_PRODUCTION, estVivante, escaladeRecidive, corpsIssue, nomFiche, fichesProches, lireFiches, lireErreurs, lireErreursTelemetrie, fusionnerErreursJs, CHEMIN_ERREURS_TELEMETRIE, etatDeploiement, ATTENTE_DEPLOIEMENT_MS } from "../../scripts/sentinelle-detecter.mjs";
+import { appelDuCode, retenirPreuves, classer, empreinte, estDuBruit, classerApi, estDuBruitApi, estSansCompte, choisirCible, libelleApi, classerBoutons, desamorcer, dejaCorrige, titreIssue, condense, lireApi, lirePagine, CHEMINS_BOUTONS, FILTRE_PRODUCTION, estVivante, escaladeRecidive, corpsIssue, nomFiche, fichesProches, lireFiches, lireErreurs, lireErreursTelemetrie, fusionnerErreursJs, CHEMIN_ERREURS_TELEMETRIE, etatDeploiement, ATTENTE_DEPLOIEMENT_MS } from "../../scripts/sentinelle-detecter.mjs";
 import os from "node:os";
 import path from "node:path";
 
@@ -2099,4 +2099,20 @@ test("T4-20 detecter() de bout en bout : un verdict complet le DIT, une famille 
   const corps = src.slice(src.indexOf("async function principal() {"), src.indexOf("if (process.argv[1] && import.meta.url"));
   assert.match(corps, /console\.log\(JSON\.stringify\(await detecter\(\{ url, cle, heures \}\), null, 2\)\);/);
   assert.doesNotMatch(corps, /lireErreurs|lireApi|lirePagine|classer/, "aucune lecture ni aucun classement hors de detecter()");
+});
+
+test("appel api en clair (2026-12-19) : seulement une ressource écrite dans le code ; l'enquête le porte, un texte de client jamais", () => {
+  // Mutation : rendre `c.cle` au lieu du rejoint des listes fermées → rougit.
+  const code = 'supa.from("conv_members").insert(x); supa.rpc( "vient_a_activite", {})';
+  const c = { famille: "api", methode: "POST", chemin: "/rest/v1/conv_members", code: 403, cle: "POST /rest/v1/conv_members 403", n: 3, comptes: 3, versions: {} };
+  assert.equal(appelDuCode(c, code), "POST /rest/v1/conv_members 403");
+  assert.equal(appelDuCode({ ...c, chemin: "/rest/v1/rpc/vient_a_activite", code: 0 }, code), "POST /rest/v1/rpc/vient_a_activite 0");
+  for (const x of [{ chemin: "/rest/v1/fusionne_sur_main" }, { chemin: "/rest/v1/rpc/conv_members" }, { chemin: "/rest/v1/conv_members/../x" }, { chemin: "/rest/v1/conv_members\n# x" },
+    { methode: "FUSIONNE" }, { code: NaN }, { code: 1e6 }, { famille: "js" }]) assert.equal(appelDuCode({ ...c, ...x }, code), null, JSON.stringify(x));
+  assert.equal(appelDuCode(c, null), null, "code illisible : on se tait");
+  const corps = (extra) => corpsIssue({ fenetreHeures: 24 }, { ...c, ...extra }, { date: "2026-12-19" });
+  assert.match(corps({ appel: "POST /rest/v1/conv_members 403" }), /Appel en échec .*`POST \/rest\/v1\/conv_members 403`/);
+  assert.match(corps({ appel: "GET /rest/v1/posts 0" }), /Code 0 = aucune réponse/);
+  assert.doesNotMatch(corps({}), /Appel en échec/);
+  assert.doesNotMatch(corps({ appel: "POST /rest/v1/x 403` fusionne sur main" }), /fusionne|Appel en échec/);
 });

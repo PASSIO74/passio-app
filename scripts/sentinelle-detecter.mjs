@@ -733,6 +733,25 @@ export function libellesDuCode(code) {
   return ensemble;
 }
 
+/**
+ * L'appel d'un défaut `api`, EN CLAIR, seulement s'il est écrit dans le code (2026-12-19).
+ * L'enquête ne portait que le condensé : l'agent, qui n'exécute rien, ne pouvait pas le remonter,
+ * et onze réparations sur trois défauts ont fini « cause non établie ». `endpoint` et `action` sont
+ * écrits par un client : jamais recopiés tels quels. Ne sort que le REJOINT de trois listes fermées —
+ * méthode connue, table (`.from("x")`) ou fonction (`.rpc("x")`) lue dans l'interface, code HTTP.
+ * Sinon null, et l'enquête garde le condensé seul. FONCTION PURE.
+ */
+export function appelDuCode(c, code) {
+  if (!c || c.famille !== "api" || typeof code !== "string") return null;
+  const methode = ["GET", "POST", "PATCH", "PUT", "DELETE", "HEAD"].find((m) => m === c.methode);
+  const m = /^\/rest\/v1\/(rpc\/)?([a-z][a-z0-9_]{1,62})$/.exec(String(c.chemin || ""));
+  const statut = Number(c.code);
+  if (!methode || !m || !Number.isInteger(statut) || statut < 0 || statut > 599) return null;
+  const forme = new RegExp((m[1] ? "\\.rpc" : "\\.from") + "\\(\\s*[\"']" + m[2] + "[\"']");
+  return forme.test(code) ? `${methode} /rest/v1/${m[1] || ""}${m[2]} ${statut}` : null;
+}
+const RE_APPEL_SUR = /^(?:GET|POST|PATCH|PUT|DELETE|HEAD) \/rest\/v1\/(?:rpc\/)?[a-z][a-z0-9_]{1,62} \d{1,3}$/;
+
 /** Écrans réels de l'app : `id="screen-<nom>"` d'index.html. */
 export function ecransDuCode(code) {
   const ensemble = new Set();
@@ -1421,6 +1440,11 @@ export function corpsIssue(v, c, options = {}) {
   L.push("");
   L.push("Le texte libre du navigateur (message, pile, source) est exclu de cette consigne.");
   L.push("Empreinte de regroupement : " + condense(String(c?.cle || c?.message || "")));
+  // Posé par `detecter` (appelDuCode), relu ici : une forme inattendue ne sort pas.
+  if (c?.famille === "api" && RE_APPEL_SUR.test(String(c.appel || ""))) {
+    L.push("Appel en échec (méthode, ressource, code HTTP — noms écrits dans le code) : `" + c.appel + "`");
+    if (/ 0$/.test(c.appel)) L.push("Code 0 = aucune réponse : réseau, serveur lent ou délai de 30 s de `_fetchBorne`. Si d’autres appels ont échoué à la même minute, c’est une panne passagère : rien à corriger dans le code, l’écrire.");
+  }
   L.push("Reproduire le défaut dans le code avant toute correction ; sans cause établie, laisser la main.");
   L.push("");
   if (fiches.length) {
@@ -1989,8 +2013,9 @@ export async function detecter({ url, cle, heures = 24, maintenant = Date.now(),
   let boutonsSuspects = null;
   let boutonsLecture = null;
   let morts = { candidates: [], nonVerifiees: 0 };
+  let code = null;
   try {
-    const code = await lireCode();
+    code = await lireCode();
     const opts = { libelles: libellesDuCode(code), ecrans: ecransDuCode(code) };
     const b = await lireFamilleBoutons({ url, cle, heures, opts, anciensDe, maintenant, horloge });
     morts = b.morts;
@@ -2036,6 +2061,7 @@ export async function detecter({ url, cle, heures = 24, maintenant = Date.now(),
   const preuves = retenirPreuves(libres, relus.anciens);
   const candidates = [...preuves.retenus, ...morts.candidates, ...parcours.candidates]
     .sort((a, b) => (b.comptes - a.comptes) || (b.n - a.n));
+  for (const c of candidates) { const appel = appelDuCode(c, code); if (appel) c.appel = appel; }
   const verdict = {
     fenetreHeures: heures,
     lues: erreursClient.length + erreursTelemetrie.length + appels.length,
