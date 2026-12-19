@@ -172,3 +172,21 @@ test('extraction builtin : accolades dans les templates et regex, fonction async
  assert.throws(()=>extraireFonction('function x(){\n','x'),/introuvable/);
  assert.throws(()=>extraireFonction('function x(){}\nfunction x(){}','x'),/unique/);
 });
+
+// Enquête 5004e39a (2026-12-19) : chaque inscription en attente de validation produisait un 403 sur conv_members.
+// Mutation : retirer la ligne `_accordActivite(ev.id) === false` de _joinEventConversation → rougit (① et ⑤).
+test('discussion : aucune demande d’entrée tant que l’organisation n’a pas validé',async()=>{
+ async function jouer(rpc,gere=false,entre=true){
+  let entrees=0,miroir=0,lectures=0;
+  const c=vm.createContext({window:{_supaReal:true},supa:{rpc:async(n,a)=>{lectures++;assert.equal(n,'vient_a_activite');assert.equal(a.p_event_id,'e');return rpc();}},
+   _canManageEvent:()=>gere,supaJoinEventConversation:async()=>{entrees++;return entre},_ensureLocalEventConv:()=>miroir++});
+  vm.runInContext(fn('_accordActivite')+'\n'+fn('_joinEventConversation'),c);
+  return {ok:await c._joinEventConversation({id:'e',convId:'evgrp_e'}),entrees,miroir,lectures};
+ }
+ assert.deepEqual(await jouer(()=>({data:false})),{ok:false,entrees:0,miroir:0,lectures:1},'① en attente : rien n’est demandé');
+ assert.deepEqual(await jouer(()=>({data:true})),{ok:true,entrees:1,miroir:1,lectures:1},'② validé : on entre');
+ assert.deepEqual(await jouer(()=>({data:true}),false,false),{ok:false,entrees:1,miroir:0,lectures:1},'③ validé mais refusé : le refus reste mesuré');
+ assert.equal((await jouer(()=>({error:{code:'500'}}))).entrees,1,'④ lecture en panne : le serveur tranche');
+ assert.equal((await jouer(()=>{throw Error('hors ligne')})).entrees,1,'④ bis');
+ assert.deepEqual(await jouer(()=>({data:false}),true),{ok:true,entrees:1,miroir:1,lectures:0},'⑤ qui organise n’attend aucun accord');
+});
