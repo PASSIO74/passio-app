@@ -18,7 +18,11 @@ adb logcat -c
 
 vue() { # vue <nom> : capture l'écran et l'arbre d'interface
   adb exec-out screencap -p > "$sortie/$1.png"
-  adb shell uiautomator dump /data/local/tmp/ui.xml >/dev/null
+  adb shell rm -f /data/local/tmp/ui.xml
+  for _ in 1 2 3 4 5; do # l'arbre n'est rendu qu'écran au repos
+    if adb shell uiautomator dump /data/local/tmp/ui.xml 2>&1 | grep -q 'dumped to'; then break; fi
+    sleep 3
+  done
   adb exec-out cat /data/local/tmp/ui.xml > "$sortie/$1.xml"
 }
 
@@ -28,6 +32,9 @@ sleep 4;  vue 01-demarrage
 sleep 45; vue 02-accueil
 adb shell dumpsys activity activities > "$sortie/activites.txt"
 adb logcat -d > "$sortie/logcat.txt"
+
+echo "Affiché : $(grep -oE 'text="[^"]{2,60}"' "$sortie/02-accueil.xml" | head -25 | tr '\n' ' ')"
+grep -E 'topResumedActivity|mResumedActivity' "$sortie/activites.txt" | head -3 || true
 
 echec=0
 if grep -q 'url_bar' "$sortie/02-accueil.xml"; then echo "ECHEC : barre d'adresse visible"; echec=1; fi
