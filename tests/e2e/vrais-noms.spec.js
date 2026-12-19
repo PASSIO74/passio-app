@@ -172,3 +172,17 @@ test("③ ter la feuille reprend l'ancien nom de l'appareil s'il a la forme « P
   await page.evaluate(() => { closeModal(); state.user.name = "Dodie0225"; window._vraiNomPlanifie = false; ouvrirVraiNom(true); });
   await expect(page.locator("#vraiPrenom")).toHaveValue("");
 });
+
+test("③ quater le nom d'attente du serveur remplace l'ancien libellé de l'appareil ; « Nouveau membre » n'est pas proposé (2026-12-19)", async ({ page }) => {
+  await banc(page, { username: "Camille", first_name: null, last_name: null, identite_statut: "a_completer" });
+  const r = await page.evaluate(async () => {
+    state.user.name = "Membre en vérification";
+    const requis = await verifierVraiNomRequis();
+    return { requis, nom: state.user.name };
+  });
+  expect(r).toEqual({ requis: true, nom: "Camille" });
+  await expect(page.locator("#vraiPrenom")).toBeVisible({ timeout: 5000 });
+  await page.evaluate(() => { closeModal(); state.user.name = "Nouveau membre"; ouvrirVraiNom(true); });
+  await expect(page.locator("#vraiPrenom")).toHaveValue("");
+  await expect(page.locator("#vraiNom")).toHaveValue("");
+});

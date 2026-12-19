@@ -13696,6 +13696,8 @@ async function verifierVraiNomRequis() {
     if (r.error || !r.data) { if (r.error && typeof diagLog === "function") diagLog("vrai_nom_lecture " + r.error.message); return false; }
     if (r.data.identite_statut === "a_completer") {
       window._vraiNomRequis = true;
+      // Le nom d'attente vient du serveur : il remplace l'ancien libellé gardé par l'appareil.
+      if (r.data.username && r.data.username !== NOM_EN_VERIFICATION) _appliquerVraiNomLocal(r.data);
       planifierVraiNomRequis();
       return true;
     }
@@ -13732,7 +13734,7 @@ function ouvrirVraiNom(obligatoire) {
   if (!pre.prenom && !pre.nom) {
     var ancien = String((state && state.user && state.user.name) || "").trim();
     var morceaux = ancien.split(/\s+/);
-    if (ancien && ancien !== NOM_EN_VERIFICATION && morceaux.length >= 2) {
+    if (ancien && ancien !== NOM_EN_VERIFICATION && ancien !== "Nouveau membre" && morceaux.length >= 2) {
       var essai = vraiNomLire(morceaux[0], morceaux.slice(1).join(" "));
       if (!essai.erreur) pre = { prenom: essai.prenom, nom: essai.nom };
     }
