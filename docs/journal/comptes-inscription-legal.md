@@ -11,6 +11,7 @@
 
 ## Sommaire
 
+- 🏪 LES TEXTES LÉGAUX ONT UNE ADRESSE — pages publiques exigées par les stores (2026-12-19)
 - 🪪 VRAIS NOMS — FIN DE L'ANONYMAT (2026-12-16)
 - 📲 L'INSTALLATION SE PROPOSE DE NOUVEAU DÈS LA PREMIÈRE OUVERTURE (2026-12-04)
 - 📲 L'INSTALLATION SE PROPOSE À LA CRÉATION DU COMPTE, PLUS À LA PREMIÈRE OUVERTURE (2026-12-03) — remplacée le lendemain
@@ -1035,3 +1036,19 @@ Demande de Benjamin : « parcours d'inscription ». **Mesuré au canal ① le 01
 **À trancher ensuite** : les comptes d'ORGANISATION (un club de lecture, une entreprise) n'ont pas de « vrai prénom » ; ils passent aujourd'hui par le nom de leur responsable. Une page d'organisation tenue par une personne nommée serait la suite logique.
 
 **Verrous** : `tests/e2e/vrais-noms.spec.js` (8) · banc SQL ci-dessus · suites d'inscription mises à jour (`#authPrenom`/`#authNom`).
+
+## 🏪 LES TEXTES LÉGAUX ONT UNE ADRESSE — pages publiques exigées par les stores (2026-12-19)
+
+**Demande de Benjamin** : rendre PASSIO conforme aux conditions du Play Store et de l'App Store avant d'ouvrir les comptes.
+
+**Constat.** Google exige une adresse web pour la politique de confidentialité ET une page web où demander la suppression de son compte ; Apple exige une adresse de politique et une adresse de support. Or ces textes n'existaient que dans des fenêtres de l'application : aucun n'avait d'adresse.
+
+**Ce qui change.** Le build écrit cinq pages statiques, sans script : `/confidentialite/`, `/conditions/`, `/mentions-legales/`, `/suppression-compte/`, `/aide/` (`scripts/generer-pages-publiques.js`, étape 11 de `scripts/build.js`). Les trois premières recopient ce que rendent `passioTextePolitique`, `passioTexteCGU` et `passioTexteMentionsLegales` — `js/legal-textes.js` reste la SEULE source, exécutée dans un bac `vm`.
+
+**Règles.**
+- Ne jamais écrire un texte légal dans le générateur : changer `js/legal-textes.js`, les pages suivent.
+- Les deux pages d'aide ne recopient AUCUNE durée de conservation : elles renvoient au point 8 de la politique (verrou ③).
+- Ces adresses sont données aux stores : ne pas renommer un dossier sans mettre à jour les fiches.
+
+Verrou : `tests/unit/pages-publiques.test.mjs` (5).
+
