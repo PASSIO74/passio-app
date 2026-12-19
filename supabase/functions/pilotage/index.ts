@@ -2084,7 +2084,8 @@ async function fusionner(admin: Admin, n: number, shaVu: unknown) {
   // Née d'un robot, la PR d'une réparation n'a AUCUN test (2026-12-19) : l'armer la laissait « part en
   // ligne » pour toujours, puis « n'arrive pas à partir ». Le geste du pilote lance d'abord ses tests.
   if (r.status === 405 && p.mergeable !== false && await testsJamaisLances(p, shaVu as string)) {
-    if (!(await relancerTests(n, shaVu as string))) return json({ error: "Les tests de ce correctif n'ont pas pu être lancés : rien ne part en ligne. Relis l'écran, puis réessaie ou refuse-le." }, 502);
+    const relance = await relancerTests(n, shaVu as string);
+    if (relance !== "lancee") return json({ error: MOTS_RELANCE[relance] }, relance === "changee" ? 409 : 502);
     p.auto_merge = null; // fermer une PR désarme son auto-fusion : elle se réarme plus bas
   }
   // Les tests tournent encore : un seul geste quand même. GitHub fusionnera SEUL
@@ -2113,8 +2114,8 @@ async function fusionner(admin: Admin, n: number, shaVu: unknown) {
 // GitHub ne lance aucun test sur une PR ouverte par `github-actions` : ses exécutions attendent une
 // approbation (`action_required`) ou n'existent pas. Seulement pour la chaîne de réparation, dans CE
 // dépôt. Illisible = on ne touche à rien.
-async function testsJamaisLances(p: { user?: { login?: string }; head?: { ref?: string } }, tete: string): Promise<boolean> {
-  if (p.user?.login !== "github-actions[bot]" || !/^claude\/issue-\d+-\d+$/.test(String(p.head?.ref || ""))) return false;
+async function testsJamaisLances(p: { user?: { login?: string }; head?: { ref?: string }; base?: { ref?: string } }, tete: string): Promise<boolean> {
+  if (p.user?.login !== "github-actions[bot]" || p.base?.ref !== "main" || !/^claude\/issue-\d+-\d+$/.test(String(p.head?.ref || ""))) return false;
   const r = await gh(`/repos/${DEPOT}/actions/runs?head_sha=${tete}&per_page=100`);
   if (!r.ok) return false;
   const j = await r.json().catch(() => null) as { workflow_runs?: { conclusion?: string | null }[] } | null;
@@ -2123,18 +2124,27 @@ async function testsJamaisLances(p: { user?: { login?: string }; head?: { ref?: 
 
 // Fermer puis rouvrir au nom du pilote : l'événement `reopened` porte son compte et la CI part — le même
 // remède que `relancer-ci-sentinelle` (claude-code.yml). Rien n'est fusionné ici ; la CI décide. Une PR
-// fermée par ce geste ne le reste pas : trois essais. La tête rouverte doit être celle que le pilote a vue.
-async function relancerTests(n: number, tete: string): Promise<boolean> {
-  const poser = (state: string) => gh(`/repos/${DEPOT}/pulls/${n}`, { method: "PATCH", body: JSON.stringify({ state }) });
-  if (!(await poser("closed")).ok) return false;
+// fermée par ce geste ne doit pas le rester : trois essais espacés, puis on DIT qu'elle est fermée (l'écran
+// ne sait pas rouvrir). La tête rouverte doit être celle que le pilote a vue.
+type Relance = "lancee" | "refusee" | "fermee" | "changee";
+const MOTS_RELANCE: Record<Exclude<Relance, "lancee">, string> = {
+  refusee: "Les tests de ce correctif n'ont pas pu être lancés : rien ne part en ligne. Réessaie dans un instant, ou refuse-le.",
+  fermee: "Ce correctif a été fermé pour relancer ses tests, et GitHub n'a pas voulu le rouvrir : rien ne part en ligne. Rouvre-le sur GitHub, ou relance la réparation.",
+  changee: "Ce correctif a changé depuis que tu l'as vu : relis l'écran, puis touche de nouveau.",
+};
+async function relancerTests(n: number, tete: string): Promise<Relance> {
+  const poser = (state: string) => gh(`/repos/${DEPOT}/pulls/${n}`, { method: "PATCH", body: JSON.stringify({ state }) }).catch(() => null);
+  const fermee = await poser("closed");
+  // Un refus net : elle est restée ouverte. Sans réponse, elle est peut-être fermée : on rouvre quand même.
+  if (fermee && !fermee.ok && fermee.status < 500) return "refusee";
   for (let essai = 0; essai < 3; essai++) {
-    const r = await poser("open").catch(() => null);
-    if (r && r.ok) {
-      const q = await r.json().catch(() => null) as { head?: { sha?: string } } | null;
-      return !!q && q.head?.sha === tete;
-    }
+    if (essai) await new Promise((fini) => setTimeout(fini, essai * 500));
+    const r = await poser("open");
+    if (!r || !r.ok) continue;
+    const q = await r.json().catch(() => null) as { head?: { sha?: string } } | null;
+    return q?.head?.sha === tete ? "lancee" : "changee";
   }
-  return false;
+  return "fermee";
 }
 
 // L'auto-fusion native de GitHub, celle que `gh pr merge --auto --squash` arme pour la Sentinelle.

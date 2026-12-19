@@ -113,7 +113,7 @@ const runComplet = (fichier, r) => ({ event: EVENEMENT_HABITUEL[fichier], head_b
 const issue = (x) => ({ state: "open", labels: [], html_url: "https://github.com/" + DEPOT + "/issues/" + x.number, created_at: ilYa(3600e3), user: { login: "github-actions[bot]" }, body: "", ...x, labels: (x.labels || []).map((l) => (typeof l === "string" ? { name: l } : l)) });
 const pr = (x) => ({ number: x.number, state: "open", draft: false, mergeable: true, node_id: "PR_" + x.number, updated_at: ilYa(600e3), auto_merge: null, title: "Correctif " + x.number,
   html_url: "https://github.com/" + DEPOT + "/pull/" + x.number, created_at: ilYa(3600e3), labels: [], user: { login: "github-actions[bot]" },
-  head: { ref: "claude/issue-7-1", sha: sha("c"), repo: { full_name: DEPOT } }, ...x });
+  head: { ref: "claude/issue-7-1", sha: sha("c"), repo: { full_name: DEPOT } }, base: { ref: "main" }, ...x });
 function githubCalme() {
   return { issues: [], pulls: [], commentaires: {}, runs: { "deploy.yml": [run()], "sentinelle-autonome.yml": [run()], "veille-production.yml": [run()], "securite.yml": [run({ le: ilYa(3 * 864e5) })], "edge-functions.yml": [run({ le: ilYa(2 * 864e5) })] },
     // `tentatives` : { <id du run> : { <n> : la tentative n } } — ce que rend /actions/runs/<id>/attempts/<n>.
@@ -698,12 +698,33 @@ test("⑱ ter « Régler » sur la PR d'un robot sans aucun test : ses tests son
   banc.gh.panne = (m, chemin) => (m === "PATCH" && /\/pulls\/12$/.test(chemin) && n++ > 0 ? { status: 502 } : null);
   const ko = await appeler({ action: "fusionner", numero: 12, sha: sha("c") });
   assert.equal(ko.status, 502);
-  assert.match(ko.corps.error, /rien ne part en ligne/);
+  assert.match(ko.corps.error, /a été fermé .*Rouvre-le sur GitHub/, "restée fermée : l'écran le dit, jamais « réessaie »");
   assert.deepEqual(gestes(), ["closed", "open", "open", "open"]);
   assert.equal(appelsGithub("POST", /\/graphql$/).length, 0);
+  // Fermeture refusée net (droit manquant) : elle est restée ouverte, on ne tente rien de plus.
+  await monter();
+  ouvrirPr({ number: 12 });
+  banc.gh.fusion = refus405; banc.gh.runsDuCommit = [];
+  banc.gh.panne = (m, chemin) => (m === "PATCH" && /\/pulls\/12$/.test(chemin) ? { status: 403 } : null);
+  const droit = await appeler({ action: "fusionner", numero: 12, sha: sha("c") });
+  assert.equal(droit.status, 502);
+  assert.match(droit.corps.error, /Réessaie/);
+  assert.deepEqual(gestes(), ["closed"]);
+  // Un commit arrive pendant la fermeture : rouverte, mais jamais armée sur une version que personne n'a vue.
+  await monter();
+  ouvrirPr({ number: 12 });
+  banc.gh.fusion = refus405; banc.gh.runsDuCommit = [];
+  banc.gh.lenteur = (m, chemin) => { if (m === "PATCH" && /\/pulls\/12$/.test(chemin)) banc.gh.pulls[0].head.sha = sha("e"); };
+  const course = await appeler({ action: "fusionner", numero: 12, sha: sha("c") });
+  banc.gh.lenteur = null;
+  assert.equal(course.status, 409);
+  assert.match(course.corps.error, /changé/);
+  assert.equal(banc.gh.pulls[0].state, "open");
+  assert.equal(banc.gh.pulls[0].auto_merge, null);
   // Une PR humaine, des tests déjà lancés, une lecture refusée : jamais refermée.
   for (const [extra, runs, panne] of [
     [{ user: { login: "PASSIO74" } }, [], null],
+    [{ base: { ref: "autre" } }, [], null],
     [{}, [{ conclusion: "action_required" }, { conclusion: "failure" }], null],
     [{}, [], (m, chemin) => (/head_sha=/.test(chemin) ? { status: 403 } : null)],
   ]) {
