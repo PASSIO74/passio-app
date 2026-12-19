@@ -13,6 +13,7 @@
 
 - 🤖 SENTINELLE AUTONOME — la chaîne tourne dans GitHub, et voici COMMENT ELLE MEURT (2026-09-09)
 - 🔁 RÉPARATION DE LA SENTINELLE — SA PR RETROUVE LA CI PAR UN JOB ISOLÉ (2026-12-02)
+- 🔎 ENQUÊTES `api` SANS ADRESSE ET CORRECTIFS SANS TESTS — LA CHAÎNE TOURNAIT À VIDE (2026-12-19)
 - 🤖 SENTINELLE v2, VEILLE ET DIGEST — ce qui tourne seul pendant les mois de test (2026-09-18)
 - 🔄 PWA — « newestWorker is null » : PREMIER défaut réparé de bout en bout par la chaîne autonome (2026-09-09)
 - 📡 TÉLÉMÉTRIE — UN JETON DE SESSION MORT FAISAIT JETER LES LOTS (2026-09-16)
@@ -3214,3 +3215,14 @@ listes illisibles. Les quatre listes (ouvertures, connectés, inscrits, derniers
 
 **Règle : ce nom est pour le pilotage seul et n'est jamais écrit en base ; il n'est pas une déclaration du
 membre, et une valeur qui contient « @ » n'est jamais un nom.**
+
+## 🔎 ENQUÊTES `api` SANS ADRESSE ET CORRECTIFS SANS TESTS — LA CHAÎNE TOURNAIT À VIDE (2026-12-19)
+
+Trois enquêtes (#1295, #1296, #1310) relancées à répétition, toutes « cause non établie ». Deux causes :
+① l'issue d'un défaut `api` ne portait qu'un condensé, et l'agent ne peut rien exécuter pour le remonter.
+`appelDuCode` y écrit désormais méthode, ressource et code HTTP — seulement quand la ressource est écrite
+dans le code (`.from("x")`, `.rpc("x")`) : `endpoint` vient du client et ne se recopie jamais.
+② « Régler » (bouton du pilotage) armait l'auto-fusion d'une PR née de `github-actions`, qui n'a aucun test :
+elle attendait pour toujours. `fusionner()` la ferme et la rouvre d'abord au nom du pilote (`relancerTests`),
+seulement sur une branche `claude/issue-<n>-<run>` de ce dépôt dont aucune exécution n'est partie.
+Bancs : `sentinelle-detecter.test.mjs` (« appel api en clair »), `pilotage-chemins.test.mjs` ⑱ ter.

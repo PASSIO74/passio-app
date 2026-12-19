@@ -148,6 +148,16 @@ async function github(methode, url, corps) {
     const t = (g.tentatives[m[1]] || {})[m[2]];
     return t ? rep(t) : rep({ message: "Not Found" }, 404);
   }
+  // Les exécutions d'UN commit (`testsJamaisLances`) : par défaut, des tests qui tournent.
+  if (methode === "GET" && chemin === `/repos/${DEPOT}/actions/runs` && q.get("head_sha")) return rep({ workflow_runs: g.runsDuCommit ?? [{ conclusion: null }] });
+  if (methode === "PATCH" && (m = /\/pulls\/(\d+)$/.exec(chemin))) {
+    const x = g.pulls.find((y) => y.number === Number(m[1]));
+    if (!x) return rep({ message: "Not Found" }, 404);
+    x.state = corps.state;
+    if (corps.state === "closed") x.auto_merge = null; // comme GitHub : fermer désarme
+    else g.runsDuCommit = [{ conclusion: null }];      // rouverte par un humain : la CI part
+    return rep(x);
+  }
   if (methode === "GET" && chemin === `/repos/${DEPOT}/pulls`) {
     // Comme GitHub : les plus récentes d'abord (ici, le plus grand numéro), page par page. `pullsIllisible` : un corps qui n'est pas une liste.
     if (g.pullsIllisible) return new Response("<html>coupé", { status: 200, headers: { "Content-Type": "application/json" } });
@@ -664,6 +674,45 @@ test("⑱ commande PÉRIMÉE ou FORGÉE : un correctif qui a CHANGÉ depuis l'é
   assert.equal(gql.corps.variables.tete, sha("e"), "expectedHeadOid : GitHub refuse l'armement si la tête bouge");
   assert.match(gql.corps.query, /expectedHeadOid: \$tete/);
   assert.match(arme.corps.message, /l'écran te le dira/);
+});
+
+// Mutation : retirer l'appel à `testsJamaisLances` de fusionner() → rougit (la PR est armée, ses tests ne partent jamais).
+test("⑱ ter « Régler » sur la PR d'un robot sans aucun test : ses tests sont lancés AVANT d'armer ; réouverture impossible → dit, rien d'armé ; PR humaine ou tests lancés → jamais refermée", async () => {
+  const refus405 = { status: 405, corps: { message: "Required status check is expected." } };
+  const gestes = () => appelsGithub("PATCH", /\/pulls\/12$/).map((a) => a.corps.state);
+  for (const runs of [[], [{ conclusion: "action_required" }, { conclusion: "action_required" }]]) {
+    await monter();
+    ouvrirPr({ number: 12, auto_merge: { merge_method: "squash" } });
+    banc.gh.fusion = refus405; banc.gh.runsDuCommit = runs;
+    const r = await appeler({ action: "fusionner", numero: 12, sha: sha("c") });
+    assert.equal(r.status, 200, JSON.stringify(r.corps));
+    assert.deepEqual(gestes(), ["closed", "open"]);
+    assert.equal(banc.gh.pulls[0].state, "open");
+    assert.ok(banc.gh.pulls[0].auto_merge, "réarmée : la fermeture avait désarmé");
+  }
+  // GitHub refuse la réouverture : trois essais, l'échec est dit, rien n'est armé.
+  await monter();
+  ouvrirPr({ number: 12 });
+  banc.gh.fusion = refus405; banc.gh.runsDuCommit = [];
+  let n = 0;
+  banc.gh.panne = (m, chemin) => (m === "PATCH" && /\/pulls\/12$/.test(chemin) && n++ > 0 ? { status: 502 } : null);
+  const ko = await appeler({ action: "fusionner", numero: 12, sha: sha("c") });
+  assert.equal(ko.status, 502);
+  assert.match(ko.corps.error, /rien ne part en ligne/);
+  assert.deepEqual(gestes(), ["closed", "open", "open", "open"]);
+  assert.equal(appelsGithub("POST", /\/graphql$/).length, 0);
+  // Une PR humaine, des tests déjà lancés, une lecture refusée : jamais refermée.
+  for (const [extra, runs, panne] of [
+    [{ user: { login: "PASSIO74" } }, [], null],
+    [{}, [{ conclusion: "action_required" }, { conclusion: "failure" }], null],
+    [{}, [], (m, chemin) => (/head_sha=/.test(chemin) ? { status: 403 } : null)],
+  ]) {
+    await monter();
+    ouvrirPr({ number: 12, ...extra });
+    banc.gh.fusion = refus405; banc.gh.runsDuCommit = runs; banc.gh.panne = panne;
+    assert.equal((await appeler({ action: "fusionner", numero: 12, sha: sha("c") })).status, 200);
+    assert.deepEqual(gestes(), []);
+  }
 });
 
 test("⑱ bis l'auto-fusion SUIT la branche : la version armée est notée, un correctif qui change APRÈS ton « Régler » se dit en tête de liste — refermer d'un toucher, ou valider la nouvelle version", async () => {
