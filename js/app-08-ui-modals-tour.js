@@ -13129,7 +13129,7 @@ async function supaLoadMyConversations() {
     }
     const lignesMsgs = _lignesConv(msgsRes).filter(function (m) { return m.content == null || typeof m.content === "string"; });
     const lignesMembres = _lignesConv(membersRes);
-    _memoriserProfilsMembres(lignesMembres);
+    if (typeof _memoriserProfilsMembres === "function") _memoriserProfilsMembres(lignesMembres);
     const luJusquA = {};
     _lignesConv(readsRes).forEach(r => { luJusquA[r.conv_id] = supaTs(r.last_read_at) || 0; });
     // Messages d'AUTRES membres postérieurs à ma dernière lecture. Une
@@ -13528,7 +13528,7 @@ async function _handleIncomingConvMessage(r, opts) {
       const { data: convData } = await supa.from("conversations").select("*").eq("id", r.conv_id).maybeSingle();
       const { data: members } = await supa.from("conv_members")
         .select("user_id, profiles(username,emoji,color,avatar_url)").eq("conv_id", r.conv_id);
-      _memoriserProfilsMembres(members);
+      if (typeof _memoriserProfilsMembres === "function") _memoriserProfilsMembres(members);
       const other = (members || []).find(m => m.user_id !== MY_UID);
       if (other?.profiles) {
         _profileCache.set(other.user_id, { username: other.profiles.username, emoji: other.profiles.emoji || "✨", color: other.profiles.color || "#8b5cf6", photoUrl: other.profiles.avatar_url || null });
@@ -13793,7 +13793,7 @@ async function _rtAjoutConversationRecu(r) {
     const { data: convData } = await supa.from("conversations").select("*").eq("id", convId).maybeSingle();
     const { data: members } = await supa.from("conv_members")
       .select("user_id, profiles(username,emoji,color,avatar_url)").eq("conv_id", convId);
-    _memoriserProfilsMembres(members);
+    if (typeof _memoriserProfilsMembres === "function") _memoriserProfilsMembres(members);
     // ⚠️ LA BASE TRANCHE, PAS LA POUSSÉE (relectures du 2026-11-03). Un créateur
     // peut m'ajouter puis me retirer aussitôt (« Suppression admin ») : la
     // poussée de l'ajout arrive quand même. Si la relecture ne me compte pas
