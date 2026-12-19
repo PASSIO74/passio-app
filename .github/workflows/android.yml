@@ -66,10 +66,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           apk=android/app/build/outputs/apk/debug/PASSIO.apk
+          # Le bundle NON SIGNÉ aussi : il est signé hors du dépôt avec la clé d'envoi, puis déposé dans la Play Console.
+          cp android/app/build/outputs/bundle/release/app-release.aab PASSIO-non-signe.aab
           if gh release view android-essai > /dev/null 2>&1; then
-            gh release upload android-essai "$apk" --clobber
+            gh release upload android-essai "$apk" PASSIO-non-signe.aab --clobber
           else
-            gh release create android-essai "$apk" --prerelease --target "$GITHUB_SHA" --title "PASSIO Android (version d'essai)" --notes "Version d'essai, signée d'une clé de test. Pas la version du Play Store."
+            gh release create android-essai "$apk" PASSIO-non-signe.aab --prerelease --target "$GITHUB_SHA" --title "PASSIO Android (version d'essai)" --notes "Version d'essai, signée d'une clé de test. Pas la version du Play Store."
           fi
 
       - name: Garder le bundle et les captures
