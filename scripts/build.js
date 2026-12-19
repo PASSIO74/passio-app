@@ -611,6 +611,17 @@ if (fs.existsSync(path.join(__dirname, "generer-pages-publiques.js")) && fs.exis
   const nPages = require("./generer-pages-publiques.js").ecrire(root, path.dirname(outPath));
   console.log("  + pages publiques :", nPages, "page(s) générée(s)");
 }
+// 12. LIEN APP ANDROID ↔ SITE (.well-known/assetlinks.json, 2026-12-19) — l'empreinte de
+//     la clé de signature du Play Store. Sans ce fichier, l'app Android (dossier android/,
+//     Trusted Web Activity) montre la barre d'adresse et les liens partagés n'ouvrent pas l'app.
+//     Empreinte PUBLIQUE, relevée dans la Play Console (Signature d'application), jamais devinée.
+const lienAndroid = path.join(root, ".well-known", "assetlinks.json");
+if (fs.existsSync(lienAndroid)) {
+  JSON.parse(fs.readFileSync(lienAndroid, "utf8"));   // un JSON cassé arrête le build
+  fs.mkdirSync(path.join(path.dirname(outPath), ".well-known"), { recursive: true });
+  fs.copyFileSync(lienAndroid, path.join(path.dirname(outPath), ".well-known", "assetlinks.json"));
+  console.log("  + .well-known/assetlinks.json : copié");
+}
 console.log("Build OK →", outPath,
   "(", taillePage, "octets servis ) + app/ :", appScripts.length, "scripts (", Buffer.byteLength(appJs),
   "octets, ensemble v=" + appHash + ") + styles.css (", tailleFeuille,

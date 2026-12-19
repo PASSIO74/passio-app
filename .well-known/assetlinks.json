@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "fr.passio.app",
+      "sha256_cert_fingerprints": [
+        "59:10:F1:28:1F:69:00:CF:A3:63:BE:45:04:36:F2:04:31:8F:67:7E:A4:E2:7D:1C:FB:B2:77:68:1A:3D:3C:7C"
+      ]
+    }
+  }
+]
