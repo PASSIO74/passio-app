@@ -30,7 +30,7 @@ jobs:
         working-directory: android
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
-          ./gradlew --no-daemon --stacktrace lintRelease assembleDebug bundleRelease
+          ./gradlew --no-daemon lintRelease assembleDebug bundleRelease
 
       - name: Ouvrir l'app sur un émulateur Android 15
         run: |

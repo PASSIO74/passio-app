@@ -16,7 +16,7 @@ android {
     defaultConfig {
         // Définitif dès la première mise en ligne sur le Play Store.
         applicationId 'fr.passio.app'
-        minSdk 23
+        minSdk 24
         targetSdk 36
         // À augmenter de 1 à chaque envoi au Play Store.
         versionCode 1
