@@ -1,0 +1,87 @@
+name: Application Android
+
+# Compile l'app du Play Store (dossier android/) et l'ouvre sur un émulateur.
+# Ne publie rien et ne signe rien : aucun secret n'est lu ici.
+on:
+  push:
+    paths:
+      - "android/**"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  construire:
+    name: Compiler et essayer l'app Android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write # publier l'APK d'essai en préversion (lien direct, sans compte GitHub)
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compiler (APK d'essai et bundle de publication non signé)
+        working-directory: android
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          ./gradlew --no-daemon lintRelease assembleDebug bundleRelease
+          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/PASSIO.apk
+
+      - name: Garder l'APK à installer (un seul fichier, sans zip)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: android/app/build/outputs/apk/debug/PASSIO.apk
+          archive: false
+          retention-days: 90
+
+      - name: Ouvrir l'app sur un émulateur Android 15
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          outils="$ANDROID_HOME/cmdline-tools/latest/bin"
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$outils:$PATH"
+          image="system-images;android-35;google_apis;x86_64"
+          (yes || true) | sdkmanager --licenses > /dev/null
+          sdkmanager --install emulator "$image" > /dev/null
+          echo no | avdmanager create avd -n passio -k "$image" -d pixel_6
+          nohup emulator -avd passio -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > emulateur.log 2>&1 &
+          if ! timeout 420 bash -c 'until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; do sleep 3; done'; then
+            adb devices; tail -60 emulateur.log; df -h /; ls -l /dev/kvm; exit 1
+          fi
+          android/outils/essai-emulateur.sh android/app/build/outputs/apk/debug/app-debug.apk captures
+
+      - name: Publier l'APK d'essai (préversion « android-essai », seulement si l'essai est vert)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          apk=android/app/build/outputs/apk/debug/PASSIO.apk
+          # Le bundle NON SIGNÉ aussi : il est signé hors du dépôt avec la clé d'envoi, puis déposé dans la Play Console.
+          cp android/app/build/outputs/bundle/release/app-release.aab PASSIO-non-signe.aab
+          if gh release view android-essai > /dev/null 2>&1; then
+            gh release upload android-essai "$apk" PASSIO-non-signe.aab --clobber
+          else
+            gh release create android-essai "$apk" PASSIO-non-signe.aab --prerelease --target "$GITHUB_SHA" --title "PASSIO Android (version d'essai)" --notes "Version d'essai, signée d'une clé de test. Pas la version du Play Store."
+          fi
+
+      - name: Garder le bundle et les captures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: passio-android
+          path: |
+            android/app/build/outputs/bundle/release/app-release.aab
+            android/app/build/reports/lint-results-release.html
+            captures/
+            emulateur.log
+          retention-days: 30
