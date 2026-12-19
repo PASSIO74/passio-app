@@ -13631,8 +13631,10 @@ function picto(nom) {
 // VRAIS NOMS — fin de l'anonymat (2026-12-16, décision de Benjamin)
 // Sur PASSIO, chaque compte porte un prénom et un nom (OBLIGATOIRES).
 // Le SERVEUR est l'autorité (`profiles_vrai_nom`) : il écrit lui-même
-// `profiles.username` = « Prénom Nom » et affiche « Membre en vérification »
-// tant que le nom n'est pas déclaré.
+// `profiles.username` = « Prénom Nom ». Tant que le nom n'est pas déclaré, il
+// affiche l'ancien nom public, à défaut celui du compte (2026-12-19, Benjamin :
+// « pour l'instant on affiche tout »). NOM_EN_VERIFICATION : ancien libellé, qui
+// peut rester dans la copie locale d'un appareil.
 // ⚠️ PAS DE CONTRÔLE DE FORME POUR L'INSTANT (2026-12-17, Benjamin : « enlève le
 // contrôle de vérification, on contrôlera plus tard ») : chiffres, symboles,
 // une seule lettre — tout passe, il faut seulement un prénom ET un nom. Restent
@@ -13739,7 +13741,7 @@ function ouvrirVraiNom(obligatoire) {
     '<div class="modal-title">' + (obligatoire ? 'PASSIO passe aux vrais noms' : 'Mon vrai nom') + '</div>' +
     '<p style="font-size:13px;color:var(--muted);margin:8px 0 12px;line-height:1.5;">' +
       (obligatoire
-        ? 'Sur PASSIO, plus de pseudo ni d’anonymat : chacun apparaît sous son vrai prénom et son vrai nom, et répond de ce qu’il écrit. En attendant, ton pseudo est masqué et ton compte s’affiche « ' + NOM_EN_VERIFICATION + ' ».'
+        ? 'Sur PASSIO, plus de pseudo ni d’anonymat : chacun apparaît sous son vrai prénom et son vrai nom, et répond de ce qu’il écrit. Il te suffit d’indiquer ton prénom et ton nom.'
         : 'Ton nom sur PASSIO est ton vrai prénom et ton vrai nom.') +
     '</p>' +
     '<label class="field"><span>Prénom</span><input type="text" class="input" id="vraiPrenom" maxlength="30" autocomplete="given-name" style="font-size:16px;" value="' + escapeHtml(pre.prenom) + '"/></label>' +

@@ -1033,6 +1033,8 @@ Demande de Benjamin : « parcours d'inscription ». **Mesuré au canal ① le 01
 - « Modifier le profil » : le nom est en lecture seule, bouton « Corriger mon prénom ou mon nom » (absent si `verifie`).
 - CGU art. 3 et politique §2 / §2 ter / §3 : versions 2026-12-16.
 
+**Plus de « Membre en vérification » (2026-12-19).** Benjamin : « pour l'instant on affiche tout et plus tard nous mettrons les vérifications ». `migrations/migration_afficher_les_noms_2026-12-19.sql` : un compte `a_completer` s'affiche sous son ancien nom public (`pseudos_masques`), à défaut le nom de son compte (Google ou inscription), à défaut « Nouveau membre » ; jamais une adresse e-mail ni un mot réservé. Le statut `a_completer` et la feuille qui demande prénom + nom restent. CGU art. 3 : version 2026-12-19. Banc : `tests/sql/migration-afficher-les-noms.test.sh`.
+
 **À trancher ensuite** : les comptes d'ORGANISATION (un club de lecture, une entreprise) n'ont pas de « vrai prénom » ; ils passent aujourd'hui par le nom de leur responsable. Une page d'organisation tenue par une personne nommée serait la suite logique.
 
 **Verrous** : `tests/e2e/vrais-noms.spec.js` (8) · banc SQL ci-dessus · suites d'inscription mises à jour (`#authPrenom`/`#authNom`).

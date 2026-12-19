@@ -104,7 +104,7 @@ test("③ un compte sans vrai nom voit la feuille obligatoire, sans croix, avec 
   const requis = await page.evaluate(() => verifierVraiNomRequis());
   expect(requis).toBe(true);
   await expect(page.locator("#modalContent")).toContainText("PASSIO passe aux vrais noms", { timeout: 5000 });
-  await expect(page.locator("#modalContent")).toContainText("Membre en vérification");
+  await expect(page.locator("#modalContent"), "plus de libellé d'attente (2026-12-19)").not.toContainText("en vérification");
   await expect(page.locator("#modalContent > .modal-close")).toHaveCount(0);
   await expect(page.locator("#modalContent")).toContainText("Me déconnecter");
 });
