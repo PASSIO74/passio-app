@@ -10813,6 +10813,8 @@ async function _submitEventCorps(editId, relacher) {
   _evEffacerErreurs();
   const erreurs = [];
   const erreur = (champ, message) => { if (!erreurs.some((e) => e.champ === champ)) erreurs.push({ champ, message }); };
+  if (contientInterdit(title)) erreur("evTitle", MESSAGE_CONTENU_INTERDIT);
+  if (contientInterdit(desc)) erreur("evDesc", MESSAGE_CONTENU_INTERDIT);
   if (g("evPrice")?.validity?.badInput) erreur("evPrice", "Prix illisible : écris un nombre (ou laisse vide pour gratuit)");
   if (g("evMax")?.validity?.badInput) erreur("evMax", "Nombre de places illisible : écris un nombre entier (ou laisse vide)");
   const prixBrut = String(g("evPrice")?.value || "").trim().replace(",", ".");

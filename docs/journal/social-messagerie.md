@@ -1340,8 +1340,13 @@ seulement laisser signaler et bloquer (motif de refus classique à la validation
   « Scunthorpe » passent.
 - ⚠️ Filtre CLIENT : ce n'est pas une frontière. La frontière reste le signalement et la modération.
 
-**Ce qui n'est PAS couvert** : la biographie, le titre et la description d'une activité, les stories,
-la légende d'une bobine, le chat d'un direct, les aperçus (partage, notification), la messagerie
-privée (non filtrée, par choix). Limites connues : un « @Nom » contenant un mot de la liste est
+Second volet, le même jour : refus aussi sur la biographie (`saveMainProfile`, `savePassionProfile`),
+le titre et la description d'une activité (`_submitEventCorps`, par le mécanisme `erreur(champ, …)`),
+le texte d'une story (`publishStoryFromComposer`) ; masquage de la biographie (`bioEnParagraphesHtml`)
+et de la story affichée. La légende d'une bobine passe par `publishPost`.
+
+**Ce qui n'est PAS couvert** : l'AFFICHAGE du titre et de la description d'une activité (refusés à
+l'écriture seulement), le nom affiché, le chat d'un direct, les aperçus (partage, notification), la
+messagerie privée (non filtrée, par choix). Limites connues : un « @Nom » contenant un mot de la liste est
 masqué ; une lettre + accent combinant échappe au filtre. Aucun essai dans un
 navigateur n'a été fait pour ce lot : seul `tests/unit/filtre-contenus.test.mjs` (4) le verrouille.

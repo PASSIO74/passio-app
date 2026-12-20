@@ -3594,7 +3594,7 @@ window.normaliserTexteMultiligne = normaliserTexteMultiligne;
 // plus n'étirent plus la carte ; son `textContent` peut donc différer de la base
 // (CRLF, espaces de fin). Chaque morceau passe par `escapeHtml`.
 function bioEnParagraphesHtml(texte) {
-  var t = normaliserTexteMultiligne(texte);
+  var t = masquerInterdits(normaliserTexteMultiligne(texte));
   if (!t) return "";
   return t.split(/\n\n/).map(function (p, i) {
     return (i ? '<span class="bio-sep" hidden>\n\n</span>' : "")

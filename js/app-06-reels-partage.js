@@ -2740,6 +2740,7 @@ async function saveMainProfile() {
   // MULTILIGNE (rendue en `white-space: pre-line`), donc elle passe par le
   // normaliseur commun, qui préserve les sauts de ligne écrits.
   const bio      = normaliserTexteMultiligne(document.getElementById("editBio")?.value || "");
+  if (contientInterdit(bio)) { toast(MESSAGE_CONTENU_INTERDIT, "warning"); return; }
   const rsInputs = document.querySelectorAll(".rs-link-input");
   const rsLinks  = [];
   rsInputs.forEach(inp => { if (inp.value.trim()) rsLinks.push({ platform: inp.dataset.platform, url: inp.value.trim() }); });
@@ -4335,6 +4336,7 @@ function _reopenEditPassionAfterPhoto() {
 function savePassionProfile(profileId) {
   const p = (state.user.profiles || []).find(x => x.id === profileId);
   if (!p) { closeModal(); return; }
+  if (contientInterdit(document.getElementById("editPassionBio")?.value || "")) { toast(MESSAGE_CONTENU_INTERDIT, "warning"); return; }
   p.bio = normaliserTexteMultiligne(document.getElementById("editPassionBio")?.value || "");
   saveState();
   if (typeof supaSaveUserState === "function") { try { supaSaveUserState(); } catch(e) {} }

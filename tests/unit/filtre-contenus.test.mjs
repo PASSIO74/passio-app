@@ -57,6 +57,14 @@ test("④ les points de publication refusent, les afficheurs masquent", () => {
   assert.match(corps(fs.readFileSync("js/emoji-misc.js", "utf8"), "_submitReply"), /contientInterdit\(text\)/);
   assert.match(corps(fs.readFileSync("js/app-07-ia-explore-irl.js", "utf8"), "addEventComment"), /contientInterdit\(text\)/);
   assert.match(fs.readFileSync("js/app-05-config-profil.js", "utf8"), /reelCommentInput[\s\S]{0,400}contientInterdit\(text\)/);
+  const app07 = fs.readFileSync("js/app-07-ia-explore-irl.js", "utf8"), app08 = fs.readFileSync("js/app-08-ui-modals-tour.js", "utf8");
+  assert.match(app07, /contientInterdit\(title\)\) erreur\("evTitle"/);
+  assert.match(app07, /contientInterdit\(desc\)\) erreur\("evDesc"/);
+  assert.match(app06, /editBio[\s\S]{0,120}contientInterdit\(bio\)/);
+  assert.match(corps(app06, "savePassionProfile"), /contientInterdit\(/);
+  assert.match(corps(app08, "publishStoryFromComposer"), /contientInterdit\(text\)/);
+  assert.match(app08, /storyContent[\s\S]{0,400}masquerInterdits\(s\.text/);
+  assert.match(corps(app02, "bioEnParagraphesHtml"), /masquerInterdits\(/);
   assert.match(corps(app02, "corpsPublicationHTML"), /masquerInterdits\(/);
   assert.match(corps(app04, "_commentBodyHtml"), /masquerInterdits\(/);
 });
