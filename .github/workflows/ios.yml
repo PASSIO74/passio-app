@@ -37,6 +37,9 @@ jobs:
       - name: Ouvrir l'app sur un simulateur
         run: ios/outils/essai-simulateur.sh ios/build/Build/Products/Debug-iphonesimulator/PASSIO.app captures
 
+      - name: Captures pour la fiche App Store
+        run: ios/outils/captures-store.sh ios/build/Build/Products/Debug-iphonesimulator/PASSIO.app captures
+
       - name: Garder les captures
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

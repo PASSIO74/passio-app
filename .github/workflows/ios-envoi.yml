@@ -1,0 +1,61 @@
+name: Envoi iPhone (TestFlight)
+
+# Signe l'app iPhone et l'envoie à App Store Connect (TestFlight). Rien n'est publié sur l'App Store :
+# la mise en vente reste un geste fait à la main dans App Store Connect.
+# Se déclenche UNIQUEMENT sur une étiquette `ios-envoi-<n>` poussée à la main.
+# Quatre secrets, posés par Benjamin dans les réglages du dépôt (jamais dans le code) :
+#   APPLE_EQUIPE          identifiant d'équipe Apple (10 caractères)
+#   APPLE_CLE_ID          identifiant de la clé App Store Connect
+#   APPLE_CLE_EMETTEUR    identifiant de l'émetteur (Issuer ID)
+#   APPLE_CLE_P8          contenu du fichier .p8 de la clé
+on:
+  push:
+    tags:
+      - "ios-envoi-*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-envoi
+  cancel-in-progress: false
+
+jobs:
+  envoyer:
+    name: Signer et envoyer à TestFlight
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Archiver, signer et envoyer
+        working-directory: ios
+        env:
+          APPLE_EQUIPE: ${{ secrets.APPLE_EQUIPE }}
+          APPLE_CLE_ID: ${{ secrets.APPLE_CLE_ID }}
+          APPLE_CLE_EMETTEUR: ${{ secrets.APPLE_CLE_EMETTEUR }}
+          APPLE_CLE_P8: ${{ secrets.APPLE_CLE_P8 }}
+          NUMERO: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          for nom in APPLE_EQUIPE APPLE_CLE_ID APPLE_CLE_EMETTEUR APPLE_CLE_P8; do
+            if [ -z "${!nom}" ]; then echo "Secret manquant : $nom"; exit 1; fi
+          done
+          cle="$RUNNER_TEMP/cle-apple.p8"
+          printf '%s\n' "$APPLE_CLE_P8" > "$cle"
+          trap 'rm -f "$cle"' EXIT
+          xcodebuild -version
+          xcodebuild -project PASSIO.xcodeproj -scheme PASSIO -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/PASSIO.xcarchive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$cle" -authenticationKeyID "$APPLE_CLE_ID" \
+            -authenticationKeyIssuerID "$APPLE_CLE_EMETTEUR" \
+            DEVELOPMENT_TEAM="$APPLE_EQUIPE" CURRENT_PROJECT_VERSION="$NUMERO" archive -quiet
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/PASSIO.xcarchive" \
+            -exportOptionsPlist outils/OptionsEnvoi.plist -exportPath "$RUNNER_TEMP/envoi" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$cle" -authenticationKeyID "$APPLE_CLE_ID" \
+            -authenticationKeyIssuerID "$APPLE_CLE_EMETTEUR"
+          echo "Version $NUMERO envoyée à App Store Connect."

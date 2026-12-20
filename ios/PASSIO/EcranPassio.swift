@@ -207,6 +207,12 @@ extension EcranPassio: WKNavigationDelegate {
 
     #if DEBUG
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        // Geste de démonstration (outils/captures-store.sh) : un écran à ouvrir avant la capture.
+        if let geste = ProcessInfo.processInfo.environment["PASSIO_GESTE"], !geste.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 12) {
+                webView.evaluateJavaScript(geste) { _, _ in print("GESTE_PASSIO fait") }
+            }
+        }
         // Constat lu par outils/essai-simulateur.sh.
         DispatchQueue.main.asyncAfter(deadline: .now() + 25) {
             let constat = """
