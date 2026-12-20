@@ -19,9 +19,13 @@
   // Le temps que finissent les apparitions lancées par boot() (cartes, landing : 320 ms).
   var POSE_MS = 340;
   var FONDU_MS = 180;
+  // Après boot(), le temps laissé aux vraies publications et stories : sans lui, l'écran se
+  // levait sur les exemples, que le serveur remplaçait aussitôt sous les yeux.
+  var CONTENU_MS = 2500;
 
   var ecran = document.getElementById("ecranLancement");
   var leve = false, quitte = false, minuteur = null;
+  var attendu = false, arrive = false, demarre = false;
 
   function retirer() {
     if (ecran && ecran.parentNode) ecran.parentNode.removeChild(ecran);
@@ -38,13 +42,27 @@
     setTimeout(retirer, FONDU_MS + 40);
   }
 
+  // boot() est fini (app-09).
   function pret() {
-    if (leve || !ecran) return;
+    if (leve || !ecran || demarre) return;
+    demarre = true;
+    clearTimeout(minuteur);
+    var reste = Math.max(POSE_MS, MAX_MS - performance.now());
+    minuteur = setTimeout(lever, attendu && !arrive ? Math.min(CONTENU_MS, reste) : POSE_MS);
+  }
+  // Une lecture du fil est partie : l'attendre. Appelé PENDANT boot() (supaInit, first-run) ;
+  // les chemins sans lecture (landing, session expirée) n'attendent donc rien.
+  function attendre() { if (!demarre) attendu = true; }
+  // Elle est rentrée (ou a échoué) et elle est peinte.
+  function contenu() {
+    if (arrive) return;
+    arrive = true;
+    if (leve || !ecran || !demarre) return;
     clearTimeout(minuteur);
     minuteur = setTimeout(lever, POSE_MS);
   }
 
-  window.PassioLancement = { pret: pret };
+  window.PassioLancement = { pret: pret, attendre: attendre, contenu: contenu };
   if (!ecran) return;
 
   var coupe = window.PASSIO_ECRAN_LANCEMENT === false;

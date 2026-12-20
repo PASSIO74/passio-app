@@ -686,15 +686,19 @@
     if (!s) return;
     // Lecture seule, best-effort : un échec laisse le contenu de démonstration
     // en place, ce qui reste un fil vivant. Aucun `catch` muet — on trace.
+    var lancement = window.PassioLancement;
     try {
       if (typeof supaLoadPosts === "function") {
+        // L'écran de lancement attend ce fil : sinon il se lève sur les exemples.
+        if (lancement) lancement.attendre();
         supaLoadPosts().then(function (posts) {
           if (!Array.isArray(posts) || !posts.length) return;
           var s2 = etat(); if (!s2) return;
           var ids = new Set(posts.map(function (post) { return post.id; }));
           s2.supabasePosts = posts.concat((window._feedExtraPosts || []).filter(function (post) { return !ids.has(post.id); }));
           rendreFil();
-        }).catch(function (e) { journal("posts publics", e); });
+        }).catch(function (e) { journal("posts publics", e); })
+          .then(function () { if (lancement) lancement.contenu(); });
       }
     } catch (e) { journal("posts publics", e); }
     try {
