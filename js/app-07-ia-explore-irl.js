@@ -7823,6 +7823,7 @@ async function addEventComment(eventId) {
   if (!inp) return;
   var text = inp.value.trim();
   if (!text) return;
+  if (contientInterdit(text)) { toast(MESSAGE_CONTENU_INTERDIT, "warning"); return; }
   // Sujet 199 : un exemple n'a pas de discussion en base — le texte RESTE dans le champ.
   if (_interactionExempleRefusee(eventId)) return;
   inp.value = "";

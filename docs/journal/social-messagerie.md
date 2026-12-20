@@ -1329,8 +1329,10 @@ seulement laisser signaler et bloquer (motif de refus classique à la validation
 - Une seule liste, dans app-02 (`FILTRE_CONTENUS_MOTS`, `FILTRE_CONTENUS_EXPRESSIONS`) : injures
   haineuses et insultes visant une personne. Les jurons courants sans cible (« merde », « putain »)
   n'y sont PAS, délibérément.
-- `contientInterdit(texte)` refuse au point de publication : `publishPost`, `submitComment`,
-  `submitCommentSheet`. L'auteur lit `MESSAGE_CONTENU_INTERDIT` et corrige.
+- `contientInterdit(texte)` refuse aux HUIT points d'écriture : `publishPost`, `submitComment`,
+  `submitCommentSheet`, `enregistrerTextePublication`, `editCommentEntry`, `_submitReply`,
+  `addEventComment`, commentaire de bobine. L'auteur lit `MESSAGE_CONTENU_INTERDIT` et corrige.
+  ⚠️ La contre-revue en avait trouvé cinq oubliés : publier « ok » puis MODIFIER en injure passait.
 - `masquerInterdits(texte)` masque à l'affichage : `corpsPublicationHTML` et `_commentBodyHtml`.
 - ⚠️ Le masquage CONSERVE LA LONGUEUR (une puce par caractère) : les mentions d'une publication se
   repèrent par position dans le texte.
@@ -1339,5 +1341,7 @@ seulement laisser signaler et bloquer (motif de refus classique à la validation
 - ⚠️ Filtre CLIENT : ce n'est pas une frontière. La frontière reste le signalement et la modération.
 
 **Ce qui n'est PAS couvert** : la biographie, le titre et la description d'une activité, les stories,
-les commentaires d'activité, la messagerie privée (non filtrée, par choix). Aucun essai dans un
+la légende d'une bobine, le chat d'un direct, les aperçus (partage, notification), la messagerie
+privée (non filtrée, par choix). Limites connues : un « @Nom » contenant un mot de la liste est
+masqué ; une lettre + accent combinant échappe au filtre. Aucun essai dans un
 navigateur n'a été fait pour ce lot : seul `tests/unit/filtre-contenus.test.mjs` (4) le verrouille.

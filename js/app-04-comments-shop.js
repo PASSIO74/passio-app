@@ -106,6 +106,7 @@ async function enregistrerTextePublication(postId) {
   if (!champ || !p) return;
   var texte = String(champ.value || "").trim().slice(0, champ.maxLength);
   if (!texte && !p.isReel && !p.image && !p.video && !p.audio) { toast("Écris quelque chose, ou supprime la publication"); return; }
+  if (contientInterdit(texte)) { toast(MESSAGE_CONTENU_INTERDIT, "warning"); return; }
   // ⚠️ LE TEXTE DE RÉFÉRENCE EST CELUI DU SERVEUR (2026-12-14, suite de #1258).
   // Avant #1258, une correction partait « sur cet appareil » seulement et
   // réécrivait TOUTES les copies : relue de la copie locale, la même correction
@@ -2915,6 +2916,7 @@ function editCommentEntry(threadId, commentId) {
     ev.stopPropagation();
     var v = (ta.value || "").trim();
     if (!v) { toast("Le commentaire ne peut pas être vide"); return; }
+    if (contientInterdit(v)) { toast(MESSAGE_CONTENU_INTERDIT, "warning"); return; }
     if (v === cur) { _refreshCommentThreadUINow(threadId); return; }
     _enregistrerModificationCommentaire(found, threadId, commentId, v, cur);
   };

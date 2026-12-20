@@ -5,7 +5,7 @@
 //   ② un mot qui la CONTIENT ne l'est pas (mots entiers seulement) ;
 //   ③ le masquage conserve la longueur (les mentions d'une publication se repèrent par position)
 //      et ne touche que le mot visé ;
-//   ④ les trois points de publication appellent le filtre, et les deux afficheurs masquent.
+//   ④ les huit points d'écriture (publier, commenter, répondre, modifier) appellent le filtre, et les deux afficheurs masquent.
 // Mutations éprouvées : retirer la borne de mot (② rougit), remplacer la puce par « *** » (③),
 // retirer un appel (④).
 import { test } from "node:test";
@@ -52,6 +52,11 @@ test("④ les points de publication refusent, les afficheurs masquent", () => {
   assert.match(corps(app06, "publishPost"), /contientInterdit\(text\)/);
   assert.match(corps(app04, "submitComment"), /contientInterdit\(text\)/);
   assert.match(corps(app04, "submitCommentSheet"), /contientInterdit\(inp\.value\)/);
+  assert.match(corps(app04, "enregistrerTextePublication"), /contientInterdit\(texte\)/);
+  assert.match(corps(app04, "editCommentEntry"), /contientInterdit\(v\)/);
+  assert.match(corps(fs.readFileSync("js/emoji-misc.js", "utf8"), "_submitReply"), /contientInterdit\(text\)/);
+  assert.match(corps(fs.readFileSync("js/app-07-ia-explore-irl.js", "utf8"), "addEventComment"), /contientInterdit\(text\)/);
+  assert.match(fs.readFileSync("js/app-05-config-profil.js", "utf8"), /reelCommentInput[\s\S]{0,400}contientInterdit\(text\)/);
   assert.match(corps(app02, "corpsPublicationHTML"), /masquerInterdits\(/);
   assert.match(corps(app04, "_commentBodyHtml"), /masquerInterdits\(/);
 });

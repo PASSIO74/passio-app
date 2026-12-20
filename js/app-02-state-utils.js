@@ -13080,11 +13080,14 @@ function texteActivitePartagee(p) {
 // (minuscules, sans accent) : « Scunthorpe », « dispute », « députe » ne
 // déclenchent rien. Les jurons courants sans cible (« merde », « putain ») ne
 // sont pas dans la liste, délibérément. La messagerie privée n'est pas filtrée.
+// ⚠️ Limites connues : un « @Nom » de compte qui contiendrait un mot de la liste est
+// masqué lui aussi (son lien de mention disparaît) ; une lettre accentuée saisie en
+// deux caractères (lettre + accent combinant) échappe au filtre.
 var FILTRE_CONTENUS_MOTS = [
-  "negre", "negresse", "bougnoule", "bicot", "youpin", "youtre", "chinetoque", "niakoue", "bamboula",
+  "negre", "negresse", "bougnoule", "bicot", "youpin", "youtre", "chinetoque", "niakoue",
   "pede", "tarlouze", "tafiole", "tantouze", "gouine", "travelo",
-  "salope", "pute", "connasse", "pouffiasse", "petasse", "encule", "fdp", "ntm",
-  "nigger", "nigga", "faggot", "kike", "chink", "tranny", "whore", "slut", "cunt"
+  "salope", "pute", "connasse", "pouffiasse", "petasse", "encule", "fdp",
+  "nigger", "nigga", "faggot", "kike", "tranny", "whore", "slut", "cunt"
 ];
 var FILTRE_CONTENUS_EXPRESSIONS = ["nique\\s+ta\\s+mere", "nique\\s+ta\\s+race", "sale\\s+(?:arabe|noir|noire|juif|juive|blanc|blanche|chinois|chinoise)"];
 function _filtreNormaliser(texte) {
