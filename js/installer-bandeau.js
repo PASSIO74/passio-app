@@ -18,12 +18,18 @@
      (`beforeinstallprompt`, capté par platform.js). Un geste, une confirmation.
    • Android dans une appli (Instagram, Facebook, Messenger… = WebView) ou
      Firefox : ouverture du MÊME lien dans Chrome (`intent://`), qui sait installer.
-   • iPhone / Safari : Apple n'autorise AUCUNE installation par un bouton. On
-     montre donc un guide en 3 étapes, avec une flèche vers le bouton Partager.
-   • iPhone hors Safari (Chrome iOS, Instagram, Facebook…) : « Ouvrir dans
-     Safari » par le schéma `x-safari-https://` (iOS 17+) — l'ancien bouton du
-     même nom rechargeait une adresse `https`, donc RESTAIT dans le même
-     navigateur. Repli écrit si l'appli hôte bloque le schéma.
+   • iPhone : Apple n'autorise AUCUNE installation par un bouton, dans aucun
+     navigateur. On montre donc le chemin EXACT du navigateur ouvert (2026-12-20,
+     `cheminIPhone()`, seule autorité) :
+       – Safari 26 et plus : Partager est rangé derrière « ··· » ;
+       – Safari plus ancien : Partager est en bas (en haut à droite sur iPad) ;
+       – Chrome, Edge, Firefox, Opera sous iOS 16.4+ : ils installent EUX-MÊMES
+         (Partager → Sur l'écran d'accueil). Safari n'est plus que le repli ;
+       – iOS plus ancien, ou appli (Instagram, Facebook, Google…) : « Ouvrir dans
+         Safari » par `x-safari-https://`, et « Copier le lien » si l'appli hôte
+         bloque ce schéma ou si l'iPhone ne le connaît pas.
+     Porte permanente, compte ou non, bandeau fermé ou non : Paramètres →
+     « Installer l'app » (`majBoutonInstaller`, app-02).
 
    Jamais de mur : le bandeau ne recouvre rien d'autre que le bas du fil, il
    n'apparaît que sur l'écran Découvrir (`body.screen-feed-active`), sous toute
@@ -46,8 +52,34 @@
   var UA = navigator.userAgent || "";
   var IOS = !!g("_isIOS") || (/Macintosh/.test(UA) && navigator.maxTouchPoints > 1);
   var ANDROID = /android/i.test(UA);
-  var SAFARI_IOS = IOS && /safari/i.test(UA) && !/crios|fxios|edgios|opios|gsa\//i.test(UA)
-    && !/FBAN|FBAV|FB_IAB|Instagram|Messenger|LinkedInApp|Snapchat|musical_ly|Bytedance|Line\/|MicroMessenger|Twitter/i.test(UA);
+  var APPLI_CONNUE = /FBAN|FBAV|FB_IAB|Instagram|Messenger|LinkedInApp|Snapchat|musical_ly|Bytedance|Line\/|MicroMessenger|Twitter|Pinterest|GSA\//i;
+  // iPad : signature de Mac depuis iPadOS 13 (aucune version d'iOS à y lire).
+  var IPAD = IOS && (/ipad/i.test(UA) || /Macintosh/.test(UA));
+
+  // Le chemin d'installation sur iPhone, d'après la seule signature (pure : les
+  // tests lui passent des signatures réelles).
+  //   "safari26" · "safari" · "chrome" · "edge" · "firefox" · "opera"
+  //   → le navigateur ouvert sait installer ;
+  //   "safari-requis" → il ne sait pas : passer par Safari.
+  // ⚠️ Safari 26 FIGE « iPhone OS 18_x » dans sa signature : sa version se lit
+  // dans « Version/26 », jamais dans le numéro d'iOS.
+  function cheminIPhone(ua) {
+    if (APPLI_CONNUE.test(ua)) return "safari-requis";
+    var autre = /crios\//i.test(ua) ? "chrome" : /edgios\//i.test(ua) ? "edge"
+      : /fxios\//i.test(ua) ? "firefox" : /opios\/|opt\/|opx\//i.test(ua) ? "opera" : "";
+    if (autre) {
+      // Avant iOS 16.4, Apple réservait l'installation à Safari. Version
+      // illisible (iPad en signature de Mac) : on suppose un appareil à jour,
+      // le repli Safari reste sous les étapes.
+      var m = /OS (\d+)_(\d+)/.exec(ua);
+      if (m && (Number(m[1]) < 16 || (Number(m[1]) === 16 && Number(m[2]) < 4))) return "safari-requis";
+      return autre;
+    }
+    var v = /Version\/(\d+)/.exec(ua);
+    // Vue web d'une appli inconnue : ni « Version/ » ni « Safari/ ».
+    if (!v || !/safari\//i.test(ua)) return "safari-requis";
+    return Number(v[1]) >= 26 ? "safari26" : "safari";
+  }
   // Navigateur intégré d'une appli (Android) : WebView (`; wv)`) ou signature connue.
   var APPLI_ANDROID = ANDROID && (/; wv\)/.test(UA)
     || /FBAN|FBAV|FB_IAB|Instagram|Messenger|LinkedInApp|Snapchat|musical_ly|Bytedance|Line\/|MicroMessenger|Twitter/i.test(UA));
@@ -110,7 +142,8 @@
       "#" + ID + " .installer-x{border:0;background:transparent;color:#9ca3af;font-size:20px;min-width:36px;min-height:44px;cursor:pointer;}",
       "#" + ID_GUIDE + "{position:fixed;inset:0;z-index:99998;background:rgba(10,0,30,.62);display:flex;align-items:flex-end;justify-content:center;}",
       "#" + ID_GUIDE + " .installer-feuille{background:#fff;width:100%;max-width:440px;border-radius:24px 24px 0 0;",
-      "padding:22px 20px calc(96px + env(safe-area-inset-bottom,0px));animation:installerEntreeG .3s ease both;}",
+      "box-sizing:border-box;max-height:100%;overflow-y:auto;padding:22px 20px calc(20px + env(safe-area-inset-bottom,0px));animation:installerEntreeG .3s ease both;}",
+      "#" + ID_GUIDE + ".installer-avec-fleche .installer-feuille{padding-bottom:calc(84px + env(safe-area-inset-bottom,0px));}",
       "@keyframes installerEntreeG{from{transform:translateY(40px);opacity:0}to{transform:none;opacity:1}}",
       "#" + ID_GUIDE + " h3{margin:0 0 14px;font-size:18px;font-weight:900;color:#1e0a3c;text-align:center;}",
       "#" + ID_GUIDE + " ol{margin:0 0 16px;padding:0;list-style:none;counter-reset:e;}",
@@ -121,9 +154,10 @@
       "#" + ID_GUIDE + " .installer-note{font-size:12px;color:#6b7280;text-align:center;margin:0 0 12px;}",
       "#" + ID_GUIDE + " button{width:100%;min-height:48px;border:0;border-radius:14px;font-size:15px;font-weight:800;cursor:pointer;margin-top:6px;}",
       "#" + ID_GUIDE + " .installer-principal{color:#fff;background:linear-gradient(135deg,#6d28d9,#8b5cf6);}",
+      "#" + ID_GUIDE + " .installer-secours{color:#6d28d9;background:#ede9fe;}",
       "#" + ID_GUIDE + " .installer-second{color:#6d28d9;background:transparent;}",
       "#" + ID_GUIDE + " .installer-fleche{position:fixed;left:50%;bottom:calc(14px + env(safe-area-inset-bottom,0px));",
-      "transform:translateX(-50%);font-size:44px;color:#fff;text-shadow:0 2px 10px rgba(0,0,0,.4);animation:installerRebond 1s ease-in-out infinite;pointer-events:none;}",
+      "transform:translateX(-50%);font-size:44px;color:#7c3aed;animation:installerRebond 1s ease-in-out infinite;pointer-events:none;}",
       "@keyframes installerRebond{0%,100%{transform:translate(-50%,0)}50%{transform:translate(-50%,10px)}}",
       "@media (prefers-reduced-motion:reduce){#" + ID + ",#" + ID_GUIDE + " .installer-feuille,#" + ID_GUIDE + " .installer-fleche{animation:none;}}",
     ].join("");
@@ -175,7 +209,7 @@
         f.appendChild(n);
       }
       var ol = document.createElement("ol");
-      etapes.forEach(function (t) { var li = document.createElement("li"); li.textContent = t; ol.appendChild(li); });
+      etapes.forEach(function (t) { var li = document.createElement("li"); li.textContent = t.replace(/« /g, "«\u00a0").replace(/ »/g, "\u00a0»"); ol.appendChild(li); });
       f.appendChild(ol);
     }
     if (opts.note) {
@@ -184,9 +218,20 @@
       p.textContent = opts.note;
       f.appendChild(p);
     }
+    if (opts.secours) {
+      if (opts.titreSecours) {
+        var q = document.createElement("p");
+        q.className = "installer-note";
+        q.style.margin = "0";
+        q.textContent = opts.titreSecours;
+        f.appendChild(q);
+      }
+      opts.secours.forEach(function (x) { f.appendChild(bouton("installer-secours", x.texte, x.action)); });
+    }
     f.appendChild(bouton("installer-second", "Fermer", fermerGuide));
     fond.appendChild(f);
     if (opts.fleche) {
+      fond.className = "installer-avec-fleche";
       var fl = document.createElement("div");
       fl.className = "installer-fleche";
       fl.setAttribute("aria-hidden", "true");
@@ -212,24 +257,68 @@
   // Le même lien, ouvert dans Safari (iOS 17+), chemin, paramètres et fragment compris.
   function lienSafari() { return "x-safari-" + lienCourant().replace(/^http:/, "https:"); }
 
-  function guideIPhoneSafari() {
-    montrerGuide("Installer PASSIO sur ton iPhone", [
-      "Touche le bouton Partager ⬆️ en bas de l'écran (ou ··· puis Partager)",
-      "Choisis « Sur l'écran d'accueil »",
-      "Touche « Ajouter » : PASSIO est sur ton écran d'accueil",
-    ], { fleche: true, note: "Apple n'autorise l'installation que depuis Safari, en 3 touches." });
+  function copierLien(b) {
+    function dire(ok) { b.textContent = ok ? "Lien copié ✅ Colle-le dans Safari" : "Copie impossible : tape passio-app.netlify.app dans Safari"; }
+    function secours() {
+      var ok = false;
+      try {
+        var t = document.createElement("textarea");
+        t.value = lienCourant();
+        t.setAttribute("readonly", "");
+        t.style.cssText = "position:fixed;top:0;left:0;opacity:0;font-size:16px;";
+        document.body.appendChild(t);
+        t.select();
+        t.setSelectionRange(0, t.value.length);
+        ok = document.execCommand("copy");
+        document.body.removeChild(t);
+      } catch (e) {}
+      dire(ok);
+    }
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(lienCourant()).then(function () { dire(true); }, secours);
+        return;
+      }
+    } catch (e) {}
+    secours();
   }
+  function gesteSafari() { try { location.href = lienSafari(); } catch (e) {} }
+  var OUVRIR_SAFARI = { texte: "🧭  Ouvrir dans Safari", action: gesteSafari };
+  var COPIER_LIEN = { texte: "🔗  Copier le lien pour Safari", action: function () { copierLien(this); } };
 
-  function guideIPhoneAutre() {
-    montrerGuide("Installer PASSIO sur ton iPhone", [
-      "Touche ··· (ou ⬆️) dans ce navigateur",
-      "Choisis « Ouvrir dans Safari » (ou « Ouvrir dans le navigateur »)",
-      "Dans Safari, touche à nouveau INSTALLER",
-    ], {
-      principal: { texte: "🧭  Ouvrir dans Safari", action: function () {
-        try { location.href = lienSafari(); } catch (e) {}
-      } },
-      note: "Sur iPhone, seul Safari sait installer une app web.",
+  var ETAPE_CHOISIR = "Fais défiler et choisis « Sur l'écran d'accueil » (parfois sous « En voir plus »)";
+  var ETAPE_AJOUTER = "Touche « Ajouter », puis ouvre PASSIO depuis son icône";
+  // L'app de l'écran d'accueil ne partage pas la session du navigateur : sans
+  // cette phrase, la personne croit devoir refaire un compte.
+  var NOTE_COMPTE = "Tu as déjà un compte ? Garde-le : connecte-toi avec dans l'app.";
+
+  function guideIPhone() {
+    var chemin = cheminIPhone(UA);
+    var titre = IPAD ? "Installer PASSIO sur ton iPad" : "Installer PASSIO sur ton iPhone";
+    if (chemin === "safari-requis") {
+      montrerGuide(titre, [
+        "Copie le lien avec le bouton ci-dessous",
+        "Ouvre Safari et colle le lien dans la barre d'adresse",
+        "Dans Safari, touche à nouveau INSTALLER",
+      ], { principal: OUVRIR_SAFARI, secours: [COPIER_LIEN], note: "Ici, l'installation passe par Safari. " + NOTE_COMPTE });
+      return;
+    }
+    var premiere = {
+      safari26: "Touche ··· à côté de l'adresse, puis « Partager » ⬆️ (ou directement ⬆️ s'il est visible)",
+      safari: IPAD ? "Touche le bouton Partager ⬆️ en haut à droite" : "Touche le bouton Partager ⬆️ en bas de l'écran",
+      chrome: "Touche le bouton Partager ⬆️ dans la barre d'adresse",
+      edge: "Touche le menu ··· ou ≡, puis « Partager » ⬆️",
+      firefox: "Touche Partager ⬆️ dans la barre d'adresse, ou le menu ≡ puis « Partager »",
+      opera: "Ouvre le menu du navigateur, puis « Partager » ⬆️",
+    }[chemin];
+    var safari = chemin === "safari" || chemin === "safari26";
+    montrerGuide(titre, [premiere, ETAPE_CHOISIR, ETAPE_AJOUTER], {
+      fleche: chemin === "safari" && !IPAD,
+      // Même dans « Safari » : la page ouverte DANS une appli (SFSafariViewController)
+      // porte exactement la signature de Safari, sans proposer l'installation.
+      secours: safari ? [OUVRIR_SAFARI] : [OUVRIR_SAFARI, COPIER_LIEN],
+      titreSecours: "Tu ne vois pas « Sur l'écran d'accueil » ?",
+      note: NOTE_COMPTE,
     });
   }
 
@@ -260,7 +349,7 @@
   }
 
   function installer() {
-    if (IOS) { if (SAFARI_IOS) guideIPhoneSafari(); else guideIPhoneAutre(); return Promise.resolve("guide"); }
+    if (IOS) { guideIPhone(); return Promise.resolve("guide"); }
     if (APPLI_ANDROID || FIREFOX_ANDROID) {
       try { location.href = intentChrome(); } catch (e) {}
       return Promise.resolve("chrome");
@@ -323,6 +412,10 @@
   window.PassioInstaller = Object.freeze({
     installer: installer,
     montrer: montrerBandeau,
+    // Téléphone ou tablette, et l'app pas encore installée : ce que lit l'entrée
+    // des Paramètres. Le × du bandeau n'y change rien : c'est une porte demandée.
+    proposable: function () { return actif() && (IOS || ANDROID) && !dejaInstallee(); },
+    _cheminIPhone: cheminIPhone,
     _intentChrome: intentChrome,
     _lienSafari: lienSafari,
   });

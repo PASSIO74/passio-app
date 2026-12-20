@@ -11,6 +11,8 @@
 function pwaShowOverlay() {
   const ov = document.getElementById("pwa-overlay");
   if (!ov || _isStandalone) return;
+  // iPhone hors Safari : une seule autorité, le guide du bandeau (2026-12-20).
+  if (_isIOSOther && window.PassioInstaller) { PassioInstaller.installer(); return; }
   // 🔧 FIX AUDIT 2026-06-10 : ne pas re-proposer l'installation si
   // l'utilisateur a déjà fermé l'overlay dans cette session.
   try { if (sessionStorage.getItem("passio_pwa_dismissed") === "1") return; } catch (e) {}
@@ -42,20 +44,6 @@ function pwaShowOverlay() {
         </div>
       </div>
       <button class="pwa-btn-skip" onclick="pwaDismiss()">Fermer</button>`;
-
-  // ═══ CAS 3 : iPhone/iPad sur Chrome/Firefox iOS → proposer Safari ou continuer ═══
-  } else if (_isIOSOther) {
-    const safariUrl = APP_URL;
-    content.innerHTML = `
-      <div style="text-align:center;padding:8px 0 16px;">
-        <div style="font-size:44px;margin-bottom:10px;">🍎</div>
-        <div style="font-size:16px;font-weight:800;color:#1e1b4b;margin-bottom:8px;">Installer PASSIO</div>
-        <div style="font-size:13px;color:#6b7280;margin-bottom:16px;">Sur iPhone/iPad, seul <strong>Safari</strong> peut installer les apps web.</div>
-        <button class="pwa-btn-install" onclick="window.location.href='${escapeJsArg(safariUrl)}'" style="margin-bottom:10px;">
-          🧭&nbsp;&nbsp;Ouvrir dans Safari pour installer
-        </button>
-        <button class="pwa-btn-skip" onclick="pwaDismiss()">Continuer sans installer</button>
-      </div>`;
 
   // ═══ CAS 4 : Android sans prompt (Firefox Android) → ouvre Chrome automatiquement ═══
   } else if (_isAndroid) {
@@ -143,8 +131,9 @@ async function pwaInstall() {
   // iOS Safari → guide "Partager → Sur l'écran d'accueil"
   if (_isIOSSafari) { pwaShowOverlay(); return; }
 
-  // iOS autre navigateur → ouvre Safari
-  if (_isIOSOther) { window.location.href = APP_URL; return; }
+  // iOS autre navigateur → le guide de CE navigateur (rouvrir l'adresse en
+  // `https` y restait, sans rien installer)
+  if (_isIOSOther) { pwaShowOverlay(); return; }
 
   // Firefox Android → ouvre Chrome
   if (_isAndroid && _isFirefox) {
