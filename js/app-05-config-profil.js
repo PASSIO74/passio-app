@@ -4228,6 +4228,7 @@ function submitReelComment() {
     toast("Écris quelque chose d'abord! 💭");
     return;
   }
+  if (contientInterdit(text)) { toast(MESSAGE_CONTENU_INTERDIT, "warning"); return; }
 
   const postId = window.currentReelCommentPostId;
   const reel = findPostAnywhere(postId);

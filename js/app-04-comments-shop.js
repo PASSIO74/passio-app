@@ -106,6 +106,7 @@ async function enregistrerTextePublication(postId) {
   if (!champ || !p) return;
   var texte = String(champ.value || "").trim().slice(0, champ.maxLength);
   if (!texte && !p.isReel && !p.image && !p.video && !p.audio) { toast("Écris quelque chose, ou supprime la publication"); return; }
+  if (contientInterdit(texte)) { toast(MESSAGE_CONTENU_INTERDIT, "warning"); return; }
   // ⚠️ LE TEXTE DE RÉFÉRENCE EST CELUI DU SERVEUR (2026-12-14, suite de #1258).
   // Avant #1258, une correction partait « sur cet appareil » seulement et
   // réécrivait TOUTES les copies : relue de la copie locale, la même correction
@@ -533,7 +534,7 @@ function _liensMessage(safe) {
 function _commentBodyHtml(txt) {
   return _looksLikeMediaUrl(txt)
     ? '<img loading="lazy" decoding="async" ' + passioMediaProteges.attributImage(txt) + '="' + safeUrlAttr(txt) + '" style="max-width:160px;max-height:200px;object-fit:contain;border-radius:10px;margin-top:2px;display:block;" alt="GIF" />'
-    : _linkifyText(escapeHtml(txt || ""));
+    : _linkifyText(escapeHtml(typeof masquerInterdits === "function" ? masquerInterdits(txt || "") : (txt || "")));
 }
 // Ouvre le profil d'un pseudo @mentionné (recherche insensible à la casse dans
 // les utilisateurs connus) — best-effort.
@@ -1748,6 +1749,7 @@ function submitComment(postId) {
   if (window.requireAuthentication && !requireAuthentication("commenter")) return;
   const text = $("#newComment").value.trim();
   if (text.length < 2) { toast("Écris au moins 2 caractères"); return; }
+  if (contientInterdit(text)) { toast(MESSAGE_CONTENU_INTERDIT, "warning"); return; }
   let post = findPostAnywhere(postId);
   if (!post) return;
   try { window.tel && tel.action("comment_post", { postId: postId, len: text.length }); } catch (e) {}
@@ -2914,6 +2916,7 @@ function editCommentEntry(threadId, commentId) {
     ev.stopPropagation();
     var v = (ta.value || "").trim();
     if (!v) { toast("Le commentaire ne peut pas être vide"); return; }
+    if (contientInterdit(v)) { toast(MESSAGE_CONTENU_INTERDIT, "warning"); return; }
     if (v === cur) { _refreshCommentThreadUINow(threadId); return; }
     _enregistrerModificationCommentaire(found, threadId, commentId, v, cur);
   };
@@ -3432,6 +3435,7 @@ function submitCommentSheet(threadId) {
   if (window.requireAuthentication && !requireAuthentication("commenter")) return;
   var inp = document.getElementById("cmtThreadInput");
   if (!inp || !inp.value.trim()) return;
+  if (contientInterdit(inp.value)) { toast(MESSAGE_CONTENU_INTERDIT, "warning"); return; }
   var thread = _findCommentThread(threadId);
   if (!thread) return;
   if (thread.kind === "event" && typeof addEventComment === "function") {

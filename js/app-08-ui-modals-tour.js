@@ -851,6 +851,7 @@ function publishStoryFromComposer() {
   const ta = document.getElementById("storyComposeText");
   const text = (ta && ta.value || "").trim();
   if (text.length < 1) { toast("Écris quelque chose pour ta story"); return; }
+  if (contientInterdit(text)) { toast(MESSAGE_CONTENU_INTERDIT, "warning"); return; }
   const p = (typeof currentProfile === "function" && currentProfile()) || {};
   const story = {
     id: "story_" + uid(),
@@ -5281,7 +5282,7 @@ function playCurrentStory() {
   if (overlays.length) {
     $("#storyContent").innerHTML = "";
   } else {
-    $("#storyContent").innerHTML = `<div style="font-size:22px;font-weight:800;line-height:1.25;white-space:pre-line;color:#ffffff;text-shadow:0 2px 10px rgba(0,0,0,0.25);">${escapeHtml(s.text || s.content || "")}</div>`;
+    $("#storyContent").innerHTML = `<div style="font-size:22px;font-weight:800;line-height:1.25;white-space:pre-line;color:#ffffff;text-shadow:0 2px 10px rgba(0,0,0,0.25);">${escapeHtml(masquerInterdits(s.text || s.content || ""))}</div>`;
   }
 
   // Progress bars

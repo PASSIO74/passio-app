@@ -428,6 +428,7 @@ function _submitReply(arg) {
   if (!inp) return false;
   var text = (inp.value || "").trim();
   if (!text) return false;
+  if (typeof contientInterdit === "function" && contientInterdit(text)) { toast(MESSAGE_CONTENU_INTERDIT, "warning"); return false; }
   var thread = (typeof _findCommentThread === "function") ? _findCommentThread(postId) : null;
   if (!thread && typeof findPostAnywhere === "function") { var _p = findPostAnywhere(postId); if (_p) thread = { comments: _p.comments || [], save: function(){ try{saveState();}catch(e){} } }; }
   if (!thread) return false;
