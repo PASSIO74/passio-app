@@ -2712,6 +2712,10 @@
     if (!estVisiteur()) return;
     if (_essaisAccueil >= ESSAIS_ACCUEIL_MAX) return;
     _essaisAccueil++;
+    // Sans lien profond, la carte se pose SOUS l'écran de lancement (340 ms de pose,
+    // js/ecran-lancement.js) : 600 ms plus tard, elle poussait tout le fil vers le bas
+    // sous les yeux du visiteur (2026-12-20).
+    var premiereTentative = _essaisAccueil === 1 && !lienProfond();
     setTimeout(function () {
       try {
         if (!estVisiteur()) return;
@@ -2725,7 +2729,7 @@
         journal("accueil", e);
         planifierAccueil();
       }
-    }, 600);
+    }, premiereTentative ? 50 : 600);
   }
 
   // ══════════════════════════════════════════════════════════════════════════

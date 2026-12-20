@@ -1,0 +1,98 @@
+// ═══════════════════════════════════════════════════════════════════════════
+// ÉCRAN DE LANCEMENT (2026-12-20). Benjamin : « À chaque première ouverture de
+// l'app il y a des petits bugs comme des flashs de l'écran ».
+// Fiche : docs/lots-ui/42-ECRAN-LANCEMENT-2026-12-20.md
+//   ① visiteur : l'écran se lève sur la nouvelle interface, fil rempli, carte de
+//      bienvenue DÉJÀ posée (elle poussait le fil juste après) ;
+//   ② compte connecté : se lève sur le fil, jamais sur le squelette ;
+//   ③ démarrage bloqué (SDK qui ne répond jamais) : il se lève quand même ;
+//   ④ coupure ; ⑤ thème Sombre : jamais de fond clair.
+// Ce qui compte est l'état À L'INSTANT où l'écran se lève : un témoin le relève.
+// ═══════════════════════════════════════════════════════════════════════════
+const { test, expect } = require("@playwright/test");
+const { bootVisiteur, couperReseauSupabase } = require("./first-run-helper");
+const { sansDonneesDistantes } = require("./app-helper");
+const { FauxServeur, ouvrirCompte } = require("./audit-2026-11-parcours-faux-serveur");
+
+test.use({ viewport: { width: 390, height: 844 } });
+
+const A = "aaaaaaaa-0000-4000-8000-000000000042";
+
+async function temoin(cible) {
+  await cible.addInitScript(() => {
+    window.__lancement = { vu: false, fond: null, leve: null };
+    new MutationObserver(() => {
+      const e = document.getElementById("ecranLancement");
+      if (!e) return;
+      const t = window.__lancement;
+      if (!t.vu) t.vu = true;
+      t.fond = getComputedStyle(e).backgroundColor;
+      if (t.leve || !e.classList.contains("el-fin")) return;
+      const logo = document.getElementById("logoTopbar");
+      t.leve = {
+        a: performance.now(),
+        v2: document.documentElement.classList.contains("passio-ui-v2"),
+        squelette: !!document.getElementById("feedSkeleton"),
+        posts: document.querySelectorAll("#feedList .post").length,
+        logo: !!(logo && logo.getAttribute("src")),
+        bienvenue: !!document.querySelector(".fr-welcome-cta"),
+      };
+    }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+  });
+}
+const releve = (page) => page.evaluate(() => window.__lancement);
+
+test("① visiteur : se lève sur le fil en place, carte de bienvenue comprise", async ({ page }) => {
+  await temoin(page);
+  await bootVisiteur(page);
+  await expect(page.locator("#ecranLancement")).toHaveCount(0);
+  const t = await releve(page);
+  expect(t.vu).toBe(true);
+  expect(t.leve).toMatchObject({ v2: true, squelette: false, logo: true, bienvenue: true });
+  expect(t.leve.posts).toBeGreaterThan(0);
+});
+
+test("② compte connecté : se lève sur le fil, jamais sur le squelette", async ({ browser }) => {
+  const srv = new FauxServeur();
+  srv.compte(A, "alice_lancement");
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  try {
+    await temoin(ctx);
+    const a = await ouvrirCompte(ctx, srv, A, { nom: "alice_lancement" });
+    expect(a.identite.uid, "la session est bien celle du compte").toBe(A);
+    await expect(a.page.locator("#ecranLancement")).toHaveCount(0);
+    const t = await releve(a.page);
+    expect(t.leve).toMatchObject({ v2: true, squelette: false, logo: true });
+  } finally { await ctx.close(); }
+});
+
+test("③ démarrage bloqué : l'écran se lève quand même", async ({ page }) => {
+  await temoin(page);
+  await couperReseauSupabase(page);
+  await sansDonneesDistantes(page);
+  // `boot()` attend le code d'accès, qui ne viendra jamais.
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "__gateReady", { get: () => new Promise(() => {}), set: () => {}, configurable: true });
+  });
+  await page.goto("/index.html", { waitUntil: "commit" });
+  await expect(page.locator("#ecranLancement")).toBeVisible();
+  await page.waitForFunction(() => window.__lancement.leve, null, { timeout: 12000 });
+  await expect(page.locator("#ecranLancement")).toHaveCount(0);
+  const t = await releve(page);
+  expect(t.leve.squelette, "prémisse : boot() n'a pas rempli le fil").toBe(true);
+});
+
+test("④ coupure : aucun écran de lancement", async ({ page }) => {
+  await temoin(page);
+  await page.addInitScript(() => localStorage.setItem("passio_ecran_lancement", "0"));
+  await bootVisiteur(page);
+  await expect(page.locator("#ecranLancement")).toHaveCount(0);
+  expect((await releve(page)).leve).toBeNull();
+});
+
+test("⑤ thème Sombre : fond sombre dès l'ouverture", async ({ page }) => {
+  await temoin(page);
+  await page.addInitScript(() => localStorage.setItem("passio_config", JSON.stringify({ accent: "noir" })));
+  await bootVisiteur(page);
+  expect((await releve(page)).fond).toBe("rgb(30, 27, 54)");
+});

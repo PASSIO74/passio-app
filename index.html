@@ -94,8 +94,23 @@
        sans choix du visiteur (audit de sécurité du 06/11, G-03). `font-display: swap` : le texte
        s'affiche tout de suite dans la pile système, puis bascule. -->
   <link rel="stylesheet" href="styles.css" />
+
+  <!-- ÉCRAN DE LANCEMENT (2026-12-20) : couvre le démarrage, voir js/ecran-lancement.js.
+       Ici et non dans styles.css : il doit tenir même avec une feuille d'une autre version. -->
+  <style>
+    #ecranLancement { position: fixed; inset: 0; z-index: 2147483000; display: flex; align-items: center; justify-content: center; background: #f7f5fc; animation: elSecours 1ms linear 12s forwards; }
+    #ecranLancement.el-sombre { background: #1e1b36; }
+    #ecranLancement svg { width: 96px; height: 96px; display: block; }
+    #ecranLancement.el-fin { opacity: 0; pointer-events: none; transition: opacity 180ms ease-out; }
+    .passio-locked #ecranLancement { display: none; }
+    @keyframes elSecours { to { opacity: 0; visibility: hidden; } }
+  </style>
 </head>
 <body>
+
+<div id="ecranLancement" aria-hidden="true"><svg viewBox="0 0 100 100"><defs><linearGradient id="elFond" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ddd6fe"/><stop offset="1" stop-color="#a78bfa"/></linearGradient></defs><rect width="100" height="100" rx="22" fill="url(#elFond)"/><path d="M24 24 L76 24 L24 76" stroke="#ffffff" stroke-width="13" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M76 24 L76 76" stroke="#4c1d95" stroke-width="13" stroke-linecap="round" fill="none"/></svg></div>
+<noscript><style>#ecranLancement { display: none; }</style></noscript>
+<script src="js/ecran-lancement.js"></script>
 
 <!-- ENT-C12 (audit UX/UI du 2026-11-10) : premier arrêt du clavier — changer
      d'écran sans traverser tout le fil. Des boutons, pas des ancres : un

@@ -116,3 +116,5 @@
   ⚠️ Invariants : téléphone seulement (< 600 px), sous `:root.passio-ui-v2` ; ordre par `order` CSS, le DOM de `renderPostHTML` ne bouge pas ; photo toujours en `contain`.
 - **Le souvenir d'une sortie se comprend (2026-12-15)** — bandeau « X a organisé cette sortie », carte de la sortie (date, titre, ville) à la place du lien seul, ligne 📍 pré-remplie masquée : **`docs/lots-ui/42-SOUVENIR-DE-SORTIE-2026-12-15.md`**.
   ⚠️ Invariants : un seul bouton `[data-v3-activity]` ; la ligne 📍 est enveloppée, jamais effacée ; tout sous `.passio-ui-3`.
+- **Écran de lancement : plus de flash à l'ouverture (2026-12-20)** — le logo couvre le démarrage, l'application apparaît une fois en place : **`docs/lots-ui/42-ECRAN-LANCEMENT-2026-12-20.md`**.
+  ⚠️ Invariants : il se lève TOUJOURS (fin de `boot()`, borne 6 s, secours CSS 12 s) ; rien de ce qui s'insère seul au démarrage ne pousse le fil après lui ; coupure `passio_ecran_lancement="0"`. Verrou : `tests/e2e/ecran-lancement.spec.js` (5).
