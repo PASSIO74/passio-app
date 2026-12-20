@@ -662,6 +662,10 @@
       <button type="button" class="dev-panel-fermer" onclick="fermerParametres()" aria-label="Fermer les paramètres">×</button>
     </div>
 
+    <!-- Installer l'app : montré par majBoutonInstaller() (app-02), sur téléphone
+         tant que l'app n'est pas installée, avec ou sans compte (2026-12-20). -->
+    <button class="btn primary block" id="settingsInstaller" style="display:none;min-height:44px" onclick="event.stopPropagation();toggleDevPanel();PassioInstaller.installer()">📲 Installer l'app</button>
+
     <!-- COMPTE -->
     <div class="settings-section" onclick="toggleSettingsSection(this)">
       <div class="settings-section-header">

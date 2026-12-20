@@ -5485,6 +5485,7 @@ function toggleDevPanel() {
     // `display:none` dès qu'un compte existe — un tour à UN SEUL COUP sans
     // aucune porte de rejeu. Une porte fermée doit dire par où passer (fiche 16).
     try { majBoutonReperes(); } catch (e) {}
+    try { majBoutonInstaller(); } catch (e) {}
   }
 }
 
@@ -5529,6 +5530,16 @@ function majSectionDemo() {
   var illimite = document.getElementById("settingsPassionsIllimitees");
   if (illimite && illimite.style.display !== "none") demo = true;
   sec.style.display = demo ? "" : "none";
+}
+
+function majBoutonInstaller() {
+  // Porte permanente d'installation (2026-12-20) : le bandeau du fil se range
+  // trois jours au ×, et rien d'autre ne permettait alors d'installer l'app.
+  var b = document.getElementById("settingsInstaller");
+  if (!b) return;
+  var oui = false;
+  try { oui = !!(window.PassioInstaller && PassioInstaller.proposable()); } catch (e) { oui = false; }
+  b.style.display = oui ? "" : "none";
 }
 
 /* « Revoir les repères » — visible dès que le lot de première visite EXISTE,
