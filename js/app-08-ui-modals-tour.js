@@ -16399,8 +16399,10 @@ async function supaInit() {
     console.log("\ud83d\udce5 [INIT] Chargement des posts Supabase");
     // Les stories EN MÊME TEMPS (2026-12-20) : parties 2 s plus tard, elles remplaçaient
     // sous les yeux la rangée de démonstration. Un échec garde l'affichage courant.
+    // Les publications partent en PREMIER (visiteur-sans-lectures-compte.spec.js).
+    const postsAuDepart = supaLoadPosts();
     const storiesAuDepart = rafraichirBandeauStories().catch(() => console.warn("Actualisation du bandeau des stories indisponible"));
-    const initPosts = await supaLoadPosts();
+    const initPosts = await postsAuDepart;
     console.log(`\u2705 [INIT] ${initPosts.length} posts charg\u00e9s`);
     if (initPosts.length > 0 || window._feedServerMayHaveMore) {
       state.supabasePosts = initPosts;
