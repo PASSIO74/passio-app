@@ -35,6 +35,8 @@ async function temoin(cible) {
         squelette: !!document.getElementById("feedSkeleton"),
         posts: document.querySelectorAll("#feedList .post").length,
         logo: !!(logo && logo.getAttribute("src")),
+        reelles: document.querySelectorAll('#feedList .post[data-postid^="reelle_"]').length,
+        stories: document.querySelectorAll("#storiesRowFeed > *").length,
         bienvenue: !!document.querySelector(".fr-welcome-cta"),
       };
     }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
@@ -63,6 +65,48 @@ test("② compte connecté : se lève sur le fil, jamais sur le squelette", asyn
     await expect(a.page.locator("#ecranLancement")).toHaveCount(0);
     const t = await releve(a.page);
     expect(t.leve).toMatchObject({ v2: true, squelette: false, logo: true });
+  } finally { await ctx.close(); }
+});
+
+// Le défaut rapporté le 2026-12-20 à 14 h : l'écran se levait sur les exemples, puis les
+// vraies publications les poussaient et la rangée de stories de démonstration se vidait.
+async function compteAvecServeurLent(browser, retardPosts) {
+  const srv = new FauxServeur();
+  srv.compte(A, "alice_lancement");
+  srv.t.posts.push({ id: "reelle_1", user_id: A, content: "Une vraie publication", passion_id: "musique", type: "text", created_at: new Date().toISOString().replace("Z", "") });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  await temoin(ctx);
+  const brancher = srv.brancher.bind(srv);
+  srv.brancher = async (page) => {
+    await brancher(page);
+    await page.route(/supabase\.co\/rest\/v1\/posts/, async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      if (retardPosts === Infinity) return;            // ne répond jamais
+      await new Promise((r) => setTimeout(r, retardPosts));
+      return route.fallback();
+    });
+  };
+  const a = await ouvrirCompte(ctx, srv, A, { nom: "alice_lancement" });
+  await a.page.waitForFunction(() => window.__lancement.leve, null, { timeout: 15000 });
+  return { ctx, page: a.page };
+}
+
+test("② bis compte connecté, serveur lent : se lève sur les VRAIES publications, stories à jour", async ({ browser }) => {
+  const { ctx, page } = await compteAvecServeurLent(browser, 900);
+  try {
+    const t = await releve(page);
+    expect(t.leve.reelles, "la vraie publication est déjà là").toBeGreaterThan(0);
+    const apres = await page.locator("#storiesRowFeed > *").count();
+    expect(t.leve.stories, "la rangée de stories ne change plus après la levée").toBe(apres);
+  } finally { await ctx.close(); }
+});
+
+test("② ter publications qui ne répondent jamais : l'écran se lève quand même", async ({ browser }) => {
+  const { ctx, page } = await compteAvecServeurLent(browser, Infinity);
+  try {
+    const t = await releve(page);
+    expect(t.leve.reelles).toBe(0);
+    expect(t.leve.a, "borne de 2,5 s après boot(), jamais plus de 6 s").toBeLessThan(6500);
   } finally { await ctx.close(); }
 });
 

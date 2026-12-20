@@ -16313,6 +16313,7 @@ document.addEventListener("click", function(e) {
 
 // ---- INIT COMPL\u00c8TE ----
 async function supaInit() {
+  try { if (window.PassioLancement) PassioLancement.attendre(); } catch (e) {}
   try {
     // \ud83d\udd27 FIX CRITIQUE: Le Promise.all() lancait 7 requ\u00eates Supabase en parall\u00e8le
     // \u2192 Le client Supabase se cassait apr\u00e8s la premi\u00e8re requ\u00eate
@@ -16396,12 +16397,17 @@ async function supaInit() {
 
     // 1. CHARGER LES POSTS au d\u00e9marrage
     console.log("\ud83d\udce5 [INIT] Chargement des posts Supabase");
+    // Les stories EN MÊME TEMPS (2026-12-20) : parties 2 s plus tard, elles remplaçaient
+    // sous les yeux la rangée de démonstration. Un échec garde l'affichage courant.
+    const storiesAuDepart = rafraichirBandeauStories().catch(() => console.warn("Actualisation du bandeau des stories indisponible"));
     const initPosts = await supaLoadPosts();
     console.log(`\u2705 [INIT] ${initPosts.length} posts charg\u00e9s`);
     if (initPosts.length > 0 || window._feedServerMayHaveMore) {
       state.supabasePosts = initPosts;
       renderFeed();
     }
+    // Le fil est le vrai : l'écran de lancement peut se lever (js/ecran-lancement.js).
+    storiesAuDepart.then(() => { if (window.PassioLancement) PassioLancement.contenu(); });
 
     // 1bis. MES PUBLICATIONS, relues dans `posts` (2026-11-14) : le profil ne
     // dépend plus d'une copie locale que la synchronisation peut perdre, et une
@@ -16417,7 +16423,6 @@ async function supaInit() {
 
     // 3. Les autres requ\u00eates peuvent attendre (moins critiques)
     setTimeout(() => {
-      rafraichirBandeauStories().catch(() => console.warn("Actualisation du bandeau des stories indisponible"));
       // Fusionner (au lieu de remplacer) : on garde les événements démo locaux
       // pour ne pas vider l'écran IRL en beta quand la prod a peu d'events ; et
       // repeindre « Rencontrer » s'il est déjà affiché. Tout est dans

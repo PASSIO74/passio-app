@@ -17,6 +17,14 @@ Benjamin, le 2026-12-20 : « À chaque première ouverture de l'app il y a des p
 - Les logos sont posés en tête de `boot()`, avant toute attente.
 - Sans lien profond, la première tentative de carte de bienvenue part à 50 ms au lieu de 600 : elle est en place avant que l'écran se lève.
 
+## Suite du même jour : il se levait sur un faux départ
+
+Benjamin, 14 h 16 : « Il y a encore quelques bugs au premier démarrage ». Les premiers films ne couvraient pas un compte connecté avec un serveur qui met du temps à répondre. Dans ce cas, l'écran se levait sur les exemples ; les vraies publications les poussaient 0,2 à 0,7 s plus tard, et la rangée de stories de démonstration (17) se vidait après 3 s.
+
+- `PassioLancement.attendre()` (début de `supaInit`, lecture publique du visiteur) puis `.contenu()` (fil peint, stories lues) : l'écran attend la première lecture, au plus 2,5 s après `boot()` et jamais au-delà de 6 s en tout. Les chemins sans lecture (landing, session expirée) n'attendent rien.
+- `supaInit` lit les stories en même temps que les publications, au lieu de 2 s après : même nombre de requêtes.
+- Au-delà de la borne (réseau très lent), les exemples s'affichent et le vrai fil les remplace, comme avant.
+
 ## Invariants
 
 - Il se lève TOUJOURS : `PassioLancement.pret()` (app-09), borne de 6 s (réseau lent : on montre le fil en chargement), animation CSS de secours à 12 s si aucun script ne tourne.
@@ -28,4 +36,4 @@ Benjamin, le 2026-12-20 : « À chaque première ouverture de l'app il y a des p
 
 ## Verrou
 
-`tests/e2e/ecran-lancement.spec.js` (6).
+`tests/e2e/ecran-lancement.spec.js` (8).
