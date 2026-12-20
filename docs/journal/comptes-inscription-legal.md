@@ -12,6 +12,7 @@
 ## Sommaire
 
 - 🏪 LES TEXTES LÉGAUX ONT UNE ADRESSE — pages publiques exigées par les stores (2026-12-19)
+- 📲 INSTALLER MARCHE DEPUIS CHAQUE NAVIGATEUR D'IPHONE (2026-12-20)
 - 🪪 VRAIS NOMS — FIN DE L'ANONYMAT (2026-12-16)
 - 📲 L'INSTALLATION SE PROPOSE DE NOUVEAU DÈS LA PREMIÈRE OUVERTURE (2026-12-04)
 - 📲 L'INSTALLATION SE PROPOSE À LA CRÉATION DU COMPTE, PLUS À LA PREMIÈRE OUVERTURE (2026-12-03) — remplacée le lendemain
@@ -998,6 +999,23 @@ Demande de Benjamin : « parcours d'inscription ». **Mesuré au canal ① le 01
 **Piège trouvé** : dans `platform.js`, les redirections « iOS autre navigateur → adresse canonique » et « Firefox Android → Chrome » étaient accrochées par un `else` au `if (btn)` du bouton — toujours présent, donc **jamais exécutées**. Retirer le bouton les aurait réveillées en silence ; elles restent inertes, explicitement (`_redirectionsNavigateurInertes`).
 
 **Verrous** : `tests/e2e/installation-a-l-inscription.spec.js` (4 : landing muet, bloc sous « Compte créé ! » + prompt, rien sans moyen d'installer, bandeau absent sans compte puis présent avec) · `tests/e2e/installer-bandeau.spec.js` ⑥ (visiteur, compte anonyme : aucun bandeau) ; ses autres cas simulent un compte connecté (`bootCompte`).
+
+## 📲 INSTALLER MARCHE DEPUIS CHAQUE NAVIGATEUR D'IPHONE (2026-12-20)
+
+**Signalé** : une testeuse sur iPhone, dans Chrome, déjà inscrite, ne parvenait pas à installer l'app ; elle l'attribuait à son compte. Le compte n'y est pour rien.
+
+**Cause** : `installer-bandeau.js` classait tout navigateur autre que Safari comme incapable d'installer (« seul Safari sait installer une app web »). Faux depuis iOS 16.4 (mars 2023) : Apple ouvre « Sur l'écran d'accueil » aux autres navigateurs (webkit.org/blog/13878), et Chrome iOS le propose depuis l'été 2023. Le guide Safari, lui, montrait « Partager en bas de l'écran » alors que Safari 26 le range sous « ··· ».
+
+**Fait** :
+- `cheminIPhone(ua)` (pure, `PassioInstaller._cheminIPhone`) est la SEULE autorité : `safari26` · `safari` · `chrome` · `edge` · `firefox` · `opera` · `safari-requis` (appli, vue web, iOS < 16.4). Un guide par chemin.
+- ⚠️ Safari 26 fige « iPhone OS 18_x » dans sa signature : lire `Version/26`, jamais le numéro d'iOS.
+- ⚠️ Une page ouverte DANS une appli (SFSafariViewController) porte la signature exacte de Safari sans offrir l'installation : indétectable, d'où le repli « Ouvrir dans Safari » sous TOUS les guides ; « Copier le lien » quand le schéma `x-safari-https://` peut être bloqué.
+- Porte permanente : Paramètres → « 📲 Installer l'app » (`#settingsInstaller`, `majBoutonInstaller`), compte ou non, même après le × du bandeau.
+- Le guide dit de se connecter avec son compte existant : l'app installée ne partage pas la session du navigateur.
+
+**Non vérifié sur appareil** : les signatures sont rejouées sous Chromium ; l'emplacement des boutons vient de la documentation des navigateurs.
+
+**Verrous** : `tests/e2e/installer-bandeau.spec.js` ②, ②bis, ②ter, ②quater, ⑦.
 
 ## 📲 L'INSTALLATION SE PROPOSE DE NOUVEAU DÈS LA PREMIÈRE OUVERTURE (2026-12-04)
 
