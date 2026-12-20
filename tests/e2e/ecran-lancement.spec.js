@@ -86,8 +86,13 @@ test("③ bis quitter l'appli pendant le logo puis revenir : l'écran se lève",
   await temoin(page);
   await couperReseauSupabase(page);
   await sansDonneesDistantes(page);
-  await page.goto("/index.html", { waitUntil: "commit" });
-  await page.waitForSelector("#ecranLancement");
+  // Démarrage retenu : l'écran est encore là quand le `pageshow` du chargement est passé.
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "__gateReady", { get: () => new Promise(() => {}), set: () => {}, configurable: true });
+    window.addEventListener("pageshow", () => { window.__montree = true; });
+  });
+  await page.goto("/index.html");
+  await page.waitForFunction(() => window.__montree && document.getElementById("ecranLancement"));
   await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
   await page.waitForTimeout(7000);   // au-delà de la borne de 6 s
   expect((await releve(page)).leve, "prémisse : retenu tant que la page est quittée").toBeNull();
