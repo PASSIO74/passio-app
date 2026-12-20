@@ -6292,6 +6292,7 @@ async function publishPost() {
 
   const text = $("#postText").value.trim();
   const passion = $("#postPassion").value;
+  if (contientInterdit(text)) { toast(MESSAGE_CONTENU_INTERDIT, "warning"); return; }
 
   // ⚠️ UNE PASSION ARCHIVÉE NE SE PUBLIE PAS, MÊME SI LE SÉLECTEUR LA PROPOSE
   // ENCORE (PRO-05, 2026-09-14) : le `<select>` peut être périmé (archivage

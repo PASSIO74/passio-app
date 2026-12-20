@@ -13063,6 +13063,57 @@ function texteActivitePartagee(p) {
   return t;
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// FILTRE DES CONTENUS — injures haineuses et insultes visant une personne (2026-12-20)
+// ═══════════════════════════════════════════════════════════════════════════
+// Demandé par la règle 1.2 de l'App Store (un réseau social doit FILTRER, pas
+// seulement laisser signaler). Deux usages, une seule liste :
+//   · `contientInterdit(texte)` : refus AU POINT DE PUBLICATION (publication,
+//     commentaire) — l'auteur lit pourquoi et peut corriger ;
+//   · `masquerInterdits(texte)` : masquage À L'AFFICHAGE, pour ce qui est entré
+//     par un autre client ou avant ce filtre.
+// ⚠️ Ce filtre est côté CLIENT : il n'est pas une frontière (tout compte peut
+// insérer en base). La frontière reste le signalement et la modération.
+// ⚠️ Le masquage CONSERVE LA LONGUEUR (une puce par caractère) : les mentions
+// d'une publication sont repérées par position dans le texte.
+// ⚠️ Mots ENTIERS seulement, sur un texte normalisé caractère par caractère
+// (minuscules, sans accent) : « Scunthorpe », « dispute », « députe » ne
+// déclenchent rien. Les jurons courants sans cible (« merde », « putain ») ne
+// sont pas dans la liste, délibérément. La messagerie privée n'est pas filtrée.
+var FILTRE_CONTENUS_MOTS = [
+  "negre", "negresse", "bougnoule", "bicot", "youpin", "youtre", "chinetoque", "niakoue", "bamboula",
+  "pede", "tarlouze", "tafiole", "tantouze", "gouine", "travelo",
+  "salope", "pute", "connasse", "pouffiasse", "petasse", "encule", "fdp", "ntm",
+  "nigger", "nigga", "faggot", "kike", "chink", "tranny", "whore", "slut", "cunt"
+];
+var FILTRE_CONTENUS_EXPRESSIONS = ["nique\\s+ta\\s+mere", "nique\\s+ta\\s+race", "sale\\s+(?:arabe|noir|noire|juif|juive|blanc|blanche|chinois|chinoise)"];
+function _filtreNormaliser(texte) {
+  var t = String(texte == null ? "" : texte), out = "";
+  for (var i = 0; i < t.length; i++) {
+    var c = t.charAt(i), n = c.toLowerCase().normalize("NFD").charAt(0);
+    out += n.length === 1 && c.toLowerCase().length === 1 ? n : c;
+  }
+  return out;
+}
+function _filtreMotif() {
+  return new RegExp("(^|[^a-z0-9])((?:" + FILTRE_CONTENUS_MOTS.join("|") + ")(?:e?s)?|" + FILTRE_CONTENUS_EXPRESSIONS.join("|") + ")(?![a-z0-9])", "g");
+}
+function contientInterdit(texte) {
+  return _filtreMotif().test(_filtreNormaliser(texte));
+}
+function masquerInterdits(texte) {
+  var t = String(texte == null ? "" : texte), n = _filtreNormaliser(t);
+  if (n.length !== t.length) return t;
+  var motif = _filtreMotif(), m, out = t;
+  while ((m = motif.exec(n))) {
+    var debut = m.index + m[1].length, fin = debut + m[2].length;
+    out = out.slice(0, debut) + out.slice(debut, fin).replace(/\S/g, "•") + out.slice(fin);
+    motif.lastIndex = fin;
+  }
+  return out;
+}
+var MESSAGE_CONTENU_INTERDIT = "Ce texte contient des mots interdits par les règles de PASSIO. Reformule-le.";
+
 // Le TEXTE d'une publication en HTML, ses « @Nom » de comptes réels en liens
 // vers leur profil (js/mentions-publications.js, 2026-12-12). Module coupé ou
 // absent : le texte échappé d'avant, à l'octet près. Une publication d'EXEMPLE
@@ -13071,7 +13122,7 @@ function texteActivitePartagee(p) {
 // ⚠️ `openPost` ne l'appelle que derrière `typeof` : la fixture
 // `tests/e2e/medias-proteges-local.cjs` la reconstruit sans cette fonction.
 function corpsPublicationHTML(texte, p, longueur) {
-  const t = String(texte == null ? "" : texte);
+  const t = masquerInterdits(String(texte == null ? "" : texte));
   const lim = typeof longueur === "number" ? longueur : t.length;
   try {
     if (window.PassioMentions && typeof PassioMentions.corpsHTML === "function") {

@@ -45,6 +45,7 @@
 ---
 - 🧹 PLUS DE PASSIONS SOUS LES PSEUDOS — messagerie et commentaires (2026-11-13)
 - 👤 « MEMBRE » À LA PLACE D'UN NOM DANS UN GROUPE — tous les profils rapportés sont gardés (2026-12-19)
+- 🚫 FILTRE DES CONTENUS — injures refusées à la publication, masquées à l'affichage (2026-12-20)
 
 ## 🔒 SUIVRE UN COMPTE PRIVÉ — « quand je clique dessus il ne se passe rien » (2026-09-22)
 
@@ -1319,3 +1320,24 @@ Correctif : `PALIERS` de `_shared/rappels.js` gagne `j3` (fenêtre H-72 → H-24
 Benjamin, capture de la discussion « Réveillon de Noël » : une des huit personnes s'affichait « Membre ». Les huit comptes ont prénom et nom en base (lu le jour même).
 Cause : la liste ne lisait que les profils en mémoire, et les lectures de conversations, qui rapportent le profil de CHAQUE membre, n'en gardaient qu'un (le premier « autre »).
 Correctif : `_memoriserProfilsMembres` (app-05) les garde tous, aux trois lectures d'app-08, sans requête de plus ; ce qui manque encore à l'ouverture se lit en UNE requête (`_resolveProfilesByIds`) et seules ces lignes sont repeintes. « Membre » ne reste que si la lecture échoue. Les mentions @ du groupe en profitent (`_groupMemberName`). Verrou : `tests/e2e/groupe-noms-membres.spec.js` (3).
+
+## 🚫 FILTRE DES CONTENUS — injures refusées à la publication, masquées à l'affichage (2026-12-20)
+
+Demandé par la règle 1.2 de l'App Store : un réseau social doit FILTRER les contenus choquants, pas
+seulement laisser signaler et bloquer (motif de refus classique à la validation).
+
+- Une seule liste, dans app-02 (`FILTRE_CONTENUS_MOTS`, `FILTRE_CONTENUS_EXPRESSIONS`) : injures
+  haineuses et insultes visant une personne. Les jurons courants sans cible (« merde », « putain »)
+  n'y sont PAS, délibérément.
+- `contientInterdit(texte)` refuse au point de publication : `publishPost`, `submitComment`,
+  `submitCommentSheet`. L'auteur lit `MESSAGE_CONTENU_INTERDIT` et corrige.
+- `masquerInterdits(texte)` masque à l'affichage : `corpsPublicationHTML` et `_commentBodyHtml`.
+- ⚠️ Le masquage CONSERVE LA LONGUEUR (une puce par caractère) : les mentions d'une publication se
+  repèrent par position dans le texte.
+- ⚠️ Mots ENTIERS, sur un texte normalisé caractère par caractère : « dispute », « salopette »,
+  « Scunthorpe » passent.
+- ⚠️ Filtre CLIENT : ce n'est pas une frontière. La frontière reste le signalement et la modération.
+
+**Ce qui n'est PAS couvert** : la biographie, le titre et la description d'une activité, les stories,
+les commentaires d'activité, la messagerie privée (non filtrée, par choix). Aucun essai dans un
+navigateur n'a été fait pour ce lot : seul `tests/unit/filtre-contenus.test.mjs` (4) le verrouille.
