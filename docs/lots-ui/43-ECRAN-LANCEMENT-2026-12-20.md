@@ -1,4 +1,4 @@
-# 42 — Écran de lancement : plus de flash à l'ouverture (2026-12-20)
+# 43 — Écran de lancement : plus de flash à l'ouverture (2026-12-20)
 
 ## La demande
 
@@ -22,10 +22,10 @@ Benjamin, le 2026-12-20 : « À chaque première ouverture de l'app il y a des p
 - Il se lève TOUJOURS : `PassioLancement.pret()` (app-09), borne de 6 s (réseau lent : on montre le fil en chargement), animation CSS de secours à 12 s si aucun script ne tourne.
 - Rien de ce qui s'insère tout seul au démarrage ne doit arriver après lui en poussant le fil.
 - Code d'accès armé (`passio-locked`) : pas d'écran de lancement, le rideau a le sien.
-- Un `pagehide` l'empêche de se lever : un `boot()` qui finit par un rechargement ne montre rien entre les deux.
+- Un `pagehide` l'empêche de se lever : un `boot()` qui finit par un rechargement ne montre rien entre les deux ; revenir sur la même page (iPhone, autre appli) le lève aussitôt.
 - Coupure : `localStorage.passio_ecran_lancement="0"` ou `window.PASSIO_ECRAN_LANCEMENT=false`.
 - Pilotage / Sentinelle : aucun signal ajouté, rien à régler à distance.
 
 ## Verrou
 
-`tests/e2e/ecran-lancement.spec.js` (5).
+`tests/e2e/ecran-lancement.spec.js` (6).

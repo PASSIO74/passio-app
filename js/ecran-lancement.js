@@ -1,6 +1,6 @@
 // ═══════════════════════════════════════════════════════════════════════════
 // ÉCRAN DE LANCEMENT (2026-12-20) : l'ouverture ne montre plus ses coulisses.
-// Fiche : docs/lots-ui/42-ECRAN-LANCEMENT-2026-12-20.md
+// Fiche : docs/lots-ui/43-ECRAN-LANCEMENT-2026-12-20.md
 //
 // Le navigateur peint la page avant que les modules d'interface aient posé leurs
 // classes sur <html>, puis avant que `boot()` ait rempli le fil : l'ancienne barre
@@ -60,8 +60,11 @@
   minuteur = setTimeout(lever, MAX_MS);
 
   // `boot()` peut finir par un rechargement (adoption d'un compte) : se lever à cet
-  // instant montrerait l'application une fraction de seconde. Page rendue par le
-  // cache de navigation : on lève.
+  // instant montrerait l'application une fraction de seconde. Mais un `pagehide` peut
+  // aussi venir d'un simple passage à une autre appli (iPhone) : la personne revient sur
+  // la MÊME page, l'écran se lève aussitôt.
   window.addEventListener("pagehide", function () { quitte = true; });
-  window.addEventListener("pageshow", function (e) { if (e.persisted) { quitte = false; lever(); } });
+  function revenir() { if (quitte && !document.hidden) { quitte = false; lever(); } }
+  window.addEventListener("pageshow", revenir);
+  document.addEventListener("visibilitychange", revenir);
 })();

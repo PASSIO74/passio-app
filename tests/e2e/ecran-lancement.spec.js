@@ -1,7 +1,7 @@
 // ═══════════════════════════════════════════════════════════════════════════
 // ÉCRAN DE LANCEMENT (2026-12-20). Benjamin : « À chaque première ouverture de
 // l'app il y a des petits bugs comme des flashs de l'écran ».
-// Fiche : docs/lots-ui/42-ECRAN-LANCEMENT-2026-12-20.md
+// Fiche : docs/lots-ui/43-ECRAN-LANCEMENT-2026-12-20.md
 //   ① visiteur : l'écran se lève sur la nouvelle interface, fil rempli, carte de
 //      bienvenue DÉJÀ posée (elle poussait le fil juste après) ;
 //   ② compte connecté : se lève sur le fil, jamais sur le squelette ;
@@ -80,6 +80,19 @@ test("③ démarrage bloqué : l'écran se lève quand même", async ({ page }) 
   await expect(page.locator("#ecranLancement")).toHaveCount(0);
   const t = await releve(page);
   expect(t.leve.squelette, "prémisse : boot() n'a pas rempli le fil").toBe(true);
+});
+
+test("③ bis quitter l'appli pendant le logo puis revenir : l'écran se lève", async ({ page }) => {
+  await temoin(page);
+  await couperReseauSupabase(page);
+  await sansDonneesDistantes(page);
+  await page.goto("/index.html", { waitUntil: "commit" });
+  await page.waitForSelector("#ecranLancement");
+  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  await page.waitForTimeout(7000);   // au-delà de la borne de 6 s
+  expect((await releve(page)).leve, "prémisse : retenu tant que la page est quittée").toBeNull();
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.locator("#ecranLancement")).toHaveCount(0);
 });
 
 test("④ coupure : aucun écran de lancement", async ({ page }) => {

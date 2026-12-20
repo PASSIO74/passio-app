@@ -117,7 +117,7 @@ test.describe("Latence perçue", () => {
 
     await page.goto("/index.html?telemetry=1");
     await page.waitForSelector("#landing.active", { timeout: 30000 });
-    // Clic forcé : il tomberait sur l'écran de lancement (lot 42, 2026-12-20). Il se lève
+    // Clic forcé : il tomberait sur l'écran de lancement (lot 43, 2026-12-20). Il se lève
     // sans `requestAnimationFrame` — ce banc, qui le neutralise, le prouve au passage.
     await page.waitForFunction(() => !document.getElementById("ecranLancement"), null, { polling: 50, timeout: 15000 });
 
