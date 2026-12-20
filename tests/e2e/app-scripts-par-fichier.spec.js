@@ -561,6 +561,9 @@ test.describe("sans worker : l'ordre, le parallélisme, la reprise, l'arrêt", (
     await page.goto(adresse());
     await page.waitForFunction(() => window.__appPrete === true, null, { polling: 50, timeout: 30000 });
     await page.waitForSelector("#screen-feed.active", { state: "attached", timeout: 30000 });
+    // L'écran de lancement couvre la barre tant qu'il n'est pas levé : `toucher` force
+    // son geste, il tomberait sur le logo (lot 43, 2026-12-20).
+    await page.waitForSelector("#ecranLancement", { state: "detached", timeout: 15000 });
     await page.evaluate(() => {
       const l = document.getElementById("landing");
       if (l) l.classList.remove("active");

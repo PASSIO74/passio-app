@@ -7551,17 +7551,18 @@ function signalerInscriptionViaLien(session) {
 
 async function boot() {
   try { _surveillerAutresOnglets(); } catch (e) {}
-  // Charge le SDK Supabase à la demande (lazy, hors page verrouillée) PUIS
-  // construit le vrai client, avant le moindre appel `supa.*` ci-dessous.
-  try { if (typeof ensureSupabase === "function") await ensureSupabase(); } catch(e) { console.warn("Supabase SDK load failed:", e); }
-  _initRealSupa();
-
+  // Les logos AVANT toute attente : un `<img>` sans `src` peint une image cassée.
   $("#logoTopbar").src = LOGO_SRC;
   $("#logoOnb1").src = LOGO_SRC;
   const ll = document.getElementById("logoLanding");
   if (ll) ll.src = LOGO_SRC;
   const lp = document.getElementById("pwaLogoImg");
   if (lp) lp.src = LOGO_SRC;
+
+  // Charge le SDK Supabase à la demande (lazy, hors page verrouillée) PUIS
+  // construit le vrai client, avant le moindre appel `supa.*` ci-dessous.
+  try { if (typeof ensureSupabase === "function") await ensureSupabase(); } catch(e) { console.warn("Supabase SDK load failed:", e); }
+  _initRealSupa();
 
   state = loadState();
   // 🔑 Intention de reconnexion posée par `doLogout` (app-02). Lue et EFFACÉE
