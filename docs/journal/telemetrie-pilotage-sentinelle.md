@@ -3237,3 +3237,8 @@ ouvrir »), `pilotage-chemins.test.mjs`, `pilotage-nuage.spec.js` (« toucher un
 
 **Règle : l'e-mail et l'identifiant d'APPAREIL ne sortent toujours pas ; l'app garde ses propres règles
 (compte privé, blocage, « Membre en vérification ») : le pilotage ouvre un profil, il n'y donne aucun droit.**
+
+**Suite du même jour : « ça ne renvoie pas vers la bonne application ».** Le profil s'ouvrait, mais dans un
+onglet de Chrome : Chrome ne confie jamais à une app un lien du site où l'on est déjà. `adresseProfil` vise
+l'app par son paquet (`intent://…;package=fr.passio.app`), avec `S.browser_fallback_url` pour qui ne l'a pas.
+Un test navigateur ne prouve que l'adresse ; l'ouverture se constate sur un téléphone.

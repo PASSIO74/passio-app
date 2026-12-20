@@ -793,10 +793,21 @@
   // profil de l'app (`_ouvrirLienPartage`, app-06), dans un autre onglet pour que
   // le pilotage reste ouvert. Sans profil connu, la ligne reste du texte.
   const RE_COMPTE = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+  // Sur Android, un lien vers le même site ne QUITTE jamais Chrome, même quand l'app
+  // est installée : on vise donc l'app par son paquet (`intent://`, le dernier
+  // `#Intent;` fait foi). Sans l'app, Chrome suit l'adresse de repli, sur le site.
+  function adresseProfil(uid) {
+    const chemin = "/#user-" + uid;
+    if (!/android/i.test(navigator.userAgent)) return chemin;
+    return "intent://" + location.host + chemin + "#Intent;scheme=https;package=fr.passio.app;S.browser_fallback_url="
+      + encodeURIComponent(location.origin + chemin) + ";end";
+  }
   function zoneProfil(li, x) {
     if (typeof x.uid !== "string" || !RE_COMPTE.test(x.uid)) return li;
     const a = el("a", "compte-lien");
-    a.href = "/#user-" + x.uid; a.target = "_blank"; a.rel = "noopener";
+    a.href = adresseProfil(x.uid); a.rel = "noopener";
+    // Vers l'app, pas d'onglet neuf : il resterait vide derrière elle.
+    if (!a.href.startsWith("intent:")) a.target = "_blank";
     li.append(a);
     return a;
   }
