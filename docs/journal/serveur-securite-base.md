@@ -2743,6 +2743,11 @@ aucune clé Stripe). Mise en service, pas à pas : `docs/PAIEMENTS_STRIPE.md`.
    et son lien d'inscription par `POST /v2/core/account_links` (adresse sur `accounts.stripe.com`). Corrigé le
    jour même ; le reste (relecture par `/v1/accounts/<id>`, `account.updated`, paiement direct) vaut pour un compte v2.
    **Une réponse 4xx de Stripe se lit dans Stripe (Workbench → Logs), pas dans l'app**, qui ne dit que « indisponible ».
+   **Deuxième refus, le même soir** : 400 `account_token_required` sur `contact_email`. Une plateforme FRANÇAISE
+   n'envoie elle-même que `identity.country` ; e-mail, nom affiché, téléphone et identité exigent un jeton de
+   compte (docs.stripe.com/connect/account-tokens). L'e-mail est retiré de la demande : l'organisateur le saisit
+   chez Stripe. Le faux Stripe du banc refuse désormais ces champs comme le vrai, et la fonction journalise
+   `stripe_refus` (code et champ, sans donnée personnelle).
 10. **iPhone** : la page de paiement s'ouvre par une navigation ordinaire ; à vérifier dans l'app des stores
    (retour dans l'app par le lien `https://passio-app.netlify.app/?paiement=ok`).
 

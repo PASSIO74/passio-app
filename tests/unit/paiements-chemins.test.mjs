@@ -107,6 +107,10 @@ function fauxStripe(url, init) {
   const prevue = banc.reponses.find((r) => r.chemin.test(u.pathname) && (!r.methode || r.methode === init.method));
   let status = 200, data;
   if (prevue) { status = prevue.status ?? 200; data = prevue.data; }
+  // Plateforme française : ces champs exigent un jeton de compte, Stripe les refuse en direct (vécu le 21/12/2026).
+  else if (u.pathname === "/v2/core/accounts" && (["contact_email", "contact_phone", "display_name"].some((c) => c in params) || Object.keys(params.identity || {}).some((c) => c !== "country"))) {
+    status = 400; data = { error: { code: "account_token_required", param: "contact_email" } };
+  }
   else if (u.pathname === "/v2/core/accounts") data = { id: "acct_neuf", object: "v2.core.account" };
   else if (u.pathname === "/v2/core/account_links") data = { url: "https://accounts.stripe.com/r/acct_neuf#alu_test_banc" };
   else if (u.pathname === "/v1/accounts" || u.pathname === "/v1/account_links") { status = 400; data = { error: { message: "Stripe no longer recommends Accounts v1" } }; }
@@ -445,9 +449,9 @@ test("⑧ compte de l'organisateur : créé une fois (Accounts v2, France), lien
   const r = await appeler({ action: "compte_lien" });
   assert.deepEqual([r.status, r.corps], [200, { url: "https://accounts.stripe.com/r/acct_neuf#alu_test_banc" }]);
   const [creation, lien] = banc.stripe;
-  assert.deepEqual([creation.chemin, creation.compte, creation.idempotence], ["/v2/core/accounts", null, "compte2-" + MOI]);
+  assert.deepEqual([creation.chemin, creation.compte, creation.idempotence], ["/v2/core/accounts", null, "compte3-" + MOI]);
   assert.deepEqual(creation.params, {
-    contact_email: "moi@banc.example", identity: { country: "FR" },
+    identity: { country: "FR" },
     configuration: { merchant: { capabilities: { card_payments: { requested: true } } } },
     defaults: { responsibilities: { fees_collector: "stripe", losses_collector: "stripe" } },
     dashboard: "full", metadata: { passio_user_id: MOI },
@@ -468,6 +472,18 @@ test("⑧ compte de l'organisateur : créé une fois (Accounts v2, France), lien
   assert.deepEqual((await appeler({ action: "compte" })).corps, { existe: true, pret: true, dossier: true, relu: false });
   banc.reponses = [{ chemin: /^\/v2\/core\/account_links$/, status: 500, data: { error: {} } }];
   assert.equal((await appeler({ action: "compte_lien" })).status, 502);
+});
+
+test("⑧ bis un refus de Stripe est journalisé — code et champ, sans e-mail ni identifiant de compte", async () => {
+  const lignes = [], reel = console.error;
+  console.error = (...a) => lignes.push(a.join(" "));
+  try {
+    banc.reponses = [{ chemin: /^\/v2\/core\/accounts$/, status: 400, data: { error: { code: "account_token_required", param: "contact_email", message: "moi@banc.example" } } }];
+    assert.equal((await appeler({ action: "compte_lien" })).status, 502);
+  } finally { console.error = reel; }
+  assert.equal(lignes.length, 1);
+  assert.match(lignes[0], /^stripe_refus .*"status":400,"code":"account_token_required","champ":"contact_email"/);
+  assert.doesNotMatch(lignes[0], /banc\.example|acct_\w/);
 });
 
 test("⑨ une action inconnue : 400 ; un corps illisible : 400 ; la base en panne : 500 — jamais un succès", async () => {

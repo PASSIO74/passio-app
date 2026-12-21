@@ -68,6 +68,8 @@ async function stripe(cle: string, methode: string, chemin: string, params: Reco
     const r = await fetch(STRIPE_API + chemin, { method: methode, headers, body, signal: AbortSignal.timeout(15000) });
     let data: any = null;
     try { data = await r.json(); } catch { /* corps illisible : traité comme un échec */ }
+    // Le motif du refus, sans donnée personnelle : code et nom du champ, jamais le message ni le corps envoyé.
+    if (!r.ok) console.error("stripe_refus", JSON.stringify({ methode, chemin: chemin.split("?")[0].replace(/acct_\w+/g, "acct"), status: r.status, code: data?.error?.code || null, champ: data?.error?.param || null }));
     return { ok: r.ok && !!data, status: r.status, data };
   } catch {
     return { ok: false, status: 0, data: null };
@@ -236,15 +238,17 @@ Deno.serve(async (req) => {
         // tableau de bord Stripe (`dashboard: full`), Stripe lui facture ses frais et porte ses pertes, et
         // Stripe collecte lui-même son identité (inscription hébergée). Le reste de l'intégration ne change
         // pas : un compte v2 se relit par `/v1/accounts/<id>` et envoie toujours `account.updated`.
-        // La clé d'idempotence est neuve (« compte2- ») : l'ancienne garde 24 h le refus de la v1.
+        // ⚠️ JAMAIS `contact_email`, `display_name`, `contact_phone` ni `identity.*` (hors `country`) ici : une
+        // plateforme française ne les transmet que par un jeton de compte — sinon 400 `account_token_required`.
+        // L'organisateur saisit son e-mail lui-même, sur la page d'inscription de Stripe.
+        // La clé d'idempotence change avec le corps de la demande : l'ancienne garde le refus précédent.
         const cree = await stripe(cleStripe, "POST", "/v2/core/accounts", {
-          contact_email: email,
           identity: { country: "FR" },
           configuration: { merchant: { capabilities: { card_payments: { requested: true } } } },
           defaults: { responsibilities: { fees_collector: "stripe", losses_collector: "stripe" } },
           dashboard: "full",
           metadata: { passio_user_id: uid },
-        }, { idempotence: "compte2-" + uid });
+        }, { idempotence: "compte3-" + uid });
         if (!cree.ok || !cree.data.id) return refus("stripe_indisponible", 502);
         const { error } = await base.from("paiement_comptes").insert({ user_id: uid, stripe_account_id: cree.data.id });
         if (error && String(error.code) !== "23505") return refus("base_indisponible", 500);
