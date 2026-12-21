@@ -44,6 +44,17 @@
         "function:public.media_upload_autorise(text,uuid,text,jsonb)"
       ]
     },
+    "paiements": {
+      "migration": "migrations/migration_paiements_stripe_2026-12-21.sql",
+      "obligatoire": true,
+      "sans": "les tables des paiements et `paiement_contexte` sont absentes : la fonction répondrait 500 à toute lecture d'état — on ne déploie pas avant la migration. Une fois déployée SANS clé Stripe (`STRIPE_SECRET_KEY`), elle répond `actif: false` et l'app n'affiche rien : la clé est l'interrupteur, pas un prérequis",
+      "objets": [
+        "table:public.paiement_comptes",
+        "table:public.event_paiements",
+        "column:public.event_paiements.commission_centimes",
+        "function:public.paiement_contexte(text,text)"
+      ]
+    },
     "notify-call": {
       "migration": "migrations/migration_notifications_serveur_2026-09-15.sql",
       "obligatoire": false,

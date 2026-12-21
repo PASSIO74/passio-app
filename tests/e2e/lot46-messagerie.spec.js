@@ -92,6 +92,30 @@ test("③ PCS-C02 : retour vers le fil, profil rouvert", async ({ page }) => {
   expect(r.profils).toEqual([LEA]);
 });
 
+test("③ter PCS-C02 : « Message » d'un profil ouvre la conversation à CHAQUE passage, pas seulement au premier", async ({ page }) => {
+  // Défaut vécu en production (2026-11-22 → 2026-12-13) : `function _convOrigineProfil` rangeait
+  // l'identifiant dans `window._convOrigineProfil` — son PROPRE nom. Au premier appel la fonction
+  // s'effaçait ; au « Message » suivant de la session, le onclick levait avant `startDirectMessage` :
+  // le profil se fermait et rien ne s'ouvrait. Le ③ n'appelait la fonction qu'UNE fois : il restait
+  // vert. Ici on passe par le VRAI bouton, trois fois de suite, comme on revient d'une conversation.
+  await bootOnboarded(page);
+  const erreurs = [];
+  page.on("pageerror", (e) => erreurs.push(String((e && e.message) || e)));
+  await page.evaluate(() => { conversationsState = []; saveConversationsNow(); goTo("feed"); return openUserProfile("u_lea"); });
+  const message = page.locator("#modalContent #visitedProfileActions .btn.primary");
+  const conversation = page.locator("#conv-fullpage");
+  for (const passage of [1, 2, 3]) {
+    // Aux passages 2 et 3, c'est le retour de la conversation qui a rouvert le profil (PCS-C02).
+    await expect(message, "passage " + passage + " : le profil et son bouton sont à l'écran").toBeVisible();
+    await message.click();
+    await expect(conversation, "passage " + passage + " : la conversation s'ouvre").toHaveClass(/(^|\s)active(\s|$)/);
+    await page.evaluate(() => closeConversation());
+    await expect(conversation).not.toHaveClass(/(^|\s)active(\s|$)/);
+  }
+  expect(erreurs, "aucune erreur JavaScript levée par le bouton").toEqual([]);
+  expect(await page.evaluate(() => typeof _convOrigineProfil), "la fonction ne s'efface plus elle-même").toBe("function");
+});
+
 test("③bis PCS-C02 : ouverte depuis la liste, elle revient à la liste", async ({ page }) => {
   await ouvrir(page);
   const r = await page.evaluate(async () => {

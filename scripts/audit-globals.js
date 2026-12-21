@@ -89,6 +89,30 @@ for (const f of files.filter(DU_BLOC)) {
   }
 }
 
+// ⚠️ UNE AFFECTATION `window.X = …` FACE À UNE `function X` DU MÊME FICHIER (2026-12-21).
+// Le filet ci-dessus ne regardait que les AUTRES fichiers (`s.file !== f`) : il laissait passer
+// `function _convOrigineProfil(userId) { window._convOrigineProfil = userId || null; }`, une
+// fonction qui range sa valeur sous son propre nom. Elle s'écrasait à son premier appel ; au
+// deuxième « Message » d'une session depuis un profil, le onclick levait et rien ne s'ouvrait
+// (en production du 2026-11-22 au 2026-12-13, relevé trois jours distincts). Ici l'ordre de chargement
+// n'y est pour rien : c'est l'EXÉCUTION qui détruit la fonction. Tous les fichiers sont lus,
+// pas seulement le bloc app. Un ré-export du même nom (`window.X = X;`) ne définit rien de neuf.
+// Mesuré avant le correctif : 2 affectations, les deux de ce défaut, aucune autre dans js/.
+for (const f of files) {
+  const lines = fs.readFileSync(path.join(ROOT, f), "utf8").split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    if (/^\s*(\/\/|\*|\/\*)/.test(lines[i])) continue;
+    for (const m of lines[i].matchAll(/\bwindow\.([A-Za-z_$][\w$]*)\s*=(?![=>])/g)) {
+      if (new RegExp("^\\s*" + m[1].replace(/\$/g, "\\$") + "\\s*;").test(lines[i].slice(m.index + m[0].length))) continue;
+      const ici = (fonctions.get(m[1]) || []).filter((s) => s.file === f);
+      if (!ici.length || ALLOW.has(m[1])) continue;
+      bad++;
+      console.log(`✗ ${m[1]} affecté (window.${m[1]} = …) dans ${f}:${i + 1} ALORS QUE \`function ${m[1]}\` est déclarée dans ce même fichier — l'affectation ÉCRASE la fonction à l'exécution, l'appel suivant lève :`);
+      for (const s of ici) console.log(`    ${s.file}:${s.line}`);
+    }
+  }
+}
+
 if (bad) {
   console.log(`\n${bad} collision(s) de globals — renomme ou supprime la définition morte.`);
   process.exit(1);
