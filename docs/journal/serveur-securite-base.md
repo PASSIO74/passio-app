@@ -2648,8 +2648,14 @@ dessous. Je ne veux pas pénaliser les pros. »
 
 ## 🧹 L'HISTORIQUE DES TÂCHES pg_cron N'ÉTAIT JAMAIS PURGÉ — 75 Mo sur 189, purge planifiée à 7 jours (2026-12-21)
 
-Migration `migration_purge_historique_taches_2026-12-21.sql` — **écrite et relue le 2026-12-21, PAS ENCORE
-APPLIQUÉE à l'ouverture de la PR** (canal ③, depuis le poste ; cette ligne se corrige à la mesure, pas avant).
+Migration `migration_purge_historique_taches_2026-12-21.sql` (**appliquée en prod** le 2026-12-21 à 15:44 UTC,
+canal ③, depuis le poste de Benjamin ; journal `migrations_appliquees` n° 116, verdict OK).
+
+**Mesuré après l'application (canal ①, le même jour)** : tâche `purge_historique_taches` active, `13 3 * * *`,
+commande exacte ; 4 763 lignes restantes (39 303 une demi-heure avant) ; 3 lignes de plus de 7 jours, les
+dernières exécutions de tâches qui ne tournent plus (19 tâches ont un historique) ; `anon` et `authenticated`
+sans EXECUTE sur la purge ; la table pèse toujours 75 Mo et la base 189 Mo — la place est réutilisée, pas
+rendue.
 
 **Mesuré le 21/12 (canal ①)** : `cron.job_run_details` porte 39 303 lignes depuis le 2026-06-23, 75 Mo sur
 les 189 Mo de la base — la plus grosse table du projet —, ~650 lignes de plus par jour. Relevé une première
@@ -2675,4 +2681,4 @@ migration : 34 543 lignes sur 39 303 au 21/12.
   de fin, tâche rare gardée, rejeu, droits, quatre mutants qui lèvent par leur message (planification
   oubliée, tâche désactivée, première purge oubliée, purge qui emporte la dernière exécution d'une tâche), et
   une tâche qui écrit sa première exécution pendant la transaction, qui ne fait pas lever.
-- Après l'application : fermer la ligne « n'est jamais purgée » de `docs/AUTONOMIE_EXPLOITATION.md` (§ 8).
+- La ligne « n'est jamais purgée » de `docs/AUTONOMIE_EXPLOITATION.md` (§ 8) est fermée par la même PR.
