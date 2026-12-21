@@ -24,14 +24,19 @@ const MODULES = {
   "https://esm.sh/@supabase/supabase-js@2.118.0": {
     createClient: () => ({
       auth: { getUser: async () => (banc.user ? { data: { user: banc.user }, error: null } : { data: { user: null }, error: { message: "jeton" } }) },
-      rpc: async (nom, args) => {
-        banc.rpcs.push({ nom, args });
-        if (banc.erreurRpc && banc.erreurRpc(nom)) return { data: null, error: { message: "panne" } };
-        if (nom === "commercial_ingerer") return { data: { ajoutes: args.p_lot.length, doublons: 0, opposes: 0, rejetes: 0 }, error: null };
-        if (nom === "commercial_etat") return { data: { reglages: { envois_actifs: false, quota_max_jour: 100 }, agents: [{ id: "envoi", actif: true }], periodes: {} }, error: null };
-        if (nom === "commercial_evenement") return { data: true, error: null };
-        if (nom === "commercial_regler") return { data: { envois_actifs: !!args.p.envois_actifs }, error: null };
-        return { data: true, error: null };
+      // ⚠️ Comme supabase-js : `rpc` rend un objet qui s'attend (`then`) SANS `.catch` — pas une promesse.
+      // Doublé par une fonction `async`, ce banc ne voyait pas `rpc(…).catch(…)` lever (2026-12-21).
+      rpc: (nom, args) => {
+        const p = (async () => {
+          banc.rpcs.push({ nom, args });
+          if (banc.erreurRpc && banc.erreurRpc(nom)) return { data: null, error: { message: "panne" } };
+          if (nom === "commercial_ingerer") return { data: { ajoutes: args.p_lot.length, doublons: 0, opposes: 0, rejetes: 0 }, error: null };
+          if (nom === "commercial_etat") return { data: { reglages: { envois_actifs: false, quota_max_jour: 100 }, agents: [{ id: "envoi", actif: true }], periodes: {} }, error: null };
+          if (nom === "commercial_evenement") return { data: true, error: null };
+          if (nom === "commercial_regler") return { data: { envois_actifs: !!args.p.envois_actifs }, error: null };
+          return { data: true, error: null };
+        })();
+        return { then: (ok, ko) => p.then(ok, ko) };
       },
       from: () => ({ select: () => ({ eq: () => ({ single: async () => ({ data: banc.reglages, error: null }) }) }) }),
     }),
@@ -84,6 +89,19 @@ test("② passage : sans le secret de veille, rien ; avec, le passage tourne (en
   assert.ok(r.corps.bilan.blocages.some((b) => /envois coupés/.test(b)));
   assert.ok(!noms().includes("commercial_reserver"));
   assert.deepEqual(banc.fetchs, [], "aucun appel réseau quand les envois sont coupés");
+});
+
+test("②bis passage : la base en panne rend 200 et son bilan, l'incident est noté — jamais 500", async () => {
+  // En production, le `catch` du passage notait l'incident par `rpc(…).catch(…)` : l'exception sortait du
+  // passage et la fonction rendait 500 (une fois par jour, à l'heure du contrôle de la recherche).
+  await remettre(); banc.erreurRpc = (nom) => nom === "commercial_etat";
+  const r = await appeler("", { corps: { action: "passage" }, entetes: { "x-passio-veille": "secret-veille" } });
+  assert.equal(r.status, 200);
+  assert.match(r.corps.bilan.problemes.join(), /commercial_etat : panne/);
+  const note = banc.rpcs.find((a) => a.nom === "commercial_noter");
+  assert.ok(note, "l'incident est écrit au journal");
+  assert.equal(note.args.p_niveau, "incident");
+  assert.match(note.args.p_message, /Passage interrompu/);
 });
 
 test("③ ingestion : jeton obligatoire ; lot transmis, battement et note acceptés ; lot géant refusé", async () => {
