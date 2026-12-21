@@ -18,6 +18,8 @@
 //     demande rien au serveur
 //  ⑦ les coupures `passio_paiements="0"` et `PASSIO_PAIEMENTS=false`
 //  ⑧ la fonction pas encore déployée (404) : rien à l'écran, plus de demande
+//  ⑨ retour de Stripe (`?paiement=ok|annule|compte`) : l'adresse est nettoyée,
+//     la fiche rouverte, et « payé » n'est dit que quand le SERVEUR le dit
 // ============================================================================
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
@@ -27,11 +29,11 @@ const ORGA = "22222222-2222-4222-8222-222222222222";
 const EV = "ev_paye_1";
 
 // `reponses` : action → corps rendu, ou { refus: "code", status } pour un refus du serveur.
-async function banc(page, { reponses = {}, prix = 15, organise = false, rsvp = "going", avant = null } = {}) {
+async function banc(page, { reponses = {}, prix = 15, organise = false, rsvp = "going", avant = null, query = "" } = {}) {
   await page.route(/^https:\/\/(checkout|connect|dashboard)\.stripe\.com\//, (route) =>
     route.fulfill({ status: 200, contentType: "text/html", body: "<title>stripe</title>" }));
   if (avant) await page.addInitScript(avant);
-  await bootOnboarded(page, null, 1, {});
+  await bootOnboarded(page, null, 1, query ? { query } : {});
   await page.evaluate(({ moi, orga, ev, prix, organise, rsvp, reponses }) => {
     ["supaLoadEvents", "supaLoadMyRsvps", "supaLoadEventCommentCounts", "supaLoadEventComments", "supaLoadEventReactions",
       "supaLireAdresses", "supaLoadEventRatings", "supaLoadEventRetours",
@@ -249,6 +251,40 @@ test.describe("Paiements Stripe", () => {
     expect(await appels(page)).toEqual([]);
     await page.evaluate(() => { window.PASSIO_PAIEMENTS = undefined; PassioPaiements.decorer(); });
     await expect(bloc(page).locator("button")).toHaveText("Payer ma place · 15\u00a0€");
+  });
+
+  test("⑨ retour de Stripe : adresse nettoyée, fiche rouverte, « payé » dit seulement quand le serveur le dit", async ({ page }) => {
+    // Le serveur ne sait pas encore (le webhook arrive juste après) : l'app relit, sans rien affirmer.
+    await banc(page, { query: "?paiement=ok&ev=" + EV + "&autre=1", reponses: {
+      etat: { actif: true, payable: true, centimes: 1500, maPlace: "en_cours", peutPayer: true },
+    } });
+    await expect.poll(() => page.url()).not.toContain("paiement=");
+    expect(page.url()).toContain("autre=1");
+    expect(page.url()).not.toContain("ev=");
+    await expect(page.locator("#eventDetailPage .event-detail-info-card")).toBeVisible({ timeout: 15000 });
+    await expect.poll(async () => (await appels(page, "etat")).length).toBeGreaterThan(0);
+    expect(await page.evaluate(() => Array.from(document.querySelectorAll(".toast")).some((t) => /place est payée/.test(t.textContent)))).toBe(false);
+    await page.evaluate(() => { window.__reponses.etat = { actif: true, payable: true, centimes: 1500, maPlace: "paye", peutPayer: false, remboursable: true }; });
+    await expect(page.locator(".toast").filter({ hasText: "Paiement reçu — ta place est payée" })).toBeVisible({ timeout: 15000 });
+    await expect(bloc(page)).toHaveAttribute("data-paiement", "payee");
+    // Rien n'a été ÉCRIT par le retour : seulement des lectures.
+    expect((await appels(page)).every((a) => a.action === "etat")).toBe(true);
+  });
+
+  test("⑨ retour de Stripe : paiement abandonné, et inscription d'organisateur terminée ou non", async ({ page }) => {
+    await banc(page, { query: "?paiement=annule&ev=" + EV, reponses: { etat: { actif: true, payable: true, centimes: 1500, maPlace: null, peutPayer: true } } });
+    await expect(page.locator(".toast").filter({ hasText: "Paiement annulé — ta place n'est pas payée" })).toBeVisible({ timeout: 15000 });
+    await expect(bloc(page).locator("button")).toHaveText("Payer ma place · 15\u00a0€");
+    expect(page.url()).not.toContain("paiement=");
+    await banc(page, { query: "?paiement=compte", organise: true, rsvp: null, reponses: { compte: { existe: true, pret: true, dossier: true, relu: true } } });
+    await expect(page.locator(".toast").filter({ hasText: "Paiements activés" })).toBeVisible({ timeout: 15000 });
+    await banc(page, { query: "?paiement=compte&reprise=1", organise: true, rsvp: null, reponses: { compte: { existe: true, pret: false, dossier: false, relu: true } } });
+    await expect(page.locator(".toast").filter({ hasText: "n'est pas terminée" })).toBeVisible({ timeout: 15000 });
+    expect(page.url()).not.toContain("reprise=");
+    // Une valeur inconnue n'est pas un retour de Stripe : rien n'est demandé.
+    await banc(page, { query: "?paiement=gratuit&ev=" + EV, prix: 0, reponses: {} });
+    await page.waitForTimeout(800);
+    expect(await appels(page)).toEqual([]);
   });
 
   test("⑧ la fonction pas encore déployée (404) : rien à l'écran, et l'appareil ne redemande plus", async ({ page }) => {

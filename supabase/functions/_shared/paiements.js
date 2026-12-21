@@ -147,8 +147,10 @@ export function parametresSession(p) {
     metadata: meta,
     // 30 minutes : une session abandonnée ne garde pas un « paiement en cours » toute une journée.
     expires_at: Math.floor(Date.now() / 1000) + 31 * 60,
-    success_url: retour + "?paiement=ok&ev=" + ev,
-    cancel_url: retour + "?paiement=annule&ev=" + ev,
+    // `#irl-event-<id>` : le lien profond de l'app, qui sait rouvrir la fiche au démarrage
+    // (les activités arrivent en différé) ; `?paiement=…` est lu par js/paiements.js.
+    success_url: retour + "?paiement=ok&ev=" + ev + "#irl-event-" + ev,
+    cancel_url: retour + "?paiement=annule&ev=" + ev + "#irl-event-" + ev,
   };
 }
 

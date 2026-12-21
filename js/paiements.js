@@ -478,7 +478,9 @@
       return;
     }
     var id = retour.ev;
-    if (id) { oublier(id); try { openEventDetails(id); } catch (e) { fail("ouverture", e); } }
+    // La fiche est rouverte par le lien profond de l'app (`#irl-event-<id>`, posé par le serveur dans
+    // l'adresse de retour), qui attend que l'activité soit chargée. Déjà connue ici : on l'ouvre sans attendre.
+    if (id) { oublier(id); try { if (activite(id) && window._openEventDetailId !== id) openEventDetails(id); } catch (e) { fail("ouverture", e); } }
     if (retour.genre === "annule") { dire("Paiement annulé — ta place n'est pas payée", "warning"); return; }
     if (!id) { dire("Paiement reçu ✓"); return; }
     // Stripe prévient le serveur juste après le paiement : on relit jusqu'à voir « payé ».

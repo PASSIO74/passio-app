@@ -210,7 +210,7 @@ test("④ payer : une session sur le compte de l'ORGANISATEUR, au prix lu en bas
   assert.equal(s.params["line_items[0][quantity]"], "1");
   assert.equal(s.params["payment_intent_data[application_fee_amount]"], "150");
   assert.equal(s.params.mode, "payment");
-  assert.equal(s.params.success_url, "https://app.example/?paiement=ok&ev=ev1");
+  assert.equal(s.params.success_url, "https://app.example/?paiement=ok&ev=ev1#irl-event-ev1");
   const p = place();
   assert.equal(s.params["metadata[paiement_id]"], p.id);
   assert.equal(s.idempotence, "session-" + p.id);

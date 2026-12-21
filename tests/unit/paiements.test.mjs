@@ -80,16 +80,16 @@ test("le formulaire Stripe : clés imbriquées entre crochets, valeurs encodées
 });
 
 test("la session de paiement : une place, le prix lu en base, la commission de PASSIO, le retour dans l'app", () => {
-  const p = parametresSession({ paiementId: "pay_1", eventId: "ev 1", userId: "u1", titre: "Sortie\n<b>vélo</b>", centimes: 1500, appUrl: "https://app.example/", email: "a@b.fr" });
+  const p = parametresSession({ paiementId: "pay_1", eventId: "ev 1", userId: "u1", titre: "Sortie\n<b>vélo</b>", centimes: 1500, appUrl: "https://app.example/", email: "a@banc.example" });
   assert.equal(p.mode, "payment");
   assert.deepEqual(p.line_items, [{ quantity: 1, price_data: { currency: "eur", unit_amount: 1500, product_data: { name: "Place — Sortie <b>vélo</b>" } } }]);
   assert.equal(p.payment_intent_data.application_fee_amount, 150);
   assert.deepEqual(p.metadata, { paiement_id: "pay_1", event_id: "ev 1", user_id: "u1" });
   assert.deepEqual(p.payment_intent_data.metadata, p.metadata);
   assert.equal(p.client_reference_id, "pay_1");
-  assert.equal(p.success_url, "https://app.example/?paiement=ok&ev=ev%201");
-  assert.equal(p.cancel_url, "https://app.example/?paiement=annule&ev=ev%201");
-  assert.equal(p.customer_email, "a@b.fr");
+  assert.equal(p.success_url, "https://app.example/?paiement=ok&ev=ev%201#irl-event-ev%201");
+  assert.equal(p.cancel_url, "https://app.example/?paiement=annule&ev=ev%201#irl-event-ev%201");
+  assert.equal(p.customer_email, "a@banc.example");
   const dans = p.expires_at - Math.floor(Date.now() / 1000);
   assert.ok(dans > 30 * 60 && dans <= 31 * 60, "Stripe exige au moins 30 minutes");
   assert.equal(libellePlace(""), "Place pour une activité PASSIO");
