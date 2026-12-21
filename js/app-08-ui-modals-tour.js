@@ -6674,10 +6674,30 @@ function _notifViseActivite(n) {
     return /ton (événement|activité)/.test(String(n.text || ""));
   } catch (e) { return false; }
 }
+// Les MESSAGES d'une même conversation tiennent sur UNE ligne (2026-12-21) :
+// chaque message prévient désormais, et dix messages d'une discussion d'activité
+// auraient fait dix lignes. Privé : « Léa t'a envoyé 3 messages » ; groupe ou
+// activité : « 3 nouveaux messages dans <nom> ». Le genre de la conversation se
+// lit dans la messagerie ; inconnue ici, dans le gabarit du serveur (« … a écrit
+// dans un groupe »).
+function _texteMessagesGroupes(x, noms) {
+  var n = x.membres.length, conv = null;
+  try { conv = (getConversations() || []).find(function (c) { return c && c.id === x.tete.refId; }) || null; } catch (e) {}
+  var groupe = conv ? !!conv.isGroup : / dans /.test(String(x.tete.text || "").replace(/<[^>]*>/g, ""));
+  if (!groupe) {
+    // L'expéditeur pas encore en mémoire : le nom de la conversation, sinon le
+    // texte du serveur (qui le nomme) suivi du nombre.
+    var qui = (noms[0] && noms[0] !== "Quelqu'un") ? noms[0] : ((conv && conv.userName) || "");
+    if (!qui) return _notifTexteAfficheHtml(x.tete) + " · " + n + " messages";
+    return "<b>" + escapeHtml(qui) + "</b> t'a envoyé " + n + " messages";
+  }
+  return "<b>" + n + " nouveaux messages</b> dans "
+    + (conv && conv.groupName ? "<b>" + escapeHtml(conv.groupName) + "</b>" : "un groupe");
+}
 function _regrouperNotifs(notifs) {
   var groupes = {}, sortie = [];
   (notifs || []).forEach(function (n) {
-    if (!n || !_NOTIF_REGROUPABLES[n.kind] || !n.refId) { sortie.push(n); return; }
+    if (!n || !(_NOTIF_REGROUPABLES[n.kind] || n.kind === "message") || !n.refId) { sortie.push(n); return; }
     var cle = n.kind + "|" + n.refId;
     if (!groupes[cle]) { groupes[cle] = { tete: n, membres: [n] }; sortie.push(groupes[cle]); }
     else groupes[cle].membres.push(n);
@@ -6698,10 +6718,11 @@ function _regrouperNotifs(notifs) {
       : noms.length === 2 ? "<b>" + escapeHtml(noms[0]) + "</b> et <b>" + escapeHtml(noms[1]) + "</b>"
       : "<b>" + escapeHtml(noms[0]) + "</b>, <b>" + escapeHtml(noms[1]) + "</b> et " + reste + " autre" + (reste > 1 ? "s" : "");
     var _libelles = _notifViseActivite(x.tete) ? _NOTIF_REGROUPABLES_ACTIVITE : _NOTIF_REGROUPABLES;
-    var verbe = noms.length === 1 ? _libelles[x.tete.kind].replace(/^ont /, "a ") : _libelles[x.tete.kind];
+    var verbe = x.tete.kind === "message" ? ""
+      : noms.length === 1 ? _libelles[x.tete.kind].replace(/^ont /, "a ") : _libelles[x.tete.kind];
     return Object.assign({}, x.tete, {
       unread: x.membres.some(function (m) { return m.unread; }),
-      _texteGroupe: qui + " " + verbe,
+      _texteGroupe: x.tete.kind === "message" ? _texteMessagesGroupes(x, noms) : qui + " " + verbe,
       _ids: x.membres.map(function (m) { return m.id; }),
     });
   });
@@ -6987,6 +7008,21 @@ function mergeSupaNotifs(ns) {
   // la cloche — l'expéditeur l'écrit en base sans connaître ce réglage local.
   ns = ns.filter(n => !(n && n.kind === "message" && convEnSourdine(n.refId)));
   if (!ns.length) return;
+  // Un message de la conversation OUVERTE à l'écran est lu en direct (2026-12-21) :
+  // sa notification, que l'expéditeur écrit en base APRÈS le message, n'allume pas
+  // la cloche et passe « lue » en base. Décidé ICI, sur l'écran de CET appareil —
+  // jamais sur la charge d'un message diffusé, qu'un membre peut forger.
+  try {
+    const _ouverte = window._openedConvId || "";
+    const _lusEnDirect = [];
+    if (_ouverte) ns.forEach(n => {
+      if (!n || n.kind !== "message" || !n.unread || n.refId !== _ouverte) return;
+      n.unread = false;
+      _rememberSeenNotif(n.id, n.createdAt);
+      if (n.fromSupabase) _lusEnDirect.push(n.id);
+    });
+    if (_lusEnDirect.length && typeof supaMarkNotifsSeen === "function") supaMarkNotifsSeen(_lusEnDirect);
+  } catch (e) { try { diagLog("notifs : message lu en direct — " + (e && e.message)); } catch (_) {} }
   // Mémoire locale des notifs déjà vues : même si le `seen` Supabase n'a pas
   // été persisté (ou pas encore propagé), une notif vue ici ne doit JAMAIS
   // revenir en non-lue → on force `unread=false`. (Bug « les mêmes notifs
@@ -7009,15 +7045,56 @@ function mergeSupaNotifs(ns) {
   const localOnly = (state.notifications || []).filter(n => !n.fromSupabase);
   const byId = new Map();
   [...ns, ...localOnly].forEach(n => { if (n && n.id && !byId.has(n.id)) byId.set(n.id, n); });
-  state.notifications = [...byId.values()]
-    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
-    .slice(0, 50);
+  state.notifications = _bornerNotifs([...byId.values()]
+    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)));
   try { saveState(); } catch(e) {}
   try { renderBell(); } catch(e) {}
   const list = document.querySelector(".notif-list");
   if (list) list.innerHTML = _notifListHtml(state.notifications);
   _notifResoudreNoms(state.notifications);
 }
+
+// La cloche garde 50 LIGNES. Les messages d'une même conversation n'en font
+// qu'une (`_regrouperNotifs`) et ne comptent donc qu'une fois : sans cela, une
+// discussion d'activité bavarde chassait j'aime, abonnements et rappels de la
+// liste (2026-12-21, chaque message prévient). Au plus NOTIF_MESSAGES_PAR_CONV
+// messages gardés par conversation ; `triees` : du plus récent au plus ancien.
+var NOTIF_LIGNES_MAX = 50;
+var NOTIF_MESSAGES_PAR_CONV = 20;
+function _bornerNotifs(triees) {
+  var parConv = {}, lignes = 0;
+  return (triees || []).filter(function (n) {
+    if (!n) return false;
+    if (n.kind === "message" && n.refId) {
+      var deja = parConv[n.refId];
+      if (deja === -1) return false;                       // sa ligne n'a pas tenu dans les 50
+      if (deja) { parConv[n.refId] = deja + 1; return deja < NOTIF_MESSAGES_PAR_CONV; }
+      if (lignes >= NOTIF_LIGNES_MAX) { parConv[n.refId] = -1; return false; }
+      parConv[n.refId] = 1; lignes++;
+      return true;
+    }
+    return ++lignes <= NOTIF_LIGNES_MAX;
+  });
+}
+
+// Ouvrir une conversation, c'est avoir lu ses messages : leurs notifications
+// passent « lues », ici et en base, en UN appel (2026-12-21). Rend leur nombre.
+function marquerNotifsMessageLues(convId) {
+  if (!convId || !state || !Array.isArray(state.notifications)) return 0;
+  var supaIds = [], n = 0;
+  state.notifications.forEach(function (x) {
+    if (!x || x.kind !== "message" || x.refId !== convId || !x.unread) return;
+    x.unread = false; n++;
+    _rememberSeenNotif(x.id, x.createdAt);
+    if (x.fromSupabase) supaIds.push(x.id);
+  });
+  if (!n) return 0;
+  if (supaIds.length && typeof supaMarkNotifsSeen === "function") { try { supaMarkNotifsSeen(supaIds); } catch (e) {} }
+  try { saveState(); } catch (e) {}
+  try { renderBell(); } catch (e) {}
+  return n;
+}
+window.marquerNotifsMessageLues = marquerNotifsMessageLues;
 
 // LOT-21 (TRA-C28) : après un refus, aucun endroit ne disait si le téléphone
 // autorise les notifications. Une ligne d'état, lue sur `Notification.permission`
@@ -7131,6 +7208,8 @@ function clickNotif(id, ligne) {
   if (ligne && ligne.sortieModifiee && ligne.compte !== (MY_UID || "")) return;
   const n = (state.notifications || []).find(x => x.id === id)
     || (ligne && ligne.sortieModifiee && { kind: "event_update", refId: ligne.sortieModifiee });
+  // La ligne d'une conversation porte TOUS ses messages (`_regrouperNotifs`).
+  if (n && n.kind === "message" && n.refId) marquerNotifsMessageLues(n.refId);
   markNotifRead(id);
   openNotifTarget(n);
 }
@@ -12355,14 +12434,17 @@ async function supaCreateGroup(groupName, memberIds, passionId, rapport) {
 // Un identifiant par DESTINATAIRE, jamais un seul par message : la clé primaire
 // refuserait la deuxième ligne d'un groupe, en silence.
 //
-// ⚠️ ANTI-SPAM : une rafale de dix messages ne doit pas allumer dix fois le
-// téléphone. Une notification par conversation et par fenêtre de 5 minutes ; la
-// fenêtre est REMISE À ZÉRO dès qu'un message arrive de cette conversation
-// (`_handleIncomingConvMessage`) — l'autre est manifestement revenu, la relance
-// suivante doit sonner. La mémoire est locale et volatile : au pire un
-// rechargement en réautorise une, jamais un silence durable.
-window._msgNotifDerniere = window._msgNotifDerniere || {};
-var MSG_NOTIF_FENETRE_MS = 5 * 60 * 1000;
+// ⚠️ CHAQUE MESSAGE PRÉVIENT (2026-12-21, Benjamin : « les notifications pour tous
+// les messages, même ceux des groupes et des événements »). Jusque-là, une seule
+// notification partait par conversation et par fenêtre de 5 minutes : mesuré le
+// 21/12 dans la discussion d'une activité, trois messages en une minute, UNE
+// notification — les deux suivants sont restés muets. La fenêtre est retirée ici
+// ET en base (`migration_notifier_chaque_message_2026-12-21.sql`). Ce qui retient
+// encore une rafale : 20 diffusions par minute et par compte, le budget du jour,
+// le plafond de `notify-call`. Sur le téléphone les pushes de message partagent
+// UNE étiquette (`passio-notif-message`, sw.js) : la suivante REMPLACE la
+// précédente et sonne, elles ne s'empilent pas ; dans la cloche, les messages
+// d'une même conversation tiennent sur UNE ligne (`_regrouperNotifs`).
 // ⚠️ LES PLAFONDS DU SERVEUR, PAS UNE BOUCLE SANS FIN (2026-11-27, sujet 154). Une
 // ligne par membre et une push par ligne, en moins d'une seconde : la base refuse
 // au-delà de 60 lignes par minute et par émetteur (`notifications_limiter_debit`,
@@ -12382,18 +12464,15 @@ var MSG_NOTIF_PUSH_MAX = 15;
 async function _notifierMessage(convId, msgId) {
   try {
     if (typeof supa === "undefined" || !supa || !MY_UID || !convId || !msgId) return;
-    var maintenant = Date.now();
-    var derniere = window._msgNotifDerniere[convId] || 0;
-    if (maintenant - derniere < MSG_NOTIF_FENETRE_MS) return;
-    window._msgNotifDerniere[convId] = maintenant;
 
     // ⚠️ LA BASE DIFFUSE (2026-11-28, sujet 154) : `notifier_message_conversation`
     // écrit TOUTES les lignes (membre et auteur vérifiés, hors sourdine, blocage et
     // compte en suppression, origine serveur hors du plafond par ligne), puis UNE
     // invocation de `notify-call` pousse tous les destinataires. La boucle
     // ci-dessous n'est plus que le REPLI d'une base pas encore migrée (fonction
-    // ABSENTE). Un refus, une fenêtre de 5 min encore ouverte côté serveur ou une
-    // panne n'y retombe PAS : elle tronquerait à 50 en se croyant utile.
+    // ABSENTE). Un refus (débit, base d'avant le 21/12 dont la fenêtre de 5 min
+    // est encore ouverte) ou une panne n'y retombe PAS : elle tronquerait à 50 en
+    // se croyant utile.
     var diffusion = await supaNotifierMessageConversation(convId, msgId);
     if (diffusion.ok) {
       if (diffusion.prevenus > 0) _pousserDiffusionMessage(convId, msgId);
@@ -13420,9 +13499,6 @@ async function _handleIncomingConvMessage(r, opts) {
   if (!r || !r.conv_id) return;
   var _diffusionMembre = !!(opts && opts.diffusionMembre);
   if (r.from_id === MY_UID) return; // nos propres messages sont déjà dans l'UI (optimistic)
-  // L'autre est revenu dans cette conversation : la fenêtre anti-spam de MES
-  // prochaines notifications de message repart de zéro (cf. `_notifierMessage`).
-  try { if (window._msgNotifDerniere) delete window._msgNotifDerniere[r.conv_id]; } catch (e) {}
   if (typeof isBlocked === "function" && isBlocked(r.from_id)) return; // expéditeur bloqué (modération)
   // Diffusion TRONQUÉE (D10-01, contrat du lot base du 2026-11-20) : le serveur
   // ne recopie plus un long message entier à chaque membre ; la charge porte
@@ -15776,12 +15852,19 @@ async function supaLoadNotifications() {
     // → PostgREST renvoie 400 sur l'embed et la requête échoue toujours en prod.
     // (Bug constaté le 2026-06-17 par le test 2 comptes : 0 notif chargée.) On
     // dérive l'emoji du kind ; le nom de l'émetteur est déjà dans `content`.
-    const { data, error } = await supa.from("notifications")
-      .select("*")
-      .eq("user_id", MY_UID)
-      .order("created_at", { ascending: false })
-      .limit(30);
+    // ⚠️ DEUX LECTURES (2026-12-21) : chaque message prévient désormais, et une
+    // discussion bavarde remplissait seule les 30 lignes lues — j'aime, abonnements
+    // et rappels n'arrivaient plus jusqu'à la cloche. Les messages se lisent à part.
+    const lire = (messages) => {
+      let q = supa.from("notifications").select("*").eq("user_id", MY_UID);
+      q = messages ? q.eq("kind", "message") : q.neq("kind", "message");
+      return q.order("created_at", { ascending: false }).limit(messages ? 40 : 30);
+    };
+    const [autres, messages] = await Promise.all([lire(false), lire(true)]);
+    const error = (autres && autres.error) || null;
     if (error) { console.warn("supaLoadNotifications:", error.message); return []; }
+    if (messages && messages.error) console.warn("supaLoadNotifications (messages):", messages.error.message);
+    const data = ((autres && autres.data) || []).concat((messages && !messages.error && messages.data) || []);
     return (data || []).map(r => ({
       id: r.id, kind: r.kind, fromId: r.from_id, refId: r.ref_id,
       text: r.content || "",

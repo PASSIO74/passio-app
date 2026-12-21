@@ -42,6 +42,7 @@
 - 🏷️ PAGES PRO — LE CLUB EN PRINCIPAL, LA PERSONNE DESSOUS (2026-12-17)
 - 💳 PAIEMENTS — LA PLACE D'UNE ACTIVITÉ PAYANTE, PAR STRIPE, 10 % POUR PASSIO (2026-12-21)
 - 🧹 L'HISTORIQUE DES TÂCHES pg_cron N'ÉTAIT JAMAIS PURGÉ — 75 Mo sur 189, purge planifiée à 7 jours (2026-12-21)
+- 🔔 `notifier_message_conversation` SANS FENÊTRE — chaque message prévient (2026-12-21)
 
 ---
 
@@ -2782,3 +2783,19 @@ migration : 34 543 lignes sur 39 303 au 21/12.
   oubliée, tâche désactivée, première purge oubliée, purge qui emporte la dernière exécution d'une tâche), et
   une tâche qui écrit sa première exécution pendant la transaction, qui ne fait pas lever.
 - La ligne « n'est jamais purgée » de `docs/AUTONOMIE_EXPLOITATION.md` (§ 8) est fermée par la même PR.
+
+## 🔔 `notifier_message_conversation` SANS FENÊTRE — chaque message prévient (2026-12-21)
+
+Migration `migrations/migration_notifier_chaque_message_2026-12-21.sql` (**écrite le 2026-12-21, à appliquer
+depuis le poste** : `npm run migration:appliquer`). Elle réécrit UNE fonction : la lecture « une diffusion par
+conversation et par expéditeur toutes les 5 minutes » part, tout le reste est recopié du corps de production
+(empreinte `afe1c734…` vérifiée par la garde ; corps neuf `4d2f0647…`). Membre ET auteur, sourdine, blocage,
+compte en suppression, texte dérivé, identifiants, 20 diffusions par minute et par compte, budget du jour,
+EXECUTE à `authenticated` seulement : inchangés. Récit et côté client : `docs/journal/social-messagerie.md`.
+
+- ⚠️ Elle REFUSE un corps qui n'est ni celui du 28/11 ni le sien, et une fonction absente. Après elle,
+  `migration_rencontrer_diffusion_2026-11-28.sql` ne se rejoue plus telle quelle (sa garde attend l'ancien
+  corps) : passer d'abord par `migration_notifier_chaque_message_retour_2026-12-21.sql`.
+- Volume : une ligne `notifications` par message ET par destinataire. Le budget du jour (6 000 lignes par
+  expéditeur, 1 500 la première semaine) est le seul mur côté écriture ; la purge de ces lignes n'a pas
+  été mesurée dans ce lot.

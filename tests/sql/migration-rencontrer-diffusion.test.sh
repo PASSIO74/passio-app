@@ -26,6 +26,9 @@
 #      migration (garde d'empreinte)
 #   ④ RETOUR ARRIÈRE : rend les définitions d'avant (empreintes), le défaut
 #      revient, et la migration se réapplique ensuite
+#   ⑤ SUITE DU 2026-12-21 (migration_notifier_chaque_message) : la fenêtre de
+#      5 minutes est retirée — chaque message prévient ; sourdine, plafond par
+#      compte, garde d'empreinte et retour arrière
 # ═══════════════════════════════════════════════════════════════════════════
 set -euo pipefail
 
@@ -1339,6 +1342,83 @@ verifier "retour : le défaut revient (seconde annulation : un envoi, push_le po
 SORTIE6="$(APPLIQUER "$RETOUR")" || { echo "$SORTIE6"; echo "❌ le retour arrière ne se rejoue pas"; exit 1; }
 SORTIE7="$(APPLIQUER "$MIG")" || { echo "$SORTIE7"; echo "❌ la migration ne se réapplique pas après le retour"; exit 1; }
 verifier "la migration se réapplique après le retour" "7|0" "$(printf '%s\n' "$SORTIE7" | grep -c -E '^ *[0-9]+ \|' || true)|$(printf '%s\n' "$SORTIE7" | grep -c 'ECHEC' || true)"
+
+# ══ ⑤ SUITE DU 2026-12-21 : CHAQUE MESSAGE PRÉVIENT ═════════════════════════
+# migration_notifier_chaque_message_2026-12-21.sql (et son retour). Ici la
+# migration du 28/11 est appliquée : la fenêtre de 5 minutes est en place.
+echo "── ⑤ Suite du 2026-12-21 : chaque message prévient ──"
+SUITE="$RACINE/migrations/migration_notifier_chaque_message_2026-12-21.sql"
+SUITE_RETOUR="$RACINE/migrations/migration_notifier_chaque_message_retour_2026-12-21.sql"
+for f in "$SUITE" "$SUITE_RETOUR"; do [ -f "$f" ] || { echo "❌ introuvable : $f"; exit 1; }; done
+MD5_NOTIFIER() { Q "select md5(replace(prosrc, chr(13), '')) from pg_proc where oid = to_regprocedure('public.notifier_message_conversation(text,text)');"; }
+# Trois messages de suite dans la discussion d'une activité (suffixe $1), compteurs
+# remis à zéro avant. Rend les trois réponses puis les lignes écrites pour Inès.
+trois_messages() {
+  PREP "delete from public.debit_ecritures where table_nom like 'notifier_message%';
+        delete from public.debit_jour where source = '$BOB';
+        insert into public.conversations (id, is_group, created_by, group_name) values ('evgrp_$1', true, '$LEA', 'Pique-nique');
+        insert into public.conv_members (conv_id, user_id, muted) values ('evgrp_$1', '$LEA', false), ('evgrp_$1', '$BOB', false), ('evgrp_$1', '$INES', false);"
+  local i r=""
+  for i in 1 2 3; do
+    message "msg_$1_$i" "evgrp_$1" "$BOB" "1 second"
+    r="$r$(EN "$BOB" "select coalesce(r->>'motif', r->>'ok') from public.notifier_message_conversation('evgrp_$1', 'msg_$1_$i') r")|"
+  done
+  echo "$r$(Q "select count(*) from public.notifications where user_id = '$INES' and kind = 'message' and ref_id = 'evgrp_$1';")"
+}
+verifier "AVANT la suite : trois messages de suite dans une discussion d'activité, UN seul prévient (le défaut du 21/12)" \
+  "true|fenetre|fenetre|1" "$(trois_messages s0)"
+SORTIE_S="$(APPLIQUER "$SUITE")" || { echo "$SORTIE_S"; echo "❌ la suite du 2026-12-21 ne s'applique pas"; exit 1; }
+verifier "suite : trois lignes de verdict, aucune en ECHEC" "3|0" "$(printf '%s\n' "$SORTIE_S" | grep -c -E '^ *[0-9]+ \|' || true)|$(printf '%s\n' "$SORTIE_S" | grep -c 'ECHEC' || true)"
+SORTIE_S2="$(APPLIQUER "$SUITE")" || { echo "$SORTIE_S2"; echo "❌ la suite ne se rejoue pas"; exit 1; }
+verifier "suite, rejeu : trois lignes, aucune en ECHEC" "3|0" "$(printf '%s\n' "$SORTIE_S2" | grep -c -E '^ *[0-9]+ \|' || true)|$(printf '%s\n' "$SORTIE_S2" | grep -c 'ECHEC' || true)"
+verifier "suite : EXECUTE toujours à authenticated seulement" "t|f" \
+  "$(Q "select has_function_privilege('authenticated', 'public.notifier_message_conversation(text,text)', 'execute')::text;" | cut -c1)|$(Q "select has_function_privilege('anon', 'public.notifier_message_conversation(text,text)', 'execute')::text;" | cut -c1)"
+verifier "APRÈS : les trois messages préviennent, une ligne chacun pour Inès" "true|true|true|3" "$(trois_messages s1)"
+verifier "…l'organisatrice aussi, jamais l'expéditeur, texte du gabarit (ni contenu, ni nom du groupe)" "3|0|3" \
+  "$(Q "select count(*) from public.notifications where user_id = '$LEA' and ref_id = 'evgrp_s1';")|$(Q "select count(*) from public.notifications where user_id = '$BOB' and ref_id = 'evgrp_s1';")|$(Q "select count(*) from public.notifications where ref_id = 'evgrp_s1' and user_id = '$INES' and content = 'bob_b a écrit dans un groupe';")"
+verifier "…chacune part en direct sur le canal de son destinataire" "3" \
+  "$(Q "select count(*) from realtime.envois e join public.notifications n on n.id = e.payload->'record'->>'id' where n.ref_id = 'evgrp_s1' and n.user_id = '$INES';")"
+verifier "un rejeu du même message ne double rien (ON CONFLICT DO NOTHING)" "true|3" \
+  "$(EN "$BOB" "select public.notifier_message_conversation('evgrp_s1', 'msg_s1_3')->>'ok'")|$(Q "select count(*) from public.notifications where user_id = '$INES' and ref_id = 'evgrp_s1';")"
+PREP "update public.conv_members set muted = true where conv_id = 'evgrp_s1' and user_id = '$INES';"
+message msg_s1_4 evgrp_s1 "$BOB" "1 second"
+verifier "la sourdine tient : Inès a coupé la discussion, le quatrième message ne l'atteint pas (Léa si)" "true|3|4" \
+  "$(EN "$BOB" "select public.notifier_message_conversation('evgrp_s1', 'msg_s1_4')->>'ok'")|$(Q "select count(*) from public.notifications where user_id = '$INES' and ref_id = 'evgrp_s1';")|$(Q "select count(*) from public.notifications where user_id = '$LEA' and ref_id = 'evgrp_s1';")"
+# Le plafond par compte borne seul une rafale : le 20e appel de la minute passe, le
+# 21e non. Les deux partent dans UNE transaction (même `now()`, donc même minute).
+message msg_s1_5 evgrp_s1 "$BOB" "1 second"
+message msg_s1_6 evgrp_s1 "$BOB" "1 second"
+PREP "delete from public.debit_ecritures where table_nom like 'notifier_message%'; delete from public.debit_jour where source = '$BOB';"
+verifier "20 diffusions par minute et par compte : la 20e passe, la 21e est refusée (« debit »), sans ligne" "true|debit|0" \
+  "$(psql -h "$BASE" -p "$PORT" -U postgres -d "$DB" -X -tA -q -c "begin;
+     insert into public.debit_ecritures (minute, table_nom, source, n) values (date_trunc('minute', now()), 'notifier_message_compte', '$BOB', 19);
+     set local role authenticated; set local request.jwt.claim.sub='$BOB';
+     select coalesce(r->>'motif', r->>'ok') || '|' || coalesce(s->>'motif', s->>'ok')
+       from public.notifier_message_conversation('evgrp_s1', 'msg_s1_5') r, public.notifier_message_conversation('evgrp_s1', 'msg_s1_6') s;
+     commit;" 2>&1 | grep -v -E '^(BEGIN|COMMIT|SET|INSERT.*)$' | tr -d '\n')|$(lignes n_msg_s1_6_)"
+verifier "Kevin, hors de la discussion : toujours « non_membre »" "non_membre" \
+  "$(PREP "insert into public.conv_messages (id, conv_id, from_id) values ('msg_s1_k', 'evgrp_s1', '$KEVIN');"; EN "$KEVIN" "select public.notifier_message_conversation('evgrp_s1', 'msg_s1_k')->>'motif'")"
+# Retour arrière de la suite : la fenêtre revient, le corps est celui du 28/11.
+SORTIE_SR="$(APPLIQUER "$SUITE_RETOUR")" || { echo "$SORTIE_SR"; echo "❌ le retour de la suite ne s'applique pas"; exit 1; }
+verifier "retour de la suite : trois lignes de verdict, aucune en ECHEC, corps du 2026-11-28" "3|0|afe1c73464cb15d6667e0ce2ebf569f3" \
+  "$(printf '%s\n' "$SORTIE_SR" | grep -c -E '^ *[0-9]+ \|' || true)|$(printf '%s\n' "$SORTIE_SR" | grep -c 'ECHEC' || true)|$(MD5_NOTIFIER)"
+verifier "retour de la suite : le défaut revient (un seul message sur trois prévient)" "true|fenetre|fenetre|1" "$(trois_messages s2)"
+SORTIE_SR2="$(APPLIQUER "$SUITE_RETOUR")" || { echo "$SORTIE_SR2"; echo "❌ le retour de la suite ne se rejoue pas"; exit 1; }
+SORTIE_S3="$(APPLIQUER "$SUITE")" || { echo "$SORTIE_S3"; echo "❌ la suite ne se réapplique pas après son retour"; exit 1; }
+verifier "la suite se réapplique après son retour" "true|true|true|3" "$(trois_messages s3)"
+# Garde d'empreinte : un corps inconnu arrête la suite ET son retour.
+PREP "create or replace function public.notifier_message_conversation(p_conv_id text, p_msg_id text) returns jsonb language plpgsql security definer set search_path = '' as \$f\$ begin return '{}'::jsonb; end \$f\$;"
+if SORTIE_S4="$(APPLIQUER "$SUITE")"; then GARDE="appliquée"; else GARDE="arrêtée"; fi
+verifier "notifier_message_conversation réécrite ailleurs : la suite est ARRÊTÉE" "arrêtée" "$GARDE"
+refuse "…et le dit" "a changé depuis la mesure du 2026-12-21" "$SORTIE_S4"
+if SORTIE_S5="$(APPLIQUER "$SUITE_RETOUR")"; then GARDE="appliqué"; else GARDE="arrêté"; fi
+verifier "…son retour aussi refuse un corps inconnu" "arrêté" "$GARDE"
+PREP "drop function public.notifier_message_conversation(text, text);"
+if SORTIE_S6="$(APPLIQUER "$SUITE")"; then GARDE="appliquée"; else GARDE="arrêtée"; fi
+verifier "fonction ABSENTE : la suite est arrêtée (la migration du 28/11 d'abord)" "arrêtée" "$GARDE"
+# Le banc repart de l'état du 28/11 pour la garde ci-dessous.
+SORTIE_S7="$(APPLIQUER "$MIG")" || { echo "$SORTIE_S7"; echo "❌ la migration du 28/11 ne se réapplique pas après la suite"; exit 1; }
+verifier "état du 28/11 rendu pour la suite du banc" "afe1c73464cb15d6667e0ce2ebf569f3" "$(MD5_NOTIFIER)"
 
 # ══ ③ bis GARDE D'EMPREINTE (en dernier : elle altère une définition) ════════
 echo "── ③ bis Garde : une définition changée arrête tout ──"

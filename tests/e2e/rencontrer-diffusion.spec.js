@@ -14,8 +14,10 @@
 //      ligne écrite par le client, aucune push par membre ;
 //   ② fonction ABSENTE (base pas encore migrée, PGRST202) : la boucle bornée
 //      d'avant, et deux membres au même préfixe de 8 ont chacun leur ligne ;
-//   ③ un refus de la base (fenêtre de 5 min, 42501, 42883 d'une autre fonction)
-//      ne retombe PAS sur la boucle ;
+//   ③ un refus de la base (fenêtre de 5 min d'une base d'AVANT le 2026-12-21,
+//      42501, 42883 d'une autre fonction) ne retombe PAS sur la boucle ;
+//   ① bis (2026-12-21) CHAQUE message prévient : trois messages de suite, trois
+//      RPC et trois diffusions — la fenêtre de 5 minutes est retirée des deux côtés ;
 //   ④ `notify-call` d'avant (400 « toUserId requis ») : une push par membre,
 //      bornée, et toujours aucune ligne écrite par le client ;
 //   ⑤ la vraie voie d'envoi (`_sendTextToSupa`) passe par la RPC avec
@@ -40,7 +42,6 @@ function serveur() {
   srv.invocations = [];
   srv.rpcNotifier = "presente";
   srv.fonctionAncienne = false;
-  srv.fenetres = {};
   const orig = srv.traiter.bind(srv);
   srv.traiter = async function (req) {
     const url = new URL(req.url()); const m = req.method();
@@ -59,15 +60,12 @@ function serveur() {
       srv.journal.push({ t: Date.now(), m, table: "notifier_message_conversation", rpc: true, body });
       if (srv.rpcNotifier === "absente") return json(404, { code: "PGRST202", message: "Could not find the function public.notifier_message_conversation(p_conv_id, p_msg_id) in the schema cache" });
       if (srv.rpcNotifier !== "presente") return json(srv.rpcNotifier.status, srv.rpcNotifier.body);
-      // Miroir : membre ET auteur, une diffusion par conversation et par expéditeur.
+      // Miroir : membre ET auteur. Plus de fenêtre depuis le 2026-12-21 (chaque message prévient).
       const auth = (req.headers()["authorization"] || "").replace(/^Bearer\s+/i, "");
       let moi = null; try { moi = JSON.parse(Buffer.from(auth.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8")).sub; } catch (e) {}
       const conv = body && body.p_conv_id, msg = body && body.p_msg_id;
       if (!srv.isConvMember(conv, moi)) return json(200, { ok: false, motif: "non_membre" });
       if (!srv.t.conv_messages.some((x) => x.id === msg && x.conv_id === conv && x.from_id === moi)) return json(200, { ok: false, motif: "message_inconnu" });
-      const cle = conv + "|" + moi;
-      if (srv.fenetres[cle] && Date.now() - srv.fenetres[cle] < 5 * 60000) return json(200, { ok: false, motif: "fenetre" });
-      srv.fenetres[cle] = Date.now();
       const autres = srv.t.conv_members.filter((x) => x.conv_id === conv && x.user_id !== moi);
       const vus = {};
       autres.filter((x) => !x.muted && !srv.isBlockedWith(moi, x.user_id)).sort((a, b) => (a.user_id < b.user_id ? -1 : 1)).forEach((x) => {
@@ -135,6 +133,27 @@ test.describe("Rencontrer — la notification d'un message de groupe est diffus�
     } finally { await ctx.close(); }
   });
 
+  test("① bis — CHAQUE message prévient : trois messages de suite, trois RPC, trois diffusions", async ({ browser }) => {
+    const srv = serveur();
+    const conv = "evgrp_df_1b";
+    groupe(srv, conv);
+    ["msg_df_b1", "msg_df_b2", "msg_df_b3"].forEach((m) => messageEnBase(srv, conv, m));
+    const { ctx, page } = await compte(browser, srv);
+    try {
+      const j0 = srv.journal.length;
+      await page.evaluate(async (c) => { for (const m of ["msg_df_b1", "msg_df_b2", "msg_df_b3"]) await _notifierMessage(c, m); }, conv);
+      await attendreInvocations(page, srv, 3);
+      // Le défaut du 21/12 : la fenêtre de 5 minutes (client ET base) n'en laissait partir qu'UNE.
+      expect(appelsRpc(srv, j0).map((r) => r.body.p_msg_id)).toEqual(["msg_df_b1", "msg_df_b2", "msg_df_b3"]);
+      expect(srv.invocations.map((i) => i.msgId)).toEqual(["msg_df_b1", "msg_df_b2", "msg_df_b3"]);
+      expect(srv.invocations.every((i) => i.type === "diffusion" && i.genre === "message" && i.refId === conv)).toBe(true);
+      expect(lignesClient(srv, j0), "aucune ligne écrite par le navigateur").toBe(0);
+      for (const m of ["msg_df_b1", "msg_df_b2", "msg_df_b3"]) {
+        expect(srv.t.notifications.filter((n) => String(n.id).startsWith("n_" + m + "_")).length, m).toBe(99);
+      }
+    } finally { await ctx.close(); }
+  });
+
   test("② fonction ABSENTE (PGRST202) : la boucle bornée d'avant, et deux membres au même préfixe ont chacun leur ligne", async ({ browser }) => {
     const srv = serveur();
     srv.rpcNotifier = "absente";
@@ -172,7 +191,7 @@ test.describe("Rencontrer — la notification d'un message de groupe est diffus�
         srv.rpcNotifier = r;
         const j0 = srv.journal.length;
         const n0 = srv.invocations.length;
-        await page.evaluate((c) => { window._msgNotifDerniere = {}; return _notifierMessage(c, "msg_df_3"); }, conv);
+        await page.evaluate((c) => _notifierMessage(c, "msg_df_3"), conv);
         await page.waitForTimeout(400);
         expect(appelsRpc(srv, j0).length, JSON.stringify(r.body)).toBe(1);
         expect(lignesClient(srv, j0), "aucune ligne par membre : " + JSON.stringify(r.body)).toBe(0);

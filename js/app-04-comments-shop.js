@@ -6908,6 +6908,8 @@ async function openConversation(convId) {
   _subscribeTyping(convId);
   // Accusés de lecture réels : je marque comme lu + je charge l'état de l'autre.
   try { if (typeof supaMarkRead === "function") supaMarkRead(convId); } catch(e) {}
+  // Ses notifications de message sont lues avec elle (cloche, 2026-12-21).
+  try { if (typeof marquerNotifsMessageLues === "function") marquerNotifsMessageLues(convId); } catch(e) {}
   try { if (typeof supaLoadOtherRead === "function") supaLoadOtherRead(convId); } catch(e) {}
 
   // ⚠️ NE PAS DONNER LE FOCUS AU CHAMP SUR UN APPAREIL TACTILE.
