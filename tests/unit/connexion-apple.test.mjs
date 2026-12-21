@@ -1,0 +1,124 @@
+// « Continuer avec Apple » (2026-12-21) — exigé par l'App Store (règle 4.8). Le bloc est lu dans
+// js/app-02-state-utils.js tel qu'il est servi, puis exécuté seul avec des doublures.
+//   ① hors de l'application iPhone : bouton caché, et un appel ne part nulle part ;
+//   ② création de compte sans la case cochée : refus, RIEN ne part vers l'application ;
+//   ③ connexion : l'application ne reçoit que l'EMPREINTE du nombre, Supabase reçoit le nombre ;
+//      le drapeau de retour est posé, AUCUN accord n'est mémorisé (AUTH-03) ;
+//   ④ création avec la case : l'accord est mémorisé avec les versions en vigueur ;
+//   ⑤ fenêtre d'Apple refermée : ni message, ni drapeau ;
+//   ⑥ refus de Supabase : les deux clés transitoires sont retirées, un message s'affiche.
+// Mutations éprouvées : envoyer le nombre à l'application au lieu de l'empreinte (③ rougit),
+// mémoriser l'accord en connexion (③), ne pas retirer le drapeau sur refus (⑥).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import vm from "node:vm";
+import { webcrypto, createHash } from "node:crypto";
+
+const app02 = fs.readFileSync("js/app-02-state-utils.js", "utf8");
+const debut = app02.indexOf("function appleDisponible()");
+const fin = app02.indexOf("// L'écran de connexion peut être peint avant tout changement d'onglet.");
+assert.ok(debut > 0 && fin > debut, "le bloc « Continuer avec Apple » est introuvable dans app-02");
+
+function banc({ ios = true, mode = "signin", coche = false, reponse = { jeton: "JETON" }, erreurSupa = null } = {}) {
+  const b = { messages: [], postes: [], supa: [], stock: new Map(), amene: 0, exceptions: [] };
+  const ecouteurs = new Map();
+  const bouton = { style: { display: "none" } };
+  const window = {
+    addEventListener: (n, f) => ecouteurs.set(n, f),
+    removeEventListener: (n) => ecouteurs.delete(n),
+  };
+  if (ios) {
+    window.PASSIO_IOS = { apple: true };
+    window.webkit = { messageHandlers: { passio: { postMessage: (m) => {
+      b.postes.push(m);
+      setTimeout(() => { const f = ecouteurs.get("passio-apple"); if (f) f({ detail: reponse }); }, 0);
+    } } } };
+  }
+  const bac = {
+    window, console, setTimeout, clearTimeout, Promise, Uint8Array, Array, JSON, Date, TextEncoder, crypto: webcrypto,
+    document: { getElementById: (id) => id === "authAppleBtn" ? bouton : id === "authConsent" ? { checked: coche } : null },
+    localStorage: { setItem: (k, v) => b.stock.set(k, v), removeItem: (k) => b.stock.delete(k), getItem: (k) => b.stock.get(k) ?? null },
+    supa: { auth: { signInWithIdToken: async (a) => { b.supa.push(a); return { error: erreurSupa }; } } },
+    _authMode: mode, PASSIO_CGU_VERSION: "cgu-test", PASSIO_CONFIDENTIALITE_VERSION: "conf-test",
+    _showAuthMsg: (t, type) => b.messages.push({ t, type }),
+    _amenerConsentementAuxYeux: () => { b.amene++; },
+    authHorsLigne: () => false,
+    rcRefusAuth: () => "refus", messagePanneAuth: () => null,
+    signalerExceptionAuth: (k, e) => { b.exceptions.push(String(e)); },
+  };
+  vm.createContext(bac);
+  vm.runInContext(app02.slice(debut, fin), bac);
+  b.bac = bac; b.bouton = bouton;
+  return b;
+}
+const sha = (t) => createHash("sha256").update(t).digest("hex");
+
+test("① hors de l'application iPhone : bouton caché, aucun départ", async () => {
+  const b = banc({ ios: false });
+  b.bac._majBoutonApple();
+  assert.equal(b.bouton.style.display, "none");
+  await b.bac.onbAppleAuth();
+  assert.equal(b.supa.length, 0);
+  assert.equal(b.messages.length, 1);
+  const i = banc({ ios: true });
+  i.bac._majBoutonApple();
+  assert.equal(i.bouton.style.display, "flex");
+});
+
+test("② création sans la case cochée : refus, rien ne part", async () => {
+  const b = banc({ mode: "signup", coche: false });
+  await b.bac.onbAppleAuth();
+  assert.equal(b.postes.length, 0);
+  assert.equal(b.supa.length, 0);
+  assert.equal(b.amene, 1);
+  assert.equal(b.stock.size, 0);
+});
+
+test("③ connexion : empreinte à l'application, nombre à Supabase, aucun accord mémorisé", async () => {
+  const b = banc({ mode: "signin" });
+  await b.bac.onbAppleAuth();
+  assert.equal(b.postes.length, 1);
+  assert.equal(b.postes[0].action, "apple");
+  assert.match(b.postes[0].nonce, /^[0-9a-f]{64}$/);
+  assert.equal(b.supa.length, 1);
+  assert.equal(b.supa[0].provider, "apple");
+  assert.equal(b.supa[0].token, "JETON");
+  assert.match(b.supa[0].nonce, /^[0-9a-f]{64}$/);
+  assert.notEqual(b.supa[0].nonce, b.postes[0].nonce, "l'application ne doit jamais recevoir le nombre lui-même");
+  assert.equal(sha(b.supa[0].nonce), b.postes[0].nonce);
+  assert.equal(b.stock.get("passio_oauth_pending"), "1");
+  assert.equal(b.stock.has("passio_oauth_cgu"), false);
+  assert.equal(b.messages.length, 0);
+});
+
+test("④ création avec la case : l'accord est mémorisé", async () => {
+  const b = banc({ mode: "signup", coche: true });
+  await b.bac.onbAppleAuth();
+  assert.equal(b.supa.length, 1);
+  const accord = JSON.parse(b.stock.get("passio_oauth_cgu"));
+  assert.equal(accord.cgu_version, "cgu-test");
+  assert.equal(accord.confidentialite_version, "conf-test");
+  assert.ok(!Number.isNaN(Date.parse(accord.cgu_accepted_at)));
+});
+
+test("⑤ fenêtre d'Apple refermée : ni message, ni drapeau", async () => {
+  const b = banc({ reponse: { erreur: "annule" } });
+  await b.bac.onbAppleAuth();
+  assert.equal(b.supa.length, 0);
+  assert.equal(b.messages.length, 0);
+  assert.equal(b.stock.size, 0);
+});
+
+test("⑥ refus de Supabase : clés transitoires retirées, message affiché", async () => {
+  const b = banc({ mode: "signup", coche: true, erreurSupa: { status: 400, message: "Unsupported provider" } });
+  await b.bac.onbAppleAuth();
+  assert.equal(b.stock.has("passio_oauth_pending"), false);
+  assert.equal(b.stock.has("passio_oauth_cgu"), false);
+  assert.equal(b.messages.length, 1);
+  assert.equal(b.messages[0].type, "error");
+  const sansJeton = banc({ reponse: { erreur: "echec" } });
+  await sansJeton.bac.onbAppleAuth();
+  assert.equal(sansJeton.supa.length, 0);
+  assert.equal(sansJeton.messages.length, 1);
+});

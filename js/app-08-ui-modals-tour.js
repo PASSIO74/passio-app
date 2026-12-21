@@ -8289,6 +8289,7 @@ function _buildNoopSupa() {
       refreshSession: () => Promise.resolve({ data: { session: null, user: null }, error: null }),
       signInWithPassword: _ko,
       signInWithOAuth: _ko,
+      signInWithIdToken: _ko,
       signInAnonymously: _ko,
       signUp: _ko,
       updateUser: _ko,
