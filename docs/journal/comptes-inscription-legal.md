@@ -1090,7 +1090,14 @@ Exigé par l'App Store (règle 4.8) dès qu'une connexion tierce (Google) est pr
   de mémorisé en connexion.
 - ⚠️ `onbGoogleAuth` n'a PAS été factorisée avec elle : sa télémétrie est verrouillée à l'événement
   près (`telemetrie-inscription.spec.js`).
-- Verrou : `tests/unit/connexion-apple.test.mjs` (6).
+- ⚠️ L'écouteur `SIGNED_IN` n'existe que si `boot()` n'a trouvé aucune session. Google ne le voit pas
+  (il recharge la page) ; ici, si personne n'a consommé `passio_oauth_pending` 800 ms après l'échange,
+  `onbAppleAuth` recharge et `boot()` finalise (trouvé par la contre-revue du 2026-12-21).
+- Verrou : `tests/unit/connexion-apple.test.mjs` (7).
+- Dettes connues, non traitées : l'écran de connexion AVEC le bouton Apple n'est mesuré par aucune
+  suite (48 px de plus sur un petit iPhone) ; un compte Apple neuf né depuis « Se connecter » reçoit
+  le texte d'accord neutre et non celui du « compte neuf » ; un `passio_oauth_pending` resté d'une
+  page fermée pendant l'échange est un défaut latent partagé avec Google.
 
 **Ce qui n'est PAS fait** : le nom rendu par Apple à la première connexion (prénom, nom) n'est pas
 reporté sur le compte — Apple ne le met pas dans le jeton, et le reporter après coup arrive trop tard

@@ -7831,7 +7831,17 @@ async function onbAppleAuth() {
       try { localStorage.removeItem("passio_oauth_cgu"); } catch (e) {}
       const rc = rcRefusAuth(error);
       _showAuthMsg(messagePanneAuth(rc, "google") || "La connexion avec Apple a été refusée. Réessaie, ou passe par ton e-mail.", "error");
+      return;
     }
+    // ⚠️ L'ÉCOUTEUR `SIGNED_IN` N'EXISTE PAS TOUJOURS (contre-revue du 2026-12-21) : `boot()` ne
+    // l'enregistre que s'il n'a trouvé aucune session. Google ne le voit jamais, parce qu'il
+    // RECHARGE la page ; ce chemin-ci, non. Si personne n'a consommé le drapeau, la session
+    // existe mais l'écran n'a pas bougé : on recharge, et `boot()` finalise comme au retour Google.
+    setTimeout(function () {
+      var reste = false;
+      try { reste = !!localStorage.getItem("passio_oauth_pending"); } catch (e) {}
+      if (reste) { try { location.reload(); } catch (e) {} }
+    }, 800);
   } catch (e) {
     try { localStorage.removeItem("passio_oauth_pending"); } catch (e2) {}
     try { localStorage.removeItem("passio_oauth_cgu"); } catch (e2) {}

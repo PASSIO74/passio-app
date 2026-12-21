@@ -6,7 +6,9 @@
 //      le drapeau de retour est posé, AUCUN accord n'est mémorisé (AUTH-03) ;
 //   ④ création avec la case : l'accord est mémorisé avec les versions en vigueur ;
 //   ⑤ fenêtre d'Apple refermée : ni message, ni drapeau ;
-//   ⑥ refus de Supabase : les deux clés transitoires sont retirées, un message s'affiche.
+//   ⑥ refus de Supabase : les deux clés transitoires sont retirées, un message s'affiche ;
+//   ⑦ session obtenue sans écouteur SIGNED_IN (session déjà là au démarrage) : la page se recharge ;
+//      avec l'écouteur, elle ne se recharge pas une seconde fois.
 // Mutations éprouvées : envoyer le nombre à l'application au lieu de l'empreinte (③ rougit),
 // mémoriser l'accord en connexion (③), ne pas retirer le drapeau sur refus (⑥).
 import { test } from "node:test";
@@ -20,8 +22,8 @@ const debut = app02.indexOf("function appleDisponible()");
 const fin = app02.indexOf("// L'écran de connexion peut être peint avant tout changement d'onglet.");
 assert.ok(debut > 0 && fin > debut, "le bloc « Continuer avec Apple » est introuvable dans app-02");
 
-function banc({ ios = true, mode = "signin", coche = false, reponse = { jeton: "JETON" }, erreurSupa = null } = {}) {
-  const b = { messages: [], postes: [], supa: [], stock: new Map(), amene: 0, exceptions: [] };
+function banc({ ios = true, mode = "signin", coche = false, reponse = { jeton: "JETON" }, erreurSupa = null, ecouteurPresent = false } = {}) {
+  const b = { messages: [], postes: [], supa: [], stock: new Map(), amene: 0, exceptions: [], recharges: 0 };
   const ecouteurs = new Map();
   const bouton = { style: { display: "none" } };
   const window = {
@@ -39,7 +41,9 @@ function banc({ ios = true, mode = "signin", coche = false, reponse = { jeton: "
     window, console, setTimeout, clearTimeout, Promise, Uint8Array, Array, JSON, Date, TextEncoder, crypto: webcrypto,
     document: { getElementById: (id) => id === "authAppleBtn" ? bouton : id === "authConsent" ? { checked: coche } : null },
     localStorage: { setItem: (k, v) => b.stock.set(k, v), removeItem: (k) => b.stock.delete(k), getItem: (k) => b.stock.get(k) ?? null },
-    supa: { auth: { signInWithIdToken: async (a) => { b.supa.push(a); return { error: erreurSupa }; } } },
+    // `ecouteurPresent` : l'écouteur SIGNED_IN d'app-08 consomme le drapeau pendant l'échange.
+    supa: { auth: { signInWithIdToken: async (a) => { b.supa.push(a); if (ecouteurPresent && !erreurSupa) b.stock.delete("passio_oauth_pending"); return { error: erreurSupa }; } } },
+    location: { reload: () => { b.recharges++; } },
     _authMode: mode, PASSIO_CGU_VERSION: "cgu-test", PASSIO_CONFIDENTIALITE_VERSION: "conf-test",
     _showAuthMsg: (t, type) => b.messages.push({ t, type }),
     _amenerConsentementAuxYeux: () => { b.amene++; },
@@ -121,4 +125,21 @@ test("⑥ refus de Supabase : clés transitoires retirées, message affiché", a
   await sansJeton.bac.onbAppleAuth();
   assert.equal(sansJeton.supa.length, 0);
   assert.equal(sansJeton.messages.length, 1);
+});
+
+test("⑦ sans écouteur SIGNED_IN, la page se recharge ; avec lui, non", async () => {
+  const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
+  const sans = banc({ mode: "signin" });
+  await sans.bac.onbAppleAuth();
+  assert.equal(sans.recharges, 0);
+  await attendre(950);
+  assert.equal(sans.recharges, 1);
+  const avec = banc({ mode: "signin", ecouteurPresent: true });
+  await avec.bac.onbAppleAuth();
+  await attendre(950);
+  assert.equal(avec.recharges, 0);
+  const refus = banc({ erreurSupa: { status: 400, message: "x" } });
+  await refus.bac.onbAppleAuth();
+  await attendre(950);
+  assert.equal(refus.recharges, 0);
 });
