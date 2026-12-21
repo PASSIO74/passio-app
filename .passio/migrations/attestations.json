@@ -3379,5 +3379,26 @@
       "fournisseur": "github",
       "auto_revue_mainteneur_unique": true
     }
+  },
+  {
+    "fichier": "migrations/migration_paiements_stripe_2026-12-21.sql",
+    "empreinte": "5537945c54b6fed6f5104734f9269cbaeb30cd30f9c41b744d0d4fbe538c1601",
+    "cibles": [
+      "njkiyoklssvefstljemx"
+    ],
+    "pr": "#1356",
+    "commit": "1993902cec30157046f92102305ccb0907981eee",
+    "revue_id": 6442776840,
+    "relecteur": "PASSIO74",
+    "revue_le": "2026-12-21",
+    "consigne_le": "2026-12-21",
+    "source": "https://github.com/PASSIO74/passio-app/pull/1356#pullrequestreview-6442776840",
+    "revue": {
+      "etat": "COMMENTED",
+      "soumise_le": "2026-12-21T15:07:00Z",
+      "auteur_pr": "PASSIO74",
+      "fournisseur": "github",
+      "auto_revue_mainteneur_unique": true
+    }
   }
 ]
