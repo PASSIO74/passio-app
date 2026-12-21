@@ -42,6 +42,8 @@ const corsHeaders = {
 
 const STRIPE_API = "https://api.stripe.com";
 const APP_URL_DEFAUT = "https://passio-app.netlify.app";
+// Version de l'API Stripe pour les comptes d'organisateur (Accounts v2). Celle de la documentation au 21/12/2026.
+const VERSION_STRIPE_V2 = "2026-12-16.endive";
 // Un remboursement groupé traite au plus ce nombre de places par appel : l'app rappelle tant qu'il en reste.
 const LOT_REMBOURSEMENT = 25;
 
@@ -57,7 +59,11 @@ async function stripe(cle: string, methode: string, chemin: string, params: Reco
   if (options.compte) headers["Stripe-Account"] = options.compte;
   if (options.idempotence) headers["Idempotency-Key"] = options.idempotence;
   let body: string | undefined;
-  if (methode !== "GET") { headers["Content-Type"] = "application/x-www-form-urlencoded"; body = encoderFormulaire(params || {}); }
+  // L'API v2 de Stripe (`/v2/…`) parle JSON et exige sa version ; la v1 reste en formulaire.
+  if (chemin.startsWith("/v2/")) {
+    headers["Stripe-Version"] = VERSION_STRIPE_V2;
+    if (methode !== "GET") { headers["Content-Type"] = "application/json"; body = JSON.stringify(params || {}); }
+  } else if (methode !== "GET") { headers["Content-Type"] = "application/x-www-form-urlencoded"; body = encoderFormulaire(params || {}); }
   try {
     const r = await fetch(STRIPE_API + chemin, { method: methode, headers, body, signal: AbortSignal.timeout(15000) });
     let data: any = null;
@@ -220,24 +226,37 @@ Deno.serve(async (req) => {
     }
 
 
-    // ── compte_lien : créer (une fois) mon compte Stripe, rendre le lien d'inscription hébergé par Stripe ──
+    // ── compte_lien : créer (une fois) mon compte Stripe (Accounts v2), rendre le lien d'inscription hébergé par Stripe ──
     if (action === "compte_lien") {
       let c = await monCompte();
       if (!c) {
-        // Compte « standard » : l'organisateur a son propre espace Stripe, paie lui-même les frais
-        // bancaires, et Stripe porte la vérification d'identité. La clé d'idempotence rend le même
-        // compte à deux appels simultanés.
-        const cree = await stripe(cleStripe, "POST", "/v1/accounts",
-          { type: "standard", country: "FR", email, metadata: { passio_user_id: uid } }, { idempotence: "compte-" + uid });
+        // ⚠️ ACCOUNTS V2 (2026-12-21, premier essai réel) : Stripe refuse `POST /v1/accounts` aux plateformes
+        // neuves (« Stripe no longer recommends Accounts v1 ») — 400, donc « Stripe indisponible » à l'écran.
+        // Même compte qu'avant, dit autrement : l'organisateur est le vendeur (`merchant`), il a son propre
+        // tableau de bord Stripe (`dashboard: full`), Stripe lui facture ses frais et porte ses pertes, et
+        // Stripe collecte lui-même son identité (inscription hébergée). Le reste de l'intégration ne change
+        // pas : un compte v2 se relit par `/v1/accounts/<id>` et envoie toujours `account.updated`.
+        // La clé d'idempotence est neuve (« compte2- ») : l'ancienne garde 24 h le refus de la v1.
+        const cree = await stripe(cleStripe, "POST", "/v2/core/accounts", {
+          contact_email: email,
+          identity: { country: "FR" },
+          configuration: { merchant: { capabilities: { card_payments: { requested: true } } } },
+          defaults: { responsibilities: { fees_collector: "stripe", losses_collector: "stripe" } },
+          dashboard: "full",
+          metadata: { passio_user_id: uid },
+        }, { idempotence: "compte2-" + uid });
         if (!cree.ok || !cree.data.id) return refus("stripe_indisponible", 502);
         const { error } = await base.from("paiement_comptes").insert({ user_id: uid, stripe_account_id: cree.data.id });
         if (error && String(error.code) !== "23505") return refus("base_indisponible", 500);
         c = await monCompte();
         if (!c) return refus("base_indisponible", 500);
       }
-      const lien = await stripe(cleStripe, "POST", "/v1/account_links", {
-        account: c.stripe_account_id, type: "account_onboarding",
-        refresh_url: appUrl + "/?paiement=compte&reprise=1", return_url: appUrl + "/?paiement=compte",
+      const lien = await stripe(cleStripe, "POST", "/v2/core/account_links", {
+        account: c.stripe_account_id,
+        use_case: { type: "account_onboarding", account_onboarding: {
+          configurations: ["merchant"],
+          refresh_url: appUrl + "/?paiement=compte&reprise=1", return_url: appUrl + "/?paiement=compte",
+        } },
       });
       if (!lien.ok || typeof lien.data.url !== "string") return refus("stripe_indisponible", 502);
       return json({ url: lien.data.url });
