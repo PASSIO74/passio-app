@@ -258,7 +258,7 @@ Deno.serve(async (req) => {
       const lien = await stripe(cleStripe, "POST", "/v2/core/account_links", {
         account: c.stripe_account_id,
         use_case: { type: "account_onboarding", account_onboarding: {
-          configurations: ["merchant"],
+          // Pas de `configurations` : champ retiré de l'API, Stripe le refuse (« Unknown field »).
           refresh_url: appUrl + "/?paiement=compte&reprise=1", return_url: appUrl + "/?paiement=compte",
         } },
       });

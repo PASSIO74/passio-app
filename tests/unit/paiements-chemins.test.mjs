@@ -112,6 +112,9 @@ function fauxStripe(url, init) {
     status = 400; data = { error: { code: "account_token_required", param: "contact_email" } };
   }
   else if (u.pathname === "/v2/core/accounts") data = { id: "acct_neuf", object: "v2.core.account" };
+  else if (u.pathname === "/v2/core/account_links" && Object.keys(params.use_case?.account_onboarding || {}).some((c) => !["refresh_url", "return_url", "collection_options"].includes(c))) {
+    status = 400; data = { error: { code: "invalid_fields" } };
+  }
   else if (u.pathname === "/v2/core/account_links") data = { url: "https://accounts.stripe.com/r/acct_neuf#alu_test_banc" };
   else if (u.pathname === "/v1/accounts" || u.pathname === "/v1/account_links") { status = 400; data = { error: { message: "Stripe no longer recommends Accounts v1" } }; }
   else if (u.pathname === "/v1/checkout/sessions") { numero++; data = { id: "cs_" + numero, url: "https://checkout.stripe.com/c/pay/cs_" + numero, expires_at: Number(params.expires_at) }; }
@@ -458,7 +461,7 @@ test("⑧ compte de l'organisateur : créé une fois (Accounts v2, France), lien
   }, "l'organisateur est le vendeur, avec son tableau de bord, ses frais et son identité chez Stripe");
   assert.equal(lien.chemin, "/v2/core/account_links");
   assert.deepEqual(lien.params, { account: "acct_neuf", use_case: { type: "account_onboarding", account_onboarding: {
-    configurations: ["merchant"], refresh_url: "https://app.example/?paiement=compte&reprise=1", return_url: "https://app.example/?paiement=compte" } } });
+    refresh_url: "https://app.example/?paiement=compte&reprise=1", return_url: "https://app.example/?paiement=compte" } } });
   const ligne = banc.tables.paiement_comptes.find((c) => c.user_id === MOI);
   assert.deepEqual([ligne.stripe_account_id, ligne.pret], ["acct_neuf", false], "créé, pas encore prêt : c'est Stripe qui le dira");
   // Un second appel ne crée pas un second compte.
