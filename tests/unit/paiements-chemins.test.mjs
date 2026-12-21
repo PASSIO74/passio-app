@@ -97,14 +97,19 @@ let numero = 0;
 function fauxStripe(url, init) {
   const u = new URL(url);
   assert.equal(u.origin, "https://api.stripe.com", "la fonction n'appelle que Stripe");
-  const params = Object.fromEntries(new URLSearchParams(init.body || ""));
+  // L'API v2 parle JSON et porte sa version ; la v1 reste en formulaire.
+  const v2 = u.pathname.startsWith("/v2/");
+  if (v2) { assert.equal(init.headers["Stripe-Version"], "2026-12-16.endive"); if (init.method !== "GET") assert.equal(init.headers["Content-Type"], "application/json"); }
+  else assert.equal(init.headers["Stripe-Version"], undefined);
+  const params = v2 ? JSON.parse(init.body || "{}") : Object.fromEntries(new URLSearchParams(init.body || ""));
   const appel = { methode: init.method, chemin: u.pathname, params, compte: init.headers["Stripe-Account"] ?? null, cle: init.headers.Authorization, idempotence: init.headers["Idempotency-Key"] ?? null };
   banc.stripe.push(appel);
   const prevue = banc.reponses.find((r) => r.chemin.test(u.pathname) && (!r.methode || r.methode === init.method));
   let status = 200, data;
   if (prevue) { status = prevue.status ?? 200; data = prevue.data; }
-  else if (u.pathname === "/v1/accounts") data = { id: "acct_neuf" };
-  else if (u.pathname === "/v1/account_links") data = { url: "https://connect.stripe.com/setup/s/lien" };
+  else if (u.pathname === "/v2/core/accounts") data = { id: "acct_neuf", object: "v2.core.account" };
+  else if (u.pathname === "/v2/core/account_links") data = { url: "https://accounts.stripe.com/r/acct_neuf#alu_test_banc" };
+  else if (u.pathname === "/v1/accounts" || u.pathname === "/v1/account_links") { status = 400; data = { error: { message: "Stripe no longer recommends Accounts v1" } }; }
   else if (u.pathname === "/v1/checkout/sessions") { numero++; data = { id: "cs_" + numero, url: "https://checkout.stripe.com/c/pay/cs_" + numero, expires_at: Number(params.expires_at) }; }
   else if (/\/expire$/.test(u.pathname)) data = { status: "expired" };
   else if (u.pathname === "/v1/refunds") data = { id: "re_1", status: "succeeded" };
@@ -430,7 +435,7 @@ test("⑦ l'organisation : rembourse une personne ou tout le monde, lit ses rece
   assert.equal(ouverte.statut, "abandonne");
 });
 
-test("⑧ compte de l'organisateur : créé une fois (standard, France), lien d'inscription Stripe, état relu chez Stripe", async () => {
+test("⑧ compte de l'organisateur : créé une fois (Accounts v2, France), lien d'inscription Stripe, état relu chez Stripe", async () => {
   // MOI n'a pas de compte.
   assert.deepEqual((await appeler({ action: "compte" })).corps, { existe: false, pret: false, dossier: false });
   assert.equal(banc.plafonds.length, 1, "`compte` relit chez Stripe : plafonné comme les écritures");
@@ -438,24 +443,30 @@ test("⑧ compte de l'organisateur : créé une fois (standard, France), lien d'
   assert.equal((await appeler({ action: "compte" })).status, 429);
   banc.verdict = { ok: true };
   const r = await appeler({ action: "compte_lien" });
-  assert.deepEqual([r.status, r.corps], [200, { url: "https://connect.stripe.com/setup/s/lien" }]);
+  assert.deepEqual([r.status, r.corps], [200, { url: "https://accounts.stripe.com/r/acct_neuf#alu_test_banc" }]);
   const [creation, lien] = banc.stripe;
-  assert.deepEqual([creation.chemin, creation.compte, creation.idempotence], ["/v1/accounts", null, "compte-" + MOI]);
-  assert.deepEqual([creation.params.type, creation.params.country, creation.params.email, creation.params["metadata[passio_user_id]"]], ["standard", "FR", "moi@banc.example", MOI]);
-  assert.deepEqual([lien.chemin, lien.params.account, lien.params.type, lien.params.return_url, lien.params.refresh_url],
-    ["/v1/account_links", "acct_neuf", "account_onboarding", "https://app.example/?paiement=compte", "https://app.example/?paiement=compte&reprise=1"]);
+  assert.deepEqual([creation.chemin, creation.compte, creation.idempotence], ["/v2/core/accounts", null, "compte2-" + MOI]);
+  assert.deepEqual(creation.params, {
+    contact_email: "moi@banc.example", identity: { country: "FR" },
+    configuration: { merchant: { capabilities: { card_payments: { requested: true } } } },
+    defaults: { responsibilities: { fees_collector: "stripe", losses_collector: "stripe" } },
+    dashboard: "full", metadata: { passio_user_id: MOI },
+  }, "l'organisateur est le vendeur, avec son tableau de bord, ses frais et son identité chez Stripe");
+  assert.equal(lien.chemin, "/v2/core/account_links");
+  assert.deepEqual(lien.params, { account: "acct_neuf", use_case: { type: "account_onboarding", account_onboarding: {
+    configurations: ["merchant"], refresh_url: "https://app.example/?paiement=compte&reprise=1", return_url: "https://app.example/?paiement=compte" } } });
   const ligne = banc.tables.paiement_comptes.find((c) => c.user_id === MOI);
   assert.deepEqual([ligne.stripe_account_id, ligne.pret], ["acct_neuf", false], "créé, pas encore prêt : c'est Stripe qui le dira");
   // Un second appel ne crée pas un second compte.
   banc.stripe = [];
   await appeler({ action: "compte_lien" });
-  assert.deepEqual(banc.stripe.map((a) => a.chemin), ["/v1/account_links"]);
+  assert.deepEqual(banc.stripe.map((a) => a.chemin), ["/v2/core/account_links"]);
   // Relu chez Stripe : prêt.
   assert.deepEqual((await appeler({ action: "compte" })).corps, { existe: true, pret: true, dossier: true, relu: true });
   assert.equal(ligne.pret, true);
   banc.reponses = [{ chemin: /^\/v1\/accounts\//, status: 500, data: { error: {} } }];
   assert.deepEqual((await appeler({ action: "compte" })).corps, { existe: true, pret: true, dossier: true, relu: false });
-  banc.reponses = [{ chemin: /^\/v1\/account_links$/, status: 500, data: { error: {} } }];
+  banc.reponses = [{ chemin: /^\/v2\/core\/account_links$/, status: 500, data: { error: {} } }];
   assert.equal((await appeler({ action: "compte_lien" })).status, 502);
 });
 
