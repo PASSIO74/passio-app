@@ -102,7 +102,11 @@ function runBash(script, variables) {
   return result;
 }
 
-test('la commande de déploiement réserve la vérification JWT dans le handler au seul private-media', () => {
+// Depuis le 2026-12-21, DEUX fonctions vérifient elles-mêmes leurs appelants, et elles seules :
+// private-media (lectures publiques sous RLS) et paiements (le webhook de Stripe n'a pas de jeton
+// PASSIO : sa preuve est la signature Stripe ; l'autre porte exige le JWT — paiements-chemins ①, ⑤).
+const SANS_JWT_PASSERELLE = ['private-media', 'paiements'];
+test('la commande de déploiement réserve la vérification JWT dans le handler à private-media et à paiements', () => {
   const workflow = parse(fs.readFileSync('.github/workflows/edge-functions.yml', 'utf8'));
   const deploy = workflow.jobs.deployer.steps.find(step => step.name === 'Déployer');
   // CLI synthétique, aucun exécutable ni secret de déploiement accessible dans ce shell.
@@ -114,7 +118,7 @@ test('la commande de déploiement réserve la vérification JWT dans le handler 
   assert.equal(result.status, 0, result.stderr);
   const calls = result.stdout.split(/\r?\n/).filter(line => line.startsWith('CLI '));
   assert.deepEqual(calls.sort(), functions.map(name =>
-    'CLI functions deploy ' + name + ' --project-ref fixture --yes' + (name === 'private-media' ? ' --no-verify-jwt' : '')
+    'CLI functions deploy ' + name + ' --project-ref fixture --yes' + (SANS_JWT_PASSERELLE.includes(name) ? ' --no-verify-jwt' : '')
   ).sort());
   assert.deepEqual(jouer('pilotage private-media').stdout.split(/\r?\n/).filter(line => line.startsWith('CLI ')),
     ['CLI functions deploy pilotage --project-ref fixture --yes', 'CLI functions deploy private-media --project-ref fixture --yes --no-verify-jwt']);

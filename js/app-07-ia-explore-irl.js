@@ -10290,6 +10290,8 @@ async function cancelEventSeries(id) {
     const copies = _copiesSortieOrganisation(canon.id);
     (copies.length ? copies : [canon]).forEach(c => { c.status = "cancelled"; });
     annulees++;
+    // Paiements (2026-12-21) : chaque date annulée rembourse ses places payées.
+    try { if (window.PassioPaiements) PassioPaiements.apresAnnulation(canon.id); } catch (e) {}
     // Village à 100 (A3) : chaque date dit combien de ses inscrits ont VRAIMENT été prévenus.
     const v = await _prevenirInscrits(_findCanonicalEvent(canon.id) || canon, "event_cancelled");
     aPrevenir += v.total; prevenues += v.prevenues;
@@ -10339,6 +10341,9 @@ async function toggleCancelEvent(id) {
   closeModal();
   renderIRL();
   if (!cancel) { toast("Activité réactivée"); return; }
+  // Paiements (2026-12-21) : une activité annulée rembourse chaque place payée.
+  // Sans paiement en ligne sur cette activité, l'appel ne fait rien.
+  try { if (window.PassioPaiements) PassioPaiements.apresAnnulation(id); } catch (e) {}
   // Village à 100 (A3) : l'écran dit combien de personnes ont VRAIMENT été prévenues
   // (il disait « inscrits prévenus » à 60 sur 99).
   _direAnnulationPrevenue(id, await _prevenirInscrits(actuelle, "event_cancelled"));
@@ -10390,6 +10395,15 @@ async function deleteEventConfirm(id) {
   const serveur = window._supaReal && typeof supaDeleteEvent === "function"
     && (typeof _uidEstUnCompte === "function" && _uidEstUnCompte());
   if (serveur) {
+    // Paiements (2026-12-21) : les places payées sont remboursées AVANT la suppression —
+    // après, plus personne ne pourrait les rembourser depuis l'app. Un remboursement
+    // qui n'aboutit pas retient la suppression (l'écran dit pourquoi).
+    try {
+      if (window.PassioPaiements) {
+        const remb = await PassioPaiements.apresAnnulation(id);
+        if (remb && remb.bloque) return;
+      }
+    } catch (e) {}
     const supprime = await supaDeleteEvent(id);
     if (!supprime) {
       toast("⚠️ Suppression non enregistrée — réessaie", "warning");

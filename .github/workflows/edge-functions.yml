@@ -135,6 +135,8 @@ jobs:
           node --test tests/unit/pilotage-chemins.test.mjs
           node --test tests/unit/commercial.test.mjs
           node --test tests/unit/commercial-chemins.test.mjs
+          node --test tests/unit/paiements.test.mjs
+          node --test tests/unit/paiements-chemins.test.mjs
           node --test tests/unit/push-sur.test.mjs
           node --test tests/unit/autonomie.test.mjs
           node --test tests/unit/autonomie-seuils-sql.test.mjs
@@ -210,7 +212,7 @@ jobs:
           ENTREE_FONCTION: ${{ github.event.inputs.fonction }}
         run: |
           set -euo pipefail
-          case "${ENTREE_FONCTION:-}" in ''|ask-ai|notify-call|delete-account|export-account|pilotage|private-media|commercial) ;; *) echo "::error::Fonction inconnue."; exit 1 ;; esac
+          case "${ENTREE_FONCTION:-}" in ''|ask-ai|notify-call|delete-account|export-account|pilotage|private-media|commercial|paiements) ;; *) echo "::error::Fonction inconnue."; exit 1 ;; esac
           if [ "$GITHUB_EVENT_NAME" = "push" ]; then
             node scripts/fonctions-a-deployer.mjs --cible "$SUPABASE_URL"
           elif [ -n "${ENTREE_FONCTION:-}" ]; then
@@ -287,7 +289,7 @@ jobs:
           fi
           # Le plan vient de la retenue (des noms du manifeste) ; la liste reste FERMÉE ici, là où est le jeton.
           for f in $DEPLOYABLES; do
-            case "$f" in ask-ai|notify-call|delete-account|export-account|pilotage|private-media|commercial) ;; *) echo "::error::Fonction inconnue."; exit 1 ;; esac
+            case "$f" in ask-ai|notify-call|delete-account|export-account|pilotage|private-media|commercial|paiements) ;; *) echo "::error::Fonction inconnue."; exit 1 ;; esac
           done
           # ⚠️ `--yes` (2026-11-03) : la CLI `latest` demande désormais une
           # confirmation avant de déployer — « This run can't ask because stdout
@@ -297,8 +299,10 @@ jobs:
           # n'y était pour rien (le secret était présent, masqué `***`).
           for f in $DEPLOYABLES; do
             echo "── déploiement : $f ──"
-            if [ "$f" = "private-media" ]; then
-              # Seul ce handler accepte des lectures publiques sous RLS et vérifie lui-même les JWT fournis.
+            if [ "$f" = "private-media" ] || [ "$f" = "paiements" ]; then
+              # private-media accepte des lectures publiques sous RLS et vérifie lui-même les JWT fournis.
+              # paiements reçoit aussi le webhook de Stripe, qui n'a pas de jeton PASSIO : il vérifie
+              # lui-même la signature Stripe d'un côté, le JWT de la personne de l'autre.
               supabase functions deploy "$f" --project-ref "$PROJECT_REF" --yes --no-verify-jwt
             else
               supabase functions deploy "$f" --project-ref "$PROJECT_REF" --yes

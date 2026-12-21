@@ -922,7 +922,7 @@ test("⑪ la sélection lit la clôture de ce banc : mêmes modules, fonction pa
     return { parFonction, incertaines };
   };
   const reel = comparer(REEL);
-  assert.equal(reel.parFonction.size, 7);
+  assert.equal(reel.parFonction.size, 8);
   assert.equal(reel.incertaines.size, 0);
   assert.ok(reel.parFonction.get("pilotage").includes(S("contrats-actions.js")), "le module importé par un module (parcours.js) est vu");
   // Un import neuf, sous les formes que le premier lecteur ratait : la sélection le voit comme le banc.
