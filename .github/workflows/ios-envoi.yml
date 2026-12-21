@@ -2,7 +2,8 @@ name: Envoi iPhone (TestFlight)
 
 # Signe l'app iPhone et l'envoie à App Store Connect (TestFlight). Rien n'est publié sur l'App Store :
 # la mise en vente reste un geste fait à la main dans App Store Connect.
-# Se déclenche UNIQUEMENT sur une étiquette `ios-envoi-<n>` poussée à la main.
+# Se déclenche UNIQUEMENT sur un push de la branche `ios-envoi`, poussée à la main (une étiquette
+# ne passe pas le proxy du poste de travail de Claude).
 # Quatre secrets, posés par Benjamin dans les réglages du dépôt (jamais dans le code) :
 #   APPLE_EQUIPE          identifiant d'équipe Apple (10 caractères)
 #   APPLE_CLE_ID          identifiant de la clé App Store Connect
@@ -10,8 +11,8 @@ name: Envoi iPhone (TestFlight)
 #   APPLE_CLE_P8          contenu du fichier .p8 de la clé
 on:
   push:
-    tags:
-      - "ios-envoi-*"
+    branches:
+      - ios-envoi
 
 permissions:
   contents: read
