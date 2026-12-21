@@ -45,7 +45,10 @@ jobs:
             if [ -z "${!nom}" ]; then echo "Secret manquant : $nom"; exit 1; fi
           done
           cle="$RUNNER_TEMP/cle-apple.p8"
-          printf '%s\n' "$APPLE_CLE_P8" > "$cle"
+          # Un collage depuis le Bloc-notes de Windows apporte des retours chariot (CRLF) : Xcode refuse
+          # alors la clé (« invalidPEMDocument »). On les retire, puis on constate la FORME sans rien montrer.
+          printf '%s\n' "$APPLE_CLE_P8" | tr -d '\r' | sed -e 's/[[:space:]]*$//' -e '/^$/d' > "$cle"
+          echo "Clé : $(wc -l < "$cle" | tr -d ' ') lignes, en-tête $(head -n 1 "$cle" | grep -c -x -e '-----BEGIN PRIVATE KEY-----'), pied $(tail -n 1 "$cle" | grep -c -x -e '-----END PRIVATE KEY-----')"
           trap 'rm -f "$cle"' EXIT
           xcodebuild -version
           xcodebuild -project PASSIO.xcodeproj -scheme PASSIO -configuration Release \
