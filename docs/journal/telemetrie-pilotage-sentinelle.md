@@ -69,6 +69,7 @@
 - 🎬 UNE BOBINE SE COMPTAIT « PUBLICATION » — LE LIBELLÉ LISAIT LE NOM DE LA COLONNE (2026-11-27)
 - 📍 OUVERTURES DU JOUR — UN MEMBRE CLASSÉ « SANS COMPTE », ET LA VILLE DE CHAQUE APPAREIL (2026-12-01)
 - 🪪 PILOTAGE — LE NOM, PAS « MEMBRE EN VÉRIFICATION » (2026-12-19)
+- 📣 DIRECTION COMMERCIALE — LA NOTE D'INCIDENT FAISAIT TOMBER LE PASSAGE : 500 chaque jour à 10 h (2026-12-21)
 
 ## 🤖 SENTINELLE AUTONOME — la chaîne tourne dans GitHub, et voici COMMENT ELLE MEURT (2026-09-09)
 
@@ -3242,3 +3243,33 @@ ouvrir »), `pilotage-chemins.test.mjs`, `pilotage-nuage.spec.js` (« toucher un
 onglet de Chrome : Chrome ne confie jamais à une app un lien du site où l'on est déjà. `adresseProfil` vise
 l'app par son paquet (`intent://…;package=fr.passio.app`), avec `S.browser_fallback_url` pour qui ne l'a pas.
 Un test navigateur ne prouve que l'adresse ; l'ouverture se constate sur un téléphone.
+
+## 📣 DIRECTION COMMERCIALE — LA NOTE D'INCIDENT FAISAIT TOMBER LE PASSAGE : 500 chaque jour à 10 h (2026-12-21)
+
+**Vécu** : la fonction `commercial` rendait 500 une fois par jour, à 10 h (Paris) — l'heure où le passage
+contrôle que les agents de recherche ont donné signe de vie depuis 30 h. Mesuré dans les logs de la
+fonction le 21/12 : `deps.rpc(...).catch is not a function`, dans `noter`, appelée depuis le `catch` du
+passage. Le journal (`commercial_journal`) ne portait AUCUN incident : 2 lignes, deux réglages du 13/12.
+
+**Cause** : `noter` écrivait `deps.rpc("commercial_noter", …).catch(() => {})`. `admin.rpc(…)` de
+supabase-js n'est pas une promesse : c'est un constructeur de requête qui s'attend (`then`) et n'a pas de
+`.catch`. Toute note levait donc — santé de la recherche, disjoncteur, ressources absentes, clé refusée,
+message incomplet — puis la note « Passage interrompu » du `catch` levait à son tour, hors d'un passage
+qui « ne lève jamais ».
+
+**Correctif** : `noter` attend l'appel dans un `try`, lit `{ error }` et écrit l'échec dans le log de la
+fonction. Une note perdue ne casse plus le passage.
+
+- ⚠️ **Les bancs doublaient `rpc` par une fonction `async`** (une vraie promesse, qui a `.catch`) : quatre
+  tests affirmaient « incident noté » sur un chemin qui levait en production. `commeSupabase`
+  (`commercial.test.mjs`) et la doublure de `commercial-chemins.test.mjs` rendent maintenant un objet qui
+  s'attend SANS `.catch`. Réinjecté : 7 rouges sur 29 avec l'ancien `noter` (dont ces quatre), 29 verts après.
+- ⚠️ Aucun autre `.catch(` posé sur un constructeur de requête dans `supabase/functions/` (relu le 21/12 :
+  les autres portent sur `fetch`, `.json()` ou une fonction `async`).
+- **État mesuré le même jour, à ne pas confondre avec ce défaut** : envois coupés depuis le 13/12
+  (`envois_actifs = false`, quota 0) et AUCUN des onze agents de recherche n'a jamais battu
+  (`dernier_battement` nul), 0 prospect, 0 envoi. Une fois ce correctif en service, la note « Agent de
+  recherche sans activité depuis plus de 30 h » s'écrira enfin, chaque jour à 10 h.
+- Les 503 des fonctions `pilotage` et `commercial` appelées par `pg_net` (≈ 2 % des passages, corps
+  « upstream connect error … connection timeout », aucun identifiant d'exécution) viennent du relais de
+  la plateforme, avant le code : le passage suivant reprend (5 ou 15 min). Rien à corriger dans le dépôt.

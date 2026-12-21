@@ -182,7 +182,12 @@ const RESEAU_OK = () => fauxFetch([
   ["api.brevo.com", () => new Response(JSON.stringify({ messageId: "<id-" + Math.random() + ">" }), { status: 201 })],
   [".mp4", tete(200, "video/mp4", 2277264)], ["/presentation/", tete(200)], ["netlify.app/", tete(200)],
 ]);
-const deps = (rpc, fetch, extra = {}) => ({ rpc, fetch, env: ENV_OK, maintenant: LUNDI_10H, base: "https://x.supabase.co", secret: "s", ...extra });
+// ⚠️ LA DOUBLURE REND CE QUE REND supabase-js (2026-12-21). `admin.rpc(…)` n'est PAS une promesse : c'est un
+// constructeur de requête qui s'attend (`then`) et n'a pas de `.catch`. Doublé par une fonction `async`, le
+// banc laissait passer `deps.rpc(…).catch(…)` — qui levait en production à chaque note. `commeSupabase`
+// retire donc tout ce qu'une vraie promesse a de plus : le passage entier tourne sur cette forme.
+const commeSupabase = (rpc) => Object.assign((nom, args) => { const p = rpc(nom, args); return { then: (ok, ko) => p.then(ok, ko) }; }, rpc);
+const deps = (rpc, fetch, extra = {}) => ({ rpc: commeSupabase(rpc), fetch, env: ENV_OK, maintenant: LUNDI_10H, base: "https://x.supabase.co", secret: "s", ...extra });
 
 test("passage prêt : vérifie, envoie avec la vidéo, note l'identifiant du fournisseur", async () => {
   const rpc = fausseBase(); const f = RESEAU_OK();
@@ -251,6 +256,30 @@ test("une base en panne n'abat pas le passage : incident noté, aucun envoi", as
   const b = await C.passage(deps(rpc, RESEAU_OK()));
   assert.match(b.problemes.join(), /base indisponible/);
   assert.equal(b.envoyes, 0);
+});
+
+test("10 h : un agent de recherche muet depuis 30 h est NOTÉ en incident, et le passage continue", async () => {
+  // Le défaut de production : cette note levait (`.catch` absent du constructeur de requête), le `catch` du
+  // passage notait à son tour, levait aussi, et la fonction rendait 500 — chaque jour à 10 h.
+  const rpc = fausseBase({ agents: [{ id: "envoi", actif: true }, { id: "communautes", actif: true, dernier_battement: null }, { id: "passions", actif: true, dernier_battement: new Date(LUNDI_10H - 3600 * 1000).toISOString() }, { id: "createurs", actif: false, dernier_battement: null }] });
+  const b = await C.passage(deps(rpc, RESEAU_OK()));
+  const notes = rpc.appels.filter((a) => a.nom === "commercial_noter").map((a) => a.args);
+  assert.deepEqual(notes.map((n) => [n.p_agent, n.p_niveau]), [["communautes", "incident"]], "le muet seulement : ni l'agent vivant, ni l'agent suspendu");
+  assert.match(notes[0].p_message, /sans activité depuis plus de 30 h/);
+  assert.deepEqual(b.problemes, [], "la note n'a rien cassé");
+  assert.equal(b.envoyes, 1, "le passage a continué jusqu'à l'envoi");
+});
+
+test("une note refusée ou en panne ne casse pas le passage", async () => {
+  for (const reponse of [async () => ({ data: null, error: { message: "refus" } }), async () => { throw new Error("réseau"); }]) {
+    const base = fausseBase({ agents: [{ id: "envoi", actif: true }, { id: "communautes", actif: true, dernier_battement: null }] });
+    const rpc = Object.assign(async (nom, args) => (nom === "commercial_noter" ? (base.appels.push({ nom, args }), reponse()) : base(nom, args)), base);
+    const erreurs = []; const vraie = console.error; console.error = (...m) => erreurs.push(m.join(" "));
+    let b; try { b = await C.passage(deps(rpc, RESEAU_OK())); } finally { console.error = vraie; }
+    assert.equal(b.envoyes, 1);
+    assert.equal(erreurs.length, 1, "l'échec de la note se lit dans le log de la fonction");
+    assert.match(erreurs[0], /commercial_noter/);
+  }
 });
 
 test("accès : la règle recopiée dit exactement ce que dit celle du pilotage", () => {

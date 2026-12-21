@@ -331,7 +331,20 @@ export function lireEvenements(corps) {
 export async function passage(deps) {
   const bilan = { envoyes: 0, erreurs: 0, sautes: 0, blocages: [], problemes: [] };
   const rpc = async (nom, args) => { const { data, error } = await deps.rpc(nom, args); if (error) throw new Error(`${nom} : ${error.message || error}`); return data; };
-  const noter = (agent, niveau, message, details = {}) => deps.rpc("commercial_noter", { p_agent: agent, p_niveau: niveau, p_message: message, p_details: details }).catch(() => {});
+  // ⚠️ `deps.rpc` rend le constructeur de requête de supabase-js : il S'ATTEND (`then`) mais n'a PAS de
+  // `.catch`. L'ancien `deps.rpc(…).catch(() => {})` levait donc à CHAQUE note — et la note d'incident du
+  // `catch` final faisait sortir l'exception d'un passage qui « ne lève jamais » : 500 tous les jours à
+  // 10 h, l'heure du contrôle de la recherche, et pas une ligne au journal (2026-12-21). Les bancs
+  // doublaient `rpc` par une fonction `async` — une vraie promesse — et restaient verts. Une note perdue
+  // ne casse jamais le passage : on l'attend, on lit son verdict, on le dit dans le log de la fonction.
+  const noter = async (agent, niveau, message, details = {}) => {
+    try {
+      const r = await deps.rpc("commercial_noter", { p_agent: agent, p_niveau: niveau, p_message: message, p_details: details });
+      if (r && r.error) console.error("commercial_noter refusée :", r.error.message || r.error);
+    } catch (e) {
+      console.error("commercial_noter en échec :", String((e && e.message) || e));
+    }
+  };
   try {
     const etat = await rpc("commercial_etat", {});
     const reglages = etat.reglages;
