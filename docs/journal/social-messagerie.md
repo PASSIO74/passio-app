@@ -46,6 +46,7 @@
 - 🧹 PLUS DE PASSIONS SOUS LES PSEUDOS — messagerie et commentaires (2026-11-13)
 - 👤 « MEMBRE » À LA PLACE D'UN NOM DANS UN GROUPE — tous les profils rapportés sont gardés (2026-12-19)
 - 🚫 FILTRE DES CONTENUS — injures refusées à la publication, masquées à l'affichage (2026-12-20)
+- ✉️ « MESSAGE » D'UN PROFIL NE MARCHAIT QU'UNE FOIS — une fonction qui s'écrasait elle-même (2026-12-21)
 
 ## 🔒 SUIVRE UN COMPTE PRIVÉ — « quand je clique dessus il ne se passe rien » (2026-09-22)
 
@@ -1350,3 +1351,23 @@ l'écriture seulement), le nom affiché, le chat d'un direct, les aperçus (part
 messagerie privée (non filtrée, par choix). Limites connues : un « @Nom » contenant un mot de la liste est
 masqué ; une lettre + accent combinant échappe au filtre. Aucun essai dans un
 navigateur n'a été fait pour ce lot : seul `tests/unit/filtre-contenus.test.mjs` (4) le verrouille.
+
+## ✉️ « MESSAGE » D'UN PROFIL NE MARCHAIT QU'UNE FOIS — une fonction qui s'écrasait elle-même (2026-12-21)
+
+**Vécu** : depuis un profil, « Message » ouvrait la conversation la PREMIÈRE fois ; ensuite, jusqu'au
+rechargement de l'app, le bouton fermait le profil et n'ouvrait rien. En production du 2026-11-22 au
+2026-12-13 (`client_errors` : la même erreur « n'est pas une fonction », trois jours distincts).
+
+**Cause** : `function _convOrigineProfil(userId)` (app-04, LOT-46) rangeait l'identifiant dans une globale
+du MÊME nom qu'elle. Une `function` de premier niveau d'un script classique EST cette propriété de
+`window` : au premier appel la fonction devenait une chaîne, puis `null` (`startDirectMessage` la remet
+à zéro). Le onclick du bouton enchaîne `closeModal(); _convOrigineProfil(…); startDirectMessage(…)` :
+au deuxième passage il levait après `closeModal`, avant `startDirectMessage`.
+
+**Correctif** : la valeur vit dans `window._convOrigineProfilId`. Rien d'autre ne change.
+
+- ⚠️ Le ③ de `lot46-messagerie.spec.js` appelait la fonction UNE fois : vert sur le défaut. Le ③ter passe
+  par le VRAI bouton, trois fois de suite (rouge au passage 2 avant le correctif).
+- ⚠️ `npm run audit:globals` ne regardait une affectation `window.X = …` que face à une `function X` d'un
+  AUTRE fichier. Il lit maintenant aussi le même fichier, dans tous les `js/*` : réinjecté, le défaut sort
+  en rouge (2 affectations) ; aucune autre dans le dépôt.

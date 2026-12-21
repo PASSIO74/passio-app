@@ -4769,7 +4769,12 @@ function _pickMsgUser(el) {
 function _ecranActifId() {
   try { var s = document.querySelector(".screen.active"); return s && s.id ? s.id.replace(/^screen-/, "") : null; } catch (e) { return null; }
 }
-function _convOrigineProfil(userId) { window._convOrigineProfil = userId || null; }
+// ⚠️ La valeur ne se range JAMAIS dans une globale qui porte le NOM de la fonction : c'est ce que
+// faisait cette ligne, et la fonction s'écrasait dès son premier appel. Le « Message » suivant de
+// la session levait avant `startDirectMessage` — le profil se fermait, rien ne s'ouvrait (vécu du
+// 2026-11-22 au 2026-12-13, corrigé le 2026-12-21). Verrous : `npm run audit:globals` (une
+// affectation face à une `function` du MÊME fichier) et tests/e2e/lot46-messagerie.spec.js, ③ter.
+function _convOrigineProfil(userId) { window._convOrigineProfilId = userId || null; }
 // LOT-52 (audit UX/UI du 2026-11-10, PCS-C05) : écrire à quelqu'un dont on vient
 // d'ouvrir le profil DEPUIS UNE PUBLICATION ouvrait une conversation vide, sans
 // rien de ce qui l'avait motivée. On note la publication (identifiant seulement)
@@ -4850,8 +4855,8 @@ async function startDirectMessage(userId, userName, userEmoji, userAvatar, userP
   window._contexteMessage = null;
   var _p = (_ctx && typeof findPostAnywhere === "function") ? findPostAnywhere(_ctx.postId) : null;
   var _contexte = (_ctx && _p && _p.authorId === userId && Date.now() - _ctx.a < 10 * 60000) ? { postId: _ctx.postId } : null;
-  window._convOrigineEnAttente = { ecran: _ecranActifId(), profil: window._convOrigineProfil || null, contexte: _contexte };
-  window._convOrigineProfil = null;
+  window._convOrigineEnAttente = { ecran: _ecranActifId(), profil: window._convOrigineProfilId || null, contexte: _contexte };
+  window._convOrigineProfilId = null;
   // ⚠️ Ouvrir un DM avec un compte que J'AI bloqué créait la conversation EN
   // BASE (`supaCreateConversation` insère les deux membres), puis `renderMessages`
   // la masquait au rendu : la ligne restait, et la conversation redevenait
