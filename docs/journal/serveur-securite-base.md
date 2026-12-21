@@ -40,6 +40,7 @@
 - ⭐ STORIES « AMIS PROCHES » ET « À LA UNE » — RESSERRER SANS TOUCHER LA POLICY FIGÉE (2026-11-26)
 - 🔁 UN REPARTAGE D'UN COMPTE PRIVÉ NE SE LIT QUE PAR SES ABONNÉS (2026-12-11)
 - 🏷️ PAGES PRO — LE CLUB EN PRINCIPAL, LA PERSONNE DESSOUS (2026-12-17)
+- 💳 PAIEMENTS — LA PLACE D'UNE ACTIVITÉ PAYANTE, PAR STRIPE, 10 % POUR PASSIO (2026-12-21)
 
 ---
 
@@ -2644,3 +2645,89 @@ dessous. Je ne veux pas pénaliser les pros. »
   d'identité multi-profil retirée par le lot UI-6, et `ui-v6-composer.spec.js` verrouille son absence du Studio
   (texte compris, même caché).
 - le nouveau `supaLoadPosts(…, { pageIds })` ne touche ni au curseur ni au cache du fil (`memoriserPage`).
+
+## 💳 PAIEMENTS — LA PLACE D'UNE ACTIVITÉ PAYANTE, PAR STRIPE, 10 % POUR PASSIO (2026-12-21)
+
+Demande de Benjamin : « l'app va être en début d'année téléchargeable sur les stores et je suis en train de
+créer l'entreprise pour pouvoir encaisser l'argent ; maintenant il faut que tu crées et mettes en place dans
+l'application tout le système monétaire avec Stripe (10 % de commission sur chaque événement) ».
+Ses quatre choix du jour : **billets seulement** · **les frais bancaires de Stripe à l'organisateur** ·
+**pas encore de compte Stripe** · **remboursement jusqu'à 24 h avant**.
+
+**État au 2026-12-21 : construit, PAS allumé.** Rien n'est appliqué en production (migration non appliquée,
+aucune clé Stripe). Mise en service, pas à pas : `docs/PAIEMENTS_STRIPE.md`.
+
+### Le modèle
+
+- Le participant paie l'**organisateur**, sur le compte Stripe de celui-ci : « paiement direct » de Stripe
+  Connect (`Stripe-Account: acct_…`), l'organisateur est le vendeur. PASSIO prélève **10 %**
+  (`application_fee_amount`). L'argent ne passe jamais par le compte de PASSIO, seule la commission y arrive —
+  pour une micro-entreprise, le chiffre d'affaires de PASSIO est la commission, pas le prix des places
+  (à faire confirmer par un comptable).
+- Comptes d'organisateur **« standard »** : l'organisateur a son propre espace Stripe, paie lui-même les frais
+  bancaires, Stripe porte la vérification d'identité ; aucun frais de plateforme pour PASSIO (tarif Connect
+  « Stripe handles pricing »).
+- Aucune monnaie interne, aucun solde gardé (ADR-009 : « un paiement futur sera un paiement DIRECT en
+  monnaie réelle »). Une place payée est une sortie réelle : hors achat intégré des stores (Apple 3.1.3(e),
+  Google Play « biens et services physiques »). **Une activité en ligne payante ne rentrerait PAS dans cette règle.**
+- Remboursement : toujours intégral, commission de PASSIO comprise (`refund_application_fee`). Par le
+  participant jusqu'à 24 h avant, et toujours si l'activité est annulée ou supprimée ; par l'organisation à tout
+  moment. Les frais bancaires de Stripe d'un paiement remboursé restent à l'organisateur (règle de Stripe).
+
+### Les pièces
+
+| Pièce | Rôle |
+|---|---|
+| `migrations/migration_paiements_stripe_2026-12-21.sql` | `paiement_comptes`, `event_paiements`, `paiement_contexte(text,text)` — rien d'existant n'est modifié |
+| `supabase/functions/_shared/paiements.js` | la logique PURE : prix → centimes, commission, fenêtres, signature du webhook, liste fermée des événements Stripe |
+| `supabase/functions/paiements/index.ts` | les deux portes : webhook Stripe (signature) et app (JWT) |
+| `js/paiements.js` | le client : DÉCORE la fiche, « Gérer l'activité » et le formulaire de création |
+| `tests/unit/paiements.test.mjs`, `paiements-chemins.test.mjs` | la logique et le gestionnaire EXÉCUTÉ (faux Stripe, fausse base) |
+| `tests/sql/migration-paiements-stripe.test.sh` | la migration sur un PostgreSQL réel : droits, contexte, unicité, pièce comptable |
+| `tests/e2e/paiements.spec.js` | le client, la fonction étant une doublure |
+
+### Ce qu'on ne rouvre pas sans relire
+
+- **Aucun montant ne vient du client.** L'app envoie `{ action, eventId }` ; le prix est relu dans
+  `events.price`, la commission calculée au serveur (`paiements-chemins` ④ envoie un faux montant : ignoré).
+- **« payé » ne s'écrit que sur un webhook SIGNÉ** qui correspond à la ligne : même session, même compte,
+  même montant (⑤). Le retour dans l'app (`?paiement=ok`) n'écrit rien : il relit.
+- **Les deux tables n'ont AUCUN droit client** (ni `anon` ni `authenticated`, aucune policy) : tout passe par la
+  fonction, en `service_role`. `paiement_contexte` prend l'identité en paramètre : réservée à `service_role`.
+- **`paiements` est déployée en `--no-verify-jwt`**, comme `private-media` : le webhook de Stripe n'a pas de
+  jeton PASSIO. La fonction vérifie elle-même la signature d'un côté, le JWT de l'autre ; un POST sans l'un ni
+  l'autre rend 401 (le contrat de la fumée). Verrou : `private-media-chemins`, `SANS_JWT_PASSERELLE`.
+- **La clé Stripe est l'interrupteur.** Sans `STRIPE_SECRET_KEY`, `etat` répond `actif: false`, le reste 503, et
+  le client n'affiche rien. La retirer éteint tout — sauf le webhook, qui continue d'écrire ce que Stripe signe.
+- **Une place vivante par personne et par activité** (index unique partiel `event_paiements_une_place`) : deux
+  « Payer » simultanés ne font pas deux paiements. Une session en cours est ROUVERTE ; périmée, elle est fermée
+  chez Stripe AVANT d'en ouvrir une autre (une session qu'on ne peut plus fermer est peut-être payée : 409).
+- **On paie APRÈS la validation de sa participation** (`inscrit` et `valide` dans `paiement_contexte`) : le
+  moteur de participation (`setEventRsvp`, accords, liste d'attente) n'est pas modifié. Le paiement ne réserve
+  pas la place, il la règle.
+- **Rembourser puis rendre la place, jamais l'inverse** (`rembourser` dans `js/paiements.js`) ; **rembourser
+  AVANT de supprimer** une activité (`deleteEventConfirm` attend `apresAnnulation`, et s'arrête sur un échec).
+- `event_paiements` est une **pièce comptable** : pas de suppression, pas de cascade, elle survit au compte et à
+  l'activité (`scripts/audit-tables-compte.js`, EXCEPTIONS). `paiement_comptes` part avec le profil.
+- Le client n'écrit un prix que par `fmtEventPrice` ; il ne quitte l'app que vers `checkout|connect|dashboard.stripe.com`.
+- **Fonction pas encore déployée (404)** : le client s'éteint douze heures sur l'appareil (`passio_paiements_absente`).
+  Ordre de mise en ligne recommandé pour ne jamais passer par là : migration, puis fusion.
+
+### Ce qui reste à faire (dit, pas fait)
+
+1. **CGU et mentions** (`js/legal-textes.js`) : aucun mot sur les paiements tant qu'ils ne sont pas allumés
+   (« les CGU ne décrivent que ce que le code applique »). À écrire AVANT d'allumer : rôle de PASSIO
+   (intermédiaire technique, l'organisateur est le vendeur), commission, remboursement, identité de la société.
+2. **Suppression du compte d'un organisateur** qui a des places payées à venir : ses activités partent avec lui
+   sans remboursement automatique (les participants peuvent encore se rembourser par l'action `rembourser`,
+   mais plus aucun écran ne la propose). À garder : refuser ou rembourser d'abord.
+3. **Export du compte** (RGPD) : les lignes `event_paiements` de la personne n'y figurent pas encore.
+4. **Pilotage** : aucun compteur (places payées, commission du mois, webhooks en échec). Stripe l'affiche déjà.
+5. **Notification à l'organisateur** quand une place est payée : non (il le lit dans « Paiements »).
+6. **Jamais essayé contre le vrai Stripe** : il n'y a pas de compte. Le premier essai se fait en mode test
+   (`sk_test_…`, carte 4242 4242 4242 4242), étape 5 de `docs/PAIEMENTS_STRIPE.md`.
+7. **Se désinscrire par le bouton ordinaire, ou être retiré par l'organisation, ne rembourse pas tout seul** :
+   la fiche garde « ✓ Place payée » et son bouton de remboursement (délai de 24 h), l'organisation rembourse
+   depuis « Paiements ». À décider : rembourser d'office au retrait.
+8. **iPhone** : la page de paiement s'ouvre par une navigation ordinaire ; à vérifier dans l'app des stores
+   (retour dans l'app par le lien `https://passio-app.netlify.app/?paiement=ok`).

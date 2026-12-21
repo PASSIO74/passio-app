@@ -1899,6 +1899,14 @@
      localStorage.passio_pages_pro="0" ou window.PASSIO_PAGES_PRO=false. -->
 <script src="js/pages-pro.js"></script>
 
+<!-- PAIEMENTS (2026-12-21) — la place d'une activité payante, par Stripe.
+     Composant autonome (IIFE window.PassioPaiements) : il DÉCORE la fiche, la
+     gestion et la création d'une activité, et n'affiche rien tant que le serveur
+     ne dit pas « actif ». Le participant paie l'organisateur, PASSIO prélève
+     10 %. Coupé par localStorage.passio_paiements="0" ou
+     window.PASSIO_PAIEMENTS=false. -->
+<script src="js/paiements.js"></script>
+
 <!-- ══ LOT flat_passions_v1 — référentiel PLAT des passions ═══════════════════
      « Recherche et choisis directement ce qui te passionne. »
      Il n'y a QU'UN SEUL NIVEAU : « Enduro » est une passion, au même rang que
