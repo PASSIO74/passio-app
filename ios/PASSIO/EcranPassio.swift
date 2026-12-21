@@ -13,6 +13,7 @@ final class EcranPassio: UIViewController {
     private var web: WKWebView!
     private let horsLigne = UIStackView()
     private var connexion: ASWebAuthenticationSession?
+    private var connexionApple = false
     private var fichiers: [ObjectIdentifier: URL] = [:]
 
     private var depart: URL {
@@ -41,8 +42,12 @@ final class EcranPassio: UIViewController {
         let version = UIDevice.current.systemVersion.split(separator: ".").prefix(2).joined(separator: ".")
         reglages.applicationNameForUserAgent = "Version/\(version) Mobile/15E148 Safari/604.1 PassioIOS/1"
         reglages.userContentController.addUserScript(WKUserScript(
-            source: "Object.defineProperty(navigator,'standalone',{configurable:true,get:function(){return true}});",
+            source: "Object.defineProperty(navigator,'standalone',{configurable:true,get:function(){return true}});"
+                // Ce que cette version de l'application sait faire : le site n'affiche
+                // « Continuer avec Apple » que s'il lit `apple` ici.
+                + "window.PASSIO_IOS={apple:true};",
             injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        reglages.userContentController.add(Relais(self), name: "passio")
 
         web = WKWebView(frame: .zero, configuration: reglages)
         web.navigationDelegate = self
@@ -142,6 +147,33 @@ final class EcranPassio: UIViewController {
         if let fragment = parties?.percentEncodedFragment { suite += "#" + fragment }
         web.callAsyncJavaScript("history.replaceState(null, '', suite); location.reload();",
                                 arguments: ["suite": suite], in: nil, in: .page)
+    }
+
+    // MARK: Connexion Apple
+
+    /// « Se connecter avec Apple », exigé par l'App Store dès qu'une autre connexion
+    /// tierce (Google) est proposée. Le site fournit l'empreinte d'un nombre à usage
+    /// unique ; Apple la scelle dans le jeton, et le site présente le nombre lui-même
+    /// à Supabase (`signInWithIdToken`) : un jeton intercepté ne se rejoue pas.
+    /// Le jeton ne quitte l'application que vers la page qui l'a demandé.
+    fileprivate func recevoir(_ message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.host == Self.hote,
+              let corps = message.body as? [String: Any], corps["action"] as? String == "apple",
+              let empreinte = corps["nonce"] as? String, empreinte.count == 64, !connexionApple else { return }
+        connexionApple = true
+        let demande = ASAuthorizationAppleIDProvider().createRequest()
+        demande.requestedScopes = [.fullName, .email]
+        demande.nonce = empreinte
+        let controleur = ASAuthorizationController(authorizationRequests: [demande])
+        controleur.delegate = self
+        controleur.presentationContextProvider = self
+        controleur.performRequests()
+    }
+
+    private func repondreApple(_ detail: [String: Any]) {
+        connexionApple = false
+        web.callAsyncJavaScript("window.dispatchEvent(new CustomEvent('passio-apple', { detail: detail }));",
+                                arguments: ["detail": detail], in: nil, in: .page)
     }
 
     // MARK: Liens
@@ -306,5 +338,41 @@ extension EcranPassio: WKDownloadDelegate {
 extension EcranPassio: ASWebAuthenticationPresentationContextProviding {
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
         view.window ?? ASPresentationAnchor()
+    }
+}
+
+// MARK: - Connexion Apple
+
+extension EcranPassio: ASAuthorizationControllerDelegate, ASAuthorizationControllerPresentationContextProviding {
+    func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor {
+        view.window ?? ASPresentationAnchor()
+    }
+
+    func authorizationController(controller: ASAuthorizationController,
+                                 didCompleteWithAuthorization authorization: ASAuthorization) {
+        guard let identite = authorization.credential as? ASAuthorizationAppleIDCredential,
+              let donnees = identite.identityToken, let jeton = String(data: donnees, encoding: .utf8) else {
+            repondreApple(["erreur": "jeton"])
+            return
+        }
+        // Apple ne donne le nom qu'à la toute première connexion : on le transmet tel quel.
+        var detail: [String: Any] = ["jeton": jeton]
+        if let prenom = identite.fullName?.givenName { detail["prenom"] = prenom }
+        if let nom = identite.fullName?.familyName { detail["nom"] = nom }
+        repondreApple(detail)
+    }
+
+    func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
+        let annule = (error as? ASAuthorizationError)?.code == .canceled
+        repondreApple(["erreur": annule ? "annule" : "echec"])
+    }
+}
+
+/// Le contrôleur de contenu retient fortement son destinataire : ce relais évite le cycle.
+private final class Relais: NSObject, WKScriptMessageHandler {
+    private weak var ecran: EcranPassio?
+    init(_ ecran: EcranPassio) { self.ecran = ecran }
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        ecran?.recevoir(message)
     }
 }

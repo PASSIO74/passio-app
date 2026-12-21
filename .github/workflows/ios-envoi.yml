@@ -67,10 +67,26 @@ jobs:
             CURRENT_PROJECT_VERSION="$NUMERO" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" archive -quiet
           cp outils/OptionsEnvoi.plist "$RUNNER_TEMP/OptionsEnvoi.plist"
-          /usr/libexec/PlistBuddy -c "Add :teamID string $APPLE_EQUIPE" "$RUNNER_TEMP/OptionsEnvoi.plist"
+          /usr/libexec/PlistBuddy -c "Add :teamID string $APPLE_EQUIPE" \
+            -c "Set :destination export" "$RUNNER_TEMP/OptionsEnvoi.plist"
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/PASSIO.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/OptionsEnvoi.plist" -exportPath "$RUNNER_TEMP/envoi" \
             -allowProvisioningUpdates \
             -authenticationKeyPath "$cle" -authenticationKeyID "$APPLE_CLE_ID" \
             -authenticationKeyIssuerID "$APPLE_CLE_EMETTEUR"
+          # Une archive faite sans signature peut perdre ses DROITS à l'export, sans erreur : l'app
+          # partirait alors chez Apple avec un bouton « Continuer avec Apple » qui échoue. On lit les
+          # droits de l'app SIGNÉE, et on n'envoie rien s'il en manque un.
+          ipa=$(ls "$RUNNER_TEMP"/envoi/*.ipa | head -n 1)
+          unzip -q "$ipa" -d "$RUNNER_TEMP/contenu"
+          codesign -d --entitlements - --xml "$RUNNER_TEMP/contenu/Payload/PASSIO.app" > "$RUNNER_TEMP/droits.plist" 2> /dev/null
+          plutil -p "$RUNNER_TEMP/droits.plist" | grep -v -e 'application-identifier' -e 'team-identifier' || true
+          for droit in $(/usr/libexec/PlistBuddy -c "Print" PASSIO/PASSIO.entitlements | grep -o 'com\.apple\.[A-Za-z.-]*\|aps-environment'); do
+            if ! grep -q "<key>$droit</key>" "$RUNNER_TEMP/droits.plist"; then echo "Droit perdu à la signature : $droit"; exit 1; fi
+          done
+          mkdir -p "$RUNNER_TEMP/cles"
+          cp "$cle" "$RUNNER_TEMP/cles/AuthKey_$APPLE_CLE_ID.p8"
+          trap 'rm -rf "$cle" "$RUNNER_TEMP/cles"' EXIT
+          API_PRIVATE_KEYS_DIR="$RUNNER_TEMP/cles" xcrun altool --upload-app -f "$ipa" -t ios \
+            --apiKey "$APPLE_CLE_ID" --apiIssuer "$APPLE_CLE_EMETTEUR"
           echo "Version $NUMERO envoyée à App Store Connect."
