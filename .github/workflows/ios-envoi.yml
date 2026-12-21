@@ -47,11 +47,14 @@ jobs:
             if [ -z "${!nom}" ]; then echo "Secret manquant : $nom"; exit 1; fi
           done
           cle="$RUNNER_TEMP/cle-apple.p8"
-          # Un collage depuis le Bloc-notes de Windows apporte des retours chariot (CRLF) : Xcode refuse
-          # alors la clé (« invalidPEMDocument »). On les retire, puis on constate la FORME sans rien montrer.
-          printf '%s\n' "$APPLE_CLE_P8" | tr -d '\r' | sed -e 's/[[:space:]]*$//' -e '/^$/d' > "$cle"
-          echo "Clé : $(wc -l < "$cle" | tr -d ' ') lignes, en-tête $(head -n 1 "$cle" | grep -c -x -e '-----BEGIN PRIVATE KEY-----'), pied $(tail -n 1 "$cle" | grep -c -x -e '-----END PRIVATE KEY-----')"
-          trap 'rm -f "$cle"' EXIT
+          # La clé est RECONSTRUITE : un collage depuis le Bloc-notes de Windows apporte des retours
+          # chariot (Xcode répond « invalidPEMDocument »), et l'en-tête ou le pied se perdent à la copie
+          # (constaté le 2026-12-21 : 4 lignes, ni BEGIN ni END). On ne garde que le corps en base64,
+          # on le remet entre ses deux lignes, et on constate sa LONGUEUR sans rien montrer.
+          corps=$(printf '%s' "$APPLE_CLE_P8" | tr -d '\r' | grep -v -e '-----' | tr -d '[:space:]')
+          { echo "-----BEGIN PRIVATE KEY-----"; printf '%s\n' "$corps" | fold -w 64; echo "-----END PRIVATE KEY-----"; } > "$cle"
+          echo "Clé : corps de ${#corps} caractères (attendu : 200)"
+          if ! openssl pkey -in "$cle" -noout 2> /dev/null; then echo "La clé collée dans APPLE_CLE_P8 est incomplète ou abîmée."; exit 1; fi
           xcode=$(ls -d /Applications/Xcode_26*.app 2> /dev/null | sort -V | tail -n 1)
           if [ -z "$xcode" ]; then echo "Xcode 26 absent de cette machine"; ls /Applications | grep -i xcode; exit 1; fi
           sudo xcode-select -s "$xcode"
