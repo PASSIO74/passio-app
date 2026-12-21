@@ -20,7 +20,9 @@
 #   ⑥ ni anon ni authenticated ne purgent ni ne replanifient ;
 #   ⑦ les mutants font LEVER le verdict par son message : planification
 #     oubliée, tâche désactivée, première purge oubliée, purge qui emporte la
-#     dernière exécution d'une tâche.
+#     dernière exécution d'une tâche ;
+#   ⑧ une tâche qui écrit sa PREMIÈRE exécution pendant la transaction ne fait
+#     pas lever le verdict (elle n'a rien perdu : le compte monte).
 # pg_cron n'existe pas dans un PostgreSQL nu : un schéma `cron` minimal le
 # remplace (job, job_run_details, schedule, unschedule).
 # ═══════════════════════════════════════════════════════════════════════════
@@ -145,6 +147,13 @@ verif "⑦ (le mutant « purge trop large » diffère bien de la migration)" "$(
 sortie="$(FICHIER "$MUTANT" 2>&1 || true)"
 verif "⑦ purge qui emporte la dernière exécution d'une tâche : le verdict lève" "$(printf '%s' "$sortie" | grep -c 'ECHEC : une tâche a perdu sa dernière exécution')" "1"
 verif "⑦ … et la transaction est défaite : les 8 exécutions sont là" "$(Q "select count(*) from cron.job_run_details")" "8"
+
+# ⑧ une exécution d'une tâche NEUVE arrive entre la photo d'avant et le verdict.
+remettre
+awk '/^-- ── VERDICT/ { print "insert into cron.job_run_details (jobid, status, return_message, start_time, end_time) values (99, \047succeeded\047, \047D-neuve\047, now(), now());" } { print }' "$MIGRATION" > "$MUTANT"; chmod a+r "$MUTANT"
+verif "⑧ (la variante porte bien l'exécution neuve)" "$(grep -c "D-neuve" "$MUTANT")" "1"
+sortie="$(FICHIER "$MUTANT" 2>&1 || true)"
+verif "⑧ une tâche qui écrit sa première exécution pendant la transaction : le verdict ne lève pas" "$(printf '%s' "$sortie" | grep -c 'ECHEC')|$(RESTE)" "0|A-1h,A-6j,B-40j,C-2h-sans-fin,D-neuve"
 
 echo "Banc purge-historique-taches : $ok OK, $ko échec(s)"
 [ "$ko" -eq 0 ]

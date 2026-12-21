@@ -6,13 +6,13 @@
 -- Mesuré le 2026-12-21 par le canal ① : 39 303 lignes depuis le 2026-06-23,
 -- 75 Mo sur les 189 Mo de la base — la plus grosse table du projet —, environ
 -- 650 lignes de plus par jour (la veille, toutes les 5 min, recopie sa commande
--- à chaque exécution). La veille (`scripts/veille-production.mjs`) et la
--- fonction `pilotage` la lisent à chaque passage pour le dernier statut des
--- tâches ; elle n'a d'autre index que sa clé primaire.
+-- à chaque exécution). La veille de production (`scripts/veille-production.mjs`)
+-- y lit à chaque passage le dernier statut de la purge courte ; la table n'a
+-- d'autre index que sa clé primaire.
 --
 -- `purger_historique_taches(interval)` retire les exécutions plus vieilles que
 -- l'intervalle, SAUF la dernière de chaque tâche : une tâche rare ou arrêtée
--- garde son dernier statut, que ces lecteurs attendent. Elle refuse un
+-- garde son dernier statut, que ce lecteur attend. Elle refuse un
 -- intervalle de moins de 2 jours. Rétention planifiée : 7 jours.
 -- La première purge est faite ICI, dans la transaction (34 543 lignes sur
 -- 39 303 au 21/12) : pg_cron ne valide pas une commande à sa planification, et
@@ -104,8 +104,9 @@ begin
   ) then
     raise exception 'ECHEC : il reste des exécutions de plus de 7 jours — la purge n''a rien retiré';
   end if;
-  -- … et aucune tâche n'a perdu tout son historique.
-  if (select count(distinct d.jobid) from cron.job_run_details d) <> (select n from _taches_avant) then
+  -- … et aucune tâche n'a perdu tout son historique. « < » et non « <> » : une tâche qui écrit sa
+  -- PREMIÈRE exécution pendant cette transaction fait monter le compte, elle n'a rien perdu.
+  if (select count(distinct d.jobid) from cron.job_run_details d) < (select n from _taches_avant) then
     raise exception 'ECHEC : une tâche a perdu sa dernière exécution';
   end if;
 end

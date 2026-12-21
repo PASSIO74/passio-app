@@ -2653,10 +2653,10 @@ APPLIQUÉE à l'ouverture de la PR** (canal ③, depuis le poste ; cette ligne s
 
 **Mesuré le 21/12 (canal ①)** : `cron.job_run_details` porte 39 303 lignes depuis le 2026-06-23, 75 Mo sur
 les 189 Mo de la base — la plus grosse table du projet —, ~650 lignes de plus par jour. Relevé une première
-fois le 07/11 (13 Mo, `docs/AUTONOMIE_EXPLOITATION.md` § 8) et laissé hors de la purge courte. La veille
-et la fonction `pilotage` lisent cette table à chaque passage (dernier statut des tâches) : c'est l'une des
-requêtes les plus lentes du projet (2,7 s en moyenne dans `pg_stat_statements`, sans autre index que la clé
-primaire).
+fois le 07/11 (13 Mo, `docs/AUTONOMIE_EXPLOITATION.md` § 8) et laissé hors de la purge courte. Un seul
+lecteur dans le dépôt : la veille de production (`scripts/veille-production.mjs`, dernier statut de la purge
+courte) — l'une des requêtes les plus lentes du projet (2,7 s en moyenne dans `pg_stat_statements`, la table
+n'ayant d'autre index que sa clé primaire). La fonction `pilotage` ne la lit pas.
 
 **Ce que fait la migration** : `purger_historique_taches(interval)` retire les exécutions plus vieilles que
 l'intervalle, **sauf la dernière de chaque tâche** (le numéro d'exécution fait foi) ; refus sous 2 jours.
@@ -2664,12 +2664,15 @@ Tâche `purge_historique_taches`, chaque jour à 03:13 UTC, rétention 7 jours. 
 migration : 34 543 lignes sur 39 303 au 21/12.
 
 - ⚠️ **Le verdict mesure l'effet** : plus rien de plus de 7 jours hormis la dernière exécution de chaque
-  tâche, et le même nombre de tâches avec un historique avant et après. pg_cron ne valide pas une commande à
+  tâche, et aucune tâche n'a perdu tout son historique (« < », pas « <> » : une tâche qui écrit sa première
+  exécution pendant la transaction n'a rien perdu). pg_cron ne valide pas une commande à
   sa planification — une purge cassée échouerait chaque nuit dans la table même qu'elle doit purger.
 - ⚠️ **La place n'est pas rendue au disque** : un DELETE ne rétrécit pas le fichier, il le rend réutilisable.
   La table cesse de grossir ; la taille de la base ne baisse pas d'elle-même.
 - `postgres` n'est pas superutilisateur sur Supabase et la table porte une RLS (`username = CURRENT_USER`) :
   les 16 tâches et toutes les lignes sont à `postgres` (mesuré), la fonction `SECURITY DEFINER` les voit.
-- Banc : `tests/sql/migration-purge-historique-taches.test.sh` (25) — bornes 6 j / 8 j, exécution sans heure
-  de fin, tâche rare gardée, rejeu, droits, et quatre mutants qui lèvent par leur message (planification
-  oubliée, tâche désactivée, première purge oubliée, purge qui emporte la dernière exécution d'une tâche).
+- Banc : `tests/sql/migration-purge-historique-taches.test.sh` (27) — bornes 6 j / 8 j, exécution sans heure
+  de fin, tâche rare gardée, rejeu, droits, quatre mutants qui lèvent par leur message (planification
+  oubliée, tâche désactivée, première purge oubliée, purge qui emporte la dernière exécution d'une tâche), et
+  une tâche qui écrit sa première exécution pendant la transaction, qui ne fait pas lever.
+- Après l'application : fermer la ligne « n'est jamais purgée » de `docs/AUTONOMIE_EXPLOITATION.md` (§ 8).
