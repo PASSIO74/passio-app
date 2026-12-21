@@ -143,12 +143,15 @@ Deno.serve(async (req) => {
     if (error || !data) throw new Error("base");
     return data;
   };
-  /** Rembourse UNE place payée, en entier, commission de PASSIO comprise. Rejouable (clé d'idempotence = la place). */
+  /** Rembourse UNE place payée, en entier, commission de PASSIO comprise. Rejouable. */
   const rembourser = async (p: any, motif: string) => {
     if (!p.stripe_payment_intent) return false;
+    // ⚠️ PAS de clé d'idempotence ici (contre-revue du 21/12) : Stripe garde 24 h la réponse d'une clé, ÉCHECS
+    // compris — un remboursement refusé une fois (solde insuffisant) serait resté refusé pour tout le monde.
+    // Le double remboursement est fermé par Stripe lui-même (`charge_already_refunded`) et par l'état « paye ».
     const r = await stripe(cleStripe, "POST", "/v1/refunds",
       { payment_intent: p.stripe_payment_intent, refund_application_fee: true, reason: "requested_by_customer", metadata: { paiement_id: p.id, motif } },
-      { compte: p.stripe_account_id, idempotence: "remb-" + p.id });
+      { compte: p.stripe_account_id });
     // Déjà remboursée chez Stripe (geste rejoué, ou fait à la main dans Stripe) : l'état local suit.
     const deja = !r.ok && r.data && r.data.error && r.data.error.code === "charge_already_refunded";
     if (!r.ok && !deja) return false;
@@ -178,11 +181,16 @@ Deno.serve(async (req) => {
         if (centimes !== null) reponse.repartition = repartition(centimes);
         return json(reponse);
       }
-      // Rien d'autre qu'« en ligne ou non » pour qui n'est pas inscrit et validé.
-      if (!ctx.inscrit || !ctx.valide) {
-        if (ctx.paiement && ctx.paiement.statut === "paye") { reponse.maPlace = "paye"; reponse.remboursable = remboursableParParticipant(ctx); }
+      // Une place déjà payée se voit toujours (pour se faire rembourser, même désinscrit).
+      if ((!ctx.inscrit || !ctx.valide) && ctx.paiement && ctx.paiement.statut === "paye") {
+        reponse.maPlace = "paye"; reponse.remboursable = remboursableParParticipant(ctx);
         return json(reponse);
       }
+      // Pas inscrit : la même réponse que pour une activité inconnue — une activité PRIVÉE dont on
+      // devinerait l'identifiant ne dit ni qu'elle existe ni qu'elle est payante (contre-revue du 21/12).
+      if (!ctx.inscrit) return json({ actif, payable: false });
+      // Inscrit, pas encore validé : « en ligne ou non », rien d'autre.
+      if (!ctx.valide) return json(reponse);
       reponse.centimes = centimes;
       reponse.maPlace = ctx.paiement ? ctx.paiement.statut : null;
       reponse.peutPayer = payable && (!ctx.paiement || ctx.paiement.statut !== "paye");
@@ -191,6 +199,12 @@ Deno.serve(async (req) => {
     }
 
     if (!actif) return refus("paiements_inactifs", 503);
+
+    // Tout ce qui suit appelle Stripe : plafonné par compte (`compte` compris, qui relit chez Stripe).
+    const ECRITURES = ["compte", "compte_lien", "payer", "rembourser", "rembourser_place", "rembourser_tous", "recettes"];
+    if (!ECRITURES.includes(action)) return refus("action_inconnue", 400);
+    const verdict = await verifierPlafondEnBase(base, uid, "paiements", { parMinute: 12, parHeure: 120 });
+    if (!verdict.ok) return reponsePlafond(verdict, corsHeaders);
 
     // ── compte : mon compte d'organisateur, relu chez Stripe ──
     if (action === "compte") {
@@ -205,11 +219,6 @@ Deno.serve(async (req) => {
       return json({ existe: true, pret, dossier, relu: true });
     }
 
-    // Tout ce qui suit appelle Stripe en écriture : plafonné par compte.
-    const ECRITURES = ["compte_lien", "payer", "rembourser", "rembourser_place", "rembourser_tous", "recettes"];
-    if (!ECRITURES.includes(action)) return refus("action_inconnue", 400);
-    const verdict = await verifierPlafondEnBase(base, uid, "paiements", { parMinute: 12, parHeure: 120 });
-    if (!verdict.ok) return reponsePlafond(verdict, corsHeaders);
 
     // ── compte_lien : créer (une fois) mon compte Stripe, rendre le lien d'inscription hébergé par Stripe ──
     if (action === "compte_lien") {
@@ -327,6 +336,18 @@ Deno.serve(async (req) => {
     }
 
     if (action === "rembourser_tous") {
+      // Une page de paiement encore ouverte (30 minutes) pourrait être payée APRÈS l'annulation : on la ferme
+      // chez Stripe d'abord. Celle qu'on ne peut plus fermer vient d'être payée — son webhook suit, et la place
+      // reste remboursable par la personne (activité annulée) ou par un nouvel appel.
+      const { data: ouvertes } = await base.from("event_paiements")
+        .select("id, stripe_session_id, stripe_account_id").eq("event_id", eventId).eq("statut", "en_cours").limit(LOT_REMBOURSEMENT);
+      for (const o of ouvertes || []) {
+        if (o.stripe_session_id) {
+          const ferme = await stripe(cleStripe, "POST", "/v1/checkout/sessions/" + encodeURIComponent(o.stripe_session_id) + "/expire", {}, { compte: o.stripe_account_id });
+          if (!ferme.ok) continue;
+        }
+        await base.from("event_paiements").update({ statut: "abandonne", maj: maintenant() }).eq("id", o.id).eq("statut", "en_cours");
+      }
       const { data: places, error } = await base.from("event_paiements")
         .select("id, stripe_payment_intent, stripe_account_id").eq("event_id", eventId).eq("statut", "paye").order("paye_le").limit(LOT_REMBOURSEMENT + 1);
       if (error) return refus("base_indisponible", 500);

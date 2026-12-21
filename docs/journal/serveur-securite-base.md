@@ -2729,5 +2729,12 @@ aucune clé Stripe). Mise en service, pas à pas : `docs/PAIEMENTS_STRIPE.md`.
 7. **Se désinscrire par le bouton ordinaire, ou être retiré par l'organisation, ne rembourse pas tout seul** :
    la fiche garde « ✓ Place payée » et son bouton de remboursement (délai de 24 h), l'organisation rembourse
    depuis « Paiements ». À décider : rembourser d'office au retrait.
-8. **iPhone** : la page de paiement s'ouvre par une navigation ordinaire ; à vérifier dans l'app des stores
+8. **Contre-revue adverse du 21/12 (sous-agent `passio-red-team`, aucun P0)** — corrigé le jour même : plus de clé
+   d'idempotence sur un remboursement (Stripe garde un ÉCHEC 24 h sous une clé), `compte` plafonné, `etat` muet pour
+   qui n'est pas inscrit (activité privée), sessions ouvertes fermées à l'annulation. **Laissé, à décider** :
+   le paiement n'est imposé par aucune barrière (une personne validée peut venir sans avoir payé : l'organisation
+   le lit dans « Paiements ») ; les litiges bancaires (`charge.dispute.*`) ne sont pas suivis ; la fenêtre des 24 h
+   lit la date ACTUELLE de l'activité (un organisateur qui avance la date la referme) ; `compte_lien` est ouvert à
+   tout compte ; `etat` n'est pas plafonné.
+9. **iPhone** : la page de paiement s'ouvre par une navigation ordinaire ; à vérifier dans l'app des stores
    (retour dans l'app par le lien `https://passio-app.netlify.app/?paiement=ok`).

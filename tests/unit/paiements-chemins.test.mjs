@@ -196,6 +196,10 @@ test("③ etat : la personne inscrite et validée voit le prix et peut payer ; u
   assert.equal((await appeler({ action: "etat", eventId: "a b" })).status, 400);
   assert.equal(banc.stripe.length, 0, "etat ne parle jamais à Stripe");
   assert.equal(banc.plafonds.length, 0, "etat n'est pas plafonné (aucun appel à Stripe)");
+  // Pas inscrit : la même réponse que pour une activité inconnue (une activité privée ne dit rien d'elle).
+  banc.user = { id: AUTRE };
+  banc.tables.paiement_comptes[0].pret = true;
+  assert.deepEqual((await appeler({ action: "etat", eventId: "ev1" })).corps, { actif: true, payable: false });
 });
 
 test("④ payer : une session sur le compte de l'ORGANISATEUR, au prix lu en base, avec 10 % pour PASSIO — le client ne fixe rien", async () => {
@@ -351,7 +355,7 @@ test("⑥ rembourser : en entier, commission de PASSIO comprise, jusqu'à 24 h a
   const r = await appeler({ action: "rembourser", eventId: "ev1" });
   assert.deepEqual([r.status, r.corps], [200, { ok: true }]);
   const s = banc.stripe[0];
-  assert.deepEqual([s.methode, s.chemin, s.compte, s.idempotence], ["POST", "/v1/refunds", "acct_orga", "remb-" + p.id]);
+  assert.deepEqual([s.methode, s.chemin, s.compte, s.idempotence], ["POST", "/v1/refunds", "acct_orga", null], "aucune clé d'idempotence : Stripe garderait un ÉCHEC 24 h");
   assert.equal(s.params.payment_intent, "pi_" + p.id);
   assert.equal(s.params.refund_application_fee, "true");
   assert.equal(s.params.amount, undefined, "remboursement INTÉGRAL : aucun montant n'est passé");
@@ -413,11 +417,26 @@ test("⑦ l'organisation : rembourse une personne ou tout le monde, lit ses rece
   assert.equal(p1.statut, "rembourse");
   assert.deepEqual((await appeler({ action: "recettes", eventId: "ev1" })).corps.total, 0);
   assert.deepEqual((await appeler({ action: "rembourser_tous", eventId: "ev1" })).corps, { ok: true, rembourses: 0, echecs: 0, reste: false });
+  // Une page de paiement encore ouverte est fermée chez Stripe à l'annulation : elle ne sera pas payée après coup.
+  banc.activites.ev1.date_at = DANS_3J();
+  banc.user = { id: MOI };
+  await appeler({ action: "payer", eventId: "ev1" });
+  const ouverte = place();
+  assert.equal(ouverte.statut, "en_cours");
+  banc.user = { id: ORGA };
+  banc.stripe = [];
+  await appeler({ action: "rembourser_tous", eventId: "ev1" });
+  assert.deepEqual(banc.stripe.map((a) => a.chemin), ["/v1/checkout/sessions/" + ouverte.stripe_session_id + "/expire"]);
+  assert.equal(ouverte.statut, "abandonne");
 });
 
 test("⑧ compte de l'organisateur : créé une fois (standard, France), lien d'inscription Stripe, état relu chez Stripe", async () => {
   // MOI n'a pas de compte.
   assert.deepEqual((await appeler({ action: "compte" })).corps, { existe: false, pret: false, dossier: false });
+  assert.equal(banc.plafonds.length, 1, "`compte` relit chez Stripe : plafonné comme les écritures");
+  banc.verdict = { ok: false, retryAfterS: 30 };
+  assert.equal((await appeler({ action: "compte" })).status, 429);
+  banc.verdict = { ok: true };
   const r = await appeler({ action: "compte_lien" });
   assert.deepEqual([r.status, r.corps], [200, { url: "https://connect.stripe.com/setup/s/lien" }]);
   const [creation, lien] = banc.stripe;
