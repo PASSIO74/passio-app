@@ -59,14 +59,17 @@ jobs:
           if [ -z "$xcode" ]; then echo "Xcode 26 absent de cette machine"; ls /Applications | grep -i xcode; exit 1; fi
           sudo xcode-select -s "$xcode"
           xcodebuild -version
+          # L'archive est faite SANS signature : signer une archive demande un profil de développement,
+          # donc un iPhone enregistré dans le compte (« Your team has no devices », 2026-12-21). C'est
+          # l'export qui signe, avec le certificat de distribution géré par Apple, qui n'en demande pas.
           xcodebuild -project PASSIO.xcodeproj -scheme PASSIO -configuration Release \
             -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/PASSIO.xcarchive" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$cle" -authenticationKeyID "$APPLE_CLE_ID" \
-            -authenticationKeyIssuerID "$APPLE_CLE_EMETTEUR" \
-            DEVELOPMENT_TEAM="$APPLE_EQUIPE" CURRENT_PROJECT_VERSION="$NUMERO" archive -quiet
+            CURRENT_PROJECT_VERSION="$NUMERO" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" archive -quiet
+          cp outils/OptionsEnvoi.plist "$RUNNER_TEMP/OptionsEnvoi.plist"
+          /usr/libexec/PlistBuddy -c "Add :teamID string $APPLE_EQUIPE" "$RUNNER_TEMP/OptionsEnvoi.plist"
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/PASSIO.xcarchive" \
-            -exportOptionsPlist outils/OptionsEnvoi.plist -exportPath "$RUNNER_TEMP/envoi" \
+            -exportOptionsPlist "$RUNNER_TEMP/OptionsEnvoi.plist" -exportPath "$RUNNER_TEMP/envoi" \
             -allowProvisioningUpdates \
             -authenticationKeyPath "$cle" -authenticationKeyID "$APPLE_CLE_ID" \
             -authenticationKeyIssuerID "$APPLE_CLE_EMETTEUR"
