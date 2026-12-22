@@ -5,7 +5,6 @@ const path = require("node:path");
 const { setTimeout: attendre } = require("node:timers/promises");
 const { parseArgs } = require("node:util");
 const assert = require("node:assert/strict");
-const { bootOnboarded } = require("../tests/e2e/app-helper");
 
 const RACINE = path.join(__dirname, "..");
 const ORIGINE = "http://127.0.0.1:8127";
@@ -27,7 +26,7 @@ function options(args) {
   const moteurs = values.moteur === "tous" ? Object.keys(APPAREILS) : [values.moteur];
   assert(moteurs.every(m => Object.hasOwn(APPAREILS, m)), "Moteur attendu : chromium, webkit ou tous");
   const tours = liste(values.tours, 1, 10);
-  assert.equal(tours.length, 1);
+  assert.equal(tours.length, 1, "Nombre de tours unique attendu");
   return { moteurs, tours: tours[0], paliers: liste(values.paliers, 1, 5), delais: liste(values.delais, 0, 1000) };
 }
 
@@ -35,6 +34,8 @@ function options(args) {
 function reponseMedia(octets, contentType, range) {
   const headers = { "accept-ranges": "bytes", "cache-control": "no-store" };
   if (!range) return { status: 200, body: octets, contentType, headers };
+  const suffixe = /^bytes=-(\d+)$/.exec(range);
+  if (suffixe) range = "bytes=" + Math.max(0, octets.length - Number(suffixe[1])) + "-";
   const m = /^bytes=(\d+)-(\d*)$/.exec(range);
   const fin = m && m[2] ? Math.min(+m[2], octets.length - 1) : octets.length - 1;
   if (!m || +m[1] > fin) return { status: 416, headers: { "content-range": "bytes */" + octets.length } };
@@ -57,23 +58,30 @@ async function isoler(ctx, delai, trafic) {
       trafic.requetes++;
       if (fichier === PHOTO) trafic.photos++;
       else trafic.videos++;
-      await attendre(delai);
+      // Compter les demandes et les octets préparés au même instant, avant le délai.
       trafic.octets += r.body?.length || 0;
+      await attendre(delai);
       return route.fulfill(r);
     }
-    if (pathname === "/index.html") {
+    if (pathname === "/" || pathname === "/index.html") {
       const body = fs.readFileSync(path.join(RACINE, "index.html"), "utf8")
         .replace(/<link[^>]+rel="(?:preconnect|dns-prefetch)"[^>]*>/gi, "");
       return route.fulfill({ contentType: "text/html", body });
     }
-    if (!/^\/(?:(?:js|fonts|img|data)\/[\w./-]+|styles\.css|manifest\.json|icon-\d+\.png)$/.test(pathname))
+    const refuser = () => {
+      if (["document", "script", "stylesheet"].includes(req.resourceType()))
+        console.error("Ressource locale non servie", pathname);
       return route.abort();
+    };
+    if (!/^\/(?:(?:js|fonts|img|data)\/[\w./-]+|styles\.css|manifest\.json|icon-\d+\.png)$/.test(pathname))
+      return refuser();
     const local = path.join(RACINE, pathname);
-    return fs.existsSync(local) && fs.statSync(local).isFile() ? route.fulfill({ path: local }) : route.abort();
+    return fs.existsSync(local) && fs.statSync(local).isFile() ? route.fulfill({ path: local }) : refuser();
   });
 }
 
 async function preparer(browser, appareil, delai) {
+  const { bootOnboarded } = require("../tests/e2e/app-helper");
   const ctx = await browser.newContext({ ...appareil, baseURL: ORIGINE, serviceWorkers: "block",
     reducedMotion: "reduce", offline: true });
   const trafic = { requetes: 0, photos: 0, videos: 0, octets: 0 };
@@ -81,10 +89,11 @@ async function preparer(browser, appareil, delai) {
   const page = await ctx.newPage();
   page.setDefaultNavigationTimeout(60000); // le démarrage concurrent reste hors mesure
   const erreurs = [];
-  page.on("pageerror", e => erreurs.push(e.name));
+  page.on("pageerror", e => erreurs.push(e.name + " " + e.message.slice(0, 180)));
   await bootOnboarded(page);
-  page.setDefaultTimeout(10000);
-  return { page, trafic, erreurs };
+  const timeoutMs = 10000 + 10 * delai;
+  page.setDefaultTimeout(timeoutMs);
+  return { page, trafic, erreurs, timeoutMs };
 }
 
 // WebKit sous Windows peut refuser le WebM avant même la requête HTTP.
@@ -104,9 +113,9 @@ async function codecIndisponible(browser, moteur, appareil) {
   } finally { await page.close(); }
 }
 
-async function mesurer({ page, trafic, erreurs }, sansCodec) {
+async function mesurer({ page, trafic, erreurs, timeoutMs }, sansCodec) {
   // Même préparation que fil-chronologique.spec.js. Seul renderFeed fabrique les cartes.
-  const depart = await page.evaluate(() => {
+  const photoMs = await page.evaluate(async timeout => {
     const maintenant = Date.now();
     state.userPosts = [];
     state.supabasePosts = [];
@@ -123,30 +132,38 @@ async function mesurer({ page, trafic, erreurs }, sansCodec) {
     window._feedDomSig = null;
     const depart = performance.now();
     renderFeed();
-    return depart;
-  });
-  // Un nouveau rendu peut remplacer la carte pendant le transfert. Attendre la
-  // photo courante, sans jamais redémarrer le chronomètre ni cacher une erreur de décodage.
-  const photo = await page.waitForFunction(() => {
-    const img = document.querySelector('#feedList [data-postid="banc_0"] .post-media img');
-    return img?.complete && img.currentSrc.includes("/banc/photo.jpg") && img;
-  });
-  const photoMs = await photo.evaluate(async (img, debut) => {
-    await img.decode();
-    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    if (!img.isConnected) throw Error("Carte retirée après décodage");
-    const r = img.getBoundingClientRect();
-    if (!img.currentSrc.includes("/banc/photo.jpg") || !img.naturalWidth || r.top >= innerHeight || r.bottom <= 0 ||
-        Math.abs(r.width - innerWidth) > 2 || Math.abs(r.height - r.width * img.naturalHeight / img.naturalWidth) > 2)
-      throw Error("Photo absente, déformée ou hors écran");
-    return Math.round(performance.now() - debut);
-  }, depart);
+    // Le début et la fin sont horodatés dans la page. Un remplacement de
+    // carte pendant le décodage ne remet jamais le compteur à zéro.
+    const courante = () => document.querySelector('#feedList [data-postid="banc_0"] .post-media img');
+    const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+    while (performance.now() - depart < timeout) {
+      await frame();
+      const img = courante();
+      if (!img?.complete || !img.currentSrc.includes("/banc/photo.jpg")) continue;
+      try { await img.decode(); } catch (e) {
+        if (courante() !== img || !img.complete) continue;
+        throw e;
+      }
+      await frame();
+      await frame();
+      if (courante() !== img || !img.complete) continue;
+      const r = img.getBoundingClientRect();
+      if (!img.currentSrc.includes("/banc/photo.jpg") || !img.naturalWidth || r.top >= innerHeight || r.bottom <= 0 ||
+          Math.abs(r.width - innerWidth) > 2 || Math.abs(r.height - r.width * img.naturalHeight / img.naturalWidth) > 2)
+        throw Error("Photo absente, déformée ou hors écran");
+      return Math.round(performance.now() - depart);
+    }
+    throw Error("Délai photo dépassé");
+  }, timeoutMs);
   assert(trafic.photos > 0, "La photo doit avoir été demandée");
   assert.equal(trafic.videos, 0, "Téléchargement vidéo avant le geste");
   const carte = page.locator('#feedList [data-postid="banc_1"]');
   const bouton = carte.locator("[data-video-public-play]");
-  await bouton.evaluate(el => el.addEventListener("click", () => { window.__tap = performance.now(); },
-    { capture: true, once: true }));
+  await bouton.evaluate(el => {
+    const debut = () => { window.__tap ??= performance.now(); };
+    for (const nom of ["pointerdown", "touchstart", "click"])
+      el.addEventListener(nom, debut, { capture: true, once: true });
+  });
   await bouton.tap();
   if (sansCodec) {
     // Mesure séparée du transfert de la source réellement posée au geste.
@@ -174,9 +191,7 @@ async function mesurer({ page, trafic, erreurs }, sansCodec) {
   return { photoMs, videoMs, ...trafic };
 }
 
-async function campagne(conf) {
-  const pw = require("playwright");
-  const resultats = [];
+async function campagne(conf, resultats, pw = require("playwright")) {
   for (const moteur of conf.moteurs) {
     const browser = await pw[moteur].launch();
     try {
@@ -184,26 +199,28 @@ async function campagne(conf) {
       const sansCodec = await codecIndisponible(browser, moteur, appareil);
       if (sansCodec) console.error("WebKit Windows : décodage WebM indisponible sur page témoin, lecture non mesurée.");
       for (const simultanes of conf.paliers) for (const delaiMs of conf.delais) {
-        const essais = [];
+        const ligne = { moteur, version: browser.version(), appareil: APPAREILS[moteur], simultanes,
+          delaiMs, sansCodec, complet: false, essais: [] };
+        resultats.push(ligne);
         for (let tour = 0; tour < conf.tours; tour++) {
           const pages = await Promise.all(Array.from({ length: simultanes },
             () => preparer(browser, appareil, delaiMs)));
-          essais.push(...await Promise.all(pages.map(p => mesurer(p, sansCodec))));
+          const parcours = await Promise.allSettled(pages.map(p => mesurer(p, sansCodec)));
+          for (const p of parcours) if (p.status === "fulfilled") ligne.essais.push(p.value);
+          const echec = parcours.find(p => p.status === "rejected");
+          if (echec) throw echec.reason;
           await Promise.all(pages.map(({ page }) => page.context().close()));
         }
-        const ligne = { moteur, version: browser.version(), appareil: APPAREILS[moteur], simultanes,
-          delaiMs, sansCodec, ...resume(essais), essais };
+        Object.assign(ligne, resume(ligne.essais), { complet: true });
         console.error(moteur, simultanes, delaiMs, ligne.photoMedianeMs, ligne.videoMedianeMs);
-        resultats.push(ligne);
       }
     } finally { await browser.close(); }
   }
-  return resultats;
 }
 
 function resume(essais) {
   const mediane = cle => {
-    if (essais.some(e => !Number.isFinite(e[cle]))) return null;
+    if (!essais.length || essais.some(e => !Number.isFinite(e[cle]))) return null;
     const valeurs = essais.map(e => e[cle]).sort((a, b) => a - b);
     const i = Math.floor(valeurs.length / 2);
     return (valeurs[i] + valeurs[Math.floor((valeurs.length - 1) / 2)]) / 2;
@@ -211,8 +228,16 @@ function resume(essais) {
   return { photoMedianeMs: mediane("photoMs"), videoMedianeMs: mediane("videoMs") };
 }
 
-module.exports = { options, reponseMedia, resume };
+async function lancer(args, ecrire, pw) {
+  const lignes = [];
+  try {
+    await campagne(options(args), lignes, pw);
+  } finally {
+    ecrire(JSON.stringify(lignes, null, 2));
+  }
+}
+
+module.exports = { options, reponseMedia, resume, isoler, lancer };
 if (require.main === module) {
-  campagne(options(process.argv.slice(2))).then(lignes => console.log(JSON.stringify(lignes, null, 2)))
-    .catch(e => { console.error(e); process.exitCode = 1; });
+  lancer(process.argv.slice(2), console.log).catch(e => { console.error(e); process.exitCode = 1; });
 }
