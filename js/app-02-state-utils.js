@@ -6494,9 +6494,13 @@ async function _retirerAbonnementPush(opts) {
   opts = opts || {};
   var travail = (async function () {
     if (window.PassioPushIOS) {
-      // L'adresse AVANT le retrait natif : après, l'app n'en a plus. Le retrait part quoi qu'il
-      // arrive — une ligne qui resterait se nettoie au premier envoi (Apple répond 410).
-      var adresse = opts.navigateurSeul ? null : await window.PassioPushIOS.adresse();
+      // Le retrait natif part TOUJOURS, et vite : la page se recharge juste après. L'adresse est celle
+      // déjà connue ; sinon on la demande AVANT le retrait (après, l'app n'en a plus), 1,2 s au plus.
+      var adresse = null;
+      if (!opts.navigateurSeul) {
+        adresse = window.PassioPushIOS.connue() || await Promise.race([
+          window.PassioPushIOS.adresse(), new Promise(function (ok) { setTimeout(function () { ok(null); }, 1200); })]);
+      }
       window.PassioPushIOS.retirer();
       if (adresse && window._supaReal && typeof supa !== "undefined" && supa && supa.from) {
         var ri = await supa.from("push_subscriptions").delete().eq("endpoint", adresse);

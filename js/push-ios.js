@@ -24,6 +24,7 @@
 
   var etat = app.push;
   var PREFIXE = "https://api.push.apple.com/3/device/";
+  var CLE = "passio_push_iphone";
   var enCours = null, demandeEnCours = false;
 
   window.addEventListener("passio-push", function (ev) {
@@ -57,8 +58,15 @@
     adresse: function () {
       if (etat !== "granted") return Promise.resolve(null);
       return parler(false).then(function (d) {
-        return d && /^[0-9a-f]{64,200}$/.test(String(d.jeton || "")) ? PREFIXE + d.jeton : null;
+        if (!d || !/^[0-9a-f]{64,200}$/.test(String(d.jeton || ""))) return null;
+        try { localStorage.setItem(CLE, PREFIXE + d.jeton); } catch (e) {}
+        return PREFIXE + d.jeton;
       });
+    },
+    // La dernière adresse rendue, sans attendre Apple : la déconnexion ne dure que 2,5 s, et une
+    // autorisation retirée depuis dans les réglages ne rend plus d'adresse du tout.
+    connue: function () {
+      try { var a = localStorage.getItem(CLE) || ""; return /^[0-9a-f]{64,200}$/.test(a.slice(PREFIXE.length)) && a.indexOf(PREFIXE) === 0 ? a : null; } catch (e) { return null; }
     },
     retirer: function () { try { relais.postMessage({ action: "push_retrait" }); } catch (e) {} },
   };

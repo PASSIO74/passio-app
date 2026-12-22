@@ -153,7 +153,7 @@ test("⑩ lien app ↔ site : le fichier d'Apple nomme l'app, écarte les retour
   const generique = d.components.findIndex((c) => c["/"] === "/*");
   assert.equal(generique, d.components.length - 1, "l'ordre décide : le premier qui correspond gagne");
   const ecartes = d.components.slice(0, generique).filter((c) => c.exclude);
-  for (const q of ["code", "token_hash", "error"]) assert.ok(ecartes.some((c) => c["?"] && c["?"][q] === "*"), q);
+  for (const q of ["code", "token_hash", "error"]) assert.ok(ecartes.some((c) => c["?"] && c["?"][q] === "?*"), q + " : « ?* » (au moins un caractère) — un paramètre ABSENT vaut vide chez Apple, « * » exclurait toutes les adresses");
   assert.ok(ecartes.some((c) => c["#"] === "*access_token=*"));
   assert.ok(ecartes.some((c) => c["/"] === "/pilotage*"));
   assert.match(fs.readFileSync("scripts/build.js", "utf8"), /copyFileSync\(lienIphone/);

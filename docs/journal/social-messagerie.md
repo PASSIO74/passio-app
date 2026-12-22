@@ -1445,7 +1445,7 @@ et garde exactement le comportement d'avant.
   PASSIO, et révoque. Un échec est journalisé et ne bloque jamais la suppression ; fenêtre refermée = annulé.
 - **Liens** : `.well-known/apple-app-site-association` (JSON, copié par le build). ⚠️ Les retours de connexion
   (`?code=`, `#access_token=`, `?error=`…) y sont EXCLUS : ouverts dans l'app, ils casseraient une connexion
-  commencée dans Safari. Apple garde ce fichier en cache (jusqu'à un jour) et ne le lit qu'à l'installation.
+  commencée dans Safari. Écrits « ?* » et non « * » : un paramètre absent vaut vide, « * » exclurait tout le site. Apple garde ce fichier en cache (jusqu'à un jour) et ne le lit qu'à l'installation.
 - Secrets des fonctions : `APPLE_SERVEUR_CLE`, `APPLE_SERVEUR_CLE_ID`, `APPLE_SERVEUR_EQUIPE`. Absents : rien
   ne part vers les iPhone, aucune ligne n'est effacée, la suppression de compte marche.
 

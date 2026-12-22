@@ -10,7 +10,7 @@ const JETON = "0b".repeat(32);
 const ADRESSE = "https://api.push.apple.com/3/device/" + JETON;
 
 function banc({ push = "default", natif = true, repondre = () => ({ etat: "granted", jeton: JETON }) } = {}) {
-  const b = { postes: [], ecouteurs: new Set() };
+  const b = { postes: [], ecouteurs: new Set(), stock: new Map() };
   const window = {
     addEventListener: (n, f) => { if (n === "passio-push") b.ecouteurs.add(f); },
     removeEventListener: (_n, f) => b.ecouteurs.delete(f),
@@ -19,7 +19,7 @@ function banc({ push = "default", natif = true, repondre = () => ({ etat: "grant
   if (push !== undefined) window.PASSIO_IOS = { apple: true, push };
   if (natif) window.webkit = { messageHandlers: { passio: { postMessage: (m) => { b.postes.push(m); const r = m.action === "push" && repondre(m); if (r) setTimeout(() => b.dire(r), 0); } } } };
   b.window = window;
-  vm.runInNewContext(SRC, { window, Promise, setTimeout, clearTimeout, Object, TypeError, String });
+  vm.runInNewContext(SRC, { window, Promise, setTimeout, clearTimeout, Object, TypeError, String, localStorage: { getItem: (k) => b.stock.get(k) ?? null, setItem: (k, v) => b.stock.set(k, v) } });
   return b;
 }
 
@@ -87,13 +87,32 @@ test("⑥ abonnement : par `enregistrer_iphone`, jamais par une écriture direct
   }
 });
 
-test("⑦ déconnexion : l'adresse est lue AVANT le retrait, la ligne part, et le retrait natif part même sans réseau", async () => {
-  for (const enLigne of [true, false]) {
+test("⑦ déconnexion : le retrait natif part TOUJOURS, avant le rechargement ; la ligne part avec l'adresse connue, sinon demandée", async () => {
+  const cas = [
+    { connue: ADRESSE, attendu: ["retirer", "push_subscriptions endpoint " + ADRESSE] },
+    { connue: null, attendu: ["adresse", "retirer", "push_subscriptions endpoint " + ADRESSE] },
+    { connue: null, muet: true, attendu: ["adresse", "retirer"] },
+    { connue: ADRESSE, horsLigne: true, attendu: ["retirer"] },
+  ];
+  for (const c of cas) {
     const ordre = [];
-    const window = { _supaReal: enLigne, PassioPushIOS: { adresse: async () => { ordre.push("adresse"); return ADRESSE; }, retirer: () => ordre.push("retirer") } };
-    const bac = { window, navigator: {}, setTimeout, Promise, diagLog: () => {}, supa: { from: (t) => ({ delete: () => ({ eq: async (c, v) => { ordre.push([t, c, v].join(" ")); return { error: null }; } }) }) } };
+    const window = { _supaReal: !c.horsLigne, PassioPushIOS: { connue: () => c.connue, adresse: () => { ordre.push("adresse"); return c.muet ? new Promise(() => {}) : Promise.resolve(ADRESSE); }, retirer: () => ordre.push("retirer") } };
+    const bac = { window, navigator: {}, setTimeout, Promise, diagLog: () => {}, supa: { from: (t) => ({ delete: () => ({ eq: async (col, v) => { ordre.push([t, col, v].join(" ")); return { error: null }; } }) }) } };
     vm.runInNewContext(extraire("js/app-02-state-utils.js", "_retirerAbonnementPush"), bac);
+    const debut = Date.now();
     await bac._retirerAbonnementPush();
-    assert.deepEqual(ordre, enLigne ? ["adresse", "retirer", "push_subscriptions endpoint " + ADRESSE] : ["adresse", "retirer"]);
+    assert.deepEqual(ordre, c.attendu, JSON.stringify(c));
+    assert.ok(Date.now() - debut < 2400, "avant la limite de 2,5 s de la déconnexion");
   }
+});
+
+test("⑧ l'adresse rendue reste connue, même quand l'autorisation est retirée ensuite", async () => {
+  const b = banc({ push: "granted" });
+  assert.equal(b.window.PassioPushIOS.connue(), null);
+  await b.window.PassioPushIOS.adresse();
+  b.dire({ etat: "denied", seul: true });
+  assert.equal(await b.window.PassioPushIOS.adresse(), null);
+  assert.equal(b.window.PassioPushIOS.connue(), ADRESSE);
+  b.stock.set("passio_push_iphone", "https://exemple.test/" + JETON);
+  assert.equal(b.window.PassioPushIOS.connue(), null);
 });
