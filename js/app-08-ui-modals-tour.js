@@ -8390,6 +8390,7 @@ function _buildNoopSupa() {
       signInWithPassword: _ko,
       signInWithOAuth: _ko,
       signInWithIdToken: _ko,
+      linkIdentity: _ko,
       signInAnonymously: _ko,
       signUp: _ko,
       updateUser: _ko,

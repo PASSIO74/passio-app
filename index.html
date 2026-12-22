@@ -703,6 +703,8 @@
         <button class="btn ghost" onclick="event.stopPropagation();toggleDevPanel();goTo('profiles')">Mon profil</button>
         <button class="btn ghost" onclick="event.stopPropagation();toggleDevPanel();openEditMainProfile()">Modifier le profil</button>
         <button class="btn ghost" id="settingsChangePassword" onclick="event.stopPropagation();toggleDevPanel();openChangePassword()">Changer mon mot de passe</button>
+        <!-- Application iPhone seulement, compte pas encore relié : majSectionCompte() (app-02). -->
+        <button class="btn ghost" id="settingsLierApple" style="display:none" onclick="event.stopPropagation();toggleDevPanel();lierCompteApple()">Relier mon compte Apple</button>
         <!-- Le libellé de ce bouton est réécrit à CHAQUE ouverture du panneau
              par majSectionCompte() (app-02) : « J'ai déjà un compte — me
              connecter » pour un visiteur sans compte, « Se connecter avec un

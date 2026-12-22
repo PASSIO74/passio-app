@@ -181,4 +181,42 @@ test.describe("AUTH-03 — consentement Google", () => {
     expect(intro, "la sortie quand c'est un doublon d'un compte e-mail").toMatch(/refuse et reconnecte-toi/);
     expect(intro).toMatch(/rien n.a été accepté à ta place/);
   });
+
+  test("⑧ compte Apple tout juste né, motif perdu au rechargement : il apprend qu'il est neuf et peut en sortir", async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 667 });
+    await banc(page);
+    const r = await page.evaluate(() => {
+      const user = { id: "3f2a9c64-5b71-4e2d-8a10-9c7b6d5e4f31", created_at: new Date(Date.now() - 20000).toISOString(),
+        app_metadata: { provider: "apple", providers: ["apple"] }, identities: [{ provider: "apple" }], user_metadata: {} };
+      window._consentementMotif = undefined;
+      window._sessionSdkPersistee = () => ({ access_token: "x", user });
+      localStorage.setItem("passio_consentement_requis_v1", "1");
+      ouvrirConsentementRequis();
+      const b = document.getElementById("consentAppleDejaCompte");
+      const h = b && b.getBoundingClientRect().height;
+      return { intro: document.getElementById("consentRequisIntro").textContent, bouton: b && b.textContent, h };
+    });
+    expect(r.intro).toMatch(/NOUVEAU compte PASSIO, vide/);
+    expect(r.intro).toMatch(/rien n.a été accepté à ta place/);
+    expect(r.bouton).toBe("J’ai déjà un compte");
+    expect(r.h).toBeGreaterThanOrEqual(44);
+    if (process.env.CAPTURE) { await page.waitForTimeout(600); await page.screenshot({ path: process.env.CAPTURE }); }
+  });
+
+  test("⑨ « Relier mon compte Apple » : visible seulement dans l'app iPhone, compte pas encore relié", async ({ page }) => {
+    await banc(page);
+    const r = await page.evaluate(() => {
+      window.PassioFirstRun.estVisiteur = () => false;
+      let p = ["google"];
+      window._sessionSdkPersistee = () => ({ user: { id: "A", app_metadata: { providers: p } } });
+      const vu = () => { majSectionCompte(); return document.getElementById("settingsLierApple").style.display !== "none"; };
+      const web = vu();
+      window.PASSIO_IOS = { apple: true };
+      window.webkit = { messageHandlers: { passio: { postMessage() {} } } };
+      const iphone = vu();
+      p = ["google", "apple"];
+      return { web, iphone, relie: vu() };
+    });
+    expect(r).toEqual({ web: false, iphone: true, relie: false });
+  });
 });

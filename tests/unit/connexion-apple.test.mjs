@@ -202,3 +202,89 @@ test("⑭ connexion : le message à l'application n'a pas changé (aucun « pour
   await b.bac.onbAppleAuth();
   assert.deepEqual(Object.keys(b.postes[0]).sort(), ["action", "nonce"]);
 });
+
+// RELIER APPLE À UN COMPTE EXISTANT, ET SORTIR D'UN DOUBLON (2026-12-22).
+function bancLien({ erreur = null, providers = ["google"], changeDeCompte = false, ...reste } = {}) {
+  const b = banc(reste);
+  let lectures = 0;
+  Object.assign(b, { toasts: [], modales: [], liens: [] });
+  b.bac._sessionSdkPersistee = () => (providers ? { user: { id: changeDeCompte && ++lectures > 2 ? "B" : "A", app_metadata: { providers } } } : null);
+  b.bac.toast = (t) => b.toasts.push(t);
+  b.bac.openModal = (h) => b.modales.push(h);
+  b.bac.supa.auth.linkIdentity = async (a) => { b.liens.push(a); return { error: erreur }; };
+  return b;
+}
+test("⑮ relier : `linkIdentity`, jamais une connexion ; l'application ne reçoit que l'empreinte", async () => {
+  const b = bancLien();
+  assert.equal(await b.bac.lierCompteApple(), true);
+  assert.equal(b.supa.length, 0, "aucun changement de compte");
+  assert.equal(b.liens[0].provider, "apple");
+  assert.equal(sha(b.liens[0].nonce), b.postes[0].nonce);
+  assert.equal(b.stock.size, 0, "aucun drapeau de retour de connexion");
+});
+test("⑯ relier : hors iPhone, sans compte ou déjà relié, rien ne part", async () => {
+  for (const o of [{ ios: false }, { providers: null }, { providers: ["google", "apple"] }]) {
+    const b = bancLien(o);
+    assert.equal(await b.bac.lierCompteApple(), false);
+    assert.equal(b.postes.length + b.liens.length, 0, JSON.stringify(o));
+  }
+});
+test("⑰ relier : fenêtre refermée, compte changé, Apple déjà pris, refus", async () => {
+  const annule = bancLien({ reponse: { erreur: "annule" } });
+  await annule.bac.lierCompteApple();
+  assert.equal(annule.liens.length + annule.toasts.length, 0);
+  const change = bancLien({ changeDeCompte: true });
+  assert.equal(await change.bac.lierCompteApple(), false);
+  assert.equal(change.liens.length, 0, "jamais relié au compte arrivé entre-temps");
+  const pris = bancLien({ erreur: { code: "identity_already_exists" } });
+  assert.equal(await pris.bac.lierCompteApple(), false);
+  assert.equal(pris.modales.length, 1);
+  const refus = bancLien({ erreur: { code: "manual_linking_disabled" } });
+  assert.equal(await refus.bac.lierCompteApple(), false);
+  assert.match(refus.toasts[0], /n'a pas changé/);
+});
+
+const extrait = (a, z) => { const i = app02.indexOf(a), j = app02.indexOf(z, i); assert.ok(i > 0 && j > i, a); return app02.slice(i, j); };
+const neuf = (o = {}) => ({ id: "A", created_at: new Date(Date.now() - 20000).toISOString(), app_metadata: { provider: "apple", providers: ["apple"] }, identities: [{ provider: "apple" }], user_metadata: {}, ...o });
+function bancAbandon(user, reponse = { data: { ok: true } }) {
+  const b = { appels: [], sorties: [] };
+  const bac = { window: {}, console, Date, MY_UID: "A", CONSENTEMENT_REQUIS_KEY: "k",
+    document: { querySelectorAll: () => [] }, localStorage: { removeItem() {} },
+    discardPendingStateSave() {}, closeModal() {}, doLogout: async (i) => { b.sorties.push(i); },
+    supa: { auth: { getUser: async () => ({ data: { user } }) }, functions: { invoke: async (n) => { b.appels.push(n); return reponse; } } } };
+  vm.createContext(bac);
+  vm.runInContext(extrait("function _motifConsentement(user)", "function consentementRequis()")
+    + extrait("async function abandonnerCompteAppleNeuf()", "async function refuserConsentementRequis()"), bac);
+  b.bac = bac;
+  return b;
+}
+test("⑱ compte Apple neuf : le motif le dit ; les autres gardent le leur", () => {
+  const { bac } = bancAbandon(neuf());
+  assert.equal(bac._motifConsentement(neuf()), "apple_neuf");
+  assert.equal(bac._motifConsentement(neuf({ created_at: "2026-09-01T10:00:00Z" })), "sans_trace");
+  assert.equal(bac._motifConsentement(neuf({ app_metadata: { provider: "google", providers: ["google"] }, identities: [{ provider: "google" }] })), "google_neuf");
+});
+test("⑲ « J'ai déjà un compte » : le doublon neuf est supprimé, puis retour à la connexion", async () => {
+  const b = bancAbandon(neuf());
+  assert.equal(await b.bac.abandonnerCompteAppleNeuf(), true);
+  assert.deepEqual(b.appels, ["delete-account"]);
+  assert.deepEqual(b.sorties, ["signin"]);
+});
+test("⑳ un VRAI compte n'est jamais supprimé par ce bouton", async () => {
+  const cas = {
+    ancien: neuf({ created_at: new Date(Date.now() - 31 * 60000).toISOString() }),
+    "relié à Google": neuf({ identities: [{ provider: "google" }, { provider: "apple" }] }),
+    "fournisseur Google": neuf({ app_metadata: { providers: ["google", "apple"] } }),
+    "accord posé": neuf({ user_metadata: { cgu_accepted_at: "2026-12-22T10:00:00Z" } }),
+    "autre compte": neuf({ id: "B" }), "sans identité": neuf({ identities: [] }), "sans réponse": null,
+  };
+  for (const [nom, user] of Object.entries(cas)) {
+    const b = bancAbandon(user);
+    assert.equal(await b.bac.abandonnerCompteAppleNeuf(), false, nom);
+    assert.equal(b.appels.length, 0, nom);
+    assert.deepEqual(b.sorties, ["signin"], nom);
+  }
+  const echec = bancAbandon(neuf(), { error: { message: "x" } });
+  assert.equal(await echec.bac.abandonnerCompteAppleNeuf(), false);
+  assert.equal(echec.bac.window._suppressionEnCours, false);
+});

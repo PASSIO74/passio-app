@@ -1102,8 +1102,7 @@ Exigé par l'App Store (règle 4.8) dès qu'une connexion tierce (Google) est pr
 - « apple » est la septième valeur de `PORTES_EXCEPTION_AUTH` (2026-12-22) : absente de la liste, la porte
   Apple serait remontée « autre » au pilotage. Trouvé par la suite ⑬ de `telemetrie-inscription.spec.js`.
 - Dettes connues, non traitées : l'écran de connexion AVEC le bouton Apple n'est mesuré par aucune
-  suite (48 px de plus sur un petit iPhone) ; un compte Apple neuf né depuis « Se connecter » reçoit
-  le texte d'accord neutre et non celui du « compte neuf » ; un `passio_oauth_pending` resté d'une
+  suite (48 px de plus sur un petit iPhone) ; un `passio_oauth_pending` resté d'une
   page fermée pendant l'échange est un défaut latent partagé avec Google.
 
 **Ce qui n'est PAS fait** : le nom rendu par Apple à la première connexion (prénom, nom) n'est pas
@@ -1112,3 +1111,19 @@ pour `profiles_vrai_nom`. Un compte né par Apple complète donc son identité c
 **Prérequis hors dépôt** : dans Supabase (Authentication > Providers > Apple), activer le fournisseur
 et inscrire `fr.passio.app` parmi les « Client IDs ». Sans cela, `signInWithIdToken` répond 400 et le
 bouton affiche son message de refus. **Aucun essai sur un iPhone n'a été fait à l'écriture de ce lot.**
+
+## 🍎 RELIER APPLE À UN COMPTE EXISTANT — et ne plus créer de doublon sans le dire (2026-12-22)
+
+**Vécu** : compte né par Google, « Continuer avec Apple » avec « Masquer mon adresse e-mail » → Supabase
+ne rapproche que des adresses identiques, un second compte vide est né, et l'écran d'accord ne le disait pas.
+
+- `lierCompteApple` (Paramètres › Compte, application iPhone, compte pas encore relié) : `linkIdentity` avec
+  le jeton d'Apple. ⚠️ Jamais `signInWithIdToken`, qui changerait de compte. Le compte est relu après la fenêtre.
+- `identity_already_exists` : l'Apple ouvre déjà un autre compte. On explique, on ne supprime rien.
+- Écran d'accord, motif `apple_neuf` : dit que le compte est NOUVEAU et propose « J'ai déjà un compte ».
+  `abandonnerCompteAppleNeuf` supprime ce compte seulement si le SERVEUR confirme : né par Apple seul,
+  moins de 30 min, aucun accord posé. Sinon, simple déconnexion.
+- Limite : un compte Apple créé depuis l'onglet « Créer un compte », case cochée, ne voit pas cet écran.
+- **Prérequis hors dépôt** : Supabase › Authentication › « Allow manual linking ». Sans lui, le bouton
+  répond « Impossible de relier Apple pour l'instant » et le compte ne change pas.
+- Verrou : `tests/unit/connexion-apple.test.mjs` ⑮ à ⑳.
