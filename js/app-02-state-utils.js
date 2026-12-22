@@ -2990,12 +2990,12 @@ var passioMediaProteges = (function () {
   // et toujours LE média courant) rejoint désormais la lecture en vol.
   // ⚠️ Rien n'est gardé : la jonction ne vit que le temps du téléchargement. Une
   // lecture terminée puis arrêtée repasse par le courtier, droits relus, comme avant.
-  // ⚠️ Le dernier appel décide de `volontaire`, comme quand il remplaçait le premier.
+  // Un appui explicite garde la priorité sur toute relance automatique.
   function jouer(element, value, volontaire) {
     var path = route(value), uid = compte(), lecture = media && media.lecture;
     if (lecture && !media.abort.signal.aborted && lecture.element === element
         && lecture.path === path && lecture.uid === uid && element.isConnected) {
-      lecture.volontaire = volontaire;
+      lecture.volontaire = lecture.volontaire || volontaire;
       return lecture.promesse;
     }
     lecture = { element: element, path: path, uid: uid, volontaire: volontaire };
@@ -3013,8 +3013,12 @@ var passioMediaProteges = (function () {
         transfert.lecture = lecture;
       }
       var url = await chargement;
-      if (transfert !== media || lecture.uid !== compte() || !element.isConnected
-          || route(element.getAttribute("data-video-public-src")) !== lecture.path) throw erreur();
+      if (!transfert || transfert !== media) throw erreur();
+      if (lecture.uid !== compte() || !element.isConnected
+          || route(element.getAttribute("data-video-public-src")) !== lecture.path) {
+        arreterLecture(element);
+        return false;
+      }
       element.src = url;
       return lancerVideoPublique(element, lecture.volontaire);
     } catch (_) {

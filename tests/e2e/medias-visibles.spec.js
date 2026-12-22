@@ -168,6 +168,48 @@ test.describe('medias visibles · une lecture reseau par video demandee',()=>{
     expect(compter(video)).toBe(1);
   });
 
+  test('un autoplay venu après un appui ne peut pas effacer le geste',async({page})=>{
+    const video=chemin(srv.A,'video');
+    const boutons=await poserCartes(page,[video]);
+    retenir();
+    await boutons.first().click();
+    await expect.poll(()=>compter(video)).toBe(1);
+    await page.evaluate(()=>{
+      window.getCurrentConfig=()=>({content:{autoplay:true,dataEco:false}});
+      window.auto=lancerVideoPublique(document.querySelector('video'),false);
+      window.getCurrentConfig=()=>({content:{dataEco:true}});
+    });
+    relacher();
+    await expect(page.locator('video')).toHaveAttribute('data-video-public-volontaire','1');
+    expect(compter(video)).toBe(1);
+  });
+
+  test('deux cartes de la même vidéo gardent des lectures distinctes',async({page})=>{
+    const video=chemin(srv.A,'video');
+    const boutons=await poserCartes(page,[video,video]);
+    retenir();
+    await boutons.first().click();
+    await expect.poll(()=>compter(video)).toBe(1);
+    await boutons.last().click();
+    await expect.poll(()=>compter(video)).toBe(2);
+    relacher();
+    await expect.poll(async()=>(await etatVideo(page,1)).pret).toBe(true);
+    expect((await etatVideo(page,0)).blob).toBe(false);
+  });
+
+  test('un élément réaffecté avant la réponse ne démarre pas son ancienne vidéo',async({page})=>{
+    const video=chemin(srv.A,'video');
+    await poserCartes(page,[video]);
+    retenir();
+    await page.evaluate(()=>{window.ancienne=lancerVideoPublique(document.querySelector('video'),true);});
+    await expect.poll(()=>compter(video)).toBe(1);
+    await page.evaluate(()=>document.querySelector('video').removeAttribute('data-video-public-src'));
+    relacher();
+    expect(await page.evaluate(()=>window.ancienne)).toBe(false);
+    expect(await page.locator('video').getAttribute('src')).toBeNull();
+    expect(await page.evaluate(()=>passioMediaProteges.etat().mediaResident)).toBe(false);
+  });
+
   test('changement de compte en cours : le second ne reprend ni les octets ni le droit du premier',async({page})=>{
     const video=chemin(srv.A,'video');
     await poserCartes(page,[video]);
