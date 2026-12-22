@@ -221,6 +221,19 @@ export function composerDigest(d, now) {
     deploiements: compte("deploy"),
   };
 
+  // Le compteur quotidien inclut aussi les sauvegardes sans fichiers.
+  const media = d?.archiveMedias;
+  if (media) {
+    machines.archiveMedias = media;
+    if (media.etat !== "recente") aFaire.push({
+      cle: "archive-medias",
+      titre: media.etat === "inconnue" ? "Suivi de la sauvegarde médias indisponible" :
+        media.etat === "limitee" ? "Historique des sauvegardes médias incomplet" : "Aucune sauvegarde médias récente confirmée",
+      geste: "vérifie dans Actions la dernière sauvegarde avec fichiers et les quotas avant toute relance",
+      lien: "https://github.com/PASSIO74/passio-app/actions/workflows/sauvegarde.yml",
+    });
+  }
+
   const usage = (d && d.usage) || {};
   const lundi = p.jour === 1;
   const emettre = aFaire.length > 0 || lundi;
@@ -235,6 +248,9 @@ export function composerDigest(d, now) {
     "## Ce que les machines ont fait",
     `- Sentinelle autonome : ${fermees.length} enquête(s) fermée(s)${fermees.length ? ` (${fermees.map((i) => `#${i.number}`).join(", ")})` : ""}, ${prsFusionnees.length} PR de réparation fusionnée(s)`,
     `- Sauvegarde : ${machines.sauvegarde.erreur ? nonLus(machines.sauvegarde) : `${machines.sauvegarde.ok} ok / ${machines.sauvegarde.runs} run(s)${machines.sauvegarde.echecs ? `, ${machines.sauvegarde.echecs} en échec` : ""}`}`,
+    ...(media ? [`- Dernière archive avec médias confirmée ${media.date ? "le " + media.date.slice(0, 16).replace("T", " ") + " UTC" :
+      media.etat === "inconnue" ? "— suivi indisponible" : media.etat === "limitee" ? "— recherche limitée aux 16 derniers succès" :
+      "— aucune identifiée sur les 14 derniers jours"}`] : []),
     `- Disponibilité : ${machines.disponibilite.erreur ? nonLus(machines.disponibilite) : `${machines.disponibilite.runs} sonde(s)${machines.disponibilite.echecs ? `, ${machines.disponibilite.echecs} en échec` : ""}`}`,
     `- Veille de production : ${machines.veille.erreur ? nonLus(machines.veille) : `${machines.veille.runs} passage(s)${machines.veille.echecs ? `, ${machines.veille.echecs} en échec` : ""}`} ; issue [VEILLE] ouverte : ${machines.veille.issueOuverte ? "oui" : "non"}`,
     `- Déploiements main : ${machines.deploiements.erreur ? nonLus(machines.deploiements) : `${machines.deploiements.ok} succès, ${machines.deploiements.echecs} échec(s)`}`,
@@ -260,6 +276,29 @@ async function gh(env, chemin) {
   return r.json();
 }
 const sur = async (f, repli) => { try { return await f(); } catch (e) { return repli(e); } };
+
+// Métadonnées uniquement. L'artefact peut avoir été déposé avant un échec du
+// contrôle final du DDL. À l'inverse, un succès seul ne dit rien des fichiers.
+export async function derniereArchiveMedias(runs, lire, now) {
+  const inconnue = { etat: "inconnue" };
+  if (!Array.isArray(runs)) return inconnue;
+  const candidats = runs.filter(r => r.conclusion === "success" && r.branche === "main" &&
+    Number.isSafeInteger(r.id) && ["schedule", "workflow_dispatch"].includes(r.event))
+    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  // Un seul export à la fois. Ne jamais sonder sans borne en cas de relances.
+  for (const r of candidats.slice(0, 16)) {
+    const liste = await sur(() => lire(r.id), () => null);
+    if (!Array.isArray(liste?.artifacts)) return inconnue;
+    for (const a of liste.artifacts) {
+      if (!/^medias-passio-sauvegarde-\d{4}-\d{2}-\d{2}\.tar\.gz\.(age|enc)$/.test(a.name) ||
+          a.expired !== false || !(a.size_in_bytes > 0) || !(Date.parse(a.expires_at) > now)) continue;
+      const date = Date.parse(a.created_at);
+      if (!Number.isFinite(date) || date > now) return inconnue;
+      if (date >= now - 14 * J) return { etat: now - date > 8 * J ? "ancienne" : "recente", date: new Date(date).toISOString() };
+    }
+  }
+  return { etat: candidats.length > 16 ? "limitee" : "absente" };
+}
 
 export async function lireDonnees(env, now = Date.now()) {
   const repo = env.GITHUB_REPOSITORY;
@@ -298,12 +337,16 @@ export async function lireDonnees(env, now = Date.now()) {
   const runs = {};
   // Pas de repli silencieux en `[]` : une lecture refusée rend `{ erreur }` et
   // composerDigest écrit « non lus (HTTP n) » plutôt que « 0 run » (constat B-01).
-  const lireRuns = async (fichier, extra = "") => {
-    const r = await sur(() => gh(env, `repos/${repo}/actions/workflows/${fichier}/runs?per_page=50&created=${encodeURIComponent(">=" + depuis.slice(0, 10))}${extra}`), (e) => ({ erreur: String((e && e.message) || e).slice(0, 160) }));
+  const lireRuns = async (fichier, extra = "", debut = depuis) => {
+    const r = await sur(() => gh(env, `repos/${repo}/actions/workflows/${fichier}/runs?per_page=50&created=${encodeURIComponent(">=" + debut.slice(0, 10))}${extra}`), (e) => ({ erreur: String((e && e.message) || e).slice(0, 160) }));
     if (r.erreur) return { erreur: r.erreur };
-    return (r.workflow_runs || []).map((x) => ({ conclusion: x.conclusion, status: x.status, updatedAt: x.updated_at, url: x.html_url, event: x.event }));
+    return (r.workflow_runs || []).map((x) => ({ id: x.id, branche: x.head_branch, conclusion: x.conclusion, status: x.status, updatedAt: x.updated_at, url: x.html_url, event: x.event }));
   };
   runs.sauvegarde = await lireRuns("sauvegarde.yml", "&exclude_pull_requests=true");
+  // Ne pas restreindre le bilan quotidien à main, ni en partager les 50 places
+  // avec la recherche indépendante des dépôts de fichiers sur deux semaines.
+  const historique = await lireRuns("sauvegarde.yml", "&exclude_pull_requests=true&branch=main&status=success", new Date(now - 14 * J).toISOString());
+  const archiveMedias = await derniereArchiveMedias(historique, id => gh(env, `repos/${repo}/actions/runs/${id}/artifacts`), now);
   runs.disponibilite = await lireRuns("disponibilite.yml", "&exclude_pull_requests=true");
   runs["veille-production"] = await lireRuns("veille-production.yml", "&exclude_pull_requests=true");
   runs.deploy = await lireRuns("deploy.yml", "&branch=main&event=push");
@@ -318,7 +361,7 @@ export async function lireDonnees(env, now = Date.now()) {
   }, (e) => ({ erreur: String(e && e.message).slice(0, 160), lignes: [] }));
 
   const usage = env.SUPABASE_ACCESS_TOKEN ? await mesurerUsage(env) : { erreur: "SUPABASE_ACCESS_TOKEN absent" };
-  return { prs, issues, runs, residus, usage, depuis };
+  return { prs, issues, runs, residus, usage, depuis, archiveMedias };
 }
 
 const estPrincipal = process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href;

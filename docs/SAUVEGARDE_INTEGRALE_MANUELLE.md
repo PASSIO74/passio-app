@@ -23,7 +23,19 @@ option ne lance aucune sauvegarde, n'autorise aucune nouvelle dépense et ne
 crée aucune ressource cloud. Les accords de tests précédents restent limités
 à leur périmètre ; ils ne valent pas autorisation de nouvelle campagne.
 
-## Cadre de livraison
+## Renforcer la fréquence et surveiller les fichiers
+
+Par défaut, le dimanche reste le seul jour planifié avec fichiers. La variable de dépôt GitHub Actions `SAUVEGARDE_MEDIAS_MERCREDI=true` ajoute les fichiers à l’export déjà prévu le mercredi UTC. Aucune exécution supplémentaire n’est créée. Le délai théorique maximal entre deux copies passe de sept à quatre jours, sous réserve d’exécution. La variable reste désactivée tant que le responsable n’a pas validé cette dépense éventuelle. La retirer rétablit le rythme initial. Une demande manuelle reste indépendante.
+
+Au volume constant de V Go, compter environ V Go de lecture Storage supplémentaire par semaine et quatre à cinq archives chiffrées supplémentaires avec fichiers sur trente jours. Avant activation, vérifier les quotas de trafic et la durée de l’export complet, qui doit tenir dans les 30 minutes du workflow. Ne modifier ni les secrets ni la durée de conservation.
+
+Après vérification de l’archive, GitHub préfixe le nom de l’artefact avec `medias-` si l’index des fichiers existe. Le fichier chiffré à déchiffrer garde son nom habituel. Le digest affiche la dernière date de dépôt confirmée sur `main` et signale une absence de preuve récente au-delà de huit jours, avec une journée de marge sur le rythme hebdomadaire. Ce seuil reste hebdomadaire même si le mercredi est activé. Les échecs quotidiens restent suivis par la veille.
+
+Le digest examine uniquement les métadonnées des seize derniers succès au maximum sur quatorze jours. Si des relances masquent des résultats plus anciens, il affiche « recherche limitée » et propose une vérification dans Actions. Une erreur de lecture affiche « suivi indisponible ». Le compteur quotidien conserve sa propre fenêtre depuis le digest précédent.
+
+Les anciennes archives sans préfixe restent utilisables. Jusqu’au premier dépôt marqué, le digest demande une vérification manuelle. Aucune relance ni restauration automatique ne suit cette alerte. Pour rejouer le banc local, voir [le test de lecture après reprise](REPRISE_IDENTITES_MEDIAS_PROTEGES.md#rejouer-le-cycle-de-lecture-hors-ligne).
+
+## Cadre de livraison initial
 
 - Résultat : pouvoir produire une archive avec fichiers à la demande.
 - Acceptation : option typée, false par défaut ; choix effectif des arguments

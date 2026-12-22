@@ -80,12 +80,12 @@ function monde(opts = {}) {
     // ── Storage ──
     if (u === URL_CIBLE + "/storage/v1/bucket") {
       if (m === "GET") return json([...etat.buckets.values()].map((b) => ({ name: b.id })));
-      if (m === "POST") { const b = JSON.parse(init.body); etat.buckets.set(b.id, { id: b.id, file_size_limit: null }); return json({ name: b.id }); }
+      if (m === "POST") { const b = JSON.parse(init.body); etat.buckets.set(b.id, { id: b.id, public: b.public, file_size_limit: null }); return json({ name: b.id }); }
     }
     if (u.startsWith(URL_CIBLE + "/storage/v1/object/") && m === "POST") {
       const cle = decodeURIComponent(u.slice((URL_CIBLE + "/storage/v1/object/").length));
       if (etat.refusUpload.has(cle)) return texte("Payload too large", 413);
-      const buf = Buffer.from(init.body); etat.objets.set(cle, { taille: buf.length, etag: md5(buf), owner: null, owner_id: null }); return json({ Key: cle });
+      const buf = Buffer.from(init.body); etat.objets.set(cle, { buf, mime: new Headers(init.headers).get("Content-Type"), taille: buf.length, etag: md5(buf), owner: null, owner_id: null }); return json({ Key: cle });
     }
     // ── API de gestion : routée par le SQL ──
     if (u.startsWith("https://api.supabase.com/v1/projects/" + REF)) {
@@ -118,6 +118,120 @@ function monde(opts = {}) {
 }
 
 function contexte(a) { return { jeton: "sbp_x", ref: REF, url: URL_CIBLE, cle: "service", archive: a.dossier, man: a.man, nom: "jetable" }; }
+
+test("cycle synthétique : sauvegarde, reprise, lecture privée et détection d'une altération à taille égale", async (t) => {
+  const { createPrivateMediaHandler } = await import("../../supabase/functions/_shared/medias-proteges.js");
+  const { createSupabaseMediaDependencies } = await import("../../supabase/functions/_shared/medias-proteges-supabase.js");
+  const dossier = fs.mkdtempSync(path.join(os.tmpdir(), "passio-cycle-"));
+  t.after(() => fs.rmSync(dossier, { recursive: true, force: true }));
+  const ref = "z".repeat(20);
+  const env = { SUPABASE_ACCESS_TOKEN: "sbp_factice", SUPABASE_PROJECT_REF: ref,
+    SUPABASE_URL: "https://" + ref + ".supabase.co", SUPABASE_SERVICE_ROLE_KEY: "synthetique" };
+  if (process.env.SystemRoot) env.SystemRoot = process.env.SystemRoot;
+  const sauvegarder = (...args) => {
+    const r = spawnSync(process.execPath, ["--require", require.resolve("./lib/sauvegarde-cycle-transport.cjs"),
+      require.resolve("../../scripts/sauvegarde-donnees.js"), ...args],
+      { env, windowsHide: true, encoding: "utf8", timeout: 15000 });
+    assert.ifError(r.error);
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+  };
+  // Le workflow utilise cet index pour distinguer les jours avec fichiers.
+  const sansFichiers = path.join(dossier, "quotidienne");
+  sauvegarder("--sortie", sansFichiers, "--avec-comptes");
+  assert.equal(fs.existsSync(path.join(sansFichiers, "_storage_index.json")), false);
+  sauvegarder("--sortie", dossier, "--avec-comptes", "--avec-medias");
+  assert.equal(fs.existsSync(path.join(dossier, "_storage_index.json")), true);
+  // La cible du banc a déjà les tables. Le DDL est exercé séparément sur PostgreSQL.
+  sauvegarder("--verifier", dossier, "--partielle");
+  const man = JSON.parse(fs.readFileSync(path.join(dossier, "manifeste.json")));
+  const ctx = contexte({ dossier, man }), m = monde(), repondre = m.fetch;
+  const cible = "44444444-4444-4444-8444-444444444444";
+  const tables = Object.keys(man.tables), lignes = {};
+  const [cle] = Object.keys(R._phases.lireIndex(ctx).objets);
+  const original = fs.readFileSync(path.join(dossier, "_storage", cle));
+  assert.equal(man.medias.fichiers, 1);
+  assert.equal(man.comptes, 1);
+  assert.equal(tables.length, 4);
+  // Transport cible à état. Les lignes viennent des INSERT et les octets du POST.
+  m.fetch = async (url, init = {}) => {
+    if (url.startsWith(URL_CIBLE + "/rest/v1/")) return Response.json(lignes[new URL(url).pathname.split("/").pop()]);
+    if (url.endsWith("/database/query")) {
+      const { query, parameters, read_only } = JSON.parse(init.body);
+      if (query.startsWith("select table_name from information_schema.tables")) return Response.json(tables.map(table_name => ({ table_name })));
+      if (query.startsWith("select table_name t, column_name")) return Response.json(tables.flatMap(t =>
+        Object.keys(R._phases.lireNdjson(path.join(dossier, t + ".ndjson"))[0]).map(c => ({ t, c }))));
+      if (query.startsWith("select c.relname t")) return Response.json(tables.flatMap(t => man.tables[t].tri.split(",").map(c => ({ t, c }))));
+      if (query.includes("pg_get_serial_sequence")) return Response.json([]);
+      const insertion = /json_populate_recordset\(null::public\."(\w+)", \$r\$(.*?)\$r\$::json\)/.exec(query);
+      if (insertion) { lignes[insertion[1]] = JSON.parse(insertion[2]); return Response.json([]); }
+      if (query.includes("count(*)::int n from public.")) return Response.json(tables.map(t => ({ t, n: lignes[t].length })));
+      if (query.includes("from conformes")) {
+        const [x] = JSON.parse(parameters[0]), o = m.objets.get(cle), row = lignes.media_objects[0];
+        const conforme = x.md5 === o.etag && o.owner === x.asset_owner && o.mime === row.mime_type;
+        if (conforme && query.includes("update public.media_objects")) row.storage_object_id = cible;
+        const ids = conforme ? [{ source: x.source, cible, inscrit: row.storage_object_id }] : [];
+        return Response.json(read_only ? [{ lecture_seule: true, objets: ids }] : ids);
+      }
+    }
+    return repondre(url, init);
+  };
+  await avec(m, async () => {
+    const debut = performance.now();
+    assert.equal(R._phases.validerArchive(ctx).ok, true);
+    await R._phases.schema(ctx);
+    await comptes(ctx);
+    assert.equal(await R._phases.tables(ctx), true);
+    assert.equal(await medias(ctx), true);
+    assert.equal(m.buckets.get("content-protected").public, false);
+    assert.equal((await R._phases.rapprocherMediasProteges(ctx, true)).preuve.ok, true);
+    const { preuve } = await verdictAvecPreuve(ctx);
+    assert.equal(preuve.prouvee, true);
+    assert.equal(preuve.medias_proteges.identites_physiques_differentes, 1);
+    assert.equal(preuve.ecarts, 0);
+
+    // Vrai courtier HTTP et adaptateur. Seuls Auth, RPC et Storage sont simulés.
+    const [post] = lignes.posts, [asset] = lignes.media_assets, [row] = lignes.media_objects;
+    const objet = m.objets.get(cle);
+    let lectures = 0;
+    const lire = createPrivateMediaHandler(createSupabaseMediaDependencies({
+      projectUrl: URL_CIBLE, anonKey: "synthetique", serviceKey: "synthetique-service",
+      createClient(_, __, config) {
+        const user = config.global.headers.Authorization ? m.users.get(post.author_id) : null;
+        return {
+          auth: { getUser: async () => ({ data: { user } }) },
+          rpc: (nom, p) => ({ abortSignal: async () => {
+            if (nom === "media_session_active") return { data: !!user };
+            const visible = nom === "media_resoudre" && user?.id === asset.owner_id && user.id === objet.owner &&
+              p.p_affichant_id === post.id && asset.post_id === post.id && p.p_asset_id === asset.id &&
+              row.asset_id === asset.id && row.storage_object_id === cible && row.variant === p.p_variante;
+            return { data: visible ? [row] : [] };
+          } }),
+        };
+      },
+      async fetchImpl(url) {
+        lectures++;
+        assert.equal(String(url), URL_CIBLE + "/storage/v1/object/authenticated/" + cle);
+        return new Response(objet.buf, { headers: { "Content-Type": objet.mime, "Content-Length": String(objet.buf.length) } });
+      },
+    }));
+    const route = URL_CIBLE + "/functions/v1/private-media/posts/" + post.id + "/" + asset.id + "/original";
+    assert.equal((await lire(new Request(route))).status, 404);
+    assert.equal(lectures, 0);
+    const lu = await lire(new Request(route, { headers: { Authorization: "Bearer e30.e30.synthetic" } }));
+    assert.equal(lu.status, 200);
+    assert.equal(lu.headers.get("Cache-Control"), "private, no-store");
+    assert.deepEqual(Buffer.from(await lu.arrayBuffer()), original);
+    assert.equal(lectures, 1);
+    t.diagnostic("Reprise et première lecture sur services simulés : " + Math.ceil(performance.now() - debut) + " ms");
+
+    objet.buf[0] ^= 1;
+    objet.etag = md5(objet.buf);
+    const ecart = (await verdictAvecPreuve(ctx)).preuve;
+    assert.equal(ecart.prouvee, false);
+    assert.equal(ecart.medias.divergents, 1);
+    assert.equal(ecart.medias_proteges.ok, false);
+  });
+});
 
 test("CLI --verifier --hash-medias : le GET borné tranche un eTag absent ou multipart pour les deux verdicts", () => {
   const owner = "11111111-1111-4111-8111-111111111111", id = "22222222-2222-4222-8222-222222222222";
