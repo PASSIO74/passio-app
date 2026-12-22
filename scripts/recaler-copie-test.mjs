@@ -5,6 +5,7 @@
 //   node scripts/recaler-copie-test.mjs               → montre ce qui serait fait, n'envoie rien
 //   node scripts/recaler-copie-test.mjs --appliquer   → le fait, puis recompare
 //     --attendre-ci        patiente tant que la CI joue ses suites sur la copie (`gh`)
+//     --ecraser-essai      retire aussi une migration essayée sur la seule copie depuis moins de trois jours
 //     --rapport <fichier>  écrit aussi le compte rendu dans ce fichier
 //   codes de sortie : 0 = même structure, 3 = il reste des écarts, 2 = refus ou panne (rien n'a changé).
 //
@@ -14,6 +15,12 @@
 // gardes avant d'envoyer : la référence n'est pas celle de la production, le
 // projet qui la porte s'appelle bien « staging » chez Supabase, et la première
 // instruction de la transaction refuse une base qui porte la veille du pilotage.
+//
+// ⚠️ LA COPIE SERT AUSSI À ESSAYER une migration avant la production (22/12 : la
+// première remise à niveau a retiré à moitié un chantier que son journal nommait,
+// et que personne n'avait lu). Tout ce que son journal porte et pas celui de la
+// production est donc NOMMÉ ; reçu depuis moins de trois jours, c'est peut-être le
+// travail en cours d'une autre session : l'outil refuse, sauf `--ecraser-essai`.
 //
 // CE QUI PART est UNE transaction qui ne touche que les écarts
 // (`scripts/lib/recalage-schema.mjs`) : tout passe, ou rien. Les comptes et les
@@ -32,8 +39,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { COPIE_REF, PRODUCTION_REF, SQL_DEFINITIONS, SQL_JOURNAL, comparerStructures, compterParGenre, migrationsEnRetard, rapportParite } from "./lib/parite-schema.mjs";
-import { archiveAvant, planifierRecalage, sqlJournalRecale, transaction } from "./lib/recalage-schema.mjs";
+import { COPIE_REF, PRODUCTION_REF, SQL_DEFINITIONS, SQL_JOURNAL, comparerStructures, compterParGenre, estRecente, migrationsEnRetard, rapportParite } from "./lib/parite-schema.mjs";
+import { archiveAvant, planifierRecalage, sqlEssaisRetires, sqlJournalRecale, transaction } from "./lib/recalage-schema.mjs";
 
 const RACINE = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const API = "https://api.supabase.com/v1/projects";
@@ -96,28 +103,32 @@ async function attendreCi(dire, { occupee = ciSurLaCopie, pause = 20000, essais 
   throw new Refus("la CI occupe toujours la copie : relance plus tard.");
 }
 
-export async function recaler({ appliquer = false, attendre = false, c, dossier, dire = () => {}, attendreCiFn = attendreCi }) {
+export async function recaler({ appliquer = false, attendre = false, ecraserEssai = false, c, dossier, dire = () => {}, attendreCiFn = attendreCi, now = Date.now() }) {
   if (appliquer) dire(`Cible : « ${await verifierCible(c)} » (${COPIE_REF}). La production n'est que lue.`);
   const lireTout = async () => [await c.lire(PRODUCTION_REF, SQL_DEFINITIONS), await c.lire(COPIE_REF, SQL_DEFINITIONS)];
-  const retard = migrationsEnRetard(await c.lire(PRODUCTION_REF, SQL_JOURNAL), await c.lire(COPIE_REF, SQL_JOURNAL));
+  const journaux = [await c.lire(PRODUCTION_REF, SQL_JOURNAL), await c.lire(COPIE_REF, SQL_JOURNAL)];
+  const retard = migrationsEnRetard(...journaux), essais = migrationsEnRetard(...journaux.reverse());
   const [production, copie] = await lireTout();
   const plan = planifierRecalage(production, copie);
   const { ecarts } = plan;
   dire(`Éléments comparés : ${ecarts.compares}.`);
-  if (ecarts.egales && !retard.length) { dire("✅ déjà au même niveau : rien à faire."); return { code: 0, ecarts }; }
+  if (ecarts.egales && !retard.length && !essais.length) { dire("✅ déjà au même niveau : rien à faire."); return { code: 0, ecarts }; }
   for (const [titre, liste] of [["manque", ecarts.manquants], ["différent", ecarts.differents], ["en trop", ecarts.enTrop]]) if (liste.length) dire(`  ${titre} : ${compterParGenre(liste)}`);
   dire(`  migrations à inscrire à son journal : ${retard.length}`);
-  const sql = transaction([...plan.instructions, ...sqlJournalRecale(retard, { cible: COPIE_REF })]);
+  if (essais.length) dire(`  essais retirés, que la seule copie avait reçus : ${essais.length}\n` + essais.map((e) => `    ${String(e.le).slice(0, 10)}  ${e.fichier}`).join("\n"));
+  const sql = transaction([...plan.instructions, ...sqlJournalRecale(retard, { cible: COPIE_REF }), ...sqlEssaisRetires(essais)]);
   mkdirSync(dossier, { recursive: true });
   writeFileSync(join(dossier, "plan.sql"), sql, "utf8");
   writeFileSync(join(dossier, "avant.sql"), "-- Ce que la remise à niveau a retiré ou remplacé sur la copie de test. Gardé pour mémoire.\n\n" + archiveAvant(plan.retires), "utf8");
   dire(`Écrit dans ${dossier} : plan.sql (${plan.instructions.length} instructions) et avant.sql.`);
   if (!appliquer) { dire("Rien n'a été envoyé (ajoute --appliquer)."); return { code: 3, ecarts, sql }; }
+  const enCours = essais.filter((e) => estRecente(e, now));
+  if (enCours.length && !ecraserEssai) throw new Refus(`un essai est en cours sur la copie (${enCours.map((e) => e.fichier).join(", ")}) : sans doute le travail d'une autre session. Attends qu'elle ait fini, ou ajoute --ecraser-essai.`);
   if (attendre) await attendreCiFn(dire);
   await c.ecrireSurLaCopie(sql);
   dire("Transaction validée. Je relis les deux bases…");
   const apres = comparerStructures(...(await lireTout()));
-  dire(rapportParite({ ...apres, retard: [] }));
+  dire(rapportParite({ ...apres, retard: [], avance: [] }));
   return { code: apres.egales ? 0 : 3, ecarts: apres, sql };
 }
 
@@ -130,11 +141,11 @@ if (process.argv[1] && fileURLToPath(import.meta.url).toLowerCase() === resolve(
   let code = 2;
   try {
     if (process.env.GITHUB_ACTIONS) throw new Refus("jamais depuis la CI (ADR-012, canal ③) : cet outil s'exécute sur un poste.");
-    const inconnus = args.filter((a, i) => !["--appliquer", "--attendre-ci", "--rapport"].includes(a) && !(iRapport >= 0 && i === iRapport + 1));
+    const inconnus = args.filter((a, i) => !["--appliquer", "--attendre-ci", "--ecraser-essai", "--rapport"].includes(a) && !(iRapport >= 0 && i === iRapport + 1));
     if (inconnus.length) throw new Refus(`argument inconnu : ${inconnus.join(" ")} (la cible ne se choisit pas).`);
     const date = new Date().toISOString();
     dire(`Remise à niveau de la copie de test — ${date}`);
-    code = (await recaler({ appliquer: args.includes("--appliquer"), attendre: args.includes("--attendre-ci"), c: canal(lireJeton()),
+    code = (await recaler({ appliquer: args.includes("--appliquer"), attendre: args.includes("--attendre-ci"), ecraserEssai: args.includes("--ecraser-essai"), c: canal(lireJeton()),
       dossier: join(RACINE, ".passio", "tmp", "recalage", date.slice(0, 19).replace(/[:T]/g, "-")), dire })).code;
   } catch (e) {
     dire(`❌ ${e instanceof Refus ? "refusé" : "échec"} : ${String((e && e.message) || e).slice(0, 700)}`);

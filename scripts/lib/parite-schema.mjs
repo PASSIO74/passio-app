@@ -234,6 +234,8 @@ export async function mesurerParite(lire) {
  * week-end et la fusion d'une PR ; les deux décrochages mesurés ont duré 17 et 26.
  */
 export const TOLERANCE_H = 72;
+/** Une migration de journal reçue il y a moins de TOLERANCE_H. Une date illisible n'est pas une date récente. */
+export const estRecente = (r, now) => (now - Date.parse(r.le)) / 3600e3 <= TOLERANCE_H;
 /** Le fichier à double-cliquer sur le poste (`scripts/Remettre-copie-de-test.cmd`) : le seul geste, nommé partout pareil. */
 export const GESTE_COPIE = "Remettre-copie-de-test";
 /** Ce qui nomme les écarts dans la note : au-delà, on compte. */
@@ -253,8 +255,7 @@ export function jugerParite(m, now = Date.now()) {
   const ecarts = m.manquants.length + m.enTrop.length + m.differents.length;
   if (m.egales) return { etat: "egale", ecarts: 0, depuis: null };
   if (!m.retard || !m.avance) return { etat: "inconnu", ecarts, depuis: null };
-  // Une date illisible n'est pas une date récente.
-  const recente = (r) => (now - Date.parse(r.le)) / 3600e3 <= TOLERANCE_H;
+  const recente = (r) => estRecente(r, now);
   const vieille = m.retard.find((r) => !recente(r));
   if (vieille) return { etat: "decrochee", ecarts, depuis: vieille.le };
   if (m.retard.length || m.avance.some(recente)) return { etat: "en_route", ecarts, depuis: null };
@@ -295,7 +296,8 @@ export function noteParite(m, now = Date.now()) {
       "",
       "## L'écart",
       ...[["Manque à la copie", m.manquants], ["Différent", m.differents], ["En trop sur la copie", m.enTrop]].filter(([, l]) => l.length).map(([titre, l]) => `- ${titre} : ${compterParGenre(l)}`),
-      j.depuis ? `- ${pluriel(m.retard.length, "migration")} de retard, la plus ancienne du ${jourDe(j.depuis)}` : "- Aucune migration ne l'explique : une des deux bases a été modifiée sans passer par le journal. La remise à niveau aligne la copie sur la production.",
+      j.depuis ? `- ${pluriel(m.retard.length, "migration")} de retard, la plus ancienne du ${jourDe(j.depuis)}` : "- Aucune migration de la production ne l'explique : la copie porte autre chose qu'elle. La remise à niveau l'aligne sur la production.",
+      ...(m.avance.length ? [`- ${pluriel(m.avance.length, "essai")} sur la seule copie, que la remise à niveau retirera : ${m.avance.slice(0, 5).map((r) => `\`${r.fichier.replace(/[`\r\n]/g, " ")}\` (${jourDe(r.le)})`).join(", ")}${m.avance.length > 5 ? "…" : ""}`] : []),
       "",
       "```", ...noms.slice(0, NOMS_MAX), ...(reste > 0 ? [`… et ${reste} de plus : node scripts/parite-copie-test.mjs`] : []), "```",
       "",
@@ -316,5 +318,6 @@ export function rapportParite(m) {
   }
   if (!m.retard) l.push("", "journal des migrations : non lu");
   else if (m.retard.length) l.push("", `migrations reçues par la production et absentes du journal de la copie : ${m.retard.length}`, ...m.retard.map((r) => `  ${String(r.le).slice(0, 10)}  ${r.fichier}`));
+  if (m.avance && m.avance.length) l.push("", `essais, reçus par la seule copie : ${m.avance.length}`, ...m.avance.map((r) => `  ${String(r.le).slice(0, 10)}  ${r.fichier}`));
   return l.join("\n");
 }

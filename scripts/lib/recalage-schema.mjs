@@ -41,6 +41,7 @@ const rls = (d) => [`alter table ${d.q} ${d.rls ? "enable" : "disable"} row leve
 
 /** Ce qui crée un élément absent. Les tables naissent vides : leurs colonnes, contraintes et droits sont des éléments à part. */
 const CREER = {
+  schema: (d) => [`create schema ${d.q}`],
   extension: (d) => [`create extension if not exists ${d.q} with schema ${d.sch}`],
   table: (d) => (d.k === "r" ? [`create table ${d.q} ()`] : nonPris(`table ${d.q} de nature « ${d.k} »`)),
   sequence: (d) => (d.lien === "i" ? [] : d.lien ? nonPris(`séquence serial de ${d.tq}.${d.col}`)
@@ -70,6 +71,7 @@ const RETIRER = {
   colonne: (d) => [`alter table ${d.t} drop column ${d.c}`],
   sequence: (d) => (d.lien ? [] : [`drop sequence ${d.q}`]),
   table: (d) => [`drop table ${d.q}`],
+  schema: (d) => [`drop schema ${d.q}`],
   diffusion: (d) => [`alter publication supabase_realtime drop table ${d.t}`],
   tache: (d) => [bloc(`perform cron.unschedule(${litt(d.n)});`)],
   reglage: (d) => [`delete from public.access_policies where key = ${litt(d.cle)}`],
@@ -90,7 +92,8 @@ function modifierColonne(p, c) {
 /** L'élément dont parle une ligne de droit : « fonction public.f() → anon » → fonction public.f(). */
 function porteur(l) {
   const nom = l.nom.slice(l.d.sur.length + 1, l.nom.lastIndexOf(" → "));
-  return { table: ["table", "vue"], fonction: ["fonction"], "séquence": ["sequence"], colonne: ["colonne"] }[l.d.sur]?.map((genre) => cle({ genre, nom })) || [];
+  if (l.d.sur === "défaut") return [cle({ genre: "schema", nom: nom.split(" ").slice(2).join(" ") })];
+  return { "schéma": ["schema"], table: ["table", "vue"], fonction: ["fonction"], "séquence": ["sequence"], colonne: ["colonne"] }[l.d.sur]?.map((genre) => cle({ genre, nom })) || [];
 }
 const tableDuDroit = (l) => `${l.d.q}\u0000${l.d.role}`;
 
@@ -143,19 +146,21 @@ export function planifierRecalage(production, copie) {
   for (const l of [...trop("vue"), ...change("vue")]) { refaits.add(cle(l)); pousser(RETIRER.vue(avant(l))); }
   pousser([...trop("contrainte"), ...change("contrainte")].sort((a, b) => ORDRE_CONTRAINTES[avant(b).type] - ORDRE_CONTRAINTES[avant(a).type]).map((l) => RETIRER.contrainte(avant(l))));
   pousser([...trop("index"), ...change("index")].map((l) => RETIRER.index(avant(l))));
+  // Un défaut de colonne peut appeler une fonction qui s'en va : il part d'abord.
+  pousser(trop("colonne").filter((l) => l.d.def !== null && !l.d.gen && !l.d.id).map((l) => `alter table ${l.d.t} alter column ${l.d.c} drop default`));
   const rendAutreChose = change("fonction").filter((l) => l.d.rend !== avant(l).rend || l.d.k !== avant(l).k);
   for (const l of [...trop("fonction"), ...rendAutreChose]) { refaits.add(cle(l)); pousser(RETIRER.fonction(avant(l))); }
   const tablesRetirees = new Set(trop("table").map((l) => l.nom));
   pousser(trop("colonne").filter((l) => !tablesRetirees.has(l.nom.slice(0, l.nom.lastIndexOf(".")))).map((l) => RETIRER.colonne(l.d)));
   pousser(trop("table").map((l) => RETIRER.table(l.d)));
   pousser(trop("sequence").map((l) => RETIRER.sequence(l.d)));
+  pousser(trop("schema").map((l) => RETIRER.schema(l.d)));
   pousser(trop("reglage").map((l) => RETIRER.reglage(l.d)));
 
   // ② Créer. Une fonction peut nommer le type d'une table, une colonne peut appeler une fonction :
   //    les tables d'abord, vides, puis les fonctions, puis les colonnes.
   const parRang = (a, b) => a.d.t.localeCompare(b.d.t) || a.rang - b.rang;
-  // Un schéma n'est pas un élément à part : il se voit à ses droits, qui manquent tous avec lui.
-  pousser([...new Set(manque("droit").filter((l) => l.d.sur === "schéma").map((l) => l.d.q))].map((q) => `create schema if not exists ${q}`));
+  pousser(manque("schema").map((l) => CREER.schema(l.d)));
   pousser(manque("extension").map((l) => CREER.extension(l.d)));
   pousser(manque("table").map((l) => CREER.table(l.d)));
   pousser(manque("sequence").map((l) => CREER.sequence(l.d)));
@@ -191,6 +196,14 @@ export function sqlJournalRecale(retard, { cible, outil = "recaler-copie-test.mj
     + ") v(fichier, empreinte, le)\n where not exists (select 1 from public.migrations_appliquees j where j.fichier = v.fichier and j.empreinte = v.empreinte)"];
 }
 
+/** Les essais que la remise à niveau retire : le journal de la copie cesse de dire qu'elle les porte. PUR. */
+export function sqlEssaisRetires(avance) {
+  if (!avance.length) return [];
+  for (const l of avance) if (!/^[0-9a-f]{64}$/.test(l.empreinte || "")) throw new Error(`empreinte illisible au journal de la copie : ${l.fichier}`);
+  return ["update public.migrations_appliquees set statut = 'retire', verdict = coalesce(verdict, '{}'::jsonb) || jsonb_build_object('retire_par', 'recaler-copie-test.mjs')\n where statut = 'applique' and (fichier, empreinte) in ("
+    + avance.map((l) => `(${litt(l.fichier)}, ${litt(l.empreinte)})`).join(", ") + ")"];
+}
+
 /**
  * La transaction envoyée. Sa première instruction REFUSE une base qui porte la
  * veille du pilotage : seule la production l'a. C'est la seconde garde, dans la
@@ -202,7 +215,11 @@ export function transaction(instructions) {
     ...instructions, "notify pgrst, 'reload schema'", "commit"].map((x) => x + ";").join("\n\n") + "\n";
 }
 
-/** De quoi rendre à la copie ce que la remise à niveau lui retire : gardé sur le poste, jamais rejoué seul. PUR. */
+/**
+ * De quoi rendre à la copie ce que la remise à niveau lui retire : sa structure, pas ses lignes. Gardé sur le
+ * poste, jamais rejoué seul — ce que l'outil ne sait pas réécrire y est dit, au lieu d'empêcher le reste. PUR.
+ */
 export function archiveAvant(retires) {
-  return retires.filter((l) => l.d && CREER[l.genre]).map((l) => `-- ${l.genre} ${l.nom}\n${CREER[l.genre](l.d).join(";\n")};`).join("\n\n") + "\n";
+  const rendre = (l) => { try { return CREER[l.genre](l.d).join(";\n") + ";"; } catch (e) { return `-- ${e.message}`; } };
+  return retires.filter((l) => l.d && CREER[l.genre]).map((l) => `-- ${l.genre} ${l.nom}\n${rendre(l)}`).join("\n\n") + "\n";
 }
