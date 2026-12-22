@@ -62,6 +62,7 @@ const path = require("path");
 const { execFileSync } = require("child_process");
 const { test, expect } = require("@playwright/test");
 const { onboardedState, sansDonneesDistantes } = require("./app-helper");
+const { GATE_CODE } = require("./gate-helper");
 
 const PROXY_MORT = { server: "http://127.0.0.1:9", bypass: "127.0.0.1,localhost" };
 test.use({ proxy: PROXY_MORT });
@@ -293,6 +294,48 @@ const requetesVersionnees = (depuis = 0) => etat.journal.filter((r) => r.t >= de
 test.describe("sans worker : l'ordre, le parallélisme, la reprise, l'arrêt", () => {
   test.use({ serviceWorkers: "block" });
   test.beforeEach(async ({ page }) => { await sansDonneesDistantes(page); });
+
+  test("le SDK Supabase se télécharge après le code, en parallèle du bloc, et ne tourne qu'au démarrage", async ({ page }) => {
+    const sdk = () => etat.journal.filter((r) => /^js\/vendor\/supabase-js-[\d.]+\.js$/.test(r.rel));
+    await page.addInitScript(() => {
+      localStorage.setItem("passio_gate_actif", "1");
+      // Capture avant le onload du chargeur. Le SDK ne doit pas prendre
+      // de bande passante aux sept premiers scripts.
+      document.addEventListener("load", (e) => {
+        if (e.target.tagName === "SCRIPT" && e.target.src.includes("/app/app-07-")) {
+          window.__sdkAnticipe = !!document.querySelector('link[href*="vendor/supabase-js-"]');
+        }
+      }, true);
+    });
+    await page.goto(adresse());
+    await expect(page.locator("#passioGate")).toBeVisible();
+    expect(sdk(), "la page verrouillée ne demande jamais le SDK").toHaveLength(0);
+
+    // Retenir le huitième script jusqu'à l'arrivée du SDK. Aucun seuil de
+    // rapidité : seul l'ordre importe, même sur un runner chargé.
+    let liberer;
+    const retenu = new Promise((ok) => { liberer = ok; });
+    await page.route(/\/app\/app-08-[\w-]*\.js\?v=/, async (route) => {
+      await retenu;
+      await route.continue();
+    });
+    try {
+      await page.locator("#pgInput").click();
+      await page.keyboard.type(GATE_CODE.slice(0, 1));
+      await expect(page.locator('link[rel="prefetch"][href*="app/app-"]')).toHaveCount(9);
+      await expect(page.locator('link[href*="vendor/supabase-js-"]')).toHaveCount(0);
+      expect(sdk(), "la première frappe ne précharge que les scripts app").toHaveLength(0);
+      await page.keyboard.type(GATE_CODE.slice(1));
+      await expect.poll(() => sdk().length, { timeout: 10000 }).toBe(1);
+      await page.waitForFunction(() => window.__ordre.length === 7);
+      expect(await page.evaluate(() => window.__sdkAnticipe)).toBe(false);
+      expect(await page.evaluate(() => typeof window.supabase)).toBe("undefined");
+      await expect(page.locator('script[src*="vendor/supabase-js-"]')).toHaveCount(0);
+    } finally { liberer(); }
+    await page.waitForFunction(() => window.__appPrete && window._supaReal === true);
+    expect(sdk(), "le script réutilise le préchargement, sans deuxième transfert").toHaveLength(1);
+    expect(await page.evaluate(() => window.__ordre)).toEqual([...nomsA(), "ready"]);
+  });
 
   test("① 9 scripts téléchargés en parallèle, exécutés dans l'ordre du bloc — même quand le premier arrive en dernier", async ({ page }) => {
     expect(nomsA(), "prémisse : l'artefact charge 9 scripts").toHaveLength(9);

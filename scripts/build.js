@@ -123,6 +123,10 @@ const appScripts = appFiles.map((f, i) => {
 // l'empreinte d'ensemble du contrat (`appHash`) et entre dans le buildId (étape 5).
 const appJs = appScripts.map(s => s.contenu).join("");
 const appHash = hash10(appJs);
+// La même adresse que celle demandée par ensureSupabase(), jusque dans sa
+// version épinglée. Seul le téléchargement est avancé, après le déverrouillage.
+const sdkUrl = read("js/supabase-loader.js").match(/^\s*s\.src\s*=\s*"(js\/vendor\/supabase-js-\d+\.\d+\.\d+\.js)";/m)?.[1];
+if (!sdkUrl) throw new Error("Adresse du SDK Supabase local épinglé introuvable");
 // ⚠️ Chaque adresse reste un LITTÉRAL COMPLET dans la page : la barrière des
 // migrations (scripts/lib/barriere-migration.js, `urlsBundlesServis`) les lit dans
 // le HTML servi, minifié compris. Une adresse recomposée à l'exécution
@@ -161,6 +165,12 @@ const loader = ""
   + "      if (i === scripts.length) {\n"
   + '        window.dispatchEvent(new Event("passio:app-ready"));\n'
   + "        return;\n"
+  + "      }\n"
+  // Lancer le SDK avant l'exécution d'app-08, une seule fois même si ce
+  // script doit être retenté. Dès le déverrouillage, il prendrait du débit
+  // aux premiers scripts sur mobile. Seul boot() le fera exécuter.
+  + '      if (i === scripts.length - 2 && essais === 0 && typeof window.supabase === "undefined" && !window._supabaseLoading) {\n'
+  + '        lier("preload", ' + JSON.stringify(sdkUrl) + ');\n'
   + "      }\n"
   + '      var s = document.createElement("script");\n'
   + "      s.src = scripts[i][0];\n"
