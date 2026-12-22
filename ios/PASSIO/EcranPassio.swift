@@ -172,7 +172,8 @@ final class EcranPassio: UIViewController {
         let accueil = { (chemin: String) in chemin.isEmpty || chemin == "/" }
         let diese = morceaux.percentEncodedFragment ?? ""
         // Page déjà ouverte : le site suit son propre routeur (`hashchange`), sans se recharger.
-        if horsLigne.isHidden, accueil(morceaux.path), morceaux.percentEncodedQuery == nil,
+        // Pas pendant un chargement : le dièse posé dans la page d'avant serait écrasé (app lancée par un lien).
+        if horsLigne.isHidden, !web.isLoading, accueil(morceaux.path), morceaux.percentEncodedQuery == nil,
            let ici = web.url, ici.host == Self.hote, accueil(ici.path) {
             guard !diese.isEmpty else { return true }
             web.callAsyncJavaScript("""
