@@ -509,6 +509,19 @@ test.describe("Exploration anonyme puis connexion à un vrai compte", () => {
     expect((await prefs()).migre).toBe(false);
     expect(await page.evaluate(() => state.selectedFeedPassions.includes("moto"))).toBe(false);
 
+    // Une navigation d'un autre compte ne doit ni consommer ni détourner la reprise.
+    await page.evaluate(() => {
+      MY_UID = window.MY_UID = "22222222-2222-4333-8444-555555555555";
+      localStorage.setItem("passio_uid", MY_UID);
+      PassioFirstRun.surNavigation("feed");
+    });
+    await page.clock.runFor(100);
+    expect((await prefs()).migre).toBe(false);
+    await page.evaluate(uid => {
+      MY_UID = window.MY_UID = uid;
+      localStorage.setItem("passio_uid", uid);
+    }, UID_COMPTE);
+
     // Le compte a déjà ses propres passions. Une fois la lecture confirmée,
     // la prochaine navigation doit abandonner définitivement celles de l'invité.
     await page.evaluate(() => {

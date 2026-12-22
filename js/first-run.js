@@ -2776,7 +2776,9 @@
     // Sans ce garde, les deux chemins se croiseraient un jour et enverraient
     // deux fois `guest_signup_completed`.
     // Garder le retour et les préférences tant que la relecture est attendue.
-    if (_apresFait || restaurationEnAttente()) return;
+    if (_apresFait) return;
+    if (restaurationEnAttente()) { _restaurationDifferee = uidSupabase(); return; }
+    _restaurationDifferee = null;
     // ⚠️ `onbFinish` (app-02) appelle ici SANS CONDITION, donc aussi pour une
     // inscription qui n'a jamais traversé le parcours de première visite —
     // drapeau coupé, ou compte créé par le chemin historique. Sans cette sortie,
@@ -2891,7 +2893,8 @@
   function surNavigation(screen) {
     // Une lecture rejouée après le délai peut enfin avoir restauré le compte.
     // Reprendre à la navigation suivante sans laisser tourner de minuteur.
-    if (_restaurationDifferee && !restaurationEnAttente()) {
+    if (_restaurationDifferee && uidSupabase() === _restaurationDifferee && !restaurationEnAttente()) {
+      _essaisHydratation = 0;
       planifierMigration(0, _restaurationDifferee);
       _restaurationDifferee = null;
     }
