@@ -340,6 +340,14 @@ test("aperçu : aucun réglage durable écrit, profil actif inchangé", async ({
   }
   await page.click('#appNavV2 [data-v2-action="create"]');
   await page.keyboard.press("Escape");
+  // ⚠️ ÉCHAP REND L'ENTRÉE D'HISTORIQUE DE LA FEUILLE PAR UN RETOUR DIFFÉRÉ
+  // (`releaseOverlayHistory` → `setTimeout(_flushOverlayRelease, 0)` →
+  // `history.back()`, app-02). Si ce retour part APRÈS le `page.goto` du bas, la
+  // traversée d'historique annule la navigation du test : `net::ERR_ABORTED`
+  // (deploy.yml du 2026-12-22, commit 93e208c, trois essais rouges). On attend
+  // donc que la feuille soit fermée ET que le retour ait atterri.
+  await expect(page.locator("#v2CreateSheet")).toBeHidden();
+  await page.waitForFunction(() => !_releasePending && _navExpectingBack === 0, null, { timeout: 5000 });
 
   // Rien n'a été écrit : ni drapeau d'aperçu, ni navOrder, ni profil actif.
   expect(await page.evaluate(() => localStorage.getItem("passio_ui_v2"))).toBeNull();
