@@ -226,9 +226,10 @@ export function composerDigest(d, now) {
     machines.archiveMedias = media;
     if (media.etat !== "recente") aFaire.push({
       cle: "archive-medias",
-      titre: media.etat === "inconnue" ? "Suivi de la sauvegarde médias indisponible" : "Aucune sauvegarde médias récente confirmée",
+      titre: media.etat === "inconnue" ? "Suivi de la sauvegarde médias indisponible" :
+        media.etat === "limitee" ? "Historique des sauvegardes médias incomplet" : "Aucune sauvegarde médias récente confirmée",
       geste: "vérifie dans Actions la dernière sauvegarde avec fichiers et les quotas avant toute relance",
-      lien: "",
+      lien: "https://github.com/PASSIO74/passio-app/actions/workflows/sauvegarde.yml",
     });
   }
 
@@ -247,7 +248,8 @@ export function composerDigest(d, now) {
     `- Sentinelle autonome : ${fermees.length} enquête(s) fermée(s)${fermees.length ? ` (${fermees.map((i) => `#${i.number}`).join(", ")})` : ""}, ${prsFusionnees.length} PR de réparation fusionnée(s)`,
     `- Sauvegarde : ${machines.sauvegarde.erreur ? nonLus(machines.sauvegarde) : `${machines.sauvegarde.ok} ok / ${machines.sauvegarde.runs} run(s)${machines.sauvegarde.echecs ? `, ${machines.sauvegarde.echecs} en échec` : ""}`}`,
     ...(media ? [`- Dernière archive avec médias confirmée ${media.date ? "le " + media.date.slice(0, 16).replace("T", " ") + " UTC" :
-      media.etat === "inconnue" ? "— suivi indisponible" : "— aucune identifiée sur les 14 derniers jours"}`] : []),
+      media.etat === "inconnue" ? "— suivi indisponible" : media.etat === "limitee" ? "— recherche limitée aux 16 derniers succès" :
+      "— aucune identifiée sur les 14 derniers jours"}`] : []),
     `- Disponibilité : ${machines.disponibilite.erreur ? nonLus(machines.disponibilite) : `${machines.disponibilite.runs} sonde(s)${machines.disponibilite.echecs ? `, ${machines.disponibilite.echecs} en échec` : ""}`}`,
     `- Veille de production : ${machines.veille.erreur ? nonLus(machines.veille) : `${machines.veille.runs} passage(s)${machines.veille.echecs ? `, ${machines.veille.echecs} en échec` : ""}`} ; issue [VEILLE] ouverte : ${machines.veille.issueOuverte ? "oui" : "non"}`,
     `- Déploiements main : ${machines.deploiements.erreur ? nonLus(machines.deploiements) : `${machines.deploiements.ok} succès, ${machines.deploiements.echecs} échec(s)`}`,
@@ -294,7 +296,7 @@ export async function derniereArchiveMedias(runs, lire, now) {
       if (date >= now - 14 * J) return { etat: now - date > 8 * J ? "ancienne" : "recente", date: new Date(date).toISOString() };
     }
   }
-  return candidats.length > 16 ? inconnue : { etat: "absente" };
+  return { etat: candidats.length > 16 ? "limitee" : "absente" };
 }
 
 export async function lireDonnees(env, now = Date.now()) {
@@ -339,8 +341,11 @@ export async function lireDonnees(env, now = Date.now()) {
     if (r.erreur) return { erreur: r.erreur };
     return (r.workflow_runs || []).map((x) => ({ id: x.id, branche: x.head_branch, conclusion: x.conclusion, status: x.status, updatedAt: x.updated_at, url: x.html_url, event: x.event }));
   };
-  runs.sauvegarde = await lireRuns("sauvegarde.yml", "&exclude_pull_requests=true&branch=main", new Date(now - 14 * J).toISOString());
-  const archiveMedias = await derniereArchiveMedias(runs.sauvegarde, id => gh(env, `repos/${repo}/actions/runs/${id}/artifacts`), now);
+  runs.sauvegarde = await lireRuns("sauvegarde.yml", "&exclude_pull_requests=true");
+  // Ne pas restreindre le bilan quotidien à main, ni en partager les 50 places
+  // avec la recherche indépendante des dépôts de fichiers sur deux semaines.
+  const historique = await lireRuns("sauvegarde.yml", "&exclude_pull_requests=true&branch=main&status=success", new Date(now - 14 * J).toISOString());
+  const archiveMedias = await derniereArchiveMedias(historique, id => gh(env, `repos/${repo}/actions/runs/${id}/artifacts`), now);
   runs.disponibilite = await lireRuns("disponibilite.yml", "&exclude_pull_requests=true");
   runs["veille-production"] = await lireRuns("veille-production.yml", "&exclude_pull_requests=true");
   runs.deploy = await lireRuns("deploy.yml", "&branch=main&event=push");

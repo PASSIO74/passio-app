@@ -31,7 +31,9 @@ Au volume constant de V Go, compter environ V Go de lecture Storage supplémenta
 
 Après vérification de l’archive, GitHub préfixe le nom de l’artefact avec `medias-` si l’index des fichiers existe. Le fichier chiffré à déchiffrer garde son nom habituel. Le digest affiche la dernière date de dépôt confirmée sur `main` et signale une absence de preuve récente au-delà de huit jours, avec une journée de marge sur le rythme hebdomadaire. Ce seuil reste hebdomadaire même si le mercredi est activé. Les échecs quotidiens restent suivis par la veille.
 
-Le digest examine uniquement les métadonnées des seize derniers succès au maximum sur quatorze jours. Une lecture impossible ou une limite atteinte sans résultat signale un suivi indisponible. Les anciennes archives sans préfixe restent utilisables. Jusqu’au premier dépôt marqué, le digest demande une vérification manuelle. Aucune relance ni restauration automatique ne suit cette alerte. Pour rejouer le banc local, voir [le test de lecture après reprise](REPRISE_IDENTITES_MEDIAS_PROTEGES.md#rejouer-le-cycle-de-lecture-hors-ligne).
+Le digest examine uniquement les métadonnées des seize derniers succès au maximum sur quatorze jours. Si des relances masquent des résultats plus anciens, il affiche « recherche limitée » et propose une vérification dans Actions. Une erreur de lecture affiche « suivi indisponible ». Le compteur quotidien conserve sa propre fenêtre depuis le digest précédent.
+
+Les anciennes archives sans préfixe restent utilisables. Jusqu’au premier dépôt marqué, le digest demande une vérification manuelle. Aucune relance ni restauration automatique ne suit cette alerte. Pour rejouer le banc local, voir [le test de lecture après reprise](REPRISE_IDENTITES_MEDIAS_PROTEGES.md#rejouer-le-cycle-de-lecture-hors-ligne).
 
 ## Cadre de livraison initial
 

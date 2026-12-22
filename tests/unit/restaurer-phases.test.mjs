@@ -18,8 +18,6 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
-import { createPrivateMediaHandler } from "../../supabase/functions/_shared/medias-proteges.js";
-import { createSupabaseMediaDependencies } from "../../supabase/functions/_shared/medias-proteges-supabase.js";
 const require = createRequire(import.meta.url);
 const R = require("../../scripts/restaurer-donnees.js");
 const { comptes, medias, verdict, integriteArchive } = R._phases;
@@ -87,7 +85,7 @@ function monde(opts = {}) {
     if (u.startsWith(URL_CIBLE + "/storage/v1/object/") && m === "POST") {
       const cle = decodeURIComponent(u.slice((URL_CIBLE + "/storage/v1/object/").length));
       if (etat.refusUpload.has(cle)) return texte("Payload too large", 413);
-      const buf = Buffer.from(init.body); etat.objets.set(cle, { buf, mime: init.headers["Content-Type"], taille: buf.length, etag: md5(buf), owner: null, owner_id: null }); return json({ Key: cle });
+      const buf = Buffer.from(init.body); etat.objets.set(cle, { buf, mime: new Headers(init.headers).get("Content-Type"), taille: buf.length, etag: md5(buf), owner: null, owner_id: null }); return json({ Key: cle });
     }
     // ── API de gestion : routée par le SQL ──
     if (u.startsWith("https://api.supabase.com/v1/projects/" + REF)) {
@@ -122,6 +120,8 @@ function monde(opts = {}) {
 function contexte(a) { return { jeton: "sbp_x", ref: REF, url: URL_CIBLE, cle: "service", archive: a.dossier, man: a.man, nom: "jetable" }; }
 
 test("cycle synthétique : sauvegarde, reprise, lecture privée et détection d'une altération à taille égale", async (t) => {
+  const { createPrivateMediaHandler } = await import("../../supabase/functions/_shared/medias-proteges.js");
+  const { createSupabaseMediaDependencies } = await import("../../supabase/functions/_shared/medias-proteges-supabase.js");
   const dossier = fs.mkdtempSync(path.join(os.tmpdir(), "passio-cycle-"));
   t.after(() => fs.rmSync(dossier, { recursive: true, force: true }));
   const ref = "z".repeat(20);
@@ -135,7 +135,12 @@ test("cycle synthétique : sauvegarde, reprise, lecture privée et détection d'
     assert.ifError(r.error);
     assert.equal(r.status, 0, r.stderr + r.stdout);
   };
+  // Le workflow utilise cet index pour distinguer les jours avec fichiers.
+  const sansFichiers = path.join(dossier, "quotidienne");
+  sauvegarder("--sortie", sansFichiers, "--avec-comptes");
+  assert.equal(fs.existsSync(path.join(sansFichiers, "_storage_index.json")), false);
   sauvegarder("--sortie", dossier, "--avec-comptes", "--avec-medias");
+  assert.equal(fs.existsSync(path.join(dossier, "_storage_index.json")), true);
   // La cible du banc a déjà les tables. Le DDL est exercé séparément sur PostgreSQL.
   sauvegarder("--verifier", dossier, "--partielle");
   const man = JSON.parse(fs.readFileSync(path.join(dossier, "manifeste.json")));

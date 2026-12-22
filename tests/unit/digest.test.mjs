@@ -6,7 +6,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  composerDigest, contreRevueManquante, estCritique, echeanceResidu, propre, derniereArchiveMedias,
+  composerDigest, contreRevueManquante, estCritique, echeanceResidu, propre, derniereArchiveMedias, lireDonnees,
   MARQUEUR_CONTRE_REVUE, RELECTEUR, SENTINELLE_ATTENTE_H, PR_SENTINELLE_ATTENTE_H, RESIDU_HORIZON_J,
 } from "../../scripts/digest.mjs";
 
@@ -67,7 +67,39 @@ test("médias : la réussite de la nuit sans fichiers n’efface ni retard ni su
   const relances = Array.from({ length: 30 }, (_, i) => sauvegarde(i + 1));
   const media = await derniereArchiveMedias(relances, async () => { lus++; return { artifacts: [] }; }, VENDREDI);
   assert.equal(lus, 16);
-  assert.equal(media.etat, "inconnue");
+  assert.equal(media.etat, "limitee");
+  const v = composerDigest({ ...VIDE, archiveMedias: media }, VENDREDI);
+  assert.match(v.texte, /recherche limitée aux 16 derniers succès/);
+  assert.match(v.aFaire[0].lien, /actions\/workflows\/sauvegarde\.yml$/);
+});
+
+test("médias : l’historique de 14 jours reste indépendant du compteur depuis le dernier digest", async t => {
+  const fenetres = [];
+  t.mock.method(globalThis, "fetch", async url => {
+    const { pathname, searchParams } = new URL(url);
+    if (pathname.endsWith("/actions/workflows/sauvegarde.yml/runs")) {
+      const { created, branch, status } = Object.fromEntries(searchParams);
+      fenetres.push({ created, branch, status });
+      if (branch) return Response.json({ workflow_runs: [
+        { id: 5, head_branch: "main", event: "schedule", conclusion: "success", updated_at: il_y_a(110) },
+      ] });
+      return Response.json({ workflow_runs: [
+        { updated_at: il_y_a(1), conclusion: "success" },
+        { updated_at: il_y_a(4), conclusion: "failure" }, // Avant le digest, mais le même jour UTC.
+      ] });
+    }
+    if (pathname.endsWith("/actions/runs/5/artifacts")) return Response.json({ artifacts: [fichier(110)] });
+    if (searchParams.get("labels") === "digest") return Response.json([{ created_at: il_y_a(3) }]);
+    return Response.json([]);
+  });
+  const d = await lireDonnees({ GITHUB_REPOSITORY: "exemple/fixture", GH_TOKEN: "synthetique" }, VENDREDI);
+  assert.deepEqual(fenetres, [
+    { created: ">=2026-09-18", branch: undefined, status: undefined },
+    { created: ">=2026-09-04", branch: "main", status: "success" },
+  ]);
+  const v = composerDigest(d, VENDREDI);
+  assert.deepEqual(v.machines.sauvegarde, { runs: 1, ok: 1, echecs: 0 });
+  assert.deepEqual(v.machines.archiveMedias, { etat: "recente", date: il_y_a(110) });
 });
 
 test("estCritique : le périmètre est celui de deploy.yml, ni plus ni moins", () => {

@@ -6,6 +6,7 @@ import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {parse} from './lib/yaml-mini.mjs';
 import {decide} from './lib/expression-github.mjs';
+import {derniereArchiveMedias} from '../../scripts/digest.mjs';
 const workflow=parse(fs.readFileSync(new URL('../../.github/workflows/sauvegarde.yml',import.meta.url),'utf8'));
 const step=workflow.jobs.sauvegarder.steps.find(s=>String(s.run).includes('node scripts/sauvegarde-donnees.js --sortie'));
 const bash=process.platform==='win32'?'C:/Program Files/Git/bin/bash.exe':'bash';
@@ -63,5 +64,20 @@ test('seule une vérification réussie avec index marque l’artefact médias', 
     const fichier = path.join(cwd, 'variables');
     assert.equal(fs.existsSync(fichier) ? fs.readFileSync(fichier, 'utf8').trim() : '',
       index && statut === 0 ? 'PREFIXE_MEDIAS=medias-' : '');
+  }
+});
+
+test('le digest reconnaît les deux noms réellement produits par le workflow sans modifier le fichier chiffré', async () => {
+  const steps = workflow.jobs.sauvegarder.steps;
+  const chiffrement = steps.find(s => s.name === 'Chiffrer');
+  const depot = steps.find(s => String(s.uses).startsWith('actions/upload-artifact@'));
+  const noms = [...chiffrement.run.matchAll(/^\s*nom="([^"]+)"/gm)].map(m => m[1].replace('$(date -u +%F)', '2026-09-10'));
+  assert.deepEqual(noms, ['passio-sauvegarde-2026-09-10.tar.gz.age', 'passio-sauvegarde-2026-09-10.tar.gz.enc']);
+  const runs = [{ id: 1, branche: 'main', event: 'schedule', conclusion: 'success' }];
+  for (const nom of noms) {
+    const name = depot.with.name.replace('${{ env.PREFIXE_MEDIAS }}', 'medias-').replace('${{ env.nom }}', nom);
+    const fichier = { name, expired: false, size_in_bytes: 123, created_at: '2026-09-10', expires_at: '2026-10-10' };
+    const media = await derniereArchiveMedias(runs, async () => ({ artifacts: [fichier] }), Date.parse('2026-09-11'));
+    assert.equal(media.etat, 'recente');
   }
 });
