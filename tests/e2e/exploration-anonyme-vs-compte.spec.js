@@ -55,6 +55,9 @@ async function poserSondeUserState(page) {
 }
 
 test.describe("Exploration anonyme puis connexion à un vrai compte", () => {
+  // La coupure réseau de bootVisiteur doit aussi s'appliquer après un reload.
+  test.use({ serviceWorkers: "block" });
+
   test("SANS la garde, le beacon posterait l'état de l'exploration sous l'identité du compte", async ({ page }) => {
     await bootVisiteur(page, { prefs: prefsInvite });
     await poserSondeUserState(page);
@@ -424,16 +427,26 @@ test.describe("Exploration anonyme puis connexion à un vrai compte", () => {
       };
     });
     await Promise.all([
-      page.waitForLoadState("load"),
-      page.evaluate(() => { onbDoAuth(); }).catch(() => {}),
+      page.waitForEvent("framenavigated", frame => frame === page.mainFrame()),
+      page.evaluate(() => { onbDoAuth(); }),
     ]);
-    await page.waitForTimeout(1500);
+    await page.waitForFunction(() => window.PassioFirstRun && window._etatCompteCharge === true);
+    expect(await page.evaluate(() => !!window._supaReal)).toBe(false);
 
-    const r = await page.evaluate(() => ({
-      etat: localStorage.getItem("passio_mvp_state_v1"),
-      uid: localStorage.getItem("passio_uid"),
-      exigence: localStorage.getItem("passio_restauration_requise"),
-    }));
+    // Sans session, le boot a fini mais n'a pas encore lu le compte. Exercer
+    // la reprise maintenant et vider le délai de sauvegarde : l'assertion ne
+    // doit pas dépendre de la vitesse de la machine ou du minuteur du fil.
+    const r = await page.evaluate(() => {
+      PassioFirstRun.apresAuthentification();
+      const migration = PassioFirstRun.migrerPreferences();
+      saveStateNow();
+      return {
+        etat: localStorage.getItem("passio_mvp_state_v1"),
+        uid: localStorage.getItem("passio_uid"),
+        exigence: localStorage.getItem("passio_restauration_requise"),
+        migration, prefs: JSON.parse(localStorage.getItem("passio_first_run_v1")),
+      };
+    });
 
     // ⚠️ LE POINT CENTRAL : l'état de l'exploration a disparu de l'appareil, et
     // RIEN n'est parti sous l'identité du compte — beacon de `pagehide` compris.
@@ -441,6 +454,72 @@ test.describe("Exploration anonyme puis connexion à un vrai compte", () => {
     expect(r.uid).toBe(UID_COMPTE);
     expect(r.exigence).toBe(UID_COMPTE);   // écriture interdite jusqu'à relecture
     expect(envois.filter((b) => b && b.indexOf("moto") !== -1)).toEqual([]);
+    expect(r.migration).toBe(false);
+    expect(r.prefs.migre).toBe(false);
+    expect(r.prefs.passions).toEqual(prefsInvite.passions);
+
+    // Cette fois la vraie lecture reçoit une réponse explicite : le compte
+    // n'a encore rien à lui. La reprise doit aboutir sans deuxième connexion.
+    await page.evaluate(async () => {
+      const ancien = supa;
+      const simule = {
+        from: () => simule, select: () => simule, eq: () => simule,
+        maybeSingle: async () => ({ data: null, error: null }),
+        upsert: async () => ({ error: null }),
+      };
+      try {
+        supa = simule;
+        window._supaReal = true;
+        await supaLoadUserState();
+      } finally {
+        window._supaReal = false;
+        supa = ancien;
+      }
+    });
+    expect(await page.evaluate(() => localStorage.getItem("passio_restauration_requise"))).toBeNull();
+    await expect.poll(() => page.evaluate(() => state.selectedFeedPassions.includes("moto"))).toBe(true);
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("passio_first_run_v1")).migre)).toBe(true);
+  });
+
+  async function ouvrirEnRestauration(page) {
+    await page.clock.install();
+    await page.addInitScript(uid => {
+      localStorage.setItem("passio_uid", uid);
+      localStorage.setItem("passio_restauration_requise", uid);
+    }, UID_COMPTE);
+    await bootVisiteur(page, { prefs: prefsInvite });
+  }
+
+  test("la reprise en attente ne migre rien vers un autre compte", async ({ page }) => {
+    await ouvrirEnRestauration(page);
+    await page.evaluate(() => {
+      MY_UID = "22222222-2222-4333-8444-555555555555";
+      window.MY_UID = MY_UID;
+      localStorage.setItem("passio_uid", MY_UID);
+    });
+    await page.clock.runFor(10000);
+    expect(await page.evaluate(() => state.selectedFeedPassions.includes("moto"))).toBe(false);
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("passio_first_run_v1")).migre)).toBe(false);
+  });
+
+  test("une restauration tardive préserve les passions du compte après le délai de reprise", async ({ page }) => {
+    await ouvrirEnRestauration(page);
+    await page.clock.runFor(10000); // dépasser les 12 reprises sans attente réelle
+    const prefs = () => page.evaluate(() => JSON.parse(localStorage.getItem("passio_first_run_v1")));
+    expect((await prefs()).migre).toBe(false);
+    expect(await page.evaluate(() => state.selectedFeedPassions.includes("moto"))).toBe(false);
+
+    // Le compte a déjà ses propres passions. Une fois la lecture confirmée,
+    // la prochaine navigation doit abandonner définitivement celles de l'invité.
+    await page.evaluate(() => {
+      state.selectedFeedPassions = ["musique"];
+      window._comptePassionsServeur = true;
+      _restaurationConfirmee();
+      PassioFirstRun.surNavigation("feed");
+    });
+    await expect.poll(async () => (await prefs()).migre).toBe(true);
+    expect((await prefs()).passions).toEqual([]);
+    expect(await page.evaluate(() => state.selectedFeedPassions)).toEqual(["musique"]);
   });
 
   // La contrepartie sur le même câblage : une INSCRIPTION qui rend une session
