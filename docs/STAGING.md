@@ -8,7 +8,7 @@
 |---|---|---|
 | ref | `njkiyoklssvefstljemx` | `fcksxofaelcdmmifnwjo` (« PASSIO staging ») |
 | région / PG | eu-west-1 / 17.6 | eu-west-1 / 17.6 |
-| structure | — | **identique à la production** : remise à niveau le 2026-12-22, 3 358 éléments comparés, aucun écart. La veille de production la recompare à chaque passage (§ ci-dessous) |
+| structure | — | **identique à la production** : remise à niveau le 2026-12-22, 3 361 éléments comparés, aucun écart. La veille de production la recompare à chaque passage (§ ci-dessous) |
 | données | réelles | **aucune donnée personnelle** : `passions`, `passion_relations`, `access_policies` seulement (`npm run restaurer -- --tables passions,passion_relations,access_policies`) ; les comptes qui y vivent sont ceux des bancs, purgés par `npm run purge:e2e:rest` |
 | Edge Functions | 4 déployées | **aucune** (à déployer avec `supabase functions deploy --project-ref fcksxofaelcdmmifnwjo` quand un banc en aura besoin) |
 | réglages auth | confirmation d'e-mail, captcha, mot de passe 8 | défaut Supabase — le banc de comptes n'y passe pas (`generate_link` + `verifyOtp`) |
@@ -18,10 +18,11 @@
 
 La copie ne suit pas toute seule : une migration appliquée à la production sans elle la fait dériver, et ses suites vertes ne disent plus rien. C'est arrivé deux fois sans que personne le voie : 17 jours (recalée le 07/11), puis 26 (le 22/12 : 17 tables, 37 fonctions et 21 règles d'accès manquaient).
 
-- **Remettre à niveau, d'un double-clic** : `Remettre-copie-de-test.cmd`, dans le dossier PASSIO du Bureau (l'original est dans `scripts/`). Il lance `node scripts/recaler-copie-test.mjs --appliquer --attendre-ci` : la production n'est que lue, la copie reçoit **une** transaction qui ne touche que les écarts, puis les deux bases sont relues. Les comptes et les lignes de la copie restent. Ce qui n'existait que sur elle est retiré, et son code gardé dans `.passio/tmp/recalage/<date>/avant.sql`. Sans `--appliquer`, il montre le plan et n'envoie rien.
+- **Remettre à niveau, d'un double-clic** : `Remettre-copie-de-test.cmd`, dans le dossier PASSIO du Bureau (l'original est dans `scripts/`). Il lance `node scripts/recaler-copie-test.mjs --appliquer --attendre-ci` : la production n'est que lue, la copie reçoit **une** transaction qui ne touche que les écarts, puis les deux bases sont relues. Les comptes et les lignes de la copie restent. Ce qui n'existait que sur elle est retiré, et sa structure gardée dans `.passio/tmp/recalage/<date>/avant.sql`. Sans `--appliquer`, il montre le plan et n'envoie rien.
+- **Un essai posé sur la seule copie part avec** : l'outil nomme chaque migration que son journal porte et pas celui de la production. Reçue depuis moins de trois jours, c'est sans doute le travail en cours d'une autre session : il refuse, sauf `--ecraser-essai`. Pour retrouver un essai retiré, rejoue sa migration.
 - **Mesurer** : `node scripts/parite-copie-test.mjs` nomme chaque écart (lecture seule des deux côtés).
 - **L'alerte** : la veille de production compare les deux structures à chaque passage (signal `copie`). Une migration en route se tait **trois jours**, le temps de passer d'un projet à l'autre ; au-delà, ou si aucun journal n'explique l'écart, elle ouvre UNE note `[COPIE DE TEST]` (label `copie-test`) que le téléphone montre et que le digest rappelle. La note se referme seule.
-- **Ce qui est comparé** : extensions, tables, colonnes, séquences, contraintes, index, vues, fonctions, déclencheurs, règles d'accès, droits, diffusion en direct, seaux, tâches planifiées, réglages d'accès. **Pas** : les données (le référentiel des passions compris), les Edge Functions, les réglages d'authentification, les secrets.
+- **Ce qui est comparé**, dans tous nos schémas : extensions, tables, colonnes, séquences, contraintes, index, vues, fonctions, déclencheurs, règles d'accès, droits, diffusion en direct, seaux, tâches planifiées, réglages d'accès. **Pas** : les données (le référentiel des passions compris), les Edge Functions, les réglages d'authentification, les secrets.
 - Une tâche planifiée qui **appelle un projet** ne vit que sur la production : elle n'est jamais recopiée, et sa présence ici serait une anomalie.
 
 Le pourquoi, les pièges et les preuves : `docs/journal/serveur-securite-base.md`, fiche « LA COPIE DE TEST ».
