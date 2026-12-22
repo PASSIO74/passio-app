@@ -1219,6 +1219,9 @@ async function _convergerApresRefus(ev, motif) {
   if (!ev || !ev.id) return;
   const id = ev.id;
   try {
+    if (motif === "fermee" || motif === "annulee") {
+      passioParticipation().invaliderSortie(id, _numeroLectureSorties);
+    }
     if (motif === "fermee") { _retirerActiviteFermee(id); return; }
     if (motif === "annulee") {
       // La base vient de le dire : pas besoin de la relire pour le savoir.
@@ -4827,7 +4830,8 @@ async function _setEventRsvpUn(id, rsvp, marquer, actuelle) {
     let fermee = motif === "introuvable";
     if (!fermee && (motif === "bloque" || (!motif && code === "42501" && !_mineurDeclare))) {
       fermee = (await _activiteEncoreLisible(ev)) === false;
-      if (!actuelle()) { if (suiviRefus) suiviRefus(); return; }   // le code fermé du contrat `event_join`
+      if (!actuelle()) { if (suiviRefus) suiviRefus(); return; }
+      if (fermee && !motif) window._irlRefusMotif = "introuvable";
     }
     // n° 212 : la base a fermé la redemande — le pied le dit dès maintenant (la
     // relecture qui suit le verdict précisera « à partir de quand »).

@@ -7,6 +7,7 @@ const passioParticipation = (() => {
   function creer(etat, compte) {
     const files = new Map();
     const dernierGeste = new Map();
+    const lecturesDepassees = new Map();
     let ordre = 0, derniereFusion = 0, derniereLecture = 0;
     const actuelle = () => state === etat && MY_UID === compte && active === session;
 
@@ -119,7 +120,11 @@ const passioParticipation = (() => {
       } catch (_) { return false; }
     }
 
+    // Une liste partie avant le refus peut encore présenter l'activité comme
+    // ouverte. Une nouvelle lecture pourra la rétablir si elle a été rouverte.
     const session = { actuelle, executer, lire, fusionner, enregistrer, retirer,
+      invaliderSortie: (id, numero) => lecturesDepassees.set(id, numero),
+      sortieDepassee: ev => ev._lectureSortie <= lecturesDepassees.get(ev.id),
       lectureRecente: () => Date.now() - derniereLecture < 30000 };
     return session;
   }

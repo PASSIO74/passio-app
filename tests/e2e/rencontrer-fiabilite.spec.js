@@ -84,6 +84,29 @@ const toasts = (page) => page.evaluate(() => (window.__toasts || []).map((t) => 
 test.describe("Rencontrer — fiabilité de la participation", () => {
   test.setTimeout(120000);
 
+  for (const motif of ["fermee", "annulee"]) {
+    test("une ancienne liste ne réouvre pas une activité " + motif, async ({ browser }) => {
+      const srv = new FauxServeur();
+      const evId = "evt_fiab_ancienne_" + motif;
+      peupler(srv, evId);
+      const { ctx, page } = await ouvrir(browser, srv, evId);
+      try {
+        const resultat = await page.evaluate(async ([id, refus]) => {
+          // Une lecture a obtenu la liste avant le refus, mais la rend après.
+          const liste = await supaLoadEvents();
+          await _convergerApresRefus(_findCanonicalEvent(id), refus);
+          fusionnerEvenementsServeur(liste);
+          const statut = () => _findCanonicalEvent(id)?.status || "absente";
+          const pendant = statut();
+          // Une réouverture réelle, lue ensuite, reste possible.
+          fusionnerEvenementsServeur(await supaLoadEvents());
+          return [pendant, statut()];
+        }, [evId, motif]);
+        expect(resultat).toEqual([motif === "fermee" ? "absente" : "cancelled", "active"]);
+      } finally { await ctx.close(); }
+    });
+  }
+
   test("l'inscription automatique à la création et un retrait rapide utilisent la même file", async ({ browser }) => {
     const srv = new FauxServeur();
     const evId = "evt_fiab_automatique";

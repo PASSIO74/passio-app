@@ -11900,12 +11900,13 @@ function _evenementsSig(evs) {
 }
 function fusionnerEvenementsServeur(evs) {
   if (!evs || !evs.length) return false;
+  const sessionRsvp = passioParticipation();
   const arr = state.seed.events || (state.seed.events = []);
   const avant = _evenementsSig(arr);
   evs.forEach(function (ev) {
     const i = arr.findIndex(function (e) { return e && e.id === ev.id; });
     const precedente = arr[i];
-    if (precedente && precedente._lectureSortie > ev._lectureSortie) return;
+    if (sessionRsvp.sortieDepassee(ev) || (precedente && precedente._lectureSortie > ev._lectureSortie)) return;
     if (ev._comptesLus === false && ev._listesLues === false && ev.organizerId === MY_UID && _compteAuthReel()) {
       // Une lecture partielle peut rafraîchir la sortie. Conserver seulement les
       // nombres connus de l'organisateur, jamais une ancienne liste de noms.
@@ -15360,6 +15361,8 @@ async function supaLoadStoryViews() {
 // API booléenne conservée pour les écrans. Les motifs de refus restent aussi
 // disponibles pour le diagnostic historique, sans dépendance entre deux gestes.
 async function supaSetEventRsvp(eventId, rsvp, resultat) {
+  window._irlRefusMotif = null;
+  window._irlRefusCode = null;
   const session = passioParticipation();
   const verdict = await session.enregistrer(supa, eventId, rsvp, supaEnsureProfileExists);
   if (!session.actuelle()) return false;

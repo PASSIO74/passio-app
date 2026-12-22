@@ -186,16 +186,16 @@ test("gardes : staging seul, jamais en CI, purge par identifiant seulement", () 
   assert.equal(TABLES_PURGE[TABLES_PURGE.length - 1][0], "profiles", "les profils partent en dernier");
 });
 
-test("motifRefusRsvp : EXACTEMENT les motifs de `_motifRefusRsvp` (app-08) ; les autres refus ne servent qu'au rapport", () => {
+test("motifRefusRsvp : motifs de capacité communs au figurant et au module de participation", () => {
   assert.equal(motifRefusRsvp('{"message":"activite_complete"}'), "complete");
   assert.equal(motifRefusRsvp('{"message":"activite_annulee"}'), "annulee");
-  // Le client ne connaît pas ces refus : il tente l'INSERT, le figurant aussi.
+  // Le figurant classe la limite quotidienne dans le rapport séparé.
   assert.equal(motifRefusRsvp('{"message":"inscriptions_jour_limite"}'), null);
   assert.equal(motifServeurRsvp('{"message":"inscriptions_jour_limite"}'), "inscriptions_jour_limite");
   assert.equal(motifRefusRsvp("autre"), null);
   // Verrou de cohérence : la liste du client, lue dans le code de l'app.
-  const app08 = readFileSync(resolve(racine, "js", "app-08-ui-modals-tour.js"), "utf8");
-  assert.match(app08, /activite_\(complete\|annulee\|passee\|introuvable\)/, "si le client change ses motifs, le figurant doit suivre");
+  const participation = readFileSync(resolve(racine, "js", "participation.js"), "utf8");
+  assert.match(participation, /activite_\(complete\|annulee\|passee\|introuvable\)/, "si le client change ses motifs, le figurant doit suivre");
 });
 
 const CAMP = "capacite_1795368939927_ea35bdaa";
