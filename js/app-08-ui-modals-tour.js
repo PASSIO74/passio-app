@@ -11961,6 +11961,10 @@ function lectureListeSortiesConfirmee() {
 // annoncé présent ; reposé par `renderIRL` tant que l'échec dure. Pas de toast :
 // la relecture part aussi au retour au premier plan, il se répéterait.
 let _lectureSortiesEnEchec = null;
+function retirerAvisLectureSorties() {
+  _lectureSortiesEnEchec = null;
+  document.getElementById("irlAvisLecture")?.remove();
+}
 function reessayerLectureSorties() {
   if (!_lectureSortiesEnEchec?.session.actuelle() || navigator.onLine === false || !_irlEcranVisible()) return;
   // Le démarrage différé peut déjà relire sous l'avis. Seul un appui sur
@@ -12012,8 +12016,7 @@ async function rafraichirEvenements(force, apresLecture) {
     catch (e) { if (typeof diagLog === "function") diagLog("mes réponses : relecture — " + (e && e.message)); }
     if (!lecture.session.actuelle()) return false;
     _lectureListeSorties = lecture;
-    _lectureSortiesEnEchec = null;
-    document.getElementById("irlAvisLecture")?.remove();
+    retirerAvisLectureSorties();
     if (evs && evs.length && typeof apresLecture === "function") apresLecture(evs);
     const irl = document.getElementById("screen-irl");
     if (irl && irl.classList.contains("active")) {
@@ -12044,10 +12047,7 @@ async function rafraichirEvenements(force, apresLecture) {
     return false;
   } finally {
     _evenementsLectureEnVol = false;
-    if (_lectureSortiesEnEchec && !_lectureSortiesEnEchec.session.actuelle()) {
-      _lectureSortiesEnEchec = null;
-      document.getElementById("irlAvisLecture")?.remove();
-    }
+    if (_lectureSortiesEnEchec && !_lectureSortiesEnEchec.session.actuelle()) retirerAvisLectureSorties();
     if (_relireSortiesApresReconnexion) {
       _relireSortiesApresReconnexion = false;
       if (navigator.onLine && _irlEcranVisible() && !lectureListeSortiesConfirmee()) rafraichirEvenements(true);
@@ -15685,9 +15685,9 @@ async function _rafraichirMesReponses(lecture) {
   };
   const avant = signature();
   const map = await supaLoadMyRsvps();
-  if (!map || lecture.etat !== state || lecture.compte !== MY_UID) return false;
+  if (!map || !lecture.session.actuelle()) return false;
   const sure = await _sessionEstMoi();   // remplacer n'est sûr que sous la session de ce compte (ETAT-08)
-  if (lecture.etat !== state || lecture.compte !== MY_UID) return false;
+  if (!lecture.session.actuelle()) return false;
   if (!_fusionnerRsvpServeur(map, sure) || signature() === avant) return false;
   saveState();
   return true;

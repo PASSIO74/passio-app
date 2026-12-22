@@ -73,6 +73,45 @@ test("Réessayer pendant la lecture du catalogue ne perd pas le clic et regroupe
   expect(await page.evaluate(() => window.lecturesCatalogue)).toBe(2);
 });
 
+test("en panne persistante, Réessayer s'arrête après la relance et laisse l'avis visible", async ({ page }) => {
+  const bouton = await lectureSousAvis(page);
+  await bouton.click();
+  await bouton.click();
+  await page.evaluate(() => {
+    window.reponseCatalogue = new Promise(res => { window.terminerRelance = res; });
+    window.terminerCatalogue({ data: null, error: { message: "Panne en cours" } });
+    return window.lectureEnCours;
+  });
+  expect(await page.evaluate(() => window.lecturesCatalogue)).toBe(2);
+  await page.evaluate(() => {
+    // Une troisième lecture, indue, réussirait et ferait disparaître l'avis.
+    window.reponseCatalogue = Promise.resolve({ data: [], error: null });
+    window.terminerRelance({ data: null, error: { message: "Toujours en panne" } });
+  });
+  await page.waitForFunction(() => !_evenementsLectureEnVol);
+  expect(await page.evaluate(() => window.lecturesCatalogue)).toBe(2);
+  await expect(bouton).toBeVisible();
+});
+
+test("la déconnexion retire l'avis du compte sans attendre le rechargement", async ({ page }) => {
+  await ouvrirSorties(page);
+  await page.evaluate(() => { MY_UID = "aaaaaaaa-0000-4000-8000-000000000031"; });
+  await lireCatalogue(page, { data: null, error: { message: "Catalogue indisponible" } });
+  await expect(page.locator("#irlAvisLecture")).toBeVisible();
+  const apres = await page.evaluate(async () => {
+    const compte = MY_UID, session = passioParticipation();
+    await purgeAccountScopedData();
+    // Revenir au même identifiant sans créer de session ici. Seule la purge
+    // réelle a pu invalider la précédente pendant l'absence du compte.
+    const apresPurge = MY_UID;
+    MY_UID = compte;
+    const active = session.actuelle();
+    MY_UID = apresPurge;
+    return { active, avis: !!document.querySelector("#irlAvisLecture") };
+  });
+  expect(apres).toEqual({ active: false, avis: false });
+});
+
 for (const cas of [
   { nom: "succès sans changement", succes: true },
   { nom: "appel forcé sans clic", sansClic: true },
