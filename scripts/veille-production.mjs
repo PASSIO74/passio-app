@@ -1194,9 +1194,13 @@ export async function mesurerCode(env, { lireCode = lireNomsDuCode } = {}) {
   if (!Array.isArray(lignes)) throw new Error("réponse illisible sur codeDefauts");
   return defautsDuCode(lignes, await lireCode());
 }
-/** Les deux projets, avec le même jeton et la même garde (`estSelectSeul`) : noms et empreintes du catalogue. */
+/**
+ * Les deux projets, avec le même jeton et la même garde (`estSelectSeul`) : noms et empreintes du catalogue.
+ * Les fichiers de `migrations/` disent lesquelles ne touchent qu'à des lignes : celles-là ne datent pas un écart.
+ */
 export async function mesurerCopie(env) {
-  return mesurerParite((ref, sql) => lireSql({ ...env, SUPABASE_PROJECT_REF: ref }, sql));
+  const { readFile } = await import("node:fs/promises");
+  return mesurerParite((ref, sql) => lireSql({ ...env, SUPABASE_PROJECT_REF: ref }, sql), { lireMigration: (fichier) => readFile(new URL("../" + fichier, import.meta.url), "utf8") });
 }
 export async function mesurerFonctions(env) {
   const r = await lireSql(env, SQL.fonctionsAppels);

@@ -9,7 +9,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { COPIE_REF, PRODUCTION_REF, SQL_DEFINITIONS, SQL_JOURNAL, SQL_STRUCTURE } from "../../scripts/lib/parite-schema.mjs";
 import { archiveAvant, planifierRecalage, sqlEssaisRetires, sqlJournalRecale, transaction } from "../../scripts/lib/recalage-schema.mjs";
-import { Refus, canal, ciSurLaCopie, lireJeton, recaler, verifierCible } from "../../scripts/recaler-copie-test.mjs";
+import { Refus, attendreCi, canal, ciSurLaCopie, lireJeton, recaler, verifierCible } from "../../scripts/recaler-copie-test.mjs";
 
 const OUTIL = path.resolve("scripts/recaler-copie-test.mjs");
 const dossier = () => fs.mkdtempSync(path.join(os.tmpdir(), "recalage-"));
@@ -97,7 +97,7 @@ test("un essai posé sur la seule copie est NOMMÉ, et refusé s'il est frais : 
   const r = await recaler({ appliquer: true, c: ancien.c, dossier: dossier(), now: NOW, dire: (x) => dits.push(x) });
   assert.equal(r.code, 0);
   assert.match(dits.join("\n"), /essais retirés, que la seule copie avait reçus : 1\n {4}2026-12-10 {2}migrations\/diffusion\.sql/);
-  assert.match(r.sql, /set statut = 'retire'.*\n where statut = 'applique' and \(fichier, empreinte\) in \(\('migrations\/diffusion\.sql', 'd{64}'\)\);/);
+  assert.match(r.sql, /set statut = 'retire'.*\n where statut in \('applique', 'structure'\) and \(fichier, empreinte\) in \(\('migrations\/diffusion\.sql', 'd{64}'\)\);/);
   assert.deepEqual(sqlEssaisRetires([]), []);
   assert.throws(() => sqlEssaisRetires([{ fichier: "x", empreinte: "') or true --", le: "" }]), /empreinte illisible/);
 });
@@ -142,11 +142,22 @@ test("la CI joue sur la copie : on attend ; `gh` muet : on le dit et on continue
   assert.equal(ciSurLaCopie(gh([{ name: "Suites production (comptes réels)", status: "in_progress" }])), true);
   assert.equal(ciSurLaCopie(gh([{ name: "Suites production (comptes réels)", status: "queued" }, { name: "Suites navigateur (1/6)", status: "in_progress" }])), false);
   assert.equal(ciSurLaCopie(() => JSON.stringify({})), false);
-  // L'attente vient APRÈS le plan et AVANT l'écriture.
-  const { appels, c } = api({ production: [...BASE, e("index", "public.i", { q: "public.i", def: "CREATE INDEX i ON public.t (id)" })] });
-  let vus = null;
-  await recaler({ appliquer: true, attendre: true, c, dossier: dossier(), attendreCiFn: async () => { vus = appels.filter(([, g]) => g === "ECRITURE").length; } });
-  assert.equal(vus, 0);
+  const dits = [];
+  let restants = 2;
+  assert.equal(await attendreCi((x) => dits.push(x), { occupee: () => restants-- > 0, pause: 1 }), true);
+  assert.equal(dits.length, 1, "l'attente s'annonce une fois : " + dits.join(" | "));
+  assert.equal(await attendreCi(() => {}, { occupee: () => false }), false);
+  assert.equal(await attendreCi((x) => dits.push(x), { occupee: () => { throw new Error("gh absent"); } }), false);
+  assert.match(dits.at(-1), /état de la CI non lu/);
+  await assert.rejects(attendreCi(() => {}, { occupee: () => true, pause: 1, essais: 3 }), Refus);
+  // Rien ne s'écrit avant la fin de l'attente ; et s'il a fallu attendre, le plan est REFAIT sur ce que les bases
+  // portent alors. Mutation : appliquer le plan d'avant l'attente → les relectures disparaissent → rougit.
+  for (const [attendu, lectures] of [[true, 10], [false, 6]]) {
+    const { appels, c } = api({ production: [...BASE, e("index", "public.i", { q: "public.i", def: "CREATE INDEX i ON public.t (id)" })] });
+    let ecrits = null;
+    const r = await recaler({ appliquer: true, attendre: true, c, dossier: dossier(), attendreCiFn: async () => { ecrits = appels.filter(([, g]) => g === "ECRITURE").length; return attendu; } });
+    assert.deepEqual([r.code, ecrits, appels.filter(([, g]) => g === "ECRITURE").length, appels.filter(([, g]) => g === "lecture").length], [0, 0, 1, lectures], "attendu : " + attendu);
+  }
   // Le nom du job attendu est celui du workflow. Mutation : renommer le job sans l'outil → rougit.
   assert.match(fs.readFileSync(".github/workflows/deploy.yml", "utf8"), /^ {4}name: Suites production \(comptes réels\)$/m);
 });
@@ -165,6 +176,7 @@ test("jamais de cascade, et un écart que l'outil ne sait pas rendre LÈVE au li
   leve("sequence", "de public.t.n", { lien: "a", tq: "public.t", col: "n" });
   leve("colonne", "public.t.calc", { t: "public.t", c: "calc", typ: "text", nn: false, id: "", gen: "v", def: "1" });
   leve("diffusion", "public.t", { t: "public.t", cols: "id", filtre: "(id = 1)" });
+  leve("type", "public.d", { q: "public.d", k: "d", base: "text", valeurs: null });
   leve("declencheur", "public.t · d", { t: "public.t", n: "d", etat: "X", def: "CREATE TRIGGER d …" });
   for (const genre of ["extension", "seau", "tache_externe"]) assert.throws(() => planifierRecalage(BASE, [...BASE, e(genre, "x", {})]), /ne sait pas rendre/, genre);
   // Une colonne d'identité ou calculée qui change ne se modifie pas sur place.
@@ -181,13 +193,40 @@ test("un droit de table reposé emporte ceux de colonne : ils sont reposés auss
     'revoke all on table public.t from "anon"', 'grant DELETE on table public.t to "anon"', 'revoke all (id) on table public.t from "anon"', 'grant UPDATE (id) on table public.t to "anon"']);
 });
 
+test("l'identité de réplication suit son index : recréé, elle est reposée sur une table qui, elle, n'a pas changé", () => {
+  // Sans elle, une table diffusée refuse toute modification (« does not have a replica identity »).
+  // Mutation : retirer la boucle `refaitsIci` → rougit.
+  const t = e("table", "public.r", { q: "public.r", k: "r", rls: true, forcee: false, ri: "i", idx: "r_rid_key" });
+  const cl = (def) => e("contrainte", "public.r · r_rid_key", { t: "public.r", n: "r_rid_key", type: "u", def }, def);
+  const p = planifierRecalage([...BASE, t, cl("UNIQUE NULLS NOT DISTINCT (rid)")], [...BASE, t, cl("UNIQUE (rid)")]).instructions;
+  assert.deepEqual(p, ["alter table public.r drop constraint r_rid_key", "alter table public.r add constraint r_rid_key UNIQUE NULLS NOT DISTINCT (rid)", "alter table public.r replica identity using index r_rid_key"]);
+  // Une autre contrainte de la même table n'y touche pas.
+  const autre = (h) => e("contrainte", "public.r · c", { t: "public.r", n: "c", type: "c", def: "CHECK (" + h + ")" }, h);
+  assert.ok(!planifierRecalage([...BASE, t, autre("a")], [...BASE, t, autre("b")]).instructions.some((x) => /replica identity/.test(x)));
+});
+
+test("une réponse perdue n'est pas un refus : on ne dit pas « rien n'a changé » quand on ne le sait pas", async () => {
+  // Mutation : `incertain: false` → le compte rendu affirmerait que la copie est intacte → rougit.
+  const essayer = async (reponse) => {
+    const c = { ...api({ production: [...BASE, e("index", "public.i", { t: "public.t", n: "i", q: "public.i", def: "CREATE INDEX i ON public.t (id)" })] }).c };
+    const vrai = canal("sbp_factice", { fetchFn: reponse });
+    return recaler({ appliquer: true, c: { ...c, ecrireSurLaCopie: vrai.ecrireSurLaCopie }, dossier: dossier() }).then(() => null, (x) => x);
+  };
+  assert.equal((await essayer(async () => ({ ok: false, status: 400, text: async () => "ERROR: refusé" }))).incertain, false);
+  assert.equal((await essayer(async () => ({ ok: false, status: 504, text: async () => "gateway timeout" }))).incertain, true);
+  assert.equal((await essayer(async () => { throw new TypeError("fetch failed"); })).incertain, true);
+});
+
 test("une apostrophe ou un délimiteur dans une donnée ne sort pas de sa chaîne", () => {
   const [tache] = plan(e("tache", "l'essai", { n: "l'essai", quand: "0 * * * *", active: true, commande: "select 'a' $recalage0$" }));
   assert.match(tache, /^do \$recalage1\$ begin perform cron\.schedule\('l''essai', '0 \* \* \* \*', 'select ''a'' \$recalage0\$'\); end \$recalage1\$$/);
-  const [journal] = sqlJournalRecale([{ fichier: "migrations/l'une.sql", empreinte: "a".repeat(64), le: "2026-12-01" }], { cible: COPIE_REF });
-  assert.ok(journal.includes("'migrations/l''une.sql'") && journal.includes("'recalage', true"), "le journal dit que la migration est venue par la remise à niveau, pas rejouée");
+  // Le statut n'est pas `applique` : ses données n'ont pas été rejouées. Mutation : remettre le défaut de la colonne → rougit.
+  const [requalifier, journal] = sqlJournalRecale([{ fichier: "migrations/l'une.sql", empreinte: "a".repeat(64), le: "2026-12-01" }], { cible: COPIE_REF });
+  assert.ok(journal.includes("'migrations/l''une.sql'") && journal.includes(`'${COPIE_REF}', 'structure', jsonb_build_object('recalage', true`), journal);
+  assert.match(journal, /j\.statut in \('applique', 'structure'\)\)$/, "une migration retirée comme essai puis reçue par la production se réinscrit");
+  assert.equal(requalifier, "update public.migrations_appliquees set statut = 'structure' where outil = 'recaler-copie-test.mjs' and statut = 'applique'");
   assert.throws(() => sqlJournalRecale([{ fichier: "x", empreinte: "'); drop table t; --", le: "" }], { cible: COPIE_REF }), /empreinte illisible/);
-  assert.deepEqual(sqlJournalRecale([], { cible: COPIE_REF }), []);
+  assert.deepEqual(sqlJournalRecale([], { cible: COPIE_REF }), [requalifier]);
 });
 
 test("ce qui est retiré est archivé avec de quoi le recréer", () => {

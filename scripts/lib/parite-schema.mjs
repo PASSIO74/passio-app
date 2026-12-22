@@ -70,6 +70,11 @@ const OBJETS = `with ns as (
   union all
   select 'schema', ns.sch, 0, jsonb_build_object('q', quote_ident(ns.sch)) from ns
   union all
+  select 'type', ns.sch || '.' || t.typname, 0, jsonb_build_object('q', format('%I.%I', ns.sch, t.typname), 'k', t.typtype::text, 'base', format_type(t.typbasetype, t.typtypmod),
+         'valeurs', (select string_agg(quote_literal(e.enumlabel), ', ' order by e.enumsortorder) from pg_enum e where e.enumtypid = t.oid))
+    from pg_type t join ns on ns.oid = t.typnamespace left join pg_class c on c.oid = t.typrelid
+   where (t.typtype in ('e', 'd', 'r') or (t.typtype = 'c' and c.relkind = 'c')) and not exists (select 1 from pg_depend d where d.classid = 'pg_type'::regclass and d.objid = t.oid and d.deptype = 'e')
+  union all
   select 'table', rel.nom, 0, jsonb_build_object('q', rel.q, 'k', rel.k, 'rls', rel.rls, 'forcee', rel.forcee, 'ri', rel.ri, 'idx',
          (select quote_ident(ic.relname) from pg_index i join pg_class ic on ic.oid = i.indexrelid where i.indrelid = rel.oid and i.indisreplident))
     from rel where rel.k in ('r', 'p', 'f')
@@ -91,7 +96,7 @@ const OBJETS = `with ns as (
     from pg_constraint con join ns on ns.oid = con.connamespace join pg_class c on c.oid = con.conrelid join pg_namespace tn on tn.oid = c.relnamespace
    where con.contype in ('p', 'u', 'f', 'c', 'x')
   union all
-  select 'index', i.schemaname || '.' || i.indexname, 0, jsonb_build_object('q', format('%I.%I', i.schemaname, i.indexname), 'def', i.indexdef) from pg_indexes i join ns on ns.sch = i.schemaname
+  select 'index', i.schemaname || '.' || i.indexname, 0, jsonb_build_object('t', format('%I.%I', i.schemaname, i.tablename), 'n', quote_ident(i.indexname), 'q', format('%I.%I', i.schemaname, i.indexname), 'def', i.indexdef) from pg_indexes i join ns on ns.sch = i.schemaname
    where not exists (select 1 from pg_constraint con where con.conname = i.indexname and con.connamespace = ns.oid)
   union all
   select 'declencheur', tn.nspname || '.' || c.relname || ' · ' || t.tgname, 0, jsonb_build_object('t', format('%I.%I', tn.nspname, c.relname), 'n', quote_ident(t.tgname), 'etat', t.tgenabled::text, 'def', pg_get_triggerdef(t.oid))
@@ -118,8 +123,9 @@ const OBJETS = `with ns as (
     from rel join pg_attribute a on a.attrelid = rel.oid cross join lateral aclexplode(a.attacl) x join roles r on r.oid = x.grantee
    where a.attnum > 0 and not a.attisdropped group by rel.nom, rel.q, a.attname, r.role
   union all
-  select 'diffusion', pt.schemaname || '.' || pt.tablename, 0, jsonb_build_object('t', format('%I.%I', pt.schemaname, pt.tablename), 'cols', array_to_string(pt.attnames, ', '), 'filtre', pt.rowfilter)
-    from pg_publication_tables pt where pt.pubname = 'supabase_realtime'
+  select 'diffusion', n.nspname || '.' || c.relname, 0, jsonb_build_object('t', format('%I.%I', n.nspname, c.relname), 'filtre', pg_get_expr(pr.prqual, pr.prrelid),
+         'cols', (select string_agg(quote_ident(a.attname), ', ' order by a.attname) from pg_attribute a where a.attrelid = c.oid and a.attnum = any(pr.prattrs::int2[])))
+    from pg_publication_rel pr join pg_publication p on p.oid = pr.prpubid join pg_class c on c.oid = pr.prrelid join pg_namespace n on n.oid = c.relnamespace where p.pubname = 'supabase_realtime'
   union all
   select 'seau', b.id, 0, jsonb_build_object('id', b.id, 'public', b.public, 'taille', b.file_size_limit::text, 'types', array_to_string(b.allowed_mime_types, ',')) from storage.buckets b
   union all
@@ -140,8 +146,8 @@ const EMPREINTE = `substr(md5(regexp_replace(${BLANCS}, '\\(\\(\\(([^<>=]+?) >= 
 export const SQL_STRUCTURE = `${OBJETS} select genre, nom, ${EMPREINTE} as h from objets order by genre, nom`;
 /** Les mêmes, avec de quoi recréer chaque élément — depuis le poste seulement, jamais la CI. */
 export const SQL_DEFINITIONS = `${OBJETS} select genre, nom, rang, case when genre <> 'tache_externe' then d end as d, ${EMPREINTE} as h from objets order by genre, nom`;
-/** Ce que chaque projet a reçu par `appliquer-migration.mjs`. */
-export const SQL_JOURNAL = "select fichier, empreinte, applique_le as le from public.migrations_appliquees where statut = 'applique' order by id";
+/** Ce que chaque projet a reçu : par `appliquer-migration.mjs` (`applique`), ou sa seule structure par la remise à niveau (`structure`). */
+export const SQL_JOURNAL = "select fichier, empreinte, applique_le as le from public.migrations_appliquees where statut in ('applique', 'structure') order by id";
 
 /**
  * Une tâche planifiée qui appelle un projet (pg_net, Vault) ne vit QUE sur la
@@ -198,7 +204,7 @@ export function migrationsEnRetard(production, copie) {
 }
 
 export const LIBELLES = Object.freeze({
-  extension: ["extension", "extensions"], schema: ["schéma", "schémas"], table: ["table", "tables"], colonne: ["colonne", "colonnes"], vue: ["vue", "vues"],
+  extension: ["extension", "extensions"], schema: ["schéma", "schémas"], type: ["type", "types"], table: ["table", "tables"], colonne: ["colonne", "colonnes"], vue: ["vue", "vues"],
   sequence: ["séquence", "séquences"], fonction: ["fonction", "fonctions"], contrainte: ["contrainte", "contraintes"], index: ["index", "index"],
   declencheur: ["déclencheur", "déclencheurs"], regle: ["règle d'accès", "règles d'accès"], droit: ["droit", "droits"],
   diffusion: ["table diffusée", "tables diffusées"], seau: ["seau", "seaux"], tache: ["tâche planifiée", "tâches planifiées"],
@@ -211,18 +217,34 @@ export function compterParGenre(...listes) {
   return [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([g, k]) => `${k} ${(LIBELLES[g] || [g, g])[k > 1 ? 1 : 0]}`).join(", ");
 }
 
+/** Une migration qui ne touche qu'à des LIGNES (une purge, un message, un lot de passions) ne laisse aucun écart de structure. PUR. */
+export function porteStructure(sql) {
+  const s = String(sql).replace(/\/\*[\s\S]*?\*\//g, " ").replace(/--[^\n]*/g, " ");
+  return /\b(create|alter|drop|grant|revoke|comment\s+on|cron\.\w+|storage\.buckets|access_policies)\b/i.test(s);
+}
+/** Chaque migration d'une liste → `structure` : `false` si son fichier ne touche que des lignes, `null` si on ne sait pas. */
+export async function annoter(liste, lireMigration) {
+  return Promise.all(liste.map(async (l) => {
+    let structure = null;
+    if (lireMigration && /^migrations\/[\w.-]+\.sql$/.test(l.fichier)) { try { structure = porteStructure(await lireMigration(l.fichier)); } catch (e) { structure = null; } }
+    return { ...l, structure };
+  }));
+}
+
 /**
  * Lire les deux projets et comparer. `lire(ref, sql)` est fourni par l'appelant
  * (la veille, la CI, le poste) : ce module n'ouvre aucune connexion.
  * `retard` : ce que la production a reçu et pas la copie ; `avance` : l'inverse.
+ * `lireMigration(fichier)` rend le texte d'une migration du dépôt.
  */
-export async function mesurerParite(lire) {
+export async function mesurerParite(lire, { lireMigration } = {}) {
   const ecarts = comparerStructures(await lire(PRODUCTION_REF, SQL_STRUCTURE), await lire(COPIE_REF, SQL_STRUCTURE));
   // Les journaux ne servent qu'à dire DEPUIS QUAND : leur échec ne retire rien à la comparaison.
   let retard = null, avance = null;
   try {
     const production = await lire(PRODUCTION_REF, SQL_JOURNAL), copie = await lire(COPIE_REF, SQL_JOURNAL);
-    retard = migrationsEnRetard(production, copie); avance = migrationsEnRetard(copie, production);
+    retard = await annoter(migrationsEnRetard(production, copie), lireMigration);
+    avance = await annoter(migrationsEnRetard(copie, production), lireMigration);
   } catch (e) { retard = null; avance = null; }
   return { ...ecarts, retard, avance };
 }
@@ -249,16 +271,19 @@ export const NOMS_MAX = 60;
  *                  journal n'explique l'écart (une base modifiée à la main) ;
  *  · `inconnu`   : un écart, mais des journaux illisibles — on ne sait pas depuis quand.
  * Une migration restée sur la SEULE copie ne vaut explication que fraîche : un essai jamais
- * porté en production excuserait sinon tout écart à venir.
+ * porté en production excuserait sinon tout écart à venir. Une migration de DONNÉES SEULES
+ * n'explique rien et ne date rien : une purge appliquée à la seule production il y a un mois
+ * ferait sinon sonner le premier écart normal.
  */
 export function jugerParite(m, now = Date.now()) {
   const ecarts = m.manquants.length + m.enTrop.length + m.differents.length;
   if (m.egales) return { etat: "egale", ecarts: 0, depuis: null };
   if (!m.retard || !m.avance) return { etat: "inconnu", ecarts, depuis: null };
-  const recente = (r) => estRecente(r, now);
-  const vieille = m.retard.find((r) => !recente(r));
-  if (vieille) return { etat: "decrochee", ecarts, depuis: vieille.le };
-  if (m.retard.length || m.avance.some(recente)) return { etat: "en_route", ecarts, depuis: null };
+  const recente = (r) => estRecente(r, now), compte = (r) => r.structure !== false;
+  const retard = m.retard.filter(compte);
+  const vieille = retard.find((r) => !recente(r));
+  if (vieille) return { etat: "decrochee", ecarts, depuis: vieille.le, migrations: retard.length };
+  if (retard.length || m.avance.filter(compte).some(recente)) return { etat: "en_route", ecarts, depuis: null };
   return { etat: "decrochee", ecarts, depuis: null };
 }
 
@@ -273,16 +298,20 @@ export function resumerParite(m, now = Date.now()) {
   const ecarts = pluriel(j.ecarts, "écart");
   if (j.etat === "inconnu") return { ...j, texte: `copie de test : ${ecarts} avec la production, journaux des migrations illisibles — depuis quand, on ne sait pas` };
   if (j.etat === "en_route") return { ...j, texte: `copie de test : ${ecarts}, une migration est en route (tolérance ${TOLERANCE_H / 24} j)` };
-  return { ...j, texte: `copie de test : ${ecarts} avec la production, ` + (j.depuis ? `${pluriel(m.retard.length, "migration")} de retard depuis le ${jourDe(j.depuis)}` : "qu'aucune migration n'explique")
+  return { ...j, texte: `copie de test : ${ecarts} avec la production, ` + (j.depuis ? `${pluriel(j.migrations, "migration")} de retard depuis le ${jourDe(j.depuis)}` : "qu'aucune migration n'explique")
     + ` — sur le poste, double-cliquer ${GESTE_COPIE} (docs/STAGING.md)` };
 }
 
-/** La note GitHub quand la copie a décroché : le titre et le corps. PUR, `null` sinon. */
+/**
+ * La note GitHub quand la copie a décroché : le titre et le corps. PUR, `null` sinon.
+ * ⚠️ ELLE EST PUBLIQUE. Ce que la copie porte EN TROP (un chantier pas encore poussé, un correctif de
+ * sécurité essayé avant la production) se COMPTE, sans être nommé ; le reste est déjà dans `migrations/`.
+ */
 export function noteParite(m, now = Date.now()) {
   const j = jugerParite(m, now);
   if (j.etat !== "decrochee") return null;
   // Des noms du catalogue, jamais une définition ; l'accent grave fermerait le bloc de code.
-  const noms = [["manque", m.manquants], ["diffère", m.differents], ["en trop", m.enTrop]].flatMap(([quoi, liste]) => liste.map((x) => `${quoi} · ${x.genre} · ${x.nom}`.replace(/[\r\n`]+/g, " ")));
+  const noms = [["manque", m.manquants], ["diffère", m.differents]].flatMap(([quoi, liste]) => liste.map((x) => `${quoi} · ${x.genre} · ${x.nom}`.replace(/[\r\n`]+/g, " ")));
   const reste = noms.length - NOMS_MAX;
   return {
     titre: `[COPIE DE TEST] ${pluriel(j.ecarts, "écart")} avec la production` + (j.depuis ? ` depuis le ${jourDe(j.depuis)}` : ""),
@@ -296,10 +325,9 @@ export function noteParite(m, now = Date.now()) {
       "",
       "## L'écart",
       ...[["Manque à la copie", m.manquants], ["Différent", m.differents], ["En trop sur la copie", m.enTrop]].filter(([, l]) => l.length).map(([titre, l]) => `- ${titre} : ${compterParGenre(l)}`),
-      j.depuis ? `- ${pluriel(m.retard.length, "migration")} de retard, la plus ancienne du ${jourDe(j.depuis)}` : "- Aucune migration de la production ne l'explique : la copie porte autre chose qu'elle. La remise à niveau l'aligne sur la production.",
-      ...(m.avance.length ? [`- ${pluriel(m.avance.length, "essai")} sur la seule copie, que la remise à niveau retirera : ${m.avance.slice(0, 5).map((r) => `\`${r.fichier.replace(/[`\r\n]/g, " ")}\` (${jourDe(r.le)})`).join(", ")}${m.avance.length > 5 ? "…" : ""}`] : []),
-      "",
-      "```", ...noms.slice(0, NOMS_MAX), ...(reste > 0 ? [`… et ${reste} de plus : node scripts/parite-copie-test.mjs`] : []), "```",
+      j.depuis ? `- ${pluriel(j.migrations, "migration")} de retard, la plus ancienne du ${jourDe(j.depuis)}` : "- Aucune migration de la production ne l'explique : la copie porte autre chose qu'elle. La remise à niveau l'aligne sur la production.",
+      ...(m.avance.length ? [`- ${pluriel(m.avance.length, "essai")} sur la seule copie, que la remise à niveau retirera (\`node scripts/parite-copie-test.mjs\` les nomme)`] : []),
+      ...(noms.length ? ["", "```", ...noms.slice(0, NOMS_MAX), ...(reste > 0 ? [`… et ${reste} de plus : node scripts/parite-copie-test.mjs`] : []), "```"] : []),
       "",
       "Ouverte par `.github/workflows/veille-production.yml`, réécrite à chaque passage, refermée d'elle-même une fois la copie à niveau.",
     ].join("\n"),

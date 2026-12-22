@@ -43,6 +43,7 @@ const rls = (d) => [`alter table ${d.q} ${d.rls ? "enable" : "disable"} row leve
 const CREER = {
   schema: (d) => [`create schema ${d.q}`],
   extension: (d) => [`create extension if not exists ${d.q} with schema ${d.sch}`],
+  type: (d) => (d.k === "e" ? [`create type ${d.q} as enum (${d.valeurs || ""})`] : nonPris(`type ${d.q} de nature « ${d.k} »`)),
   table: (d) => (d.k === "r" ? [`create table ${d.q} ()`] : nonPris(`table ${d.q} de nature « ${d.k} »`)),
   sequence: (d) => (d.lien === "i" ? [] : d.lien ? nonPris(`séquence serial de ${d.tq}.${d.col}`)
     : [`create sequence ${d.q} as ${d.typ} start ${d.debut} increment ${d.pas} minvalue ${d.mini} maxvalue ${d.maxi} cache ${d.cache}${d.boucle ? " cycle" : ""}`]),
@@ -54,7 +55,7 @@ const CREER = {
   declencheur: (d) => [d.def, `alter table ${d.t} ${ETATS[d.etat] || nonPris(`déclencheur ${d.n} (${d.etat})`)} trigger ${d.n}`],
   regle: (d) => [`create policy ${d.n} on ${d.t} as ${d.permissive === "PERMISSIVE" ? "permissive" : "restrictive"} for ${d.cmd.toLowerCase()} to ${d.roles}`
     + (d.using !== null ? ` using (${d.using})` : "") + (d.check !== null ? ` with check (${d.check})` : "")],
-  diffusion: (d) => [`alter publication supabase_realtime add table ${d.t}${d.filtre ? nonPris(`filtre de diffusion de ${d.t}`) : ""}`],
+  diffusion: (d) => [`alter publication supabase_realtime add table ${d.t}${d.cols ? ` (${d.cols})` : ""}${d.filtre ? nonPris(`filtre de diffusion de ${d.t}`) : ""}`],
   seau: (d) => [`insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types) values (${litt(d.id)}, ${litt(d.id)}, ${d.public}, ${d.taille === null ? "null" : d.taille}, ${d.types ? `string_to_array(${litt(d.types)}, ',')` : "null"})`
     + " on conflict (id) do update set public = excluded.public, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types"],
   tache: (d) => [bloc(`perform cron.schedule(${litt(d.n)}, ${litt(d.quand)}, ${litt(d.commande)});` + (d.active ? "" : ` update cron.job set active = false where jobname = ${litt(d.n)};`))],
@@ -71,6 +72,7 @@ const RETIRER = {
   colonne: (d) => [`alter table ${d.t} drop column ${d.c}`],
   sequence: (d) => (d.lien ? [] : [`drop sequence ${d.q}`]),
   table: (d) => [`drop table ${d.q}`],
+  type: (d) => [`drop type ${d.q}`],
   schema: (d) => [`drop schema ${d.q}`],
   diffusion: (d) => [`alter publication supabase_realtime drop table ${d.t}`],
   tache: (d) => [bloc(`perform cron.unschedule(${litt(d.n)});`)],
@@ -135,7 +137,7 @@ export function planifierRecalage(production, copie) {
   const refaits = new Set(); // retirés puis recréés : leurs droits sont partis avec eux
 
   for (const g of ["extension", "seau"]) if (trop(g).length) nonPris(`${g} en trop : ${trop(g).map((l) => l.nom).join(", ")}`);
-  if (change("extension").length || change("sequence").length) nonPris([...change("extension"), ...change("sequence")].map((l) => l.nom).join(", "));
+  for (const g of ["extension", "sequence", "type"]) if (change(g).length) nonPris(`${g} qui change : ${change(g).map((l) => l.nom).join(", ")}`);
   // Refusé, pas retiré : c'est aussi à cela qu'on reconnaît la production.
   if (trop(GENRE_PRODUCTION_SEULE).length) nonPris(`${trop(GENRE_PRODUCTION_SEULE).map((l) => l.nom).join(", ")} : une tâche qui appelle un projet ne vit que sur la production. La retirer d'abord de la copie (« select cron.unschedule('…') »)`);
 
@@ -154,6 +156,7 @@ export function planifierRecalage(production, copie) {
   pousser(trop("colonne").filter((l) => !tablesRetirees.has(l.nom.slice(0, l.nom.lastIndexOf(".")))).map((l) => RETIRER.colonne(l.d)));
   pousser(trop("table").map((l) => RETIRER.table(l.d)));
   pousser(trop("sequence").map((l) => RETIRER.sequence(l.d)));
+  pousser(trop("type").map((l) => RETIRER.type(l.d)));
   pousser(trop("schema").map((l) => RETIRER.schema(l.d)));
   pousser(trop("reglage").map((l) => RETIRER.reglage(l.d)));
 
@@ -162,6 +165,7 @@ export function planifierRecalage(production, copie) {
   const parRang = (a, b) => a.d.t.localeCompare(b.d.t) || a.rang - b.rang;
   pousser(manque("schema").map((l) => CREER.schema(l.d)));
   pousser(manque("extension").map((l) => CREER.extension(l.d)));
+  pousser(manque("type").map((l) => CREER.type(l.d)));
   pousser(manque("table").map((l) => CREER.table(l.d)));
   pousser(manque("sequence").map((l) => CREER.sequence(l.d)));
   pousser([...manque("fonction"), ...change("fonction")].map((l) => CREER.fonction(l.d)));
@@ -170,6 +174,11 @@ export function planifierRecalage(production, copie) {
   pousser([...manque("contrainte"), ...change("contrainte")].sort((a, b) => ORDRE_CONTRAINTES[a.d.type] - ORDRE_CONTRAINTES[b.d.type] || a.nom.localeCompare(b.nom)).map((l) => CREER.contrainte(l.d)));
   pousser([...manque("index"), ...change("index")].map((l) => CREER.index(l.d)));
   pousser([...manque("table"), ...change("table")].map((l) => [...rls(l.d), identite(l.d)]));
+  // `replica identity using index` suit l'INDEX : recréé, la table n'a plus d'identité et refuse toute modification
+  // tant qu'elle est diffusée. On la repose donc aussi sur les tables qui, elles, n'ont pas changé.
+  const poses = new Set([...manque("table"), ...change("table")].map(cle));
+  const refaitsIci = new Set([...manque("contrainte"), ...change("contrainte"), ...manque("index"), ...change("index")].map((l) => `${l.d.t}\u0000${l.d.n}`));
+  pousser([...P.values()].filter((l) => l.genre === "table" && l.d.ri === "i" && !poses.has(cle(l)) && refaitsIci.has(`${l.d.q}\u0000${l.d.idx}`)).map((l) => identite(l.d)));
   for (const g of ["vue", "declencheur", "regle", "diffusion", "seau", "tache", "reglage"]) pousser([...manque(g), ...change(g)].map((l) => CREER[g](l.d)));
 
   // ③ Les droits, en dernier : créer un objet lui donne les droits par défaut du projet.
@@ -186,21 +195,26 @@ export function planifierRecalage(production, copie) {
   return { ecarts, instructions: s, retires };
 }
 
-/** Les migrations que la remise à niveau apporte d'un coup : la copie les porte, son journal doit le dire. PUR. */
+/**
+ * Les migrations dont la remise à niveau apporte la STRUCTURE d'un coup. Leur statut n'est pas `applique` :
+ * leurs données (un rattrapage, un lot de passions) n'ont pas été rejouées, et le journal ne doit pas le dire. PUR.
+ * La première remise à niveau (22/12) avait écrit `applique` : requalifié au passage.
+ */
 export function sqlJournalRecale(retard, { cible, outil = "recaler-copie-test.mjs" }) {
-  if (!retard.length) return [];
+  const requalifier = `update public.migrations_appliquees set statut = 'structure' where outil = ${litt(outil)} and statut = 'applique'`;
+  if (!retard.length) return [requalifier];
   for (const l of retard) if (!/^[0-9a-f]{64}$/.test(l.empreinte || "")) throw new Error(`empreinte illisible au journal de la production : ${l.fichier}`);
-  return ["insert into public.migrations_appliquees (fichier, empreinte, outil, cible, verdict)\nselect v.fichier, v.empreinte, "
-    + `${litt(outil)}, ${litt(cible)}, jsonb_build_object('recalage', true, 'production_le', v.le)\n  from (values\n    `
+  return [requalifier, "insert into public.migrations_appliquees (fichier, empreinte, outil, cible, statut, verdict)\nselect v.fichier, v.empreinte, "
+    + `${litt(outil)}, ${litt(cible)}, 'structure', jsonb_build_object('recalage', true, 'production_le', v.le)\n  from (values\n    `
     + retard.map((l) => `(${litt(l.fichier)}, ${litt(l.empreinte)}, ${litt(l.le)})`).join(",\n    ")
-    + ") v(fichier, empreinte, le)\n where not exists (select 1 from public.migrations_appliquees j where j.fichier = v.fichier and j.empreinte = v.empreinte)"];
+    + ") v(fichier, empreinte, le)\n where not exists (select 1 from public.migrations_appliquees j where j.fichier = v.fichier and j.empreinte = v.empreinte and j.statut in ('applique', 'structure'))"];
 }
 
 /** Les essais que la remise à niveau retire : le journal de la copie cesse de dire qu'elle les porte. PUR. */
 export function sqlEssaisRetires(avance) {
   if (!avance.length) return [];
   for (const l of avance) if (!/^[0-9a-f]{64}$/.test(l.empreinte || "")) throw new Error(`empreinte illisible au journal de la copie : ${l.fichier}`);
-  return ["update public.migrations_appliquees set statut = 'retire', verdict = coalesce(verdict, '{}'::jsonb) || jsonb_build_object('retire_par', 'recaler-copie-test.mjs')\n where statut = 'applique' and (fichier, empreinte) in ("
+  return ["update public.migrations_appliquees set statut = 'retire', verdict = coalesce(verdict, '{}'::jsonb) || jsonb_build_object('retire_par', 'recaler-copie-test.mjs')\n where statut in ('applique', 'structure') and (fichier, empreinte) in ("
     + avance.map((l) => `(${litt(l.fichier)}, ${litt(l.empreinte)})`).join(", ") + ")"];
 }
 

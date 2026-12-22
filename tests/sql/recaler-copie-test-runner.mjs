@@ -51,7 +51,8 @@ grant all on public.profiles, public.events to service_role; grant execute on fu
 insert into storage.buckets values ('content', 'content', true, 1000, array['image/webp']);
 insert into public.access_policies values ('irl_adult_only', true), ('essai', true);
 select cron.schedule('purge', '0 3 * * *', 'delete from public.profiles where false');
-alter publication supabase_realtime add table public.events;
+create table public.recus (rid uuid not null default gen_random_uuid(), qui text, constraint recus_rid_key unique (rid)); alter table public.recus replica identity using index recus_rid_key;
+alter publication supabase_realtime add table public.events, public.recus;
 `;
 /** Ce que la production a reçu depuis, et que la copie n'a pas. */
 const EN_PLUS_SUR_LA_PRODUCTION = `
@@ -75,6 +76,9 @@ alter table public.inscriptions disable trigger t_inscriptions;
 revoke all on public.inscriptions from anon, authenticated; grant insert, delete on public.inscriptions to authenticated; grant select (id, event_id) on public.inscriptions to authenticated;
 grant select on sequence public.numeros to authenticated;
 alter publication supabase_realtime add table public.inscriptions;
+create type public.humeur as enum ('calme', 'l''élan');
+alter table public.recus drop constraint recus_rid_key, add constraint recus_rid_key unique nulls not distinct (rid); alter table public.recus replica identity using index recus_rid_key;
+alter table public.recus add column b text, add column c text, add column humeur public.humeur default 'calme';
 alter table public.events add column lieu text not null default 'à préciser', add column debut timestamptz;
 alter table public.events alter column places type bigint, alter column places set default 20, alter column statut set not null, alter column titre drop not null;
 alter table public.events drop constraint statut_connu, add constraint statut_connu check (statut in ('ouvert', 'clos', 'annule'));
@@ -105,13 +109,15 @@ create table public.essais (id integer primary key); create view public.essais_v
 alter table public.profiles add constraint bio_courte check (length(bio) < 500);
 select cron.schedule('essai', '* * * * *', 'select 1');
 insert into public.profiles values ('p1', 'Camille', 'bonjour'), ('p2', 'Léo', null), ('p3', 'Inès', null);
+insert into public.recus (qui) values ('p1');
 insert into public.events (id, auteur, titre, adresse, places) select 'e' || i, 'p' || i, 'Sortie ' || i, 'chez ' || i, i from generate_series(1, 3) i;
 insert into public.migrations_appliquees (fichier, empreinte, outil, cible) values ('migrations/ancienne.sql', repeat('a', 64), 'banc', 'copie');
 -- Un chantier essayé sur la seule copie, dans SON schéma, accroché à une de nos tables (le cas du 22/12) : son
 -- déclencheur lit une colonne que la production n'a pas.
 create schema essai_prive; alter default privileges for role postgres in schema essai_prive grant select on tables to service_role;
 create function essai_prive.cle() returns text language sql as $$ select 'k' $$;
-create table essai_prive.vagues (id bigserial primary key, cle text not null default essai_prive.cle(), event_id text references public.events (id) on delete cascade);
+create type essai_prive.etat as enum ('attente'); alter table public.recus add column c text;
+create table essai_prive.vagues (id bigserial primary key, etat essai_prive.etat, cle text not null default essai_prive.cle(), event_id text references public.events (id) on delete cascade);
 create function essai_prive.apres_sortie() returns trigger language plpgsql as $$ begin if new.brouillon is not null then insert into essai_prive.vagues (event_id) values (new.id); end if; return null; end $$;
 create trigger t_vagues after update on public.events for each row execute function essai_prive.apres_sortie();
 insert into public.migrations_appliquees (fichier, empreinte, outil, cible, applique_le) values ('migrations/essai.sql', repeat('d', 64), 'banc', 'copie', now() - interval '12 days');
@@ -150,7 +156,7 @@ console.log("① à blanc : tout est dit, rien n'est envoyé");
 const blanc = await essayer({});
 verifier("code 3 : il y a des écarts", blanc.code, 3);
 verifier("chaque genre d'écart du banc est vu", [...new Set([...blanc.ecarts.manquants, ...blanc.ecarts.differents, ...blanc.ecarts.enTrop].map((x) => x.genre))].sort(),
-  ["colonne", "contrainte", "declencheur", "diffusion", "droit", "fonction", "index", "reglage", "regle", "schema", "seau", "sequence", "table", "tache", "vue"]);
+  ["colonne", "contrainte", "declencheur", "diffusion", "droit", "fonction", "index", "reglage", "regle", "schema", "seau", "sequence", "table", "tache", "type", "vue"]);
 verifier("aucune écriture", ecritures, []);
 verifier("la copie n'a pas bougé", empreintes("banc_copie"), copieAvant);
 
@@ -162,13 +168,14 @@ verifier("une seule écriture, sur la copie", ecritures, [COPIE_REF]);
 verifier("la production n'a pas bougé", empreintes("banc_production"), productionAvant);
 verifier("les lignes de la copie sont intactes", lignesDesMembres(), membresAvant);
 verifier("modifier une activité marche : plus rien de l'essai n'y est accroché", psql("banc_copie", "update public.events set titre = titre where id = 'e1' returning id;").trim(), "e1");
+verifier("une table diffusée dont l'index d'identité a été recréé se modifie encore", psql("banc_copie", "update public.recus set qui = 'p2', humeur = 'l''élan' where qui = 'p1' returning qui || ' ' || humeur;").trim(), "p2 l'élan");
 verifier("une ligne neuve prend les défauts de la production", psql("banc_copie", "insert into public.events (id, auteur, titre) values ('e9', 'p1', 'Neuve') returning places || ' ' || lieu || ' ' || statut;").trim(), "20 à préciser ouvert");
 verifier("l'adresse d'une activité n'est pas lisible par un membre, son titre oui",
   psql("banc_copie", "select has_column_privilege('authenticated', 'public.events', 'adresse', 'select') || ' ' || has_column_privilege('authenticated', 'public.events', 'titre', 'select');").trim(), "false true");
 verifier("un droit de colonne que rien n'a changé survit au droit de table qui change",
   psql("banc_copie", "select has_column_privilege('authenticated', 'public.profiles', 'bio', 'update') || ' ' || has_column_privilege('authenticated', 'public.profiles', 'username', 'update');").trim(), "true false");
 verifier("la tâche qui appelle la production n'est pas recopiée", psql("banc_copie", "select string_agg(jobname, ' ' order by jobname) from cron.job;").trim(), "agreger purge");
-verifier("le journal dit ce que la remise à niveau a apporté", lire("banc_copie", "select fichier, outil, cible, verdict->>'recalage' as recalage from public.migrations_appliquees where outil <> 'banc' and statut = 'applique' order by fichier"),
+verifier("le journal dit ce que la remise à niveau a apporté", lire("banc_copie", "select fichier, outil, cible, verdict->>'recalage' as recalage from public.migrations_appliquees where outil <> 'banc' and statut = 'structure' order by fichier"),
   ["migrations/l'inscription.sql", "migrations/les_noms.sql"].map((fichier) => ({ fichier, outil: "recaler-copie-test.mjs", cible: COPIE_REF, recalage: "true" })));
 verifier("et que l'essai est retiré", lire("banc_copie", "select fichier, verdict->>'retire_par' as par from public.migrations_appliquees where statut = 'retire'"), [{ fichier: "migrations/essai.sql", par: "recaler-copie-test.mjs" }]);
 const archive = fs.readFileSync(path.join(dossier, "sortie", "avant.sql"), "utf8");

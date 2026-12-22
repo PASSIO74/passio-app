@@ -39,7 +39,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { COPIE_REF, PRODUCTION_REF, SQL_DEFINITIONS, SQL_JOURNAL, comparerStructures, compterParGenre, estRecente, migrationsEnRetard, rapportParite } from "./lib/parite-schema.mjs";
+import { COPIE_REF, PRODUCTION_REF, SQL_DEFINITIONS, SQL_JOURNAL, annoter, comparerStructures, compterParGenre, estRecente, migrationsEnRetard, rapportParite } from "./lib/parite-schema.mjs";
 import { archiveAvant, planifierRecalage, sqlEssaisRetires, sqlJournalRecale, transaction } from "./lib/recalage-schema.mjs";
 
 const RACINE = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -63,7 +63,7 @@ export function canal(jeton, { fetchFn = globalThis.fetch } = {}) {
   const demander = async (chemin, corps) => {
     const r = await fetchFn(`${API}/${chemin}`, { method: corps ? "POST" : "GET", headers: { Authorization: `Bearer ${jeton}`, "Content-Type": "application/json" }, ...(corps ? { body: JSON.stringify(corps) } : {}) });
     const t = await r.text();
-    if (!r.ok) throw new Error(`l'API Supabase a répondu ${r.status} : ${t.slice(0, 500)}`);
+    if (!r.ok) throw Object.assign(new Error(`l'API Supabase a répondu ${r.status} : ${t.slice(0, 500)}`), { statut: r.status });
     try { return JSON.parse(t); } catch (e) { throw new Error("réponse illisible de l'API Supabase"); }
   };
   return {
@@ -92,29 +92,34 @@ export function ciSurLaCopie(gh = (a) => execFileSync("gh", a, { encoding: "utf8
   return runs.some((r) => (JSON.parse(gh(["api", `repos/${DEPOT}/actions/runs/${r.id}/jobs?per_page=60`])).jobs || [])
     .some((j) => j.status === "in_progress" && String(j.name).startsWith(JOB_COPIE)));
 }
-async function attendreCi(dire, { occupee = ciSurLaCopie, pause = 20000, essais = 135 } = {}) {
+/** Rend `true` s'il a fallu attendre : ce qui a été lu avant est alors à relire. */
+export async function attendreCi(dire, { occupee = ciSurLaCopie, pause = 20000, essais = 135 } = {}) {
   for (let i = 0; i < essais; i++) {
     let o;
-    try { o = occupee(); } catch (e) { dire("… état de la CI non lu (`gh`) : je continue."); return; }
-    if (!o) return;
+    try { o = occupee(); } catch (e) { dire("… état de la CI non lu (`gh`) : je continue."); return i > 0; }
+    if (!o) return i > 0;
     if (i === 0) dire("… la CI teste sur la copie en ce moment : j'attends qu'elle ait fini (45 min au plus).");
     await new Promise((r) => setTimeout(r, pause));
   }
   throw new Refus("la CI occupe toujours la copie : relance plus tard.");
 }
 
-export async function recaler({ appliquer = false, attendre = false, ecraserEssai = false, c, dossier, dire = () => {}, attendreCiFn = attendreCi, now = Date.now() }) {
+export async function recaler(options) {
+  const { appliquer = false, attendre = false, ecraserEssai = false, c, dossier, dire = () => {}, attendreCiFn = attendreCi, now = Date.now() } = options;
   if (appliquer) dire(`Cible : « ${await verifierCible(c)} » (${COPIE_REF}). La production n'est que lue.`);
   const lireTout = async () => [await c.lire(PRODUCTION_REF, SQL_DEFINITIONS), await c.lire(COPIE_REF, SQL_DEFINITIONS)];
   const journaux = [await c.lire(PRODUCTION_REF, SQL_JOURNAL), await c.lire(COPIE_REF, SQL_JOURNAL)];
-  const retard = migrationsEnRetard(...journaux), essais = migrationsEnRetard(...journaux.reverse());
+  const retard = await annoter(migrationsEnRetard(...journaux), async (fichier) => readFileSync(join(RACINE, fichier), "utf8"));
+  const essais = migrationsEnRetard(...journaux.reverse());
   const [production, copie] = await lireTout();
   const plan = planifierRecalage(production, copie);
   const { ecarts } = plan;
   dire(`Éléments comparés : ${ecarts.compares}.`);
   if (ecarts.egales && !retard.length && !essais.length) { dire("✅ déjà au même niveau : rien à faire."); return { code: 0, ecarts }; }
   for (const [titre, liste] of [["manque", ecarts.manquants], ["différent", ecarts.differents], ["en trop", ecarts.enTrop]]) if (liste.length) dire(`  ${titre} : ${compterParGenre(liste)}`);
-  dire(`  migrations à inscrire à son journal : ${retard.length}`);
+  dire(`  migrations à inscrire à son journal : ${retard.length} (leur structure ; leurs données ne sont pas rejouées)`);
+  const lignes = retard.filter((l) => l.structure === false);
+  if (lignes.length) dire(`  dont ${lignes.length} de données seules : ${lignes.map((l) => l.fichier).join(", ")}`);
   if (essais.length) dire(`  essais retirés, que la seule copie avait reçus : ${essais.length}\n` + essais.map((e) => `    ${String(e.le).slice(0, 10)}  ${e.fichier}`).join("\n"));
   const sql = transaction([...plan.instructions, ...sqlJournalRecale(retard, { cible: COPIE_REF }), ...sqlEssaisRetires(essais)]);
   mkdirSync(dossier, { recursive: true });
@@ -124,8 +129,10 @@ export async function recaler({ appliquer = false, attendre = false, ecraserEssa
   if (!appliquer) { dire("Rien n'a été envoyé (ajoute --appliquer)."); return { code: 3, ecarts, sql }; }
   const enCours = essais.filter((e) => estRecente(e, now));
   if (enCours.length && !ecraserEssai) throw new Refus(`un essai est en cours sur la copie (${enCours.map((e) => e.fichier).join(", ")}) : sans doute le travail d'une autre session. Attends qu'elle ait fini, ou ajoute --ecraser-essai.`);
-  if (attendre) await attendreCiFn(dire);
-  await c.ecrireSurLaCopie(sql);
+  // Attendre peut durer : pendant ce temps, l'une des deux bases a pu recevoir une migration. On repart de zéro.
+  if (attendre && await attendreCiFn(dire)) { dire("La CI a fini. Je relis les deux bases."); return recaler({ ...options, attendre: false }); }
+  // Un refus de l'API (4xx) est un refus de la base : tout a été annulé. Une réponse perdue ne dit rien de tel.
+  try { await c.ecrireSurLaCopie(sql); } catch (e) { throw Object.assign(e, { incertain: !(e.statut >= 400 && e.statut < 500 && e.statut !== 408) }); }
   dire("Transaction validée. Je relis les deux bases…");
   const apres = comparerStructures(...(await lireTout()));
   dire(rapportParite({ ...apres, retard: [], avance: [] }));
@@ -149,7 +156,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url).toLowerCase() === resolve(
       dossier: join(RACINE, ".passio", "tmp", "recalage", date.slice(0, 19).replace(/[:T]/g, "-")), dire })).code;
   } catch (e) {
     dire(`❌ ${e instanceof Refus ? "refusé" : "échec"} : ${String((e && e.message) || e).slice(0, 700)}`);
-    dire("Rien n'a été changé sur la copie si la transaction n'est pas dite « validée » plus haut.");
+    dire(e && e.incertain ? "Réponse perdue : la copie a peut-être été changée. Relance : l'outil relit les deux bases et ne refait que ce qui manque." : "Rien n'a été changé sur la copie si la transaction n'est pas dite « validée » plus haut.");
   }
   dire(`Code de sortie : ${code}`);
   if (rapport) { try { mkdirSync(dirname(resolve(rapport)), { recursive: true }); writeFileSync(resolve(rapport), lignes.join("\n") + "\n", "utf8"); } catch (e) { console.error("rapport non écrit : " + e.message); } }

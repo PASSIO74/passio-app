@@ -4,9 +4,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   COPIE_REF, GENRE_PRODUCTION_SEULE, GESTE_COPIE, NOMS_MAX, PRODUCTION_REF, SQL_DEFINITIONS, SQL_JOURNAL, SQL_STRUCTURE, TOLERANCE_H,
-  comparerStructures, compterParGenre, indexer, jugerParite, mesurerParite, migrationsEnRetard, noteParite, rapportParite, resumerParite,
+  annoter, porteStructure, comparerStructures, compterParGenre, indexer, jugerParite, mesurerParite, migrationsEnRetard, noteParite, rapportParite, resumerParite,
 } from "../../scripts/lib/parite-schema.mjs";
 import { estSelectSeul } from "../../scripts/veille-production.mjs";
+import fs from "node:fs";
 
 const l = (genre, nom, h = "aaaaaaaaaaaa") => ({ genre, nom, h });
 /** Le minimum d'une structure lisible : `indexer` refuse une lecture qui n'aurait ni table, ni droit… */
@@ -62,6 +63,7 @@ test("nos schémas se déduisent, ils ne se listent pas : un schéma resté sur 
   // Mutation : remettre `join ns on ns.oid = p.pronamespace` seul → le déclencheur d'une de nos tables vers ailleurs disparaît → rougit.
   assert.match(SQL_STRUCTURE, /where not t\.tgisinternal and \(tn\.oid in \(select oid from ns\) or p\.pronamespace in \(select oid from ns\)\)/);
   assert.match(SQL_STRUCTURE, /select 'schema', ns\.sch, 0/);
+  assert.match(SQL_STRUCTURE, /select 'type', ns\.sch/);
 });
 
 test("journaux : par fichier ET empreinte, de la plus ancienne à la plus récente, sans doublon", () => {
@@ -91,6 +93,27 @@ test("quand prévenir : une migration en route se tait trois jours ; au-delà, o
   assert.equal(etat(ecart({ retard: [{ fichier: "a.sql", empreinte: "e", le: "hier" }] })), "decrochee");
 });
 
+test("une migration de données seules ne date pas un écart : une purge vieille d'un mois ne fait pas sonner le premier écart normal", async () => {
+  // Mutation : retirer `.filter(compte)` de jugerParite → « décrochée depuis un mois » une heure après une migration → rougit.
+  const purge = { ...mig("migrations/purge.sql", 30 * 24), structure: false };
+  assert.equal(jugerParite(ecart({ retard: [purge, mig("migrations/neuve.sql", 1)] }), NOW).etat, "en_route");
+  assert.equal(jugerParite(ecart({ retard: [purge] }), NOW).etat, "decrochee", "elle n'explique pas non plus un écart de structure");
+  assert.match(resumerParite(ecart({ retard: [purge, mig("a.sql", 26 * 24)] }), NOW).texte, /1 migration de retard/, "ni ne se compte");
+  // Inconnue (fichier introuvable) : elle compte. Dans le doute, on prévient.
+  assert.equal(jugerParite(ecart({ retard: [{ ...purge, structure: null }] }), NOW).depuis, purge.le);
+  const [a, b, c, d] = await annoter(["migrations/purge.sql", "migrations/table.sql", "migrations/absente.sql", "../secret.sql"].map((fichier) => ({ fichier })), async (f) => {
+    if (f.includes("absente")) throw new Error("ENOENT");
+    assert.ok(!f.includes(".."), "rien hors de migrations/ n'est lu");
+    return f.includes("table") ? "begin; alter table public.t add column x int; commit;" : "-- create table : non\nbegin; delete from public.t; /* drop */ commit;";
+  });
+  assert.deepEqual([a, b, c, d].map((x) => x.structure), [false, true, null, null]);
+  // Sur les vrais fichiers : un message, une purge et les lots de passions ; rien d'autre qu'on aurait pris pour des données.
+  const lire = (f) => fs.readFileSync("migrations/" + f, "utf8");
+  for (const f of ["message_vrais_noms_2026-12-16.sql", "purge_discussion_activite_orpheline_2026-11-28.sql", "delta_passions_2026-09-10.sql"]) assert.equal(porteStructure(lire(f)), false, f);
+  for (const f of ["migration_vrais_noms_2026-12-16.sql", "migration_purge_historique_taches_2026-12-21.sql"]) assert.equal(porteStructure(lire(f)), true, f);
+  assert.equal(porteStructure("insert into storage.buckets values ('x')"), true, "un seau est comparé comme une structure");
+});
+
 test("la ligne : un verdict et des comptages, aucun nom d'élément", () => {
   assert.equal(resumerParite({ ...ecart(), egales: true, compares: 3358 }, NOW).texte, "copie de test : même structure que la production (3358 éléments comparés)");
   assert.equal(resumerParite(ecart({ retard: [mig("a.sql", 5)] }), NOW).texte, "copie de test : 1 écart, une migration est en route (tolérance 3 j)");
@@ -112,10 +135,13 @@ test("la note : le geste d'abord, puis l'écart nommé et borné ; aucune note t
   assert.match(noteParite(ecart(), NOW).titre, /^\[COPIE DE TEST\] 1 écart avec la production$/);
   assert.match(noteParite(ecart(), NOW).corps, /Aucune migration de la production ne l'explique/);
   assert.doesNotMatch(noteParite(ecart(), NOW).corps, /essai/);
-  // Un essai que la remise à niveau retirera se NOMME : c'est peut-être un chantier (22/12, « diffusion » de Codex).
-  // Mutation : retirer la ligne des essais → rougit.
-  const avecEssai = noteParite(ecart({ avance: [mig("migrations/essai_`x`.sql", 12 * 24), ...Array.from({ length: 5 }, (_, i) => mig("migrations/m" + i + ".sql", 900))] }), NOW).corps;
-  assert.match(avecEssai, /- 6 essais sur la seule copie, que la remise à niveau retirera : `migrations\/essai_ x \.sql` \(2026-12-10\), .*…$/m);
+  // ⚠️ La note est PUBLIQUE : ce que la seule copie porte (un chantier pas poussé, un correctif de sécurité essayé
+  // avant la production) se compte sans être nommé. Mutation : remettre `enTrop` ou les fichiers d'essai → rougit.
+  const essaye = comparerStructures(BASE, [...BASE, l("fonction", "public.correctif_secret()"), l("schema", "chantier")]);
+  const avecEssai = noteParite({ ...essaye, retard: [], avance: [mig("migrations/correctif_secret.sql", 12 * 24), mig("migrations/autre.sql", 900)] }, NOW);
+  assert.match(avecEssai.corps, /- En trop sur la copie : 1 fonction, 1 schéma/);
+  assert.match(avecEssai.corps, /- 2 essais sur la seule copie, que la remise à niveau retirera/);
+  assert.doesNotMatch(avecEssai.titre + avecEssai.corps, /secret|chantier|autre\.sql|```/);
   // Bornée : au-delà de NOMS_MAX, on compte. Un accent grave dans un nom ne ferme pas le bloc.
   const beaucoup = comparerStructures([...BASE, l("fonction", "public.`piège`\nx"), ...Array.from({ length: NOMS_MAX + 4 }, (_, i) => l("index", "public.i" + i))], BASE);
   const corps = noteParite({ ...beaucoup, retard: [], avance: [] }, NOW).corps;
