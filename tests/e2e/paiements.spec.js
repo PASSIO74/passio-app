@@ -30,7 +30,7 @@ const EV = "ev_paye_1";
 
 // `reponses` : action → corps rendu, ou { refus: "code", status } pour un refus du serveur.
 async function banc(page, { reponses = {}, prix = 15, organise = false, rsvp = "going", avant = null, query = "" } = {}) {
-  await page.route(/^https:\/\/(checkout|connect|dashboard)\.stripe\.com\//, (route) =>
+  await page.route(/^https:\/\/(checkout|connect|dashboard|accounts)\.stripe\.com\//, (route) =>
     route.fulfill({ status: 200, contentType: "text/html", body: "<title>stripe</title>" }));
   if (avant) await page.addInitScript(avant);
   await bootOnboarded(page, null, 1, query ? { query } : {});
@@ -170,7 +170,7 @@ test.describe("Paiements Stripe", () => {
     await banc(page, { organise: true, rsvp: null, reponses: {
       etat: { actif: true, payable: false, organise: true, comptePret: false, repartition: { prix: 1500, commission: 150, organisateur: 1350 } },
       "etat:service": { actif: true, taux: 0.1, compte: { existe: false, pret: false } },
-      compte_lien: { url: "https://connect.stripe.com/setup/s/banc" },
+      compte_lien: { url: "https://accounts.stripe.com/r/acct_banc#alu_test_banc" },
     } });
     await ouvrir(page);
     await expect(bloc(page)).toHaveAttribute("data-paiement", "organisation");
@@ -204,7 +204,7 @@ test.describe("Paiements Stripe", () => {
       PassioPaiements._oublierTout();
     });
     await ouvrir(page);
-    const depart = page.waitForURL("https://connect.stripe.com/setup/s/banc");
+    const depart = page.waitForURL("https://accounts.stripe.com/r/acct_banc#alu_test_banc");
     await bloc(page).getByRole("button", { name: "Activer les paiements" }).click();
     await depart;
   });

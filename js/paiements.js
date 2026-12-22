@@ -35,7 +35,7 @@
   var ETAT_FRAIS_MS = 30 * 1000;          // l'état d'une activité est relu au plus toutes les 30 s
   var INACTIF_MS = 5 * 60 * 1000;         // « paiements inactifs » : on ne redemande pas avant 5 minutes
   var ATTENTE_WEBHOOK = [1500, 2500, 4000, 6000, 9000];   // au retour de Stripe, la confirmation suit de peu
-  var ORIGINES_STRIPE = /^https:\/\/(checkout|connect|dashboard)\.stripe\.com\//;
+  var ORIGINES_STRIPE = /^https:\/\/(checkout|connect|dashboard|accounts)\.stripe\.com\//;
   var ID_RE = /^[A-Za-z0-9_.:-]{1,80}$/;
   var MARQUE = "data-paiement";
 
