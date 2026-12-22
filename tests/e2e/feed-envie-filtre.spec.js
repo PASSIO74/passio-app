@@ -183,6 +183,48 @@ test("② ter — je la suis mais « Suivis » est décoché : rien n'entre", as
   expect(await filTexte(page)).not.toContain("LEANE_MUSCU");
 });
 
+test("les suivis et les blocages sont relus à chaque rendu, sans reparcourir les listes par publication", async ({ page }) => {
+  await poser(page, { suivis: true, suit: true, passions: [] });
+  const horsFil = 512;
+  const r = await page.evaluate((horsFil) => {
+    // Compter les lectures de cases plutôt que chronométrer le navigateur.
+    const lectures = { following: 0, blocked: 0 };
+    function observer(cle, auteur) {
+      const ids = [auteur, ...Array.from({ length: 16 }, (_, i) => cle + i)];
+      return new Proxy(ids, { get(liste, index) {
+        if (typeof index === "string" && /^\d+$/.test(index)) lectures[cle]++;
+        return liste[index];
+      } });
+    }
+    state.user.following = observer("following", "u_leane");
+    state.user.blocked = observer("blocked", "u_bloque");
+    const p = state.seed.posts.find(post => post.id === "p_muscu");
+    // Même id, autre source : une seule copie bloquée doit cacher les deux.
+    state.supabasePosts = [{ ...p, authorId: "u_bloque" }];
+    state.seed.posts.push({ ...p, id: "p_visible", createdAt: p.createdAt - 1 });
+    for (let i = 0; i < horsFil; i++) {
+      state.seed.posts.push({ ...p, id: "p_hors_fil_" + i, authorId: "u_inconnu" });
+    }
+    function cartes() {
+      renderFeed();
+      return Array.from(document.querySelectorAll("#feedList .post[data-postid]"), el => el.dataset.postid);
+    }
+    const avant = cartes();
+    const cout = { ...lectures };
+    // Même tableau et même longueur : aucun index périmé ne doit survivre.
+    state.user.blocked[0] = "u_libre";
+    const deblocage = cartes();
+    state.user.following[0] = "u_autre";
+    return { avant, cout, deblocage, autreSuivi: cartes() };
+  }, horsFil);
+  expect(r.avant).toEqual(["p_visible"]);
+  expect(r.deblocage).toEqual(["p_muscu", "p_visible"]);
+  expect(r.autreSuivi).toEqual(["p_yoga_learn", "p_yoga_neutre", "p_irl_ailleurs"]);
+  // Marge pour les stories et les cartes visibles, sans même une lecture par post hors fil.
+  expect(r.cout.following).toBeLessThan(horsFil);
+  expect(r.cout.blocked).toBeLessThan(horsFil);
+});
+
 // ══════════════════════════════════════════════════════════════════════════
 // ③ LES SOURCES RESTENT ADDITIVES — ce que le correctif ne touche pas
 // ══════════════════════════════════════════════════════════════════════════

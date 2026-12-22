@@ -10650,7 +10650,8 @@ function allFeedPosts() {
   // porte dérobée où une seconde copie ferait réapparaître un contenu masqué.
   const idsBloques = new Set();
   if (blocked.length) {
-    allPosts.forEach(p => { if (p && blocked.includes(p.authorId)) idsBloques.add(p.id); });
+    const auteursBloques = new Set(blocked);
+    allPosts.forEach(p => { if (p && auteursBloques.has(p.authorId)) idsBloques.add(p.id); });
   }
   const seenIds = new Set();
   const deduplicated = allPosts.filter(p => {
@@ -12731,7 +12732,9 @@ function renderFeed() {
       combinedPosts = combinedPosts.concat(allPosts.filter(function(p) { return _activeFeedPassions.has(p.passion); }));
     }
     if (suivisOn && suitQuelquun) {
-      combinedPosts = combinedPosts.concat(allPosts.filter(function(p) { return followingIds.includes(p.authorId); }));
+      // L'abonnement peut changer sur place entre deux rendus.
+      const comptesSuivis = new Set(followingIds);
+      combinedPosts = combinedPosts.concat(allPosts.filter(function(p) { return comptesSuivis.has(p.authorId); }));
     }
     // ⚠️ AUCUNE TROISIÈME CONCATÉNATION ICI, ET C'EST LE CORRECTIF DU 2026-09-09.
     // Les envies s'appliquent PLUS BAS, sur l'union déjà constituée (`_envieRetient`).
