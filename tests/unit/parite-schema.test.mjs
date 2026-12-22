@@ -51,6 +51,19 @@ test("les requêtes : des SELECT seuls, un nom et une empreinte pour la CI — j
   assert.notEqual(COPIE_REF, PRODUCTION_REF);
 });
 
+test("nos schémas se déduisent, ils ne se listent pas : un schéma resté sur la seule copie se voit, et le déclencheur qu'il accroche à une de nos tables aussi", () => {
+  // Le 22/12, la comparaison portait sur les trois schémas de la production : le quatrième, `diffusion_privee`, était
+  // invisible, et son déclencheur a fait échouer toute modification d'activité sur la copie « à niveau ».
+  // Mutation : revenir à `nspname in ('public', 'rencontres_prive', …)` → rougit.
+  const ns = SQL_STRUCTURE.slice(0, SQL_STRUCTURE.indexOf("), roles as ("));
+  assert.match(ns, /nspname not in \('auth', 'cron', 'extensions', .*'storage', .*'vault'\)/);
+  assert.doesNotMatch(ns, /rencontres_prive|passio_realtime_budget|nspname in \(/);
+  assert.match(ns, /pg_get_userbyid\(nspowner\) !~ '\^supabase_'/, "un schéma neuf de la plateforme n'est pas à nous");
+  // Mutation : remettre `join ns on ns.oid = p.pronamespace` seul → le déclencheur d'une de nos tables vers ailleurs disparaît → rougit.
+  assert.match(SQL_STRUCTURE, /where not t\.tgisinternal and \(tn\.oid in \(select oid from ns\) or p\.pronamespace in \(select oid from ns\)\)/);
+  assert.match(SQL_STRUCTURE, /select 'schema', ns\.sch, 0/);
+});
+
 test("journaux : par fichier ET empreinte, de la plus ancienne à la plus récente, sans doublon", () => {
   const production = [mig("b.sql", 10), mig("a.sql", 50), mig("a.sql", 40, "corrigée"), mig("a.sql", 30)];
   assert.deepEqual(migrationsEnRetard(production, [mig("b.sql", 9)]).map((x) => [x.fichier, x.empreinte]), [["a.sql", "e"], ["a.sql", "corrigée"]]);
@@ -97,7 +110,12 @@ test("la note : le geste d'abord, puis l'écart nommé et borné ; aucune note t
   assert.match(n.corps, /- Manque à la copie : 1 fonction/);
   assert.match(n.corps, /1 migration de retard, la plus ancienne du 2026-11-26/);
   assert.match(noteParite(ecart(), NOW).titre, /^\[COPIE DE TEST\] 1 écart avec la production$/);
-  assert.match(noteParite(ecart(), NOW).corps, /Aucune migration ne l'explique/);
+  assert.match(noteParite(ecart(), NOW).corps, /Aucune migration de la production ne l'explique/);
+  assert.doesNotMatch(noteParite(ecart(), NOW).corps, /essai/);
+  // Un essai que la remise à niveau retirera se NOMME : c'est peut-être un chantier (22/12, « diffusion » de Codex).
+  // Mutation : retirer la ligne des essais → rougit.
+  const avecEssai = noteParite(ecart({ avance: [mig("migrations/essai_`x`.sql", 12 * 24), ...Array.from({ length: 5 }, (_, i) => mig("migrations/m" + i + ".sql", 900))] }), NOW).corps;
+  assert.match(avecEssai, /- 6 essais sur la seule copie, que la remise à niveau retirera : `migrations\/essai_ x \.sql` \(2026-12-10\), .*…$/m);
   // Bornée : au-delà de NOMS_MAX, on compte. Un accent grave dans un nom ne ferme pas le bloc.
   const beaucoup = comparerStructures([...BASE, l("fonction", "public.`piège`\nx"), ...Array.from({ length: NOMS_MAX + 4 }, (_, i) => l("index", "public.i" + i))], BASE);
   const corps = noteParite({ ...beaucoup, retard: [], avance: [] }, NOW).corps;
@@ -129,4 +147,5 @@ test("les comptages et le rapport du poste se lisent", () => {
   assert.equal(compterParGenre([{ genre: "inconnu" }]), "1 inconnu");
   assert.match(rapportParite({ ...ecart(), egales: true, compares: 12, retard: [] }), /^✅ même structure : 12 éléments comparés, aucun écart\.$/);
   assert.match(rapportParite(ecart({ retard: [mig("a.sql", 26 * 24)] })), /manque à la copie : 1 fonction\n {2}fonction {2}public\.neuve\(\)\n\nmigrations reçues par la production et absentes du journal de la copie : 1\n {2}2026-11-26 {2}a\.sql/);
+  assert.match(rapportParite(ecart({ avance: [mig("essai.sql", 12 * 24)] })), /essais, reçus par la seule copie : 1\n {2}2026-12-10 {2}essai\.sql/);
 });

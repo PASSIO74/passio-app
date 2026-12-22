@@ -107,6 +107,14 @@ select cron.schedule('essai', '* * * * *', 'select 1');
 insert into public.profiles values ('p1', 'Camille', 'bonjour'), ('p2', 'Léo', null), ('p3', 'Inès', null);
 insert into public.events (id, auteur, titre, adresse, places) select 'e' || i, 'p' || i, 'Sortie ' || i, 'chez ' || i, i from generate_series(1, 3) i;
 insert into public.migrations_appliquees (fichier, empreinte, outil, cible) values ('migrations/ancienne.sql', repeat('a', 64), 'banc', 'copie');
+-- Un chantier essayé sur la seule copie, dans SON schéma, accroché à une de nos tables (le cas du 22/12) : son
+-- déclencheur lit une colonne que la production n'a pas.
+create schema essai_prive; alter default privileges for role postgres in schema essai_prive grant select on tables to service_role;
+create function essai_prive.cle() returns text language sql as $$ select 'k' $$;
+create table essai_prive.vagues (id bigserial primary key, cle text not null default essai_prive.cle(), event_id text references public.events (id) on delete cascade);
+create function essai_prive.apres_sortie() returns trigger language plpgsql as $$ begin if new.brouillon is not null then insert into essai_prive.vagues (event_id) values (new.id); end if; return null; end $$;
+create trigger t_vagues after update on public.events for each row execute function essai_prive.apres_sortie();
+insert into public.migrations_appliquees (fichier, empreinte, outil, cible, applique_le) values ('migrations/essai.sql', repeat('d', 64), 'banc', 'copie', now() - interval '12 days');
 `;
 
 // ── La fausse API de gestion ─────────────────────────────────────────────────
@@ -142,7 +150,7 @@ console.log("① à blanc : tout est dit, rien n'est envoyé");
 const blanc = await essayer({});
 verifier("code 3 : il y a des écarts", blanc.code, 3);
 verifier("chaque genre d'écart du banc est vu", [...new Set([...blanc.ecarts.manquants, ...blanc.ecarts.differents, ...blanc.ecarts.enTrop].map((x) => x.genre))].sort(),
-  ["colonne", "contrainte", "declencheur", "diffusion", "droit", "fonction", "index", "reglage", "regle", "seau", "sequence", "table", "tache", "vue"]);
+  ["colonne", "contrainte", "declencheur", "diffusion", "droit", "fonction", "index", "reglage", "regle", "schema", "seau", "sequence", "table", "tache", "vue"]);
 verifier("aucune écriture", ecritures, []);
 verifier("la copie n'a pas bougé", empreintes("banc_copie"), copieAvant);
 
@@ -153,16 +161,18 @@ if (fait.ecarts && !fait.ecarts.egales) console.log(fait.lignes.join("\n"));
 verifier("une seule écriture, sur la copie", ecritures, [COPIE_REF]);
 verifier("la production n'a pas bougé", empreintes("banc_production"), productionAvant);
 verifier("les lignes de la copie sont intactes", lignesDesMembres(), membresAvant);
+verifier("modifier une activité marche : plus rien de l'essai n'y est accroché", psql("banc_copie", "update public.events set titre = titre where id = 'e1' returning id;").trim(), "e1");
 verifier("une ligne neuve prend les défauts de la production", psql("banc_copie", "insert into public.events (id, auteur, titre) values ('e9', 'p1', 'Neuve') returning places || ' ' || lieu || ' ' || statut;").trim(), "20 à préciser ouvert");
 verifier("l'adresse d'une activité n'est pas lisible par un membre, son titre oui",
   psql("banc_copie", "select has_column_privilege('authenticated', 'public.events', 'adresse', 'select') || ' ' || has_column_privilege('authenticated', 'public.events', 'titre', 'select');").trim(), "false true");
 verifier("un droit de colonne que rien n'a changé survit au droit de table qui change",
   psql("banc_copie", "select has_column_privilege('authenticated', 'public.profiles', 'bio', 'update') || ' ' || has_column_privilege('authenticated', 'public.profiles', 'username', 'update');").trim(), "true false");
 verifier("la tâche qui appelle la production n'est pas recopiée", psql("banc_copie", "select string_agg(jobname, ' ' order by jobname) from cron.job;").trim(), "agreger purge");
-verifier("le journal dit ce que la remise à niveau a apporté", lire("banc_copie", "select fichier, outil, cible, verdict->>'recalage' as recalage from public.migrations_appliquees where outil <> 'banc' order by fichier"),
+verifier("le journal dit ce que la remise à niveau a apporté", lire("banc_copie", "select fichier, outil, cible, verdict->>'recalage' as recalage from public.migrations_appliquees where outil <> 'banc' and statut = 'applique' order by fichier"),
   ["migrations/l'inscription.sql", "migrations/les_noms.sql"].map((fichier) => ({ fichier, outil: "recaler-copie-test.mjs", cible: COPIE_REF, recalage: "true" })));
+verifier("et que l'essai est retiré", lire("banc_copie", "select fichier, verdict->>'retire_par' as par from public.migrations_appliquees where statut = 'retire'"), [{ fichier: "migrations/essai.sql", par: "recaler-copie-test.mjs" }]);
 const archive = fs.readFileSync(path.join(dossier, "sortie", "avant.sql"), "utf8");
-verifier("ce qui est retiré est archivé d'abord", ["FUNCTION public.essai(p_id text, p_n integer)", "add column brouillon text", "events_titre_idx", "create policy essai_lecture"].filter((x) => !archive.includes(x)), []);
+verifier("ce qui est retiré est archivé d'abord", ["FUNCTION public.essai(p_id text, p_n integer)", "add column brouillon text", "events_titre_idx", "create policy essai_lecture", "create schema essai_prive", "FUNCTION essai_prive.apres_sortie()"].filter((x) => !archive.includes(x)), []);
 
 console.log("③ rejoué : rien à faire");
 const rejeu = await essayer({ appliquer: true });
@@ -173,11 +183,11 @@ let refus = ""; try { psql("banc_production", fs.readFileSync(path.join(dossier,
 verifier("refusée", /c'est la production, rien n'est appliqué/.test(refus), true);
 verifier("la production n'a pas bougé", empreintes("banc_production"), productionAvant);
 
-console.log("⑤ un retrait dont dépend autre chose échoue, et tout avec lui : jamais de cascade");
-psql("banc_copie", "create schema atelier; alter table public.events add column temporaire text; create view atelier.vue as select temporaire from public.events; drop function public.lignes_de(public.inscriptions);");
+console.log("⑤ un retrait dont dépend ce que l'outil ne regarde pas (ici, un schéma de la plateforme) échoue, et tout avec lui : jamais de cascade");
+psql("banc_copie", "alter table public.events add column temporaire text; create view storage.vue as select temporaire from public.events; drop function public.lignes_de(public.inscriptions);");
 const avantEchec = empreintes("banc_copie");
 const echec = await essayer({ appliquer: true });
-verifier("l'échec nomme la dépendance", /atelier\.vue/.test(echec.erreur || "") && !/validée/.test(echec.lignes.join()), true);
+verifier("l'échec nomme la dépendance", /storage\.vue/.test(echec.erreur || "") && !/validée/.test(echec.lignes.join()), true);
 verifier("rien n'est à moitié fait", empreintes("banc_copie"), avantEchec);
 
 console.log(`\n${ok} réussis, ${ko} en échec`);

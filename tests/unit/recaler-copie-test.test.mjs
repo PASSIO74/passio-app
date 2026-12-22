@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { COPIE_REF, PRODUCTION_REF, SQL_DEFINITIONS, SQL_JOURNAL, SQL_STRUCTURE } from "../../scripts/lib/parite-schema.mjs";
-import { archiveAvant, planifierRecalage, sqlJournalRecale, transaction } from "../../scripts/lib/recalage-schema.mjs";
+import { archiveAvant, planifierRecalage, sqlEssaisRetires, sqlJournalRecale, transaction } from "../../scripts/lib/recalage-schema.mjs";
 import { Refus, canal, ciSurLaCopie, lireJeton, recaler, verifierCible } from "../../scripts/recaler-copie-test.mjs";
 
 const OUTIL = path.resolve("scripts/recaler-copie-test.mjs");
@@ -23,7 +23,7 @@ const BASE = [
 const plan = (...enPlus) => planifierRecalage([...BASE, ...enPlus], BASE).instructions;
 
 /** Une fausse API de gestion : ce qui est demandé, à qui, et sous quelle forme. */
-function api({ production = BASE, copie = BASE, journalProduction = [], nom = "PASSIO staging", echec = null } = {}) {
+function api({ production = BASE, copie = BASE, journalProduction = [], journalCopie = [], nom = "PASSIO staging", echec = null } = {}) {
   const appels = [];
   let recalee = false;
   const fetchFn = async (url, o) => {
@@ -33,7 +33,7 @@ function api({ production = BASE, copie = BASE, journalProduction = [], nom = "P
     assert.equal(o.headers.Authorization, "Bearer sbp_factice");
     if (genre === "ECRITURE" && echec) return { ok: false, status: 400, text: async () => echec };
     if (genre === "ECRITURE") recalee = true;
-    const rendu = !corps ? { name: nom } : genre === "ECRITURE" ? [] : corps.query === SQL_JOURNAL ? (ref === PRODUCTION_REF ? journalProduction : [])
+    const rendu = !corps ? { name: nom } : genre === "ECRITURE" ? [] : corps.query === SQL_JOURNAL ? (ref === PRODUCTION_REF ? journalProduction : journalCopie)
       : corps.query === SQL_DEFINITIONS ? (ref === PRODUCTION_REF || recalee ? production : copie) : assert.fail("lecture inattendue");
     return { ok: true, status: 200, text: async () => JSON.stringify(rendu) };
   };
@@ -83,6 +83,40 @@ test("la cible ne se choisit pas : un projet qui ne s'appelle pas « staging » 
   // Jamais depuis la CI (ADR-012) : elle ne fait que mesurer.
   const ci = cli(["--appliquer"], { GITHUB_ACTIONS: "true" });
   assert.equal(ci.status, 2); assert.match(ci.stdout, /jamais depuis la CI/);
+});
+
+test("un essai posé sur la seule copie est NOMMÉ, et refusé s'il est frais : c'est peut-être le travail d'une autre session", async () => {
+  const NOW = Date.parse("2026-12-22T16:00:00Z"), essai = (le, fichier = "migrations/diffusion.sql") => ({ fichier, empreinte: "d".repeat(64), le });
+  // Frais : refusé, rien n'est écrit. Mutation : retirer le refus → une écriture part → rougit.
+  const frais = api({ journalCopie: [essai("2026-12-20T09:00:00Z")] });
+  await assert.rejects(recaler({ appliquer: true, c: frais.c, dossier: dossier(), now: NOW }), (x) => x instanceof Refus && /migrations\/diffusion\.sql/.test(x.message) && /--ecraser-essai/.test(x.message));
+  assert.ok(!frais.appels.some(([, g]) => g === "ECRITURE"));
+  assert.equal((await recaler({ appliquer: true, ecraserEssai: true, c: api({ journalCopie: [essai("2026-12-20T09:00:00Z")] }).c, dossier: dossier(), now: NOW })).code, 0);
+  // Ancien : retiré, mais nommé ; le journal de la copie cesse de dire qu'elle le porte.
+  const dits = [], ancien = api({ journalCopie: [essai("2026-12-10T09:00:00Z")] });
+  const r = await recaler({ appliquer: true, c: ancien.c, dossier: dossier(), now: NOW, dire: (x) => dits.push(x) });
+  assert.equal(r.code, 0);
+  assert.match(dits.join("\n"), /essais retirés, que la seule copie avait reçus : 1\n {4}2026-12-10 {2}migrations\/diffusion\.sql/);
+  assert.match(r.sql, /set statut = 'retire'.*\n where statut = 'applique' and \(fichier, empreinte\) in \(\('migrations\/diffusion\.sql', 'd{64}'\)\);/);
+  assert.deepEqual(sqlEssaisRetires([]), []);
+  assert.throws(() => sqlEssaisRetires([{ fichier: "x", empreinte: "') or true --", le: "" }]), /empreinte illisible/);
+});
+
+test("un schéma resté sur la seule copie part EN DERNIER, ses déclencheurs d'abord, sans toucher à ses droits une fois parti", () => {
+  const s = (genre, nom, d) => e(genre, nom, d);
+  const essai = [
+    s("schema", "essai", { q: "essai" }), s("table", "essai.vagues", { q: "essai.vagues", k: "r", rls: false, forcee: false, ri: "d", idx: null }),
+    s("colonne", "essai.vagues.cle", { t: "essai.vagues", c: "cle", typ: "text", nn: true, id: "", gen: "", def: "essai.cle()" }), s("fonction", "essai.cle()", { q: "essai.cle()", k: "f", rend: "text", def: "CREATE FUNCTION essai.cle() …" }),
+    s("declencheur", "public.t · t_essai", { t: "public.t", n: "t_essai", etat: "O", def: "CREATE TRIGGER t_essai …" }), s("sequence", "de essai.vagues.id", { q: null, tq: "essai.vagues", col: "id", lien: "a" }),
+    droit("schéma essai → anon", { sur: "schéma", q: "essai", privs: "" }), droit("défaut postgres r essai → service_role", { sur: "défaut", q: "r", tq: "essai", role: "service_role" }), droit("table essai.vagues → anon", { q: "essai.vagues" }),
+  ];
+  const p = planifierRecalage(BASE, [...BASE, ...essai]);
+  // Mutation : `drop schema` avant ses tables, ou un `revoke` sur ce qui n'existe plus → la transaction entière échouerait → rougit.
+  assert.deepEqual(p.instructions, ["drop trigger t_essai on public.t", "alter table essai.vagues alter column cle drop default", "drop function essai.cle()", "alter table essai.vagues drop column cle", "drop table essai.vagues", "drop schema essai"].filter((x) => p.instructions.includes(x) || !/drop column/.test(x)));
+  // Ce que l'outil ne sait pas réécrire se DIT dans l'archive, sans empêcher le reste.
+  assert.match(archiveAvant(p.retires), /-- sequence de essai\.vagues\.id\n-- écart que l'outil ne sait pas rendre : séquence serial/);
+  assert.match(archiveAvant(p.retires), /create schema essai;/);
+  assert.deepEqual(plan(s("schema", "neuf", { q: "neuf" })), ["create schema neuf"]);
 });
 
 test("le canal : une lecture se dit lecture, et rien d'autre que les requêtes connues ne se lit", async () => {
