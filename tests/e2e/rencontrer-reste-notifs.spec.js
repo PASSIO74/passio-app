@@ -273,9 +273,9 @@ test.describe("Rencontrer — derniers défauts des notifications et de la discu
       expect(srv.push.length).toBeGreaterThan(0);
       // Le plafond de débit de la base : la première ligne refusée arrête la boucle.
       srv.pannes.push({ table: "notifications", methode: "POST", status: 400, body: { code: "P0001", message: "rate limit: max 60 insertions/minute sur notifications", details: null, hint: null } });
-      await page.evaluate((c) => { window._msgNotifDerniere = {}; return _notifierMessage(c, "msg_rn_7b"); }, conv);
+      await page.evaluate((c) => _notifierMessage(c, "msg_rn_7b"), conv);
       j0 = srv.journal.length;
-      await page.evaluate((c) => { window._msgNotifDerniere = {}; return _notifierMessage(c, "msg_rn_7c"); }, conv);
+      await page.evaluate((c) => _notifierMessage(c, "msg_rn_7c"), conv);
       expect(lignes(j0)).toBe(1);
     } finally { await ctx.close(); }
   });

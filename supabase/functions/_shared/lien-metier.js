@@ -186,25 +186,34 @@ export function activiteDePush(kind, refId) {
 }
 
 /**
- * Une push par notification, 30 par heure et par destinataire (audit 2026-11-06). La même ligne
+ * Une push par notification, 30 par heure et par destinataire (audit 2026-11-06) — les messages à part, ci-dessous. La même ligne
  * se rejouait 40 fois dans sa fenêtre, et rien ne bornait ce qu'une personne reçoit : un blocage
  * ne ferme qu'un compte à la fois. La réservation est atomique (`push_le is null`).
  * Échec de lecture ou d'écriture = pas de push. Seule l'ABSENCE de la colonne (migration pas
  * encore appliquée) laisse passer, comme avant.
  */
-export async function reserverPush(admin, idNotification, toUserId, maxParHeure = 30, maintenantMs = Date.now(), fromId = null, { exigerReservation = false } = {}) {
+// ⚠️ LES MESSAGES ONT LEUR BUDGET (2026-12-21, « chaque message prévient ») : comptés avec le reste,
+// le 11e message d'une personne dans l'heure ne sonnait plus (10 par couple), et une organisatrice
+// bavarde dans la discussion de son activité perdait la push de son ANNULATION. Les deux budgets
+// sont disjoints : `genre === "message"` ne compte que les messages (180 par heure et par
+// destinataire, 60 par couple) ; tout autre genre ne compte que les autres (30 et 10, inchangés).
+export const PUSH_MESSAGES_PAR_HEURE = 180;
+export async function reserverPush(admin, idNotification, toUserId, maxParHeure = 30, maintenantMs = Date.now(), fromId = null, { exigerReservation = false, genre = "" } = {}) {
   const absente = (e) => !!e && (e.code === "42703" || e.code === "PGRST204");
   if (!idNotification) return false;
+  const message = genre === "message";
+  if (message) maxParHeure = PUSH_MESSAGES_PAR_HEURE;
+  const duGenre = (q) => message ? q.eq("kind", "message") : q.neq("kind", "message");
   const depuis = new Date(maintenantMs - 3600e3).toISOString();
-  const { count, error } = await admin.from("notifications").select("id", { count: "exact", head: true })
-    .eq("user_id", toUserId).gte("push_le", depuis).lte("push_le", new Date(maintenantMs).toISOString());
+  const { count, error } = await duGenre(admin.from("notifications").select("id", { count: "exact", head: true })
+    .eq("user_id", toUserId)).gte("push_le", depuis).lte("push_le", new Date(maintenantMs).toISOString());
   if (absente(error)) return !exigerReservation;
   if (error || (count || 0) >= maxParHeure) return false;
   // Un seul compte ne consomme pas tout le budget d'une cible : sinon 30 notifications ordinaires la coupaient
   // de toutes ses push pendant une heure. `fromId` est lu sur la ligne, jamais sur la requête.
   if (fromId) {
-    const couple = await admin.from("notifications").select("id", { count: "exact", head: true })
-      .eq("user_id", toUserId).eq("from_id", fromId).gte("push_le", depuis).lte("push_le", new Date(maintenantMs).toISOString());
+    const couple = await duGenre(admin.from("notifications").select("id", { count: "exact", head: true })
+      .eq("user_id", toUserId).eq("from_id", fromId)).gte("push_le", depuis).lte("push_le", new Date(maintenantMs).toISOString());
     if (couple.error || (couple.count || 0) >= Math.ceil(maxParHeure / 3)) return false;
   }
   const { data, error: e2 } = await admin.from("notifications")

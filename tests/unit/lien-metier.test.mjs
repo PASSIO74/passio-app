@@ -364,16 +364,21 @@ test("ASTRA-24 ⑤ transition : sans colonne `origine` (migration non appliquée
 // ── Audit 2026-11-06 : une push par notification ──────────────────────────
 import { reserverPush } from "../../supabase/functions/_shared/lien-metier.js";
 
-function adminPush({ compte = 0, compteCouple = 0, erreurCompte = null, lignes = [{ id: "n1" }], erreurMaj = null } = {}) {
-  const maj = [];
+// `compteMessages` / `compteCoupleMessages` : ce que rend un compte filtré sur `kind = message` ;
+// `compte` / `compteCouple` : un compte qui les EXCLUT (`kind <> message`). `filtres` garde chaque filtre de genre posé.
+function adminPush({ compte = 0, compteCouple = 0, compteMessages = 0, compteCoupleMessages = 0, erreurCompte = null, lignes = [{ id: "n1" }], erreurMaj = null } = {}) {
+  const maj = [], filtres = [];
   return {
-    maj,
+    maj, filtres,
     from() {
       const q = {
         select(_c, o) { q.head = !!(o && o.head); return q; },
-        eq(c, v) { if (c === "from_id") q.couple = v; return q; }, gte() { return q; }, lte() { return q; }, is(c, v) { maj.push([c, v]); return q; },
+        eq(c, v) { if (c === "from_id") q.couple = v; if (c === "kind") { q.genre = "eq:" + v; filtres.push(q.genre); } return q; },
+        neq(c, v) { if (c === "kind") { q.genre = "neq:" + v; filtres.push(q.genre); } return q; },
+        gte() { return q; }, lte() { return q; }, is(c, v) { maj.push([c, v]); return q; },
         update(v) { maj.push(v); q.estMaj = true; return q; },
         then(ok) {
+          if (q.head && q.genre === "eq:message") return Promise.resolve({ count: q.couple ? compteCoupleMessages : compteMessages, error: erreurCompte }).then(ok);
           if (q.head) return Promise.resolve({ count: q.couple ? compteCouple : compte, error: erreurCompte }).then(ok);
           return Promise.resolve({ data: lignes, error: erreurMaj }).then(ok);
         },
@@ -382,6 +387,26 @@ function adminPush({ compte = 0, compteCouple = 0, erreurCompte = null, lignes =
     },
   };
 }
+
+test("2026-12-21 : les messages ont leur budget de push — 180 par heure, 60 par couple, disjoint du reste", async () => {
+  const M = { genre: "message" };
+  // Le défaut : compté avec le reste, le 11e message d'une personne dans l'heure ne sonnait plus.
+  assert.equal(await reserverPush(adminPush({ compteMessages: 10, compteCoupleMessages: 10 }), "n1", "u", 30, Date.now(), "lea", M), true);
+  assert.equal(await reserverPush(adminPush({ compteMessages: 59, compteCoupleMessages: 59 }), "n1", "u", 30, Date.now(), "lea", M), true);
+  assert.equal(await reserverPush(adminPush({ compteMessages: 60, compteCoupleMessages: 60 }), "n1", "u", 30, Date.now(), "lea", M), false);
+  assert.equal(await reserverPush(adminPush({ compteMessages: 179 }), "n1", "u", 30, Date.now(), "lea", M), true);
+  assert.equal(await reserverPush(adminPush({ compteMessages: 180 }), "n1", "u", 30, Date.now(), "lea", M), false);
+  // Disjoints : 30 pushes d'un autre genre ne coupent pas un message…
+  assert.equal(await reserverPush(adminPush({ compte: 30, compteCouple: 30 }), "n1", "u", 30, Date.now(), "lea", M), true);
+  // …et 100 messages de l'organisatrice ne coupent pas la push de son annulation.
+  assert.equal(await reserverPush(adminPush({ compteMessages: 100, compteCoupleMessages: 100 }), "n1", "u", 30, Date.now(), "lea", { genre: "event_cancelled" }), true);
+  assert.equal(await reserverPush(adminPush({ compteMessages: 100, compteCoupleMessages: 100 }), "n1", "u", 30, Date.now(), "lea"), true);
+  // Chaque compte porte son filtre de genre : deux lectures (cible, couple), jamais un compte tous genres.
+  const a = adminPush(); await reserverPush(a, "n1", "u", 30, Date.now(), "lea", M);
+  assert.deepEqual(a.filtres, ["eq:message", "eq:message"]);
+  const b = adminPush(); await reserverPush(b, "n1", "u", 30, Date.now(), "lea", { genre: "like" });
+  assert.deepEqual(b.filtres, ["neq:message", "neq:message"]);
+});
 
 test("audit 2026-11-06 : la première push d'une notification passe, en posant la marque sous condition", async () => {
   const a = adminPush();

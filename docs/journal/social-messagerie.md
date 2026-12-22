@@ -47,6 +47,7 @@
 - 👤 « MEMBRE » À LA PLACE D'UN NOM DANS UN GROUPE — tous les profils rapportés sont gardés (2026-12-19)
 - 🚫 FILTRE DES CONTENUS — injures refusées à la publication, masquées à l'affichage (2026-12-20)
 - ✉️ « MESSAGE » D'UN PROFIL NE MARCHAIT QU'UNE FOIS — une fonction qui s'écrasait elle-même (2026-12-21)
+- 🔔 CHAQUE MESSAGE PRÉVIENT — la fenêtre de 5 minutes est retirée, la cloche regroupe par conversation (2026-12-21)
 
 ## 🔒 SUIVRE UN COMPTE PRIVÉ — « quand je clique dessus il ne se passe rien » (2026-09-22)
 
@@ -170,7 +171,7 @@ pas : il aurait laissé partir le correctif mort.
 Envoyer un message n'écrivait **aucune** ligne `notifications` : la seule notification existante était fabriquée **localement par le destinataire** (`pushNotification` dans `_handleIncomingConvMessage`), donc uniquement si son application était ouverte à l'instant exact de l'envoi. Application fermée = message découvert par hasard en ouvrant Messages, sans cloche et sans push. Mesuré en production : la table ne portait aucune ligne `kind = 'message'` alors que `_notifEmoji` (✉️) et `openNotifTarget` (→ `openConversation`) la connaissent depuis toujours — **le tuyau existait, personne n'y versait rien**.
 `supaSendMessage` lit désormais `{ error }` (le SDK ne LÈVE PAS sur un refus RLS : notifier un message refusé annoncerait un message qui n'existe pas) puis appelle `_notifierMessage(convId, msgId)`, qui écrit une ligne par destinataire et déclenche le push `notify-call`.
 ⚠️ **L'IDENTIFIANT EST DÉTERMINISTE** — `_idNotifMessage(msgId, destinataire)` = `n_<msgId>_<8 premiers car.>` — et c'est LUI qui empêche le DOUBLON : le destinataire en ligne fabrique le même pour sa notification locale, et la dédup par id (`pushNotification`, `mergeSupaNotifs`) écarte la seconde. Un identifiant par **destinataire**, jamais un seul par message : la clé primaire refuserait la deuxième ligne d'un groupe, en silence.
-⚠️ **ANTI-SPAM** : une notification par conversation et par fenêtre de 5 min (`window._msgNotifDerniere`, mémoire volatile), **remise à zéro dès qu'un message arrive** de cette conversation — l'autre est revenu, la relance suivante doit sonner.
+⚠️ ~~**ANTI-SPAM** : une notification par conversation et par fenêtre de 5 min~~ — **RETIRÉ le 2026-12-21** (« 🔔 CHAQUE MESSAGE PRÉVIENT », en fin de fichier) : chaque message prévient.
 ⚠️ **Le CONTENU du message ne voyage jamais dans la notification** (elle transite aussi par le push) : on n'annonce que l'expéditeur.
 ⚠️ **`supaLoadMyConversations` rendait `unread: 0` EN DUR**, et son résultat REMPLACE l'entrée locale au boot : un message reçu appli fermée n'avait donc ni cloche ni pastille au retour. Le compteur se recalcule depuis `conv_reads` (même source que le ✓✓ de `supaLoadOtherRead`), en écartant les messages de CONTRÔLE (`react`/`del`) qui feraient clignoter une pastille sans bulle.
 Verrou : `tests/e2e/notification-message.spec.js` (12), dont ④ bis qui RÉINJECTE le doublon et ① ter la divergence d'environnement — **en CI le VRAI SDK se charge, et `supa.functions` y est un GETTER de prototype** : le faux client d'une suite doit s'y poser par `Object.defineProperty`, une affectation échoue EN SILENCE (vert en local, rouge en CI).
@@ -1371,3 +1372,52 @@ au deuxième passage il levait après `closeModal`, avant `startDirectMessage`.
 - ⚠️ `npm run audit:globals` ne regardait une affectation `window.X = …` que face à une `function X` d'un
   AUTRE fichier. Il lit maintenant aussi le même fichier, dans tous les `js/*` : réinjecté, le défaut sort
   en rouge (2 affectations) ; aucune autre dans le dépôt.
+
+## 🔔 CHAQUE MESSAGE PRÉVIENT — la fenêtre de 5 minutes est retirée, la cloche regroupe par conversation (2026-12-21)
+
+**Demande** (Benjamin) : « rajoute les notifications pour tous les messages, même ceux des groupes et des
+événements ».
+
+**Mesure** (production, 21 jours) : privés et discussions d'activité (`evgrp_…`) étaient DÉJÀ notifiés —
+41 messages sur 44, et il n'existe aucun groupe hors activité. Deux des trois muets ont la même cause : la
+fenêtre anti-rafale, une notification par conversation et par expéditeur toutes les 5 minutes, tenue DEUX
+fois (`window._msgNotifDerniere` dans le navigateur, `debit_ecritures` dans `notifier_message_conversation`).
+Le 21/12 à 19 h 22, discussion d'une activité : trois messages en une minute, une notification. Le troisième
+muet (un privé du 09/12, 70 min après le précédent) n'a pas cette cause et reste inexpliqué.
+
+**Correctif** : la fenêtre part des deux côtés — `_notifierMessage` (app-08) appelle la base à chaque message,
+et `migrations/migration_notifier_chaque_message_2026-12-21.sql` réécrit la fonction sans la lecture de fenêtre
+(retour arrière : `…_retour_2026-12-21.sql`). Le client d'abord, sans prérequis : la base d'avant lui répond
+« fenetre », sans erreur. Ce qui borne encore une rafale : 20 diffusions par minute et par compte et le budget du
+jour en lignes (base), puis les plafonds de `notify-call` ci-dessous.
+
+- ⚠️ **Les plafonds de push étaient cachés par la fenêtre** (relevé à la relecture `audit-passio`). `reserverPush`
+  comptait tous les genres ensemble : 10 pushes par heure d'une même personne — le 11e message ne sonnait
+  plus, et une organisatrice bavarde perdait la push de son ANNULATION. Les messages ont leur budget, disjoint
+  (180 par heure et par destinataire, 60 par couple ; le reste garde 30 et 10). Et chaque message invoque
+  `notify-call`, dont le plafond (20/min, 200/h) couvre aussi les APPELS : les messages ont leur seau
+  (`notify-call-messages`, 30/min, 600/h) — le corps est lu avant le plafond pour le choisir.
+
+- ⚠️ **Sur le téléphone, rien ne s'empile** : toute push de message porte l'étiquette `passio-notif-message`
+  (`sw.js`, `renotify`) — la suivante REMPLACE la précédente et sonne.
+- ⚠️ **La cloche, elle, s'empilait** : une ligne par message. `_regrouperNotifs` tient désormais les messages
+  d'une conversation sur UNE ligne (« Léa t'a envoyé 3 messages », « 3 nouveaux messages dans <groupe> » —
+  on ne compte que les NON LUS quand il y en a, et la pastille compte une conversation une fois),
+  et ouvrir la conversation — ou toucher la ligne — les marque TOUS lus, en base en un appel
+  (`marquerNotifsMessageLues`). Avant, seule la ligne touchée l'était.
+- ⚠️ **Une discussion bavarde chassait le reste** : la cloche lisait les 30 dernières lignes, tous genres
+  confondus, et en gardait 50. `supaLoadNotifications` lit les messages À PART (40) du reste (30), et
+  `_bornerNotifs` compte 50 LIGNES — une conversation = une ligne, 20 messages gardés au plus. Une des deux
+  lectures en échec = rien de lu (une moitié effacerait l'autre). Limite connue : les 40 messages lus sont
+  les plus récents toutes conversations confondues, une seule très active peut encore en masquer d'autres.
+- ⚠️ Un message lu EN DIRECT : la notification d'une conversation OUVERTE à l'écran arrive « lue »
+  (`mergeSupaNotifs`), et l'est en base. Décidé sur l'écran de l'appareil, jamais sur la charge d'un message
+  diffusé (un membre peut la forger). `openConversation` ne pose `_openedConvId` qu'une fois la conversation
+  TROUVÉE (introuvable, rien n'est ouvert). Limite connue : onglet caché, conversation restée ouverte = lu.
+- Le texte poussé ne distingue toujours pas une discussion d'activité d'un groupe (« … a écrit dans un
+  groupe ») : il est dérivé à trois endroits (fonction, déclencheur de texte, `lien-metier.js`), hors de ce lot.
+
+Verrous : `notification-message.spec.js` ② ② bis ⑨ ⑩ ⑩ bis ⑩ ter ⑪ ⑫, `rencontrer-diffusion.spec.js` ① bis,
+`tests/unit/lien-metier.test.mjs` (budget des messages), `notify-call-chemins.test.mjs` ⑮ bis, banc
+`tests/sql/migration-rencontrer-diffusion.test.sh` ⑤ (le défaut reproduit avant, 3 sur 3 après, sourdine,
+plafond par compte, garde d'empreinte, retour).

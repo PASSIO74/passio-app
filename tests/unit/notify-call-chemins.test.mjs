@@ -327,7 +327,23 @@ test("⑭ VAPID absent : 500 explicite, rien n'est poussé", async () => {
   assert.equal(pousse().length, 0);
 });
 
-test("⑮ plafond dépassé : 429, avant même la lecture du corps et le lien métier", async () => {
+test("⑮ bis (2026-12-21) — les messages ont LEUR seau : une conversation soutenue ne fait plus refuser un appel", async () => {
+  remettre();
+  banc.diffusion = DIFFUSION(2);
+  await appeler({ type: "diffusion", genre: "message", refId: "grp_d", msgId: "msg_d" });
+  assert.deepEqual(banc.appels.filter((a) => a.table === "plafond").map((a) => [a.nom, a.plafond]),
+    [["notify-call-messages", { parMinute: 30, parHeure: 600 }]]);
+  assert.deepEqual(banc.appels.find((a) => a.table === "reserverPush").args[6], { genre: "message" }, "le budget de push des messages");
+  // Tout le reste garde le seau commun : une diffusion d'activité, une notification, un appel.
+  for (const corps of [{ type: "diffusion", genre: "event_cancelled", refId: "ev_d" }, { type: "notif", toUserId: LUI }, { toUserId: LUI, callId: "c1" }, { type: "diffusion" }]) {
+    remettre();
+    await appeler(corps);
+    assert.deepEqual(banc.appels.filter((a) => a.table === "plafond").map((a) => [a.nom, a.plafond])[0],
+      ["notify-call", { parMinute: 20, parHeure: 200 }], JSON.stringify(corps));
+  }
+});
+
+test("⑮ plafond dépassé : 429, avant le lien métier et tout envoi", async () => {
   remettre();
   banc.plafond = { ok: false };
   const r = await appeler({ type: "notif", toUserId: LUI });

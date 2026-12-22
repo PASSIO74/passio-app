@@ -6728,10 +6728,12 @@ async function openConversation(convId) {
   if (sp) { sp.classList.remove("open"); sp.style.transform = "translateX(100%)"; sp.style.display = "none"; sp.style.pointerEvents = "none"; }
   // Réinitialise un éventuel contexte de réponse d'une conversation précédente.
   if (window._replyTo) { window._replyTo = null; try { _renderReplyBar(); } catch(e) {} }
-  window._openedConvId = convId;
   var convs = getConversations();
   var c = convs.find(function(x) { return x.id === convId; });
+  // Introuvable : RIEN n'est ouvert — ne pas la déclarer ouverte (ses prochaines
+  // notifications de message arriveraient « lues », `mergeSupaNotifs`, 2026-12-21).
   if (!c) { console.warn("openConversation: conv not found:", convId); return; }
+  window._openedConvId = convId;
   // 1ʳᵉ ouverture d'une conversation : proposer les notifications d'appel pour
   // pouvoir RECEVOIR un appel même app fermée (geste utilisateur = autorisé).
   // LOT-29 (audit UX/UI du 2026-11-10, MSG-C25) : la demande du SYSTÈME partait
@@ -6908,6 +6910,8 @@ async function openConversation(convId) {
   _subscribeTyping(convId);
   // Accusés de lecture réels : je marque comme lu + je charge l'état de l'autre.
   try { if (typeof supaMarkRead === "function") supaMarkRead(convId); } catch(e) {}
+  // Ses notifications de message sont lues avec elle (cloche, 2026-12-21).
+  try { if (typeof marquerNotifsMessageLues === "function") marquerNotifsMessageLues(convId); } catch(e) {}
   try { if (typeof supaLoadOtherRead === "function") supaLoadOtherRead(convId); } catch(e) {}
 
   // ⚠️ NE PAS DONNER LE FOCUS AU CHAMP SUR UN APPAREIL TACTILE.

@@ -12,9 +12,16 @@
 // (→ `openConversation`) la connaissent depuis toujours.
 //
 // Ce que cette suite exige : une notification par message envoyé, UNE SEULE
-// (l'identifiant déterministe empêche le doublon local + serveur), pas dix pour
-// une rafale, une cible qui ouvre la conversation, et une pastille de non-lus
-// recalculée depuis `conv_reads` au rechargement.
+// (l'identifiant déterministe empêche le doublon local + serveur), une cible qui
+// ouvre la conversation, et une pastille de non-lus recalculée depuis
+// `conv_reads` au rechargement.
+//
+// 2026-12-21 (Benjamin : « les notifications pour tous les messages, même ceux
+// des groupes et des événements ») : la fenêtre de 5 minutes est RETIRÉE — chaque
+// message prévient (②). En échange la cloche tient les messages d'une même
+// conversation sur UNE ligne (⑨), les marque lus quand on l'ouvre (⑩), ne
+// laisse pas une discussion bavarde chasser le reste (⑪) et lit les messages à
+// part (⑫).
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
 
@@ -121,29 +128,32 @@ test.describe("Notification d'un message privé", () => {
     expect(push).toHaveLength(1);
   });
 
-  test("② une rafale de messages n'allume le téléphone qu'une fois", async ({ page }) => {
+  test("② CHAQUE message prévient : cinq messages de suite, cinq notifications et cinq pushes", async ({ page }) => {
     await bootOnboarded(page);
-    const n = await page.evaluate(async (fake) => {
+    const r = await page.evaluate(async (fake) => {
       eval(fake);
       window.__reponses["conv_members"] = { data: [{ user_id: MY_UID }, { user_id: "u_leane" }], error: null };
       for (var i = 0; i < 5; i++) await _notifierMessage("conv_1", "msg_" + i);
-      return window.__inserts.filter((x) => x.table === "notifications").length;
+      var lignes = window.__inserts.filter((x) => x.table === "notifications").map((x) => x.row.id);
+      return { lignes: lignes, push: window.__push.length, fenetre: typeof window._msgNotifDerniere + "|" + typeof MSG_NOTIF_FENETRE_MS };
     }, FAUX_SUPA);
-    expect(n).toBe(1);
+    // Le défaut du 21/12 : une seule sur cinq (fenêtre de 5 minutes par conversation).
+    expect(r.lignes).toHaveLength(5);
+    expect(new Set(r.lignes).size).toBe(5);
+    expect(r.push).toBe(5);
+    // La fenêtre est partie avec tout ce qui la visait.
+    expect(r.fenetre).toBe("undefined|undefined");
   });
 
-  test("② bis — un message reçu rouvre la fenêtre : la relance suivante sonne", async ({ page }) => {
+  test("② bis — même chose dans un groupe ou la discussion d'une activité : chaque message, chaque membre", async ({ page }) => {
     await bootOnboarded(page);
     const n = await page.evaluate(async (fake) => {
       eval(fake);
-      window.__reponses["conv_members"] = { data: [{ user_id: MY_UID }, { user_id: "u_leane" }], error: null };
-      await _notifierMessage("conv_1", "msg_0");
-      // L'autre répond → `_handleIncomingConvMessage` remet la fenêtre à zéro.
-      delete window._msgNotifDerniere["conv_1"];
-      await _notifierMessage("conv_1", "msg_1");
+      window.__reponses["conv_members"] = { data: [{ user_id: MY_UID }, { user_id: "u_a" }, { user_id: "u_b" }], error: null };
+      for (var i = 0; i < 3; i++) await _notifierMessage("evgrp_1", "msg_g" + i);
       return window.__inserts.filter((x) => x.table === "notifications").length;
     }, FAUX_SUPA);
-    expect(n).toBe(2);
+    expect(n).toBe(6);
   });
 
   test("③ un groupe reçoit une notification PAR membre, avec des identifiants distincts", async ({ page }) => {
@@ -205,6 +215,224 @@ test.describe("Notification d'un message privé", () => {
       return vu;
     });
     expect(ouvert).toBe("conv_42");
+  });
+
+  test("⑨ la cloche tient les messages d'une conversation sur UNE ligne, qui dit leur nombre", async ({ page }) => {
+    await bootOnboarded(page);
+    const r = await page.evaluate(() => {
+      var t = Date.now();
+      var n = function (id, conv, de, il, lu) {
+        return { id: id, kind: "message", refId: conv, fromId: de, text: "x", createdAt: t - il, unread: !lu, fromSupabase: true, emoji: "✉️" };
+      };
+      conversationsState = [
+        { id: "conv_p", isGroup: false, userId: "u_leane", userName: "Léane", messages: [] },
+        { id: "evgrp_a", isGroup: true, groupName: "Rando <b>du</b> lac", userIds: [], messages: [] },
+      ];
+      var liste = [
+        n("n1", "conv_p", "u_leane", 1000), n("n2", "conv_p", "u_leane", 2000), n("n3", "conv_p", "u_leane", 3000, true),
+        n("n4", "evgrp_a", "u_a", 4000), n("n5", "evgrp_a", "u_b", 5000),
+        n("n6", "conv_seule", "u_c", 6000),
+        { id: "l1", kind: "like", refId: "p1", fromId: "u_a", text: "a aimé", createdAt: t - 7000, unread: false },
+        // Conversation INCONNUE de la messagerie : le genre se lit dans le gabarit du serveur.
+        Object.assign(n("n7", "grp_inconnu", "u_a", 8000), { text: "Alex a écrit dans un groupe" }),
+        Object.assign(n("n8", "grp_inconnu", "u_b", 9000), { text: "Zoé a écrit dans un groupe" }),
+      ];
+      var g = _regrouperNotifs(liste);
+      var box = document.createElement("div");
+      box.innerHTML = _notifListHtml(liste);
+      var lignes = [].slice.call(box.querySelectorAll(".notif-row"));
+      return {
+        nb: g.length,
+        textes: lignes.map(function (l) { return l.querySelector(".notif-text").textContent.trim(); }),
+        nonLues: lignes.map(function (l) { return l.classList.contains("unread"); }),
+        balise: box.querySelectorAll(".notif-text b b").length,
+      };
+    });
+    expect(r.nb).toBe(5);
+    // Deux non lus et un lu : on ne compte que les non lus (pas « 3 messages »).
+    expect(r.textes[0]).toBe("Léane t'a envoyé 2 messages");
+    expect(r.textes[1]).toBe("2 nouveaux messages dans Rando <b>du</b> lac"); // le nom du groupe reste du TEXTE
+    expect(r.balise).toBe(0);
+    expect(r.textes[4]).toBe("2 nouveaux messages dans un groupe");
+    // Non lue si l'UN de ses messages l'est ; un message seul garde sa ligne.
+    expect(r.nonLues.slice(0, 3)).toEqual([true, true, true]);
+    expect(r.textes[2]).toBe("x");
+    // Expéditeur ET conversation inconnus : le texte du serveur (qui nomme), puis le nombre.
+    const repli = await page.evaluate(() => {
+      var t = Date.now();
+      var box = document.createElement("div");
+      box.innerHTML = _notifListHtml([1, 2].map(function (i) {
+        return { id: "r" + i, kind: "message", refId: "conv_nulle_part", fromId: "u_inconnu", text: "Zoé Martin t'a envoyé un message", createdAt: t - i, unread: true, fromSupabase: true };
+      }));
+      return box.querySelector(".notif-text").textContent.trim();
+    });
+    expect(repli).toBe("Zoé Martin t'a envoyé un message · 2 messages");
+    // Dix messages lus puis UN neuf : la ligne dit le neuf, pas « 11 nouveaux messages » ;
+    // tous lus : le nombre gardé. La pastille compte une conversation UNE fois.
+    const suite = await page.evaluate(() => {
+      var t = Date.now(), liste = [];
+      conversationsState = [{ id: "evgrp_k", isGroup: true, groupName: "Rando", userIds: [], messages: [] }];
+      for (var i = 0; i < 11; i++) liste.push({ id: "k" + i, kind: "message", refId: "evgrp_k", fromId: "u_a", text: "Alex a écrit dans un groupe", createdAt: t - i, unread: i === 0, fromSupabase: true });
+      var lire = function (l) { var b = document.createElement("div"); b.innerHTML = _notifListHtml(l); return b.querySelector(".notif-text").textContent.trim(); };
+      var unNeuf = lire(liste);
+      state.notifications = liste.concat([{ id: "j1", kind: "like", refId: "p1", fromId: "u_b", text: "a aimé", createdAt: t - 50, unread: true }]);
+      liste[1].unread = true; liste[2].unread = true;
+      var pastille = unreadCount();
+      liste.forEach(function (x) { x.unread = false; });
+      return { unNeuf: unNeuf, pastille: pastille, tousLus: lire(liste) };
+    });
+    expect(suite.unNeuf).toBe("Alex a écrit dans un groupe");
+    expect(suite.pastille).toBe(2);   // trois messages non lus d'UNE conversation + un j'aime
+    expect(suite.tousLus).toBe("11 nouveaux messages dans Rando");
+  });
+
+  test("⑩ ouvrir la conversation (ou toucher sa ligne) marque TOUS ses messages lus, en base aussi", async ({ page }) => {
+    await bootOnboarded(page);
+    const r = await page.evaluate(() => {
+      var marques = [];
+      window.supaMarkNotifsSeen = function (ids) { marques.push(ids.slice().sort()); };
+      window.supaMarkNotifSeen = function () {};
+      var pose = function () {
+        state.notifications = ["a", "b", "c"].map(function (x, i) {
+          return { id: "n_" + x, kind: "message", refId: i < 2 ? "conv_1" : "conv_2", fromId: "u_leane", text: "m", createdAt: Date.now() - i, unread: true, fromSupabase: true };
+        });
+      };
+      pose();
+      var n1 = marquerNotifsMessageLues("conv_1");
+      var apres1 = state.notifications.map(function (x) { return x.unread; });
+      var n1bis = marquerNotifsMessageLues("conv_1");
+      // Toucher la ligne regroupée : la tête ET les autres messages de la conversation.
+      pose();
+      window.openConversation = function () {};
+      clickNotif("n_a");
+      return { n1: n1, apres1: apres1, n1bis: n1bis, marques: marques, apresClic: state.notifications.map(function (x) { return x.unread; }),
+               vues: ["n_a", "n_b", "n_c"].map(function (i) { return state.user.seenNotifIds.indexOf(i) > -1; }) };
+    });
+    expect(r.n1).toBe(2);
+    expect(r.apres1).toEqual([false, false, true]);   // l'autre conversation reste non lue
+    expect(r.n1bis).toBe(0);                          // rien à refaire : aucun appel de plus
+    expect(r.marques).toEqual([["n_a", "n_b"], ["n_a", "n_b"]]);
+    expect(r.apresClic).toEqual([false, false, true]);
+    expect(r.vues).toEqual([true, true, false]);
+  });
+
+  test("⑩ bis — openConversation marque les notifications de SA conversation", async ({ page }) => {
+    await bootOnboarded(page);
+    const r = await page.evaluate(async () => {
+      conversationsState = [{ id: "conv_o", isGroup: false, userId: "u_leane", userName: "Léane", messages: [{ id: "m1", from: "u_leane", text: "coucou", at: Date.now() }] }];
+      state.notifications = [
+        { id: "n_o1", kind: "message", refId: "conv_o", fromId: "u_leane", text: "m", createdAt: Date.now(), unread: true },
+        { id: "n_x1", kind: "message", refId: "conv_x", fromId: "u_b", text: "m", createdAt: Date.now(), unread: true },
+      ];
+      try { openConversation("conv_o"); } catch (e) { return { erreur: String(e && e.message) }; }
+      await new Promise(function (ok) { setTimeout(ok, 500); });
+      return { lus: state.notifications.map(function (x) { return x.id + ":" + x.unread; }) };
+    });
+    expect(r.erreur).toBeUndefined();
+    expect(r.lus).toEqual(["n_o1:false", "n_x1:true"]);
+    // Conversation INTROUVABLE : rien ne s'ouvre, donc rien n'est « ouvert » — sinon ses
+    // prochaines notifications arriveraient lues (`mergeSupaNotifs`) sans jamais avoir été vues.
+    const fantome = await page.evaluate(() => {
+      window._openedConvId = null;
+      try { openConversation("conv_pas_encore_chargee"); } catch (e) {}
+      return window._openedConvId;
+    });
+    expect(fantome).toBeNull();
+  });
+
+  test("⑩ ter — conversation OUVERTE : la notification de son message arrive lue, celle d'une autre non", async ({ page }) => {
+    await bootOnboarded(page);
+    const r = await page.evaluate(() => {
+      var marques = [];
+      window.supaMarkNotifsSeen = function (ids) { marques.push(ids.slice()); };
+      state.notifications = [];
+      var n = function (id, conv) { return { id: id, kind: "message", refId: conv, fromId: "u_leane", text: "Léane t'a envoyé un message", createdAt: Date.now(), unread: true, fromSupabase: true, emoji: "✉️" }; };
+      window._openedConvId = "conv_ouverte";
+      mergeSupaNotifs([n("n_ouv", "conv_ouverte"), n("n_autre", "conv_fermee")]);
+      var pendant = state.notifications.map(function (x) { return x.id + ":" + x.unread; }).sort();
+      // Conversation refermée : la suivante sonne de nouveau.
+      window._openedConvId = null;
+      mergeSupaNotifs([n("n_ouv2", "conv_ouverte")]);
+      return { pendant: pendant, marques: marques, apres: state.notifications.find(function (x) { return x.id === "n_ouv2"; }).unread };
+    });
+    expect(r.pendant).toEqual(["n_autre:true", "n_ouv:false"]);
+    expect(r.marques).toEqual([["n_ouv"]]);
+    expect(r.apres).toBe(true);
+  });
+
+  test("⑪ une discussion bavarde ne chasse pas le reste de la cloche (50 LIGNES, pas 50 messages)", async ({ page }) => {
+    await bootOnboarded(page);
+    const r = await page.evaluate(() => {
+      var t = Date.now(), liste = [];
+      for (var i = 0; i < 60; i++) liste.push({ id: "m" + i, kind: "message", refId: "evgrp_b", fromId: "u_a", text: "m", createdAt: t - i, unread: true });
+      for (var j = 0; j < 55; j++) liste.push({ id: "k" + j, kind: "like", refId: "p" + j, fromId: "u_b", text: "a aimé", createdAt: t - 1000 - j, unread: false });
+      for (var k = 0; k < 3; k++) liste.push({ id: "v" + k, kind: "message", refId: "conv_vieille", fromId: "u_c", text: "m", createdAt: t - 5000 - k, unread: true });
+      var g = _bornerNotifs(liste);
+      return {
+        messages: g.filter(function (x) { return x.refId === "evgrp_b"; }).length,
+        jaime: g.filter(function (x) { return x.kind === "like"; }).length,
+        vieille: g.filter(function (x) { return x.refId === "conv_vieille"; }).length,
+        lignes: _regrouperNotifs(g).length,
+        max: NOTIF_MESSAGES_PAR_CONV,
+      };
+    });
+    expect(r.messages).toBe(r.max);  // 20 gardés sur 60, pour UNE ligne
+    expect(r.jaime).toBe(49);        // l'ancien `slice(0, 50)` n'en gardait AUCUN
+    expect(r.vieille).toBe(0);       // au-delà des 50 lignes : rien, pas même une suite sans tête
+    expect(r.lignes).toBe(50);
+  });
+
+  test("⑫ la cloche lit les messages À PART : trente messages ne cachent plus un abonnement", async ({ page }) => {
+    await bootOnboarded(page);
+    const r = await page.evaluate(async (fake) => {
+      eval(fake);
+      MY_UID = "7c6b5a49-3827-4165-9473-2b1a0f9e8d7c"; window.MY_UID = MY_UID;
+      var t = Date.now(), lectures = [];
+      var base = [];
+      for (var i = 0; i < 35; i++) base.push({ id: "n_m" + i, user_id: MY_UID, kind: "message", from_id: "u_a", ref_id: "evgrp_z", content: "A a écrit dans un groupe", seen: false, created_at: new Date(t - i * 1000).toISOString() });
+      base.push({ id: "n_f1", user_id: MY_UID, kind: "follow", from_id: "u_b", ref_id: null, content: "B s'est abonné", seen: false, created_at: new Date(t - 3600000).toISOString() });
+      _poser("from", function (table) {
+        var f = { eq: [], neq: [], limite: 0 };
+        var q = {
+          select: function () { return q; },
+          eq: function (c, v) { f.eq.push(c + "=" + v); return q; },
+          neq: function (c, v) { f.neq.push(c + "=" + v); return q; },
+          order: function () { return q; },
+          limit: function (n) { f.limite = n; return q; },
+          then: function (ok) {
+            lectures.push(table + " eq[" + f.eq.filter(function (x) { return x.indexOf("kind") === 0; }).join() + "] neq[" + f.neq.join() + "]");
+            var lignes = base.filter(function (l) {
+              return f.eq.every(function (x) { var p = x.split("="); return String(l[p[0]]) === p[1]; })
+                && f.neq.every(function (x) { var p = x.split("="); return String(l[p[0]]) !== p[1]; });
+            }).slice(0, f.limite || 1000);
+            return Promise.resolve({ data: lignes, error: null }).then(ok);
+          },
+        };
+        return q;
+      });
+      var ns = await supaLoadNotifications();
+      // L'ancienne lecture : les 30 plus récentes, tous genres confondus.
+      var ancienne = base.slice().sort(function (a, b) { return a.created_at < b.created_at ? 1 : -1; }).slice(0, 30);
+      return { lectures: lectures.sort(), abonnement: ns.some(function (n) { return n.id === "n_f1"; }), messages: ns.filter(function (n) { return n.kind === "message"; }).length,
+               avant: ancienne.some(function (l) { return l.id === "n_f1"; }) };
+    }, FAUX_SUPA);
+    expect(r.lectures).toEqual(["notifications eq[] neq[kind=message]", "notifications eq[kind=message] neq[]"]);
+    expect(r.avant).toBe(false);      // le défaut qu'aurait créé « chaque message prévient »
+    expect(r.abonnement).toBe(true);
+    expect(r.messages).toBe(35);
+    // UNE des deux lectures en échec : RIEN n'est rendu (une moitié ferait disparaître l'autre
+    // de la cloche, `mergeSupaNotifs` remplaçant les lignes du serveur par ce qu'il reçoit).
+    const panne = await page.evaluate(async () => {
+      supa.from = function () {
+        var genre = "";
+        var q = { select: function () { return q; }, eq: function (c, v) { if (c === "kind") genre = v; return q; }, neq: function () { return q; },
+          order: function () { return q; }, limit: function () { return q; },
+          then: function (ok) { return Promise.resolve(genre === "message" ? { data: null, error: { message: "timeout" } } : { data: [{ id: "n_f1", user_id: MY_UID, kind: "follow", seen: false, created_at: new Date().toISOString() }], error: null }).then(ok); } };
+        return q;
+      };
+      return (await supaLoadNotifications()).length;
+    });
+    expect(panne).toBe(0);
   });
 
   test("⑦ au rechargement, les messages reçus hors ligne restent NON LUS", async ({ page }) => {

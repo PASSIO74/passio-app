@@ -63,10 +63,18 @@ import { pousserConfirmations } from "../_shared/confirmations.js";
 // partent sans accusé, comme avant ; jamais une adresse inventée.
 const ACCUSE = adresseAccuse((n) => Deno.env.get(n)).accuse;
 
-// Par appelant : 20 pushes par minute, 200 par heure. Le client n'émet qu'une
-// push par conversation et par 5 min (anti-spam de _notifierMessage) plus les
-// appels ; un humain reste très loin de ce seuil, une boucle le touche en 3 s.
+// Par appelant : 20 pushes par minute, 200 par heure — appels, lives, notifications
+// sociales, diffusions d'activité. Un humain reste très loin de ce seuil, une
+// boucle le touche en 3 s.
 const PLAFOND = { parMinute: 20, parHeure: 200 };
+// ⚠️ LES MESSAGES ONT LEUR SEAU (2026-12-21, « chaque message prévient ») : chaque
+// message envoyé invoque désormais cette fonction (il n'y a plus de fenêtre de
+// 5 minutes par conversation). Dans le seau commun, une conversation soutenue
+// faisait refuser en 429 l'APPEL passé ensuite. La base borne déjà l'écriture des
+// lignes (20 diffusions par minute et par compte, `notifier_message_conversation`).
+// Le corps ne fait que CHOISIR le seau : la diffusion ne pousse que des lignes que
+// la base a écrites pour un message de l'appelant (`lignesDiffusion`).
+const PLAFOND_MESSAGES = { parMinute: 30, parHeure: 600 };
 
 /** Borne un champ texte affiché dans la notification ; `undefined` si vide. */
 function borne(v: unknown, max: number): string | undefined {
@@ -99,17 +107,26 @@ Deno.serve(async (req) => {
   if (userErr || !userData?.user) return json({ error: "Non authentifié" }, 401);
   const fromUid = userData.user.id;
 
-  // 1 bis. Plafond par appelant — avant de lire le corps et avant tout envoi.
+  // 1 bis. Plafond par appelant — avant tout envoi et avant toute lecture en base.
   // Le compte vit en base (analytics_events, service_role), pas dans l'isolat.
+  // Le corps est lu AVANT (2026-12-21) pour choisir le seau ; illisible, il reste
+  // compté dans le seau commun et rend son 400 ensuite, comme avant.
   const admin = createClient(
     Deno.env.get("SUPABASE_URL")!,
     Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
   );
-  const verdict = await verifierPlafondEnBase(admin, fromUid, "notify-call", PLAFOND);
+  let corpsLu: unknown = null, corpsIllisible = false;
+  try { corpsLu = await req.json(); } catch { corpsIllisible = true; }
+  const deMessage = !!corpsLu && typeof corpsLu === "object"
+    && (corpsLu as { type?: unknown }).type === "diffusion" && (corpsLu as { genre?: unknown }).genre === "message";
+  const verdict = deMessage
+    ? await verifierPlafondEnBase(admin, fromUid, "notify-call-messages", PLAFOND_MESSAGES)
+    : await verifierPlafondEnBase(admin, fromUid, "notify-call", PLAFOND);
   if (!verdict.ok) return reponsePlafond(verdict, corsHeaders);
 
   let body: { toUserId?: string; eventId?: string; callId?: string; liveId?: string; kind?: string; fromName?: string; fromEmoji?: string; type?: string; text?: string; emoji?: string; genre?: string; refId?: string; msgId?: string };
-  try { body = await req.json(); } catch { return json({ error: "Body invalide" }, 400); }
+  if (corpsIllisible) return json({ error: "Body invalide" }, 400);
+  body = corpsLu as typeof body;
   if (body?.type === "cle_web_push") return json({ publicKey: Deno.env.get("VAPID_PUBLIC_KEY") || null });
   // 1 ter. IDENTIFIANTS TURN (2026-11-09, `_shared/appels.js`) — `{ type: "ice" }`.
   // Servis aux appels ET aux lives : AVANT l'interrupteur des appels (un live en a
@@ -149,7 +166,7 @@ Deno.serve(async (req) => {
     const file = d.lignes.slice();
     const ouvrier = async () => {
       for (let l = file.shift(); l; l = file.shift()) {
-        if (!(await reserverPush(admin, l.id, l.user_id, 30, Date.now(), fromUid))) continue;
+        if (!(await reserverPush(admin, l.id, l.user_id, 30, Date.now(), fromUid, { genre: d.kind }))) continue;
         const { data: lesSiens } = await admin.from("push_subscriptions").select("endpoint, subscription").eq("user_id", l.user_id).limit(MAX_ABONNEMENTS_LUS);
         const abonnements = (lesSiens || []).filter((x) => endpointPushSur(x.subscription));
         if (!abonnements.length) continue;
@@ -232,7 +249,7 @@ Deno.serve(async (req) => {
     // (07/11) au 2026-11-09, la lecture levait une ReferenceError et TOUTE push
     // sociale rendait 500 (aucune notification n'était née entre-temps, donc aucune
     // perdue). Verrou : tests/unit/notify-call-chemins.test.mjs, qui EXÉCUTE ce chemin.
-    if (!(await reserverPush(admin, decision.id, toUserId, 30, Date.now(), fromUid))) return json({ ok: true, sent: 0, note: "aucun appareil abonné" });
+    if (!(await reserverPush(admin, decision.id, toUserId, 30, Date.now(), fromUid, { genre: decision.kind || "" }))) return json({ ok: true, sent: 0, note: "aucun appareil abonné" });
     texteServeur = decision.texte;
     kindServeur = decision.kind || "";
     refServeur = decision.refId || null;
