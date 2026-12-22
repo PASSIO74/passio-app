@@ -7978,6 +7978,14 @@ async function boot() {
         // Retour OAuth (Google) arrivé après le boot : finaliser + recharger dans l'app.
         if (event === "SIGNED_IN" && _oauthEnAttente) {
           localStorage.removeItem("passio_oauth_pending");
+          // ⚠️ L'ÉCRITURE D'ÉTAT SE FERME AVANT LA PREMIÈRE ATTENTE (2026-12-22) : `MY_UID` désigne
+          // déjà le compte, l'état local est encore celui du visiteur, et l'adoption n'arrive qu'après
+          // l'appel réseau du consentement. Rare avec Google (page rechargée) ; c'est le chemin NOMINAL
+          // de la connexion Apple, qui ne quitte pas la page.
+          try {
+            if (typeof _exigerRestaurationAvantEcriture === "function"
+                && _uidProprietaireEtat !== _uidSession) _exigerRestaurationAvantEcriture(_uidSession);
+          } catch (e) { console.warn("protection OAuth:", e); }
           setTimeout(async () => {
             // ⚠️ LE CONSENTEMENT AUX CGU SE POSE ICI, ET AVANT L'ADOPTION, parce
             // que l'adoption RECHARGE la page : tout ce qui n'est pas fait avant
@@ -8542,7 +8550,7 @@ async function _insertProfilMinimalSiAbsent(uname, g) {
       const choix = user?.user_metadata?.passio_signup_handle;
       if (typeof choix === "string" && !refusIdentifiant(choix)) {
         ligne.handle = choix;
-      } else if (user?.app_metadata?.provider === "google") {
+      } else if (user?.app_metadata?.provider === "google" || user?.app_metadata?.provider === "apple") {
         if (!user.user_metadata?.cgu_accepted_at || consentementRequis()) {
           _identifiantApresConsentementUid = ligne.id;
           return false;

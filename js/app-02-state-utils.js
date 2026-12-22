@@ -7796,7 +7796,10 @@ function _attendreJetonApple(empreinte) {
 async function onbAppleAuth() {
   if (_appleEnCours) return;
   if (!appleDisponible()) { _showAuthMsg("La connexion avec Apple n'est disponible que dans l'application iPhone.", "error"); return; }
-  if (_authMode === "signup" && !document.getElementById("authConsent")?.checked) {
+  // La porte est FIGÉE avant toute attente : l'onglet peut changer pendant que la fenêtre d'Apple
+  // s'ouvre, et la case n'a été contrôlée que pour celui-ci (AUTH-03).
+  const _mode = _authMode;
+  if (_mode === "signup" && !document.getElementById("authConsent")?.checked) {
     _showAuthMsg("Pour créer ton compte, accepte les conditions générales et la politique de confidentialité.", "error");
     _amenerConsentementAuxYeux();
     return;
@@ -7816,7 +7819,7 @@ async function onbAppleAuth() {
     if (!rendu.jeton) { _showAuthMsg("La connexion avec Apple n'a pas abouti. Réessaie.", "error"); return; }
     try { localStorage.setItem("passio_oauth_pending", "1"); } catch (e) {}
     try { localStorage.removeItem("passio_oauth_cgu"); } catch (e) {}
-    if (_authMode === "signup") {
+    if (_mode === "signup") {
       try {
         localStorage.setItem("passio_oauth_cgu", JSON.stringify({
           cgu_version: PASSIO_CGU_VERSION,

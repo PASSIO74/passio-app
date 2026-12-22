@@ -1093,7 +1093,12 @@ Exigé par l'App Store (règle 4.8) dès qu'une connexion tierce (Google) est pr
 - ⚠️ L'écouteur `SIGNED_IN` n'existe que si `boot()` n'a trouvé aucune session. Google ne le voit pas
   (il recharge la page) ; ici, si personne n'a consommé `passio_oauth_pending` 800 ms après l'échange,
   `onbAppleAuth` recharge et `boot()` finalise (trouvé par la contre-revue du 2026-12-21).
-- Verrou : `tests/unit/connexion-apple.test.mjs` (7).
+- Trois défauts trouvés par la contre-revue du 2026-12-22 et corrigés : l'onglet relu APRÈS la fenêtre
+  d'Apple fabriquait un accord (porte figée, ⑧) ; l'état du visiteur pouvait partir sous le compte pendant
+  l'appel du consentement (écriture fermée avant, ⑨) ; le profil public naissait avant l'accord (⑩).
+- Dettes de cette contre-revue : ni départ ni refus Apple au pilotage ; bouton muet jusqu'à 3 min si le
+  natif ne répond pas ; révocation du jeton Apple à la suppression du compte, à vérifier avant la soumission.
+- Verrou : `tests/unit/connexion-apple.test.mjs` (10).
 - « apple » est la septième valeur de `PORTES_EXCEPTION_AUTH` (2026-12-22) : absente de la liste, la porte
   Apple serait remontée « autre » au pilotage. Trouvé par la suite ⑬ de `telemetrie-inscription.spec.js`.
 - Dettes connues, non traitées : l'écran de connexion AVEC le bouton Apple n'est mesuré par aucune

@@ -9,6 +9,9 @@
 //   ⑥ refus de Supabase : les deux clés transitoires sont retirées, un message s'affiche ;
 //   ⑦ session obtenue sans écouteur SIGNED_IN (session déjà là au démarrage) : la page se recharge ;
 //      avec l'écouteur, elle ne se recharge pas une seconde fois.
+//   ⑧ onglet changé pendant que la fenêtre d'Apple s'ouvre : aucun accord fabriqué ;
+//   ⑨ app-08 : l'écriture d'état est fermée AVANT l'attente du consentement ;
+//   ⑩ app-08 : un compte Apple neuf attend l'accord avant la création de son profil, comme Google.
 // Mutations éprouvées : envoyer le nombre à l'application au lieu de l'empreinte (③ rougit),
 // mémoriser l'accord en connexion (③), ne pas retirer le drapeau sur refus (⑥).
 import { test } from "node:test";
@@ -142,4 +145,26 @@ test("⑦ sans écouteur SIGNED_IN, la page se recharge ; avec lui, non", async 
   await refus.bac.onbAppleAuth();
   await attendre(950);
   assert.equal(refus.recharges, 0);
+});
+
+test("⑧ l'onglet change pendant l'attente : la case non cochée ne devient pas un accord", async () => {
+  const b = banc({ mode: "signin", coche: false });
+  const depart = b.bac.onbAppleAuth();
+  b.bac._authMode = "signup";
+  await depart;
+  assert.equal(b.supa.length, 1);
+  assert.equal(b.stock.has("passio_oauth_cgu"), false);
+});
+
+const app08 = fs.readFileSync("js/app-08-ui-modals-tour.js", "utf8");
+test("⑨ retour OAuth : l'écriture d'état est fermée avant l'attente du consentement", () => {
+  const i = app08.indexOf('if (event === "SIGNED_IN" && _oauthEnAttente) {');
+  assert.ok(i > 0);
+  const garde = app08.indexOf("_exigerRestaurationAvantEcriture(_uidSession)", i);
+  const attente = app08.indexOf("await _poserConsentementOAuth()", i);
+  assert.ok(garde > i && garde < attente);
+});
+
+test("⑩ un compte Apple neuf attend l'accord avant la création de son profil", () => {
+  assert.match(app08, /provider === "google" \|\| user\?\.app_metadata\?\.provider === "apple"\) \{\s*if \(!user\.user_metadata\?\.cgu_accepted_at/);
 });
