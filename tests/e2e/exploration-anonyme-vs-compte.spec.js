@@ -427,8 +427,11 @@ test.describe("Exploration anonyme puis connexion à un vrai compte", () => {
       };
     });
     await Promise.all([
-      page.waitForEvent("framenavigated", frame => frame === page.mainFrame()),
-      page.evaluate(() => { onbDoAuth(); }),
+      // L'événement load exige un nouveau document, contrairement à un hash.
+      page.waitForEvent("load"),
+      page.evaluate(() => { onbDoAuth(); }).catch(err => {
+        if (!/Execution context was destroyed/i.test(err.message)) throw err;
+      }),
     ]);
     await page.waitForFunction(() => window.PassioFirstRun && window._etatCompteCharge === true);
     expect(await page.evaluate(() => !!window._supaReal)).toBe(false);
@@ -504,7 +507,7 @@ test.describe("Exploration anonyme puis connexion à un vrai compte", () => {
 
   test("une restauration tardive préserve les passions du compte après le délai de reprise", async ({ page }) => {
     await ouvrirEnRestauration(page);
-    await page.clock.runFor(10000); // dépasser les 12 reprises sans attente réelle
+    await page.clock.runFor(10000); // l'attente de restauration survit au délai habituel
     const prefs = () => page.evaluate(() => JSON.parse(localStorage.getItem("passio_first_run_v1")));
     expect((await prefs()).migre).toBe(false);
     expect(await page.evaluate(() => state.selectedFeedPassions.includes("moto"))).toBe(false);
