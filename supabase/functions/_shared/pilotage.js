@@ -77,8 +77,13 @@ export const LABEL_SENTINELLE_PARTIELLE = "sentinelle-partielle";
 export const sentinellePartielle = (issues) => (Array.isArray(issues) ? issues : [])
   .find((i) => !!i && !i.pr && Array.isArray(i.labels) && i.labels.includes(LABEL_SENTINELLE_PARTIELLE)) || null;
 
+// LA COPIE DE TEST A DÉCROCHÉ (2026-12-22) : veille-production.yml tient UNE note sous ce label tant que
+// la structure du staging n'est plus celle de la production (scripts/lib/parite-schema.mjs). Ni `veille` ni
+// `humain` : la remettre à niveau ne se fait que depuis le poste (ADR-012), aucun agent n'y peut rien.
+export const LABEL_COPIE_TEST = "copie-test";
+
 /** Les labels d'issues qui intéressent le pilote. */
-export const LABELS_SUIVIS = ["sentinelle", "veille", "humain", "moderation", "digest", "recidive", "reparation", LABEL_SENTINELLE_PARTIELLE];
+export const LABELS_SUIVIS = ["sentinelle", "veille", "humain", "moderation", "digest", "recidive", "reparation", LABEL_SENTINELLE_PARTIELLE, LABEL_COPIE_TEST];
 
 const borne = (s, n) => { const t = String(s == null ? "" : s).replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n) + "…" : t; };
 
@@ -915,6 +920,7 @@ export function aFaire(d, maintenant = Date.now()) {
     if (i.pr) continue;
     const labels = Array.isArray(i.labels) ? i.labels : [];
     const base = { id: "issue:" + i.numero, depuis: i.depuis || null, url: urlGithub(i.url), reference: "#" + i.numero + " · " + i.titre };
+    if (labels.includes(LABEL_COPIE_TEST)) continue; // sa ligne vient après le filet
     if (i.pause) {
       ajoute({ ...base, prio: 2, etiquette: "Pause", titre: "La Sentinelle est en pause", quoi: "Elle n'ouvre plus d'enquête.", gestes: gestesGh ? [{ libelle: "Reprendre", corps: { action: "reprendre" } }] : [] });
       continue;
@@ -1219,6 +1225,18 @@ export function aFaire(d, maintenant = Date.now()) {
       gestes: gestesGh ? [{ libelle: "Relancer l'analyse", corps: { action: "relancer", cible: "sentinelle" } }] : [] });
     else ajoute({ ...base, prio, quoi: srF && srF.etat === "faite" ? "La Sentinelle a vérifié à " + heureMinute(srF.fini) + " sans rien trouver à corriger : ouvre les détails."
       : quoiRate(srF, "La Sentinelle analyse tout."), gestes: relancer("sentinelle") });
+  }
+  // La copie de test (LABEL_COPIE_TEST) : un geste sur le poste, dit en clair, et un lien vers la note — « À trier »,
+  // jamais « Régler » ni « Fermer » (refermée à la main, elle rouvrirait au passage suivant). APRÈS le filet : rien
+  // n'est cassé chez personne, et une note qui dure des jours ne doit pas priver un voyant orange de son bouton.
+  // Elle ne colore pas le voyant, comme le scan de sécurité.
+  const copie = issues.find((i) => i && !i.pr && Array.isArray(i.labels) && i.labels.includes(LABEL_COPIE_TEST));
+  if (copie) {
+    const url = urlGithub(copie.url);
+    ajoute({ id: "copie:test", prio: 1, etiquette: "À trier", depuis: copie.depuis || null, titre: "La copie de test a pris du retard",
+      quoi: "Sur ton PC : double-clique Remettre-copie-de-test.",
+      reference: "#" + copie.numero + " · " + copie.titre + ". Le fichier est dans le dossier PASSIO du Bureau. Les tests automatiques tournent sur cette copie : en retard, ils ne prouvent plus rien. Se referme seule une fois à niveau.",
+      url, gestes: url ? [{ libelle: "Ouvrir", principal: true, ouvrir: url }] : [] });
   }
   // Sans jeton, ce que le bouton ferait ne peut pas se faire : la ligne le dit, au lieu de promettre.
   if (d && (d.gestesGithub === false || jetonExpire)) for (const x of out) if (x.prio <= 1 && !x.enCours && !x.gestes.length) x.quoi = "Il faut d'abord le jeton GitHub.";

@@ -83,7 +83,7 @@ test("composerDigest : une PR critique sans contre-revue donne le geste exact `g
   assert.match(v.texte, /pull\/490/);
 });
 
-test("composerDigest : issues à geste humain (humain, recidive, moderation, disponibilite, veille, veille-muette, digest-muet, [SENTINELLE DISTANTE]) sont listées, une simple issue non", () => {
+test("composerDigest : issues à geste humain (humain, recidive, moderation, disponibilite, veille, veille-muette, digest-muet, copie-test, [SENTINELLE DISTANTE]) sont listées, une simple issue non", () => {
   // Mutation : LABELS_HUMAINS sans `recidive` → rougit.
   const issues = [
     // #500 a 30 h (> 6 h) : sans la garde « déjà listée par son label humain », elle serait AUSSI une enquête qui traîne (constat B-T04).
@@ -95,9 +95,10 @@ test("composerDigest : issues à geste humain (humain, recidive, moderation, dis
     { number: 505, title: "[SENTINELLE PAUSE]", labels: [], state: "open", createdAt: il_y_a(1), url: "u505" },
     { number: 506, title: "[VEILLE MUETTE] la veille de production n'a pas rendu de verdict", labels: ["veille-muette"], state: "open", createdAt: il_y_a(4), url: "u506" },
     { number: 507, title: "[DIGEST MUET] le digest du matin n'a pas été composé", labels: ["digest-muet"], state: "open", createdAt: il_y_a(20), url: "u507" },
+    { number: 508, title: "[COPIE DE TEST] 3 écarts avec la production", labels: ["copie-test"], state: "open", createdAt: il_y_a(50), url: "u508" },
   ];
   const v = composerDigest({ ...VIDE, issues }, VENDREDI);
-  assert.deepEqual(v.aFaire.map((a) => a.cle), ["issue:500", "issue:501", "issue:502", "issue:503", "issue:506", "issue:507"]);
+  assert.deepEqual(v.aFaire.map((a) => a.cle), ["issue:500", "issue:501", "issue:502", "issue:503", "issue:506", "issue:507", "issue:508"]);
   assert.match(v.aFaire[0].titre, /recidive, humain/);
   assert.match(v.aFaire[0].geste, /décision humaine/);
   assert.match(v.aFaire[1].geste, /npm run moderation/);
@@ -112,6 +113,8 @@ test("composerDigest : issues à geste humain (humain, recidive, moderation, dis
   assert.match(muette.geste, /ouvre le run lié.*SUPABASE_ACCESS_TOKEN/);
   assert.doesNotMatch(muette.geste, /netlify/);
   assert.match(v.aFaire.find((a) => a.cle === "issue:507").geste, /prochain digest composé/);
+  // La copie de test (2026-12-22) : le geste est un double-clic sur le poste.
+  assert.match(v.aFaire.find((a) => a.cle === "issue:508").geste, /double-clique Remettre-copie-de-test\.cmd/);
 });
 
 test("composerDigest : une enquête [SENTINELLE] ouverte > 6 h sans label humain est à débloquer ; à 3 h elle ne l'est pas encore", () => {

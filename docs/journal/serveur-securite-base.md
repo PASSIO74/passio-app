@@ -43,6 +43,7 @@
 - 💳 PAIEMENTS — LA PLACE D'UNE ACTIVITÉ PAYANTE, PAR STRIPE, 10 % POUR PASSIO (2026-12-21)
 - 🧹 L'HISTORIQUE DES TÂCHES pg_cron N'ÉTAIT JAMAIS PURGÉ — 75 Mo sur 189, purge planifiée à 7 jours (2026-12-21)
 - 🔔 `notifier_message_conversation` SANS FENÊTRE — chaque message prévient (2026-12-21)
+- 🪞 LA COPIE DE TEST A DÉCROCHÉ DEUX FOIS EN SILENCE — REMISE À NIVEAU D'UN DOUBLE-CLIC, COMPARÉE À CHAQUE VEILLE (2026-12-22)
 
 ---
 
@@ -2812,3 +2813,57 @@ EXECUTE à `authenticated` seulement : inchangés. Récit et côté client : `do
 - Volume : une ligne `notifications` par message ET par destinataire. Le budget du jour (6 000 lignes par
   expéditeur, 1 500 la première semaine) est le seul mur côté écriture ; la purge de ces lignes n'a pas
   été mesurée dans ce lot.
+
+## 🪞 LA COPIE DE TEST A DÉCROCHÉ DEUX FOIS EN SILENCE — REMISE À NIVEAU D'UN DOUBLE-CLIC, COMPARÉE À CHAQUE VEILLE (2026-12-22)
+
+La CI joue ses suites à comptes réels sur le staging ; le banc de charge aussi. Une migration appliquée à la
+production sans lui le fait dériver, et rien ne le disait : 17 jours (recalé le 07/11), puis 26. **Mesuré le
+22/12, en lecture seule des deux côtés** : 571 éléments manquaient (17 tables, 37 fonctions, 21 règles d'accès,
+243 droits…), 28 différaient, 34 étaient en trop.
+
+**Ce qui existe maintenant**
+- `scripts/lib/parite-schema.mjs` (pur) : une description de chaque élément, deux usages. `SQL_STRUCTURE` rend un
+  nom et une empreinte (la CI, la veille : le dépôt est public) ; `SQL_DEFINITIONS` y ajoute de quoi le recréer
+  (le poste seulement). Ce qui est comparé est exactement ce qui est réparé.
+- `scripts/recaler-copie-test.mjs` : UNE transaction qui ne touche que les écarts, sur la seule copie. La cible est
+  écrite en dur ; trois gardes (référence, nom du projet, et la base elle-même refuse si elle porte
+  `pilotage_veille`). Jamais de `cascade`. `scripts/Remettre-copie-de-test.cmd` le lance d'un double-clic.
+- L'alerte : signal `copie` de la veille, note `[COPIE DE TEST]`, ligne du téléphone (`docs/VEILLE_PRODUCTION.md`).
+
+**Pièges, tous vécus ce jour-là**
+- ⚠️ **NOS SCHÉMAS SE DÉDUISENT, ILS NE SE LISTENT PAS.** La première version comparait les trois schémas de la
+  production. À 15 h 55 UTC elle a dit « aucun écart » sur 3 358 éléments, et la CI a rougi au passage suivant :
+  `record "new" has no field "notification_geste"` à toute modification d'activité. La copie portait un quatrième
+  schéma, celui d'un essai, dont le déclencheur sur `events` lisait une colonne que l'outil venait de retirer.
+  Est à nous tout ce qui n'est ni à PostgreSQL ni à la plateforme ; et un déclencheur se compare dès qu'il touche
+  une de nos tables, où que vive sa fonction.
+- ⚠️ **LE JOURNAL SE LIT DANS LES DEUX SENS.** Celui de la copie nommait ce chantier, posé le 10/12 et jamais
+  poussé sur GitHub ; je n'avais regardé que ce qui manquait à la copie, et conclu à un vieil essai sans trace.
+  L'outil nomme désormais chaque essai, et refuse d'en retirer un de moins de trois jours sans `--ecraser-essai`.
+- **Une migration de données ne date pas un écart** (relecture) : une purge appliquée à la seule production il y a
+  un mois faisait sonner le premier écart normal, tolérance neutralisée. Ses tables temporaires n'y changent rien.
+  Et la remise à niveau n'apporte que la STRUCTURE d'une migration : son journal dit `structure`, pas `applique`.
+- **`replica identity using index` suit l'index** (relecture) : contrainte recréée, la table diffusée n'a plus
+  d'identité et refuse tout `update`. Elle est reposée même quand la table, elle, n'a pas changé.
+- **Un dossier de travail git déplacé ne se retrouve plus** : le deuxième double-clic s'est arrêté sur « missing but
+  already registered worktree », sans rien faire. Le lanceur extrait l'outil par `git archive`, et ne dit « Fini »
+  que devant un compte rendu neuf.
+- **La note est publique** (relecture) : ce que la seule copie porte (un chantier pas poussé, un correctif de
+  sécurité essayé avant la production) se compte sans être nommé. `node scripts/parite-copie-test.mjs` le nomme.
+- Un `revoke all on table` retire aussi les droits de COLONNE du rôle : ils sont tous reposés, même inchangés
+  (`events.address` n'est privée que par eux).
+- PostgreSQL ne rend pas toujours ce qu'il a lu : un `between` en tête d'une suite de `and` se relit avec une paire
+  de parenthèses que le texte rejoué n'a plus. L'empreinte normalise ce seul cas.
+- Une séquence d'identité se nomme par sa COLONNE (son nom diffère d'un projet à l'autre) ; `2^63 - 1` se lit en
+  texte, sinon JSON l'arrondit ; CRLF et LF sont la même fonction (piège du 07/11).
+- Une tâche planifiée qui appelle un projet ne vit que sur la production (doublon du 06/11) : son absence de la
+  copie est normale, sa présence non.
+
+**Ce qui n'est PAS comparé** : les données (le référentiel des passions compris), les propriétaires, les options de
+stockage des tables, les versions d'extensions, le détail d'un domaine ou d'un type intervalle, les Edge Functions,
+les réglages d'authentification, les secrets.
+
+Preuves : la production reconstruite à l'identique depuis une base vide (PostgreSQL 17) ; la copie rejouée dans
+ses deux états du 22/12, mêmes comptes d'écarts que le réel ; `tests/sql/recaler-copie-test.test.sh` (22 contrôles
+sur deux bases jetables, 20 défauts réinjectés, tous vus) ; `parite-schema` et `recaler-copie-test` (29 tests). Le
+22/12 à 18 h 12 UTC, pour de vrai : 3 361 éléments, aucun écart, même résultat mesuré depuis GitHub.

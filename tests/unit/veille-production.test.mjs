@@ -15,7 +15,9 @@ import {
   signalCode, signalFonctions, defautsDuCode, nomsDuCode, lireNomsDuCode, mesurerCode, mesurerFonctions, mesurer,
   CODE_FRAIS_H, CODE_NOMMES_MAX, CODE_TEXTE_MAX, CODE_GENRES_PAR_COMPTE, CODE_LIGNES_MAX,
   FONCTIONS_RELAIS_MIN, FONCTIONS_RELAIS_PART, FONCTIONS_RELAIS_ALERTE_MIN, FONCTIONS_RELAIS_ALERTE_PART, FONCTIONS_REFUS_MIN, FONCTIONS_TACHES_MAX,
+  signalCopie, mesurerCopie,
 } from "../../scripts/veille-production.mjs";
+import { COPIE_REF, PRODUCTION_REF, SQL_JOURNAL, SQL_STRUCTURE } from "../../scripts/lib/parite-schema.mjs";
 
 const H = 3600_000;
 // Moyenne lignes/heure Paris mesurée sur 7 j (F10) : la forme réelle du trafic.
@@ -485,12 +487,12 @@ test("scan (relecture de #866) : le scan n'entre JAMAIS dans le corps d'une [VEI
   assert.match(v.corps, /## Tous les signaux[\s\S]*\*\*crons\*\*/, "les autres signaux restent");
   for (const motif of [/\*\*scan\*\*/, /securite :/, /à trier par Benjamin/, /gitleaks/, /Sécurité de la chaîne/]) assert.doesNotMatch(v.corps, motif);
   assert.match(v.resume, /\[ATTENTION\] scan — securite : dernier scan complet en échec/, "le [TABLEAU] le dit toujours");
-  // Rien d'AUTRE que le scan n'en sort (seconde lecture de #863) : une ligne par signal sauf le scan, une attention comprise.
+  // Rien d'AUTRE que le scan (et la copie de test, 2026-12-22) n'en sort (seconde lecture de #863) : une ligne par signal, une attention comprise.
   // Mutations : `HORS_ISSUE` élargi à `base`, ou un filtre qui retire les attentions → rougit.
   const avecBase = verdictVeille({ crons: { ...crons, sauvegarde: { state: "active", dernierRunFin: il_y_a(2), planifies: { ...reussi, suite: 1, dernier: { conclusion: "failure", le: il_y_a(3) }, dernierSucces: { le: il_y_a(27) } } } }, scan,
     base: { anonStatus: 200, octets: 6.5 * 1024 ** 3, purgePlanifiee: true } }, now);
   const lignes = avecBase.corps.slice(avecBase.corps.indexOf("## Tous les signaux")).split("\n").filter((l) => /^- \[/.test(l));
-  assert.deepEqual(lignes.map((l) => /\*\*(\w+)\*\*/.exec(l)[1]).sort(), avecBase.signaux.map((x) => x.cle).filter((c) => c !== "scan").sort());
+  assert.deepEqual(lignes.map((l) => /\*\*(\w+)\*\*/.exec(l)[1]).sort(), avecBase.signaux.map((x) => x.cle).filter((c) => c !== "scan" && c !== "copie").sort());
   assert.ok(lignes.some((l) => l.startsWith("- [ATTENTION] **base**")), "une attention garde sa ligne : " + lignes.join(" | "));
 });
 
@@ -655,6 +657,7 @@ test("verdictVeille : des ATTENTION seules n'ouvrent pas d'issue ; une ALERTE do
     battement: { ligne: { created_at: new Date(now - 5 * 60e3).toISOString(), properties: { lectures: { sante: "ok", signalements: "ok", github: "ok", parcours: "ok" } } }, n24: 96 },
     code: { defauts: [], sansNom: 0, sansNomDernier: null },
     fonctions: { total: 96, n500: 0, nRelais: 2, nRefus: 0, sansReponse: 0, dernier500: null, taches: [] },
+    copie: { egales: true, compares: 3358, manquants: [], enTrop: [], differents: [], retard: [], avance: [] },
   };
   const vert = verdictVeille(base, now);
   assert.equal(vert.alerte, false);
@@ -675,8 +678,8 @@ test("verdictVeille : des ATTENTION seules n'ouvrent pas d'issue ; une ALERTE do
   assert.match(rouge.corps, /NETLIFY_AUTH_TOKEN/);
   assert.match(rouge.corps, /\[ok\] \*\*flux\*\*/);
   // Neuf signaux depuis le 2026-11-06 (le battement de la veille du pilotage) ; dix depuis le 12/11 : le scan de sécurité, à part ;
-  // douze depuis le 2026-12-22 : le petit effectif (`code`, `fonctions`).
-  assert.equal(rouge.signaux.length, 12);
+  // treize depuis le 2026-12-22 : le petit effectif (`code`, `fonctions`) et la copie de test (`copie`).
+  assert.equal(rouge.signaux.length, 13);
 });
 
 test("verdictVeille : une mesure en échec rend `unknown` avec sa raison (bornée), jamais « ok »", () => {
@@ -1307,4 +1310,51 @@ test("petit effectif : ce que les requêtes ont le droit de rendre — un compte
   assert.match(SQL.fonctionsAppels, /filter \(where r\.status_code between 400 and 499\)::int as "nRefus"/);
   assert.match(SQL.fonctionsTaches, /where r\.status_code in \(500, 546\) and j\.command ~\* 'net\[\.\]http'/);
   for (const k of ["codeDefauts", "fonctionsAppels", "fonctionsTaches"]) assert.equal(estSelectSeul(SQL[k]), true, k);
+});
+
+// ── La copie de test (2026-12-22) — la règle elle-même : tests/unit/parite-schema.test.mjs ──
+const COPIE_NOW = Date.parse("2026-12-22T16:00:00Z");
+const copieDecrochee = { egales: false, compares: 3358, manquants: [{ genre: "fonction", nom: "public.neuve()" }], enTrop: [], differents: [], retard: [{ fichier: "migrations/a.sql", empreinte: "e", le: "2026-11-26T10:09:26Z" }], avance: [] };
+
+test("copie de test : une attention au plus, jamais dans une [VEILLE] — « Régler » la confierait à un agent, qui n'a pas le droit de changer une base", () => {
+  assert.equal(signalCopie(undefined, COPIE_NOW).etat, "unknown");
+  assert.match(signalCopie({ erreur: "HTTP 401 sur api.supabase.com/database/query" }, COPIE_NOW).texte, /copie de test : lecture en échec \(HTTP 401/);
+  assert.equal(signalCopie({ ...copieDecrochee, retard: null }, COPIE_NOW).etat, "unknown", "journaux illisibles : ni un calme ni une attention");
+  assert.equal(signalCopie({ ...copieDecrochee, retard: [{ ...copieDecrochee.retard[0], le: "2026-12-22T09:00:00Z" }] }, COPIE_NOW).etat, "ok", "une migration en route");
+  // Mutation : `decrochee: "alert"` → une [VEILLE] s'ouvrirait, et le téléphone proposerait « Régler » → rougit.
+  assert.equal(signalCopie(copieDecrochee, COPIE_NOW).etat, "warn");
+  const seule = verdictVeille({ copie: copieDecrochee }, COPIE_NOW);
+  assert.equal(seule.alerte, false);
+  assert.match(seule.resume, /^\[ATTENTION\] copie — copie de test : 1 écart avec la production, 1 migration de retard depuis le 2026-11-26/m, "le [TABLEAU] la dit");
+  // Mutation : "copie" retirée de HORS_ISSUE → le corps d'une [VEILLE] ouverte pour autre chose la confierait → rougit.
+  const avecPanne = verdictVeille({ copie: copieDecrochee, base: { anonStatus: 503, octets: 1024 ** 3, purgePlanifiee: true } }, COPIE_NOW);
+  assert.equal(avecPanne.alerte, true);
+  assert.doesNotMatch(avecPanne.corps, /copie de test|Remettre-copie/);
+});
+
+test("copie de test : le verdict porte SA note — à tenir ouverte, à refermer, ou à laisser quand la mesure manque", () => {
+  // Mutation : `copie` retirée du rendu de verdictVeille → le workflow n'ouvre jamais la note → rougit.
+  const note = verdictVeille({ copie: copieDecrochee }, COPIE_NOW).copie;
+  assert.deepEqual([note.etat, note.titre], ["warn", "[COPIE DE TEST] 1 écart avec la production depuis le 2026-11-26"]);
+  assert.match(note.corps, /double-clique \*\*Remettre-copie-de-test\.cmd\*\*/);
+  assert.deepEqual(verdictVeille({ copie: { ...copieDecrochee, egales: true } }, COPIE_NOW).copie, { etat: "ok", titre: "", corps: "" });
+  for (const m of [undefined, { erreur: "HTTP 500" }, { ...copieDecrochee, avance: null }]) assert.deepEqual(verdictVeille({ copie: m }, COPIE_NOW).copie, { etat: "unknown", titre: "", corps: "" });
+});
+
+test("copie de test : la mesure lit les DEUX projets — la structure et le journal de chacun, par la même porte à SELECT seuls", async () => {
+  const demandes = [], avant = globalThis.fetch;
+  const structure = ["table", "colonne", "fonction", "regle", "droit"].map((genre) => ({ genre, nom: "public.x", h: "a".repeat(12) }));
+  globalThis.fetch = async (url, o) => {
+    const q = JSON.parse(o.body).query;
+    demandes.push([/projects\/([a-z0-9]+)\//.exec(url)[1], q === SQL_STRUCTURE ? "structure" : q === SQL_JOURNAL ? "journal" : "?"]);
+    return { ok: true, status: 200, headers: new Headers(), json: async () => (q === SQL_JOURNAL ? [] : structure), text: async () => "" };
+  };
+  try {
+    // Mutation : retirer `SUPABASE_PROJECT_REF: ref` de mesurerCopie → la production serait comparée à elle-même, toujours égale → rougit.
+    const m = await mesurerCopie({ SUPABASE_ACCESS_TOKEN: "jeton-du-banc", SUPABASE_PROJECT_REF: PRODUCTION_REF });
+    assert.equal(m.egales, true);
+    assert.deepEqual(demandes, [[PRODUCTION_REF, "structure"], [COPIE_REF, "structure"], [PRODUCTION_REF, "journal"], [COPIE_REF, "journal"]]);
+  } finally { globalThis.fetch = avant; }
+  // Le script la branche : sans cette ligne, le signal resterait `unknown` pour toujours.
+  assert.match(fs.readFileSync("scripts/veille-production.mjs", "utf8"), /copie: await mesure\(\(\) => mesurerCopie\(env\)\),/);
 });
