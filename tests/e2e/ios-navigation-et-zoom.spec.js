@@ -295,7 +295,7 @@ test.describe("iPhone — navigation, historique et saisie", () => {
     const ouverte = await page.evaluate(() => {
       // Le premier exemple commence à 20 h. Après 22 h sa fiche est
       // réservée aux participants, ce qui ne teste plus la navigation.
-      const ev = (state.seed.events || []).find(e => e.date > Date.now());
+      const ev = (state.seed.events || []).find(e => e.id === "e2" && e.date > Date.now());
       if (!ev) throw new Error("Une activité à venir est nécessaire pour tester la navigation");
       openEventDetails(ev.id);
       const el = document.getElementById("eventDetailPage");

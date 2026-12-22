@@ -324,24 +324,23 @@ test.describe("AUDIT D — captures et relevés d'accessibilité", () => {
       await page.keyboard.press("Escape"); await page.waitForTimeout(100);
       echap["modal-discussion"] = await page.evaluate(() => ({ modale: document.getElementById("modalBackdrop").classList.contains("active") }));
     }
-    {
-      await page.evaluate(() => {
-        goTo("irl");
-        const ev = (state.seed.events || []).find(e => e.date > Date.now());
-        if (!ev) throw new Error("Une activité à venir est nécessaire pour le relevé");
-        openEventDetails(ev.id);
-      });
-      await expect(page.locator("#eventDetailPage")).toBeVisible();
-      await relever(page, "page-detail-activite", releves);
-      echap["page-detail-activite"] = await page.evaluate(() => {
-        // Échap n'est pas câblé sur les pages plein écran : on note l'état avant/après.
-        const avant = document.getElementById("eventDetailPage").style.display;
-        return { avant };
-      });
-      await page.keyboard.press("Escape"); await page.waitForTimeout(100);
-      echap["page-detail-activite"].apres = await page.evaluate(() => document.getElementById("eventDetailPage").style.display);
-      await page.evaluate(() => { try { closeEventDetail(); } catch (e) {} });
-    }
+    // Comparer la même fiche à toute heure, celle de la balade de demain.
+    await page.evaluate(() => {
+      goTo("irl");
+      const ev = (state.seed.events || []).find(e => e.id === "e2" && e.date > Date.now());
+      if (!ev) throw new Error("Une activité à venir est nécessaire pour le relevé");
+      openEventDetails(ev.id);
+    });
+    await expect(page.locator("#eventDetailPage")).toBeVisible();
+    await relever(page, "page-detail-activite", releves);
+    echap["page-detail-activite"] = await page.evaluate(() => {
+      // Échap n'est pas câblé sur les pages plein écran : on note l'état avant/après.
+      const avant = document.getElementById("eventDetailPage").style.display;
+      return { avant };
+    });
+    await page.keyboard.press("Escape"); await page.waitForTimeout(100);
+    echap["page-detail-activite"].apres = await page.evaluate(() => document.getElementById("eventDetailPage").style.display);
+    await page.evaluate(() => { try { closeEventDetail(); } catch (e) {} });
     // Conversation : on sème une conversation réelle (non démo) et on l'ouvre.
     await page.evaluate(() => {
       const convs = getConversations();
