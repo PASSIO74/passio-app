@@ -2904,7 +2904,9 @@ var passioMediaProteges = (function () {
       if (kind === "image") {
         // Photo publique gardée : peinte tout de suite, PROVISOIRE jusqu'à la confirmation du compte.
         var garde = await cpLire(path);
-        if (capture !== epoch || abort.signal.aborted) throw erreur();
+        // Pendant la lecture IndexedDB, le fil a pu défiler. Revérifier toutes
+        // les cibles du travail partagé avant de demander des octets au courtier.
+        if (capture !== epoch || abort.signal.aborted || (imageAdmise && !imageAdmise())) throw erreur();
         if (garde) {
           var provisoire = { url: URL.createObjectURL(garde), bytes: garde.size, path: path, cibles: [], provisoire: true };
           cible(provisoire, element, attribut); ranger(path, provisoire); cpStats.peintes++;
@@ -3044,6 +3046,10 @@ var passioMediaProteges = (function () {
         if(el.getAttribute("aria-label")==="Média indisponible")el.removeAttribute("aria-label");
       }
     },function(){
+      if(capture!==epoch||!el.isConnected||!el._pmpReferences||el._pmpReferences[attribut]!==src)return;
+      // L'observateur reprendra le chargement au retour de la carte. Un
+      // défilement ne consomme aucun des essais réservés aux pannes réseau.
+      if(!proche(el)){if(el._pmpEssais)delete el._pmpEssais[attribut];return;}
       el.setAttribute("aria-label","Média indisponible");
       // Un échec passager (courtier froid, réseau qui décroche) laissait la carte vide
       // jusqu'au prochain défilement. Deux reprises bornées, seulement si l'image est
