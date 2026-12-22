@@ -2509,12 +2509,9 @@ var passioMediaProteges = (function () {
   var IMAGE_NEUTRE="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
   var cacheGate=Promise.resolve();
   function erreur() { return new Error("media_protege_indisponible"); }
-  function verifierCibles(imageAdmise) {
-    if (imageAdmise && !imageAdmise()) {
-      var report = erreur();
-      report.horsEcran = true;
-      throw report;
-    }
+  var imageHorsEcran = erreur();
+  function verifierCibles(element, imageAdmise) {
+    if ((element && !proche(element)) || (imageAdmise && !imageAdmise())) throw imageHorsEcran;
   }
   function compte() { return typeof MY_UID === "string" && new RegExp("^" + UUID + "$", "i").test(MY_UID) ? MY_UID : null; }
   function parser(value) {
@@ -2907,15 +2904,15 @@ var passioMediaProteges = (function () {
     var timer = setTimeout(function () { abort.abort(); }, 120000);
     try {
       var auth = await session();
-      if (capture !== epoch || abort.signal.aborted || (kind==="image"&&element&&!proche(element))) throw erreur();
-      verifierCibles(imageAdmise);
+      if (capture !== epoch || abort.signal.aborted) throw erreur();
       if (kind === "image") {
+        verifierCibles(element, imageAdmise);
         // Photo publique gardée : peinte tout de suite, PROVISOIRE jusqu'à la confirmation du compte.
         var garde = await cpLire(path);
         // Pendant la lecture IndexedDB, le fil a pu défiler. Revérifier toutes
         // les cibles du travail partagé avant de demander des octets au courtier.
         if (capture !== epoch || abort.signal.aborted) throw erreur();
-        verifierCibles(imageAdmise);
+        verifierCibles(element, imageAdmise);
         if (garde) {
           var provisoire = { url: URL.createObjectURL(garde), bytes: garde.size, path: path, cibles: [], provisoire: true };
           cible(provisoire, element, attribut); ranger(path, provisoire); cpStats.peintes++;
@@ -2944,7 +2941,12 @@ var passioMediaProteges = (function () {
       if (kind === "image") { ranger(path, entry); cpProposer(path, chunks, mime, bytes, auth.mode);
       } else media.entry = entry;
       return entry.url;
-    } catch (_) { abort.abort(); if(reader)reader.cancel().catch(function () {});else if(response&&response.body)response.body.cancel().catch(function () {}); throw erreur(); }
+    } catch (echec) {
+      abort.abort();
+      if(reader)reader.cancel().catch(function () {});else if(response&&response.body)response.body.cancel().catch(function () {});
+      // Ne laisser sortir que le report interne ou une erreur neutralisée.
+      throw echec === imageHorsEcran ? imageHorsEcran : erreur();
+    }
     finally { controles.delete(abort); clearTimeout(timer); if (kind === "image") volImages -= bytes; }
   }
   function pompe() {
@@ -3063,7 +3065,11 @@ var passioMediaProteges = (function () {
       if(capture!==epoch||!el.isConnected||!el._pmpReferences||el._pmpReferences[attribut]!==src)return;
       // L'observateur reprendra le chargement au retour de la carte. Un
       // défilement ne consomme aucun des essais réservés aux pannes réseau.
-      if(echec&&echec.horsEcran){if(el._pmpEssais)delete el._pmpEssais[attribut];return;}
+      if(echec===imageHorsEcran){
+        if(el._pmpEssais)delete el._pmpEssais[attribut];
+        if(proche(el))setTimeout(function(){if(capture===epoch)chargerVisuel(el,attribut);},0);
+        return;
+      }
       el.setAttribute("aria-label","Média indisponible");
       // Un échec passager (courtier froid, réseau qui décroche) laissait la carte vide
       // jusqu'au prochain défilement. Deux reprises bornées, seulement si l'image est
