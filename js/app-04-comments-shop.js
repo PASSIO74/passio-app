@@ -3141,6 +3141,7 @@ function _discussionAffichee(fil) {
 async function _lireEpingleFil(fil, apres) {
   try {
     if (!fil || typeof supaLireEpingleFil !== "function") return;
+    const courante = _ciGardeLecture();
     var gen = _epingleGeneration(fil);
     var proprio = _proprietaireFil(fil);
     if (!proprio || !COMPTE_EPINGLE_RE.test(proprio)) {
@@ -3157,6 +3158,7 @@ async function _lireEpingleFil(fil, apres) {
     }
     var lignes = await supaLireEpingleFil(fil, proprio);
     if (apres) { try { await apres; } catch (_e) {} }
+    if (!courante()) return;
     if (!lignes) return;                      // une lecture en échec ne décide de rien
     if (_epinglesEnVol[fil] || _epingleGeneration(fil) !== gen) return;
     var t = _findCommentThread(fil);
@@ -3185,7 +3187,9 @@ async function _assurerCommentaireEpingle(fil, cid) {
     if (deja && !(deja._epingleGarde && deja._aVerifier)) return;
     if (!_discussionAffichee(fil) || typeof supaLireCommentaire !== "function" || _epinglesACharger[cle]) return;
     _epinglesACharger[cle] = true;
+    const courante = _ciGardeLecture();
     var c = await supaLireCommentaire(fil, cid);
+    if (!courante()) return;
     if (deja) {
       if (c === false) {
         // La base dit qu'il n'existe plus (supprimé par son auteur, la modération) :
@@ -3211,6 +3215,7 @@ async function _assurerCommentaireEpingle(fil, cid) {
     });
     // Ses propres « j'aime » et réponses ; l'épingle, elle, est déjà connue.
     if (typeof hydrateCommentInteractions === "function") await hydrateCommentInteractions({ id: fil, comments: [c] }, { epingle: false });
+    if (!courante()) return;
     var e = _epingleConnue(fil);
     if (e && e.cid === cid) _poserEpingleFil(fil, cid);
     // Repeint, sans sauvegarde : la page suivante le garde (`_fusionnerPageCommentaires`),
@@ -4004,6 +4009,7 @@ let _profileCacheGeneration = 0;
 function _clearProfileCache() {
   _profileCacheGeneration++;
   _profileCache.clear();
+  if (typeof _feedCartesBrutes !== "undefined") _feedCartesBrutes = null;
   // La déconnexion peut tomber entre la lecture des interactions et la
   // résolution de leurs auteurs. Ces index appartiennent au lecteur sortant.
   _ciIndex.clear();
@@ -4013,7 +4019,6 @@ function _clearProfileCache() {
   _ciInconnues.clear();
   if (_ciEcranMinuteur) clearTimeout(_ciEcranMinuteur);
   _ciEcranMinuteur = null;
-  if (typeof _feedCartesBrutes !== "undefined") _feedCartesBrutes = null;
 }
 
 // Cache pré-rempli depuis les convs déjà connues

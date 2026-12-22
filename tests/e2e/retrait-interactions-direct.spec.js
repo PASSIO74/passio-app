@@ -349,6 +349,28 @@ test.describe("Profils utiles aux interactions", () => {
     });
     expect(r).toEqual({ lu: false, appels: 1, likes: 9, reponses: ["rep_connue"] });
   });
+
+  test("l'épingle en attente des interactions n'est pas appliquée au lecteur suivant", async ({ page }) => {
+    await preparer(page);
+    const r = await page.evaluate(async () => {
+      const ligne = __interactions[0];
+      const fil = ligne.post_id;
+      state.supabasePosts = [{ id: fil, authorId: ligne.user_id, comments: [{ id: ligne.comment_id }] }];
+      let lectures = 0, liberer;
+      window.supaLireEpingleFil = async () => {
+        lectures++;
+        return [{ ...ligne, kind: "pin", payload: "1" }];
+      };
+      const attente = new Promise(resolve => { liberer = resolve; });
+      const lecture = _lireEpingleFil(fil, attente);
+      await Promise.resolve();
+      MY_UID = window.MY_UID = "autre_lecteur";
+      liberer();
+      await lecture;
+      return { lectures, appliquee: !!_epingleConnue(fil) };
+    });
+    expect(r).toEqual({ lectures: 1, appliquee: false });
+  });
 });
 
 test.describe("R37 — un retrait d'interaction se voit en direct", () => {

@@ -10757,11 +10757,12 @@ async function supaCommentRemoveReactions(commentId) {
 async function supaLoadCommentInteractions(commentIds, lectureValide) {
   var out = {};
   var lu = false;
-  const courante = _ciGardeLecture(lectureValide);
+  let courante;
   try {
     var uniq = [...new Set((commentIds || []).filter(Boolean))];
     if (!uniq.length) return out;
     if (typeof supa === "undefined" || !supa || !window._supaReal) return null;
+    courante = _ciGardeLecture(lectureValide);
     if (!courante()) return null;
     // `id` et `post_id` (R37, 2026-11-05) : un DELETE temps réel n'apporte que
     // l'identifiant de la ligne ; c'est cette lecture qui permet de savoir ce
@@ -10820,9 +10821,11 @@ const EPINGLE_LIGNES_MAX = 50;
 async function supaLireEpingleFil(fil, proprio) {
   if (!fil || !proprio || typeof supa === "undefined" || !supa || !window._supaReal) return null;
   try {
+    const courante = _ciGardeLecture();
     var res = await supa.from("comment_interactions").select("id,comment_id,post_id,user_id,kind,payload,created_at")
       .eq("post_id", fil).eq("kind", "pin").eq("user_id", proprio)
       .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(EPINGLE_LIGNES_MAX);
+    if (!courante()) return null;
     if (!res || res.error) {
       try { diagLog("epingle_lecture : " + String((res && res.error && (res.error.code || res.error.message)) || "réponse vide")); } catch (_e) {}
       return null;
@@ -10844,12 +10847,15 @@ async function supaLireEpingleFil(fil, proprio) {
 async function supaLireCommentaire(postId, commentId) {
   if (!postId || !commentId || typeof supa === "undefined" || !supa || !window._supaReal) return null;
   try {
+    const courante = _ciGardeLecture();
     const { data, error } = await supa.from("post_comments").select("id, post_id, author_id, content, created_at")
       .eq("id", commentId).eq("post_id", postId).limit(1);
+    if (!courante()) return null;
     if (error) { try { diagLog("commentaire_lecture : " + (error.code || error.message)); } catch (_e) {} return null; }
     const r = (data || [])[0];
     if (!r) return false;
-    const profs = await _resolveProfilesByIds([r.author_id]);
+    const profs = await _resolveProfilesByIds([r.author_id], courante);
+    if (!courante()) return null;
     const p = profs[r.author_id] || {};
     return { id: r.id, authorId: r.author_id, authorName: p.username || "Passionné", authorEmoji: p.emoji || "✨",
       content: r.content, text: r.content || "", createdAt: supaTs(r.created_at), fromSupabase: true };
