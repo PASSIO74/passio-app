@@ -781,9 +781,10 @@ test.describe("avec le vrai worker : ce qui part sur le réseau", () => {
     const avantHorsLigne = etat.journal.length;
     await page.reload();
     await expect.poll(() => lireBuild(page), { timeout: 20000 }).toBe(artefacts.B.release.buildId);
-    expect(await page.evaluate(() => Array.from(document.styleSheets)
+    await expect.poll(() => page.evaluate(() => Array.from(document.styleSheets)
       .filter((s) => s.href && s.href.includes("/styles.css") && s.cssRules.length)
-      .map((s) => s.href.slice(s.href.lastIndexOf("/") + 1))), "feuille appliquée hors ligne").toEqual([artefacts.B.css]);
+      .map((s) => s.href.slice(s.href.lastIndexOf("/") + 1))),
+      { message: "feuille appliquée hors ligne" }).toEqual([artefacts.B.css]);
     expect(etat.journal.slice(avantHorsLigne).filter((r) => r.rel === "styles.css"),
       "aucune aide du serveur pour la feuille hors ligne").toEqual([]);
     expect(referencesManquantes()).toEqual([]);

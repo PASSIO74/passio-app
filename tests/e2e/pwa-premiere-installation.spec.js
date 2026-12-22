@@ -76,8 +76,10 @@ test.describe("PWA — première installation et mise à jour", () => {
     expect(cles.some((k) => k.startsWith("passio-v"))).toBe(true);
     // Sans compilation, la feuille n'a pas d'empreinte. L'installation
     // doit garder l'adresse utilisée par la page dans les deux cas.
+    const cacheName = cles.find((k) => k.startsWith("passio-v"));
     const feuille = page.locator('link[rel="stylesheet"][href^="styles.css"]');
-    await expect.poll(() => feuille.evaluate((lien) => caches.match(lien.href).then(Boolean))).toBe(true);
+    await expect.poll(() => feuille.evaluate((lien, nom) =>
+      caches.match(lien.href, { cacheName: nom }).then(Boolean), cacheName)).toBe(true);
 
     expect(sonde.messages).not.toContain("SW_UPDATED");
     expect(sonde.toasts).not.toContain(TOAST_MAJ);
