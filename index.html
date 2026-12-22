@@ -68,6 +68,9 @@
   <!-- Télémétrie (centre de pilotage) : opt-in via ?telemetry=1, sans PII.
        Chargée après platform.js dont elle réutilise window.supa. -->
   <script src="js/telemetry.js"></script>
+  <!-- Notifications de l'application iPhone (2026-12-22) : présente l'autorisation native sous la forme
+       que le site connaît (`Notification`). Sans effet partout ailleurs. -->
+  <script src="js/push-ios.js"></script>
 
   <!-- PERF-IOS phase 1 : mesure de fluidité iPhone (p50/p95/p99 par action).
        Purement observatoire — n'optimise rien, ne change aucun comportement.

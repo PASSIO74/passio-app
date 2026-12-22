@@ -1,0 +1,25 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": ["XDF2VYQPF9.fr.passio.app"],
+        "components": [
+          { "/": "/pilotage*", "exclude": true, "comment": "outil de l'editeur" },
+          { "/": "*", "?": { "code": "?*" }, "exclude": true, "comment": "retour de connexion : reste dans le navigateur qui l'a demandee" },
+          { "/": "*", "?": { "token_hash": "?*" }, "exclude": true },
+          { "/": "*", "?": { "error": "?*" }, "exclude": true },
+          { "/": "*", "#": "*access_token=*", "exclude": true },
+          { "/": "*", "#": "*error=*", "exclude": true },
+          { "/": "/confidentialite*", "exclude": true },
+          { "/": "/conditions*", "exclude": true },
+          { "/": "/mentions-legales*", "exclude": true },
+          { "/": "/suppression-compte*", "exclude": true },
+          { "/": "/aide*", "exclude": true },
+          { "/": "/media*", "exclude": true },
+          { "/": "/", "comment": "accueil et liens partages (#post-, #irl-event-, ?p=...)" },
+          { "/": "/*" }
+        ]
+      }
+    ]
+  }
+}

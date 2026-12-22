@@ -622,6 +622,15 @@ if (fs.existsSync(lienAndroid)) {
   fs.copyFileSync(lienAndroid, path.join(path.dirname(outPath), ".well-known", "assetlinks.json"));
   console.log("  + .well-known/assetlinks.json : copié");
 }
+// 13. LIEN APP iPHONE ↔ SITE (.well-known/apple-app-site-association, 2026-12-22) — Apple le lit à
+//     l'installation : sans lui, un lien PASSIO reçu par message ouvre Safari. Servi en JSON (_headers).
+const lienIphone = path.join(root, ".well-known", "apple-app-site-association");
+if (fs.existsSync(lienIphone)) {
+  JSON.parse(fs.readFileSync(lienIphone, "utf8"));
+  fs.mkdirSync(path.join(path.dirname(outPath), ".well-known"), { recursive: true });
+  fs.copyFileSync(lienIphone, path.join(path.dirname(outPath), ".well-known", "apple-app-site-association"));
+  console.log("  + .well-known/apple-app-site-association : copié");
+}
 console.log("Build OK →", outPath,
   "(", taillePage, "octets servis ) + app/ :", appScripts.length, "scripts (", Buffer.byteLength(appJs),
   "octets, ensemble v=" + appHash + ") + styles.css (", tailleFeuille,

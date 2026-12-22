@@ -44,6 +44,9 @@ const MODULES = {
     REPONSE_REAUTH: REAUTH,
   },
   "../_shared/revision.js": { REVISION: "revision-du-banc" },
+  "../_shared/apple-serveur.js": {
+    revoquerApple: async (o) => { banc.appels.push({ quoi: "revoquerApple", ...o }); return banc.apple; },
+  },
 };
 
 let gestionnaire;
@@ -56,6 +59,7 @@ function remettre({ user = { id: MOI }, recente = true, suppression = { status: 
   banc.appels = [];
   banc.recente = recente;
   banc.suppression = suppression;
+  banc.apple = "sans_objet";
 }
 async function appeler(corps, options) {
   const r = await gestionnaire(requete(URL_FN, corps, options));
@@ -103,7 +107,7 @@ test("④ suppression : la purge reçoit le client de SERVICE et l'appelant auth
   const r = await appeler({ uid: LUI, user_id: LUI });
   assert.equal(r.status, 200);
   assert.deepEqual(r.corps, { ok: true });
-  assert.deepEqual(banc.appels.map((a) => a.quoi), ["connexionRecente", "traiterSuppression"], "la preuve AVANT la purge");
+  assert.deepEqual(banc.appels.map((a) => a.quoi), ["connexionRecente", "revoquerApple", "traiterSuppression"], "la preuve AVANT la purge");
   const [s] = supprime();
   assert.equal(s.uid, MOI);
   assert.equal(s.admin.cle, "cle-service");
@@ -135,4 +139,27 @@ test("TOTP récent sans connexion primaire récente : 403, aucun accès privilé
   }
   assert.equal(banc.appels.filter(a=>a.quoi==="traiterSuppression").length,0);
   assert.ok(banc.clients.every(c=>c.cle==="cle-anon"));
+});
+
+test("lien Apple : coupé AVANT la purge, avec le code du corps ; un échec d'Apple n'empêche pas la suppression", async () => {
+  for (const verdict of ["revoquee", "panne", "non_configure"]) {
+    remettre();
+    banc.apple = verdict;
+    const r = await appeler({ appleCode: "c.0.abc" });
+    assert.equal(r.status, 200, verdict);
+    const ordre = banc.appels.map((a) => a.quoi);
+    assert.ok(ordre.indexOf("connexionRecente") < ordre.indexOf("revoquerApple") && ordre.indexOf("revoquerApple") < ordre.indexOf("traiterSuppression"), ordre.join(","));
+    const a = banc.appels.find((x) => x.quoi === "revoquerApple");
+    assert.equal(a.code, "c.0.abc");
+    assert.equal(a.user.id, MOI);
+    assert.doesNotMatch(r.texte, /apple|c\.0\.abc/i, "la réponse n'en dit rien");
+  }
+});
+test("lien Apple : corps vide (tous les autres clients) → aucun code ; connexion trop ancienne → rien n'est tenté chez Apple", async () => {
+  remettre();
+  assert.equal((await appeler(null)).status, 200);
+  assert.equal(banc.appels.find((x) => x.quoi === "revoquerApple").code, null);
+  remettre({ recente: false });
+  await appeler({ appleCode: "c.0.abc" });
+  assert.equal(banc.appels.filter((x) => x.quoi === "revoquerApple").length, 0);
 });

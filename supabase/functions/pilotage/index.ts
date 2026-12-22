@@ -25,7 +25,7 @@
 // ═══════════════════════════════════════════════════════════════════════════
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.118.0";
 import webpush from "npm:web-push@3.6.7";
-import { abandonEnEchec, avecDelai, endpointPushSur, envoyerPushBorne, MAX_ABONNEMENTS_LUS } from "../_shared/push-sur.js";
+import { abandonEnEchec, avecDelai, endpointPushSur, envoyerPushBorne, estApns, MAX_ABONNEMENTS_LUS } from "../_shared/push-sur.js";
 import { verifierPlafondEnBase, reponsePlafond } from "../_shared/plafond.js";
 import { REVISION } from "../_shared/revision.js";
 import { aalDuJeton, egaliteConstante, fusionAutorisee, bornerFetch } from "../_shared/pilotage.js";
@@ -660,7 +660,7 @@ async function sonnerPilote(admin: Admin, titre: string, texte: string, opts: { 
   const appareils: { pid: string | null; service: string; accepte: boolean }[] = [];
   let n = 0; const morts: string[] = [];
   await Promise.all(subs.map(async (s) => {
-    const app = { pid: ACCUSE ? pidNeuf() : null, service: serviceDe(s.endpoint), accepte: false };
+    const app = { pid: ACCUSE && !estApns(s.subscription) ? pidNeuf() : null, service: serviceDe(s.endpoint), accepte: false };
     appareils.push(app);
     const payload = JSON.stringify(avecAccuse({ type: "pilotage", titre, texte }, app.pid, ACCUSE));
     try { await envoyerPushBorne((a: unknown, b: unknown, c: unknown) => webpush.sendNotification(a as never, b as never, c as never), s.subscription, payload, { TTL: 3600, urgency: "high" }); n++; app.accepte = true; }
@@ -669,7 +669,9 @@ async function sonnerPilote(admin: Admin, titre: string, texte: string, opts: { 
   // La note d'envoi part TOUJOURS — une mesure impossible se dit (« non
   // mesurée »), elle ne laisse pas l'écran « calme ». Elle ne retarde ni ne casse
   // l'alerte : elle est partie. Ni le titre ni le texte n'y entrent.
-  const mesure = es ? "abonnements_illisibles" : ACCUSE ? "ok" : "sans_adresse";
+  // Alerte prise par le seul iPhone de l'application : il n'accuse rien — « non mesurée », pas « aucun appareil ».
+  const iphoneSeul = n > 0 && !appareils.some((a) => a.pid && a.accepte);
+  const mesure = es ? "abonnements_illisibles" : !ACCUSE ? "sans_adresse" : iphoneSeul ? "iphone_seul" : "ok";
   try {
     // `revision` : une mesure impossible se réessaie après le déploiement suivant
     // (essaiDu) ; `adresse` : pourquoi, en FORMES (jamais une clé).

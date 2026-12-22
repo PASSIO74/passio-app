@@ -145,6 +145,8 @@ test("⑥ aucune règle de _headers ne vise une route morte", () => {
         "/data/passions-v1.json": () => existe("data/passions-v1.json"),
     // Photos des passions (2026-12-02) : copiées par scripts/build.js (étape 8 ter).
     "/img/passions/*": () => /img", "passions"/.test(build),
+    // Lien app iPhone ↔ site (2026-12-22) : copié par scripts/build.js (étape 13).
+    "/.well-known/apple-app-site-association": () => existe(".well-known/apple-app-site-association") && /copyFileSync\(lienIphone/.test(build),
     "/*": () => true,
   };
   for (const chemin of Object.keys(regles)) {

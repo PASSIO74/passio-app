@@ -53,6 +53,7 @@
 
 import { EVT_ENVOI, GENRE_APPEL, UID_APPELS, GENRE_NOTIF, UID_NOTIFS, appelMesure, notifMesuree, avecAccuse, pidNeuf } from "./reception.js";
 import { GENRES_PUSH } from "./lien-metier.js";
+import { estApns } from "./apple-serveur.js";
 
 // LES NOTIFICATIONS SOCIALES (même jour). Une push « notif » (j'aime, abonnement,
 // commentaire, message…) se mesure comme un appel, à SON taux (une sur
@@ -209,12 +210,15 @@ export async function pousserAppareils({ admin, envoyer, abonnements = [], charg
   const m = charge && typeof charge.type === "string" && Object.hasOwn(MESURES, charge.type) ? MESURES[charge.type] : null;
   const pid = m && accuse && m.mesure(tirage) ? pidNeuf() : null;
   const corps = JSON.stringify(avecAccuse(charge, pid, accuse));
-  let sent = 0;
+  let sent = 0, mesurables = 0;
   const morts = [];
   await Promise.all((abonnements || []).map(async (row) => {
     try {
       await envoyer(row.subscription, corps, options);
       sent++;
+      // L'iPhone de l'application affiche sans service worker : il n'accuse jamais réception.
+      // Compté, il ferait passer chaque push mesurée pour une push perdue.
+      if (!estApns(row.subscription)) mesurables++;
     } catch (e) {
       const code = e && e.statusCode;
       if (code === 404 || code === 410) morts.push(row.endpoint);
@@ -222,10 +226,10 @@ export async function pousserAppareils({ admin, envoyer, abonnements = [], charg
   }));
   // La note APRÈS l'envoi, et seulement pour une push qu'un service de
   // notification a acceptée : un refus n'est pas une question de réception.
-  if (pid && sent) {
+  if (pid && mesurables) {
     const properties = m.genre === GENRE_NOTIF
-      ? { genre: GENRE_NOTIF, pids: [pid], acceptes: sent, kind: genreNoteNotif(charge.kind) }
-      : { genre: GENRE_APPEL, pids: [pid], acceptes: sent };
+      ? { genre: GENRE_NOTIF, pids: [pid], acceptes: mesurables, kind: genreNoteNotif(charge.kind) }
+      : { genre: GENRE_APPEL, pids: [pid], acceptes: mesurables };
     try {
       const { error } = await admin.from("analytics_events").insert({ user_id: m.auteur, event: EVT_ENVOI, properties });
       if (error) journal("notify-call : note d'envoi refusée " + String(error.code || ""));

@@ -1409,12 +1409,12 @@ test("㉿⑨ l'alerte part avec un pid aléatoire PAR APPAREIL, se note TOUJOURS
   const fn = fs.readFileSync("supabase/functions/pilotage/index.ts", "utf8");
   const s = fn.slice(fn.indexOf("async function sonnerPilote"), fn.indexOf("// ─── ② État complet"));
   assert.match(fn, /const ADRESSE = adresseAccuse\(\(n\) => Deno\.env\.get\(n\)\);\s*const ACCUSE = ADRESSE\.accuse;/);
-  assert.match(s, /const app = \{ pid: ACCUSE \? pidNeuf\(\) : null, service: serviceDe\(s\.endpoint\), accepte: false \};/, "un pid par abonnement");
+  assert.match(s, /const app = \{ pid: ACCUSE && !estApns\(s\.subscription\) \? pidNeuf\(\) : null, service: serviceDe\(s\.endpoint\), accepte: false \};/, "un pid par abonnement — sauf l'iPhone de l'app, qui n'accuse jamais réception");
   assert.match(s, /JSON\.stringify\(avecAccuse\(\{ type: "pilotage", titre, texte \}, app\.pid, ACCUSE\)\)/);
   const envoi = s.indexOf("webpush.sendNotification(");
   const note = s.indexOf("event: EVT_ENVOI");
   assert.ok(envoi > 0 && note > envoi, "la note suit l'envoi : elle ne retarde jamais l'alerte");
-  assert.match(s, /const mesure = es \? "abonnements_illisibles" : ACCUSE \? "ok" : "sans_adresse";/, "une mesure impossible se dit");
+  assert.match(s, /const mesure = es \? "abonnements_illisibles" : !ACCUSE \? "sans_adresse" : iphoneSeul \? "iphone_seul" : "ok";/, "une mesure impossible se dit");
   assert.match(s, /properties: \{ genre: "pilotage", mesure, acceptes: n, appareils, revision: REVISION,\s*\.\.\.\(mesure === "sans_adresse" \? \{ adresse: ADRESSE\.diag \} : \{\}\), \.\.\.\(opts\.essai \? \{ essai: true \} : \{\}\), \.\.\.\(opts\.manuel \? \{ manuel: true \} : \{\}\) \}/, "des pid, des familles de service, des nombres, la révision, la marque d'essai, les FORMES de l'adresse — jamais le titre, le texte ni une clé");
   assert.doesNotMatch(s.slice(note - 300, note + 200), /if \(pid\)|if \(ACCUSE\)/, "la note n'est pas conditionnée à la mesure : sans adresse, elle dit « non mesurée »");
   const l = fn.slice(fn.indexOf("async function lireReception"), fn.indexOf("async function lireEtatMemorise"));
@@ -1460,7 +1460,7 @@ test("㉿⑲ les appels mesurés : leurs notes sous systeme:appels, au plus NOTE
   // (2026-11-07 : une table `MESURES`, un auteur par type mesuré — ㉿⑳ pour les notifications).
   const ap = fs.readFileSync("supabase/functions/_shared/appels.js", "utf8");
   assert.match(ap, /call: Object\.freeze\(\{ genre: GENRE_APPEL, auteur: UID_APPELS, mesure: appelMesure \}\),/);
-  assert.match(ap, /: \{ genre: GENRE_APPEL, pids: \[pid\], acceptes: sent \};/);
+  assert.match(ap, /: \{ genre: GENRE_APPEL, pids: \[pid\], acceptes: mesurables \};/);
   assert.match(ap, /\.insert\(\{ user_id: m\.auteur, event: EVT_ENVOI, properties \}\)/);
 });
 
@@ -1485,7 +1485,7 @@ test("㉿⑳ les notifications sociales mesurées : leurs notes sous systeme:not
   // L'auteur lu est celui qu'écrit notify-call (_shared/appels.js) : une seule constante.
   const ap = fs.readFileSync("supabase/functions/_shared/appels.js", "utf8");
   assert.match(ap, /notif: Object\.freeze\(\{ genre: GENRE_NOTIF, auteur: UID_NOTIFS, mesure: notifMesuree \}\),/);
-  assert.match(ap, /\? \{ genre: GENRE_NOTIF, pids: \[pid\], acceptes: sent, kind: genreNoteNotif\(charge\.kind\) \}/);
+  assert.match(ap, /\? \{ genre: GENRE_NOTIF, pids: \[pid\], acceptes: mesurables, kind: genreNoteNotif\(charge\.kind\) \}/);
 });
 
 test("㉿⑩ « À faire » : une alerte NON reçue a sa ligne et son bouton vers l'application ; une alerte reçue, aucune", () => {
