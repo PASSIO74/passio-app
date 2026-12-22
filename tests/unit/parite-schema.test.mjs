@@ -111,7 +111,9 @@ test("une migration de données seules ne date pas un écart : une purge vieille
   const lire = (f) => fs.readFileSync("migrations/" + f, "utf8");
   // Les deux dernières passent par des tables temporaires (`on commit drop`) : mutation, ne pas les retirer → rougit.
   for (const f of ["message_vrais_noms_2026-12-16.sql", "purge_discussion_activite_orpheline_2026-11-28.sql", "delta_passions_2026-09-10.sql", "migration_menage_publications_test_2026-11-12.sql", "migration_conv_members_reparation_2026-11-03.sql"]) assert.equal(porteStructure(lire(f)), false, f);
-  assert.equal(porteStructure("create temp table v (x int) on commit drop; drop table if exists v; drop table public.vraie;"), true, "une vraie table retirée reste vue");
+  for (const [sql, attendu] of [["drop table if exists v;", false], ["drop table if exists v; drop table public.vraie;", true], ["drop table v, public.vraie;", true], ["drop table public.vraie, v;", true]]) {
+    assert.equal(porteStructure("create temp table v (x int) on commit drop; " + sql), attendu, sql);
+  }
   for (const f of ["migration_vrais_noms_2026-12-16.sql", "migration_purge_historique_taches_2026-12-21.sql"]) assert.equal(porteStructure(lire(f)), true, f);
   assert.equal(porteStructure("insert into storage.buckets values ('x')"), true, "un seau est comparé comme une structure");
 });

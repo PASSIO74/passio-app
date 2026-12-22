@@ -224,7 +224,7 @@ export function compterParGenre(...listes) {
 export function porteStructure(sql) {
   const TEMPORAIRE = /\bcreate\s+(?:(?:global|local)\s+)?temp(?:orary)?\s+table\s+(?:if\s+not\s+exists\s+)?(?:pg_temp\.)?"?(\w+)"?/gi;
   let s = String(sql).replace(/\/\*[\s\S]*?\*\//g, " ").replace(/--[^\n]*/g, " ").replace(/\bon\s+commit\s+(?:drop|delete\s+rows|preserve\s+rows)\b/gi, " ");
-  for (const [, nom] of [...s.matchAll(TEMPORAIRE)]) s = s.replace(new RegExp(`\\bdrop\\s+table\\s+(?:if\\s+exists\\s+)?(?:pg_temp\\.)?"?${nom}"?(?!\\w)`, "gi"), " ");
+  for (const [, nom] of [...s.matchAll(TEMPORAIRE)]) s = s.replace(new RegExp(`\\bdrop\\s+table\\s+(?:if\\s+exists\\s+)?(?:pg_temp\\.)?"?${nom}"?(?!\\w)(?!\\s*,)`, "gi"), " ");
   s = s.replace(TEMPORAIRE, " ");
   return /\b(create|alter|drop|grant|revoke|comment\s+on|cron\.\w+|storage\.buckets|access_policies)\b/i.test(s);
 }
