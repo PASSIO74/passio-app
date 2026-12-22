@@ -28,7 +28,7 @@
 // Coupures, prioritaires sur tout :
 //   window.PASSIO_PAIEMENTS === false
 //   localStorage.passio_paiements === "0"
-//   window.PASSIO_IOS (application iPhone) — provisoire, voir `actif()`
+//   window.PASSIO_IOS (application iPhone) — n'éteint que l'AFFICHAGE, voir `affichable()`
 // ═══════════════════════════════════════════════════════════════════════════
 (function () {
   "use strict";
@@ -48,11 +48,17 @@
 
   function actif() {
     try { if (window.PASSIO_PAIEMENTS === false) return false; } catch (e) {}
-    // Application iPhone : rien des paiements ne s'affiche tant que PASSIO n'encaisse pas (Benjamin,
-    // 21/12/2026). ⚠️ À RETIRER au passage en société, AVEC la fiche App Store et la note aux examinateurs.
-    try { if (window.PASSIO_IOS) return false; } catch (e) {}
     try { if (localStorage.getItem("passio_paiements") === "0") return false; } catch (e) {}
     return true;
+  }
+  // Application iPhone : rien des paiements ne S'AFFICHE tant que PASSIO n'encaisse pas (Benjamin,
+  // 21/12/2026). ⚠️ L'affichage SEUL : annuler ou supprimer une activité depuis l'iPhone doit
+  // toujours rembourser les places payées ailleurs (`apresAnnulation` passe par `pret`, pas par ici).
+  // Les premières versions de l'app ne se nomment que dans l'agent (« PassioIOS/1 »).
+  // À RETIRER au passage en société, AVEC la fiche App Store et la note aux examinateurs.
+  function affichable() {
+    try { if (window.PASSIO_IOS || /PassioIOS\//.test(navigator.userAgent)) return false; } catch (e) {}
+    return actif();
   }
   // La fonction n'est pas (encore) déployée : 404. On ne la redemande pas avant douze heures
   // sur cet appareil — un client en avance sur le serveur ne fait pas de bruit.
@@ -386,7 +392,7 @@
   }
 
   function decorer() {
-    if (!pret()) return;
+    if (!affichable() || !pret()) return;
     try { decorerFiche(); } catch (e) { fail("fiche", e); }
     try { decorerGestion(); } catch (e) { fail("gestion", e); }
     try { decorerCreation(); } catch (e) { fail("création", e); }
@@ -500,7 +506,7 @@
   }
 
   function demarrer() {
-    if (!actif()) return;
+    if (!affichable()) return;
     var retour = lireRetour();
     if (typeof MutationObserver === "function" && document.body) {
       new MutationObserver(function (mutations) {

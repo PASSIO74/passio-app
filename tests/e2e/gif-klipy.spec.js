@@ -306,3 +306,17 @@ test("⑦ configuration et CSP : KLIPY appelé, Tenor parti, Giphy en réserve",
     expect(csp, f).toMatch(/connect-src[^;"]*https:\/\/api\.giphy\.com/);
   }
 });
+
+test("⑧ messagerie : API en panne, la grille le dit et la prochaine ouverture redemande", async ({ page }) => {
+  await bootOnboarded(page);
+  await brancher(page, (route) => route.fulfill({ status: 500, json: {} }));
+  const r = await page.evaluate(async () => {
+    const p = document.getElementById("convEmojiPanel") || document.body.appendChild(Object.assign(document.createElement("div"), { id: "convEmojiPanel" }));
+    if (!document.getElementById("gifGrid")) p.appendChild(Object.assign(document.createElement("div"), { id: "gifGrid" }));
+    p._gifFilled = true;
+    window._fillEmojiGifGrid("panne");
+    await new Promise((f) => setTimeout(f, 800));
+    return { texte: document.getElementById("gifGrid").textContent, rempli: p._gifFilled };
+  });
+  expect(r).toEqual({ texte: "Aucun GIF trouvé", rempli: false });
+});

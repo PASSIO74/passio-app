@@ -272,6 +272,16 @@ window._fillEmojiGifGrid = function(query) {
   if (!gifGrid) return;
   passioFetchGifs(query || "", 26).then(function(urls) {
     gifGrid.innerHTML = "";
+    if (!urls || !urls.length) {
+      var vide = document.createElement("div");
+      vide.style.cssText = "grid-column:1/-1;padding:18px;text-align:center;color:var(--muted);font-size:13px;";
+      vide.textContent = "Aucun GIF trouvé";
+      gifGrid.appendChild(vide);
+      // Une panne ne doit pas laisser la grille vide pour toute la session : la prochaine ouverture redemande.
+      var panneau = document.getElementById("convEmojiPanel");
+      if (panneau) panneau._gifFilled = false;
+      return;
+    }
     urls.forEach(function(url) {
       var d = document.createElement("div");
       d.style.cssText = "width:100%;height:120px;border-radius:8px;overflow:hidden;cursor:pointer;";
