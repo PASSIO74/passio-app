@@ -28,7 +28,8 @@
 # Le schéma exécutable est archivé AVANT les données pour que son empreinte
 # entre dans le manifeste. Les tables privées de rencontres passent par le
 # canal de gestion, sans exposer leurs schémas aux clients. Les médias Storage
-# sont inclus le dimanche ; télémétrie et compteurs Realtime éphémères exclus.
+# sont inclus le dimanche, le mercredi sur option et sur demande manuelle.
+# Télémétrie et compteurs Realtime éphémères exclus.
 # ⚠️ Un cron GitHub est une demande, pas une garantie : un jour peut manquer.
 # `workflow_dispatch` permet de relancer à la main.
 # ═══════════════════════════════════════════════════════════════════════════
@@ -97,9 +98,10 @@ jobs:
           # chiffrées et déposées, puis le run passe au rouge (dernière étape).
           if grep -q 'DDL de reprise INCOMPLET' sauvegarde/schema.sql; then echo "DDL_INCOMPLET=1" >> "${GITHUB_ENV}"; fi
 
-      - name: Exporter (données + comptes ; médias le dimanche ou sur demande)
+      - name: Exporter (données et comptes, médias selon calendrier ou sur demande)
         env:
           MEDIAS_DEMANDES: ${{ github.event_name == 'workflow_dispatch' && inputs.avec_medias == true }}
+          MERCREDI_ACTIF: ${{ github.event_name == 'schedule' && vars.SAUVEGARDE_MEDIAS_MERCREDI == 'true' }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_PROJECT_REF: njkiyoklssvefstljemx
           SUPABASE_URL: ${{ secrets.SUPABASE_URL || 'https://njkiyoklssvefstljemx.supabase.co' }}
@@ -112,7 +114,10 @@ jobs:
           fi
           jour="$(date -u +%u)"
           medias=""
-          if [ "$jour" = "7" ] || [ "${MEDIAS_DEMANDES:-false}" = "true" ]; then medias="--avec-medias"; fi
+          if [ "$jour" = "7" ] || [ "${MEDIAS_DEMANDES:-false}" = "true" ] ||
+             { [ "$jour" = "3" ] && [ "${MERCREDI_ACTIF:-false}" = "true" ]; }; then
+            medias="--avec-medias"
+          fi
           # Le script SORT EN ÉCHEC si une table est incomplète : une archive
           # plausible et amputée est le pire cas, on préfère un run rouge.
           node scripts/sauvegarde-donnees.js --sortie sauvegarde --avec-comptes ${medias}
@@ -121,6 +126,8 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/sauvegarde-donnees.js --verifier sauvegarde
+          # Le digest lit uniquement le nom de l'artefact, jamais son contenu.
+          if [ -f sauvegarde/_storage_index.json ]; then echo "PREFIXE_MEDIAS=medias-" >> "${GITHUB_ENV}"; fi
           du -sh sauvegarde | tee -a "${GITHUB_STEP_SUMMARY}"
 
       - name: Chiffrer
@@ -164,7 +171,7 @@ jobs:
       - name: Déposer l'artefact (30 jours)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ env.nom }}
+          name: ${{ env.PREFIXE_MEDIAS }}${{ env.nom }}
           path: ${{ env.nom }}
           retention-days: 30
           if-no-files-found: error
