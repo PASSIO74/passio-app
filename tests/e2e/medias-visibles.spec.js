@@ -210,6 +210,24 @@ test.describe('medias visibles · une lecture reseau par video demandee',()=>{
     expect(await page.evaluate(()=>passioMediaProteges.etat().mediaResident)).toBe(false);
   });
 
+  test('invalidation sans changement de compte : une nouvelle autorisation reste nécessaire',async({page})=>{
+    const video=chemin(srv.A,'video');
+    await poserCartes(page,[video]);
+    retenir();
+    await page.evaluate(()=>{window.ancienne=lancerVideoPublique(document.querySelector('video'),true);});
+    await expect.poll(()=>compter(video)).toBe(1);
+    await page.evaluate(id=>passioMediaProteges.invalider(id),srv.A);
+    await page.evaluate(url=>{
+      const v=document.querySelector('video');
+      v.setAttribute('data-video-public-src',location.origin+url);
+      window.nouvelle=lancerVideoPublique(v,true);
+    },video);
+    await expect.poll(()=>compter(video)).toBe(2);
+    relacher();
+    expect(await page.evaluate(()=>window.ancienne)).toBe(false);
+    await expect.poll(async()=>(await etatVideo(page,0)).pret).toBe(true);
+  });
+
   test('changement de compte en cours : le second ne reprend ni les octets ni le droit du premier',async({page})=>{
     const video=chemin(srv.A,'video');
     await poserCartes(page,[video]);

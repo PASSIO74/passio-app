@@ -2509,6 +2509,13 @@ var passioMediaProteges = (function () {
   var IMAGE_NEUTRE="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
   var cacheGate=Promise.resolve();
   function erreur() { return new Error("media_protege_indisponible"); }
+  function verifierCibles(imageAdmise) {
+    if (imageAdmise && !imageAdmise()) {
+      var report = erreur();
+      report.horsEcran = true;
+      throw report;
+    }
+  }
   function compte() { return typeof MY_UID === "string" && new RegExp("^" + UUID + "$", "i").test(MY_UID) ? MY_UID : null; }
   function parser(value) {
     if (typeof value !== "string" || value.indexOf("https://media.passio.invalid/private-media/") !== 0) return null;
@@ -2900,13 +2907,15 @@ var passioMediaProteges = (function () {
     var timer = setTimeout(function () { abort.abort(); }, 120000);
     try {
       var auth = await session();
-      if (capture !== epoch || abort.signal.aborted || (kind==="image"&&element&&!proche(element)) || (imageAdmise&&!imageAdmise())) throw erreur();
+      if (capture !== epoch || abort.signal.aborted || (kind==="image"&&element&&!proche(element))) throw erreur();
+      verifierCibles(imageAdmise);
       if (kind === "image") {
         // Photo publique gardée : peinte tout de suite, PROVISOIRE jusqu'à la confirmation du compte.
         var garde = await cpLire(path);
         // Pendant la lecture IndexedDB, le fil a pu défiler. Revérifier toutes
         // les cibles du travail partagé avant de demander des octets au courtier.
-        if (capture !== epoch || abort.signal.aborted || (imageAdmise && !imageAdmise())) throw erreur();
+        if (capture !== epoch || abort.signal.aborted) throw erreur();
+        verifierCibles(imageAdmise);
         if (garde) {
           var provisoire = { url: URL.createObjectURL(garde), bytes: garde.size, path: path, cibles: [], provisoire: true };
           cible(provisoire, element, attribut); ranger(path, provisoire); cpStats.peintes++;
@@ -2993,12 +3002,12 @@ var passioMediaProteges = (function () {
   // Un appui explicite garde la priorité sur toute relance automatique.
   function jouer(element, value, volontaire) {
     var path = route(value), uid = compte(), lecture = media && media.lecture;
-    if (lecture && !media.abort.signal.aborted && lecture.element === element
+    if (lecture && lecture.epoch === epoch && !media.abort.signal.aborted && lecture.element === element
         && lecture.path === path && lecture.uid === uid && element.isConnected) {
       lecture.volontaire = lecture.volontaire || volontaire;
       return lecture.promesse;
     }
-    lecture = { element: element, path: path, uid: uid, volontaire: volontaire };
+    lecture = { element: element, path: path, uid: uid, epoch: epoch, volontaire: volontaire };
     lecture.promesse = jouerUneFois(lecture);
     return lecture.promesse;
   }
@@ -3014,11 +3023,12 @@ var passioMediaProteges = (function () {
       }
       var url = await chargement;
       if (!transfert || transfert !== media) throw erreur();
-      if (lecture.uid !== compte() || !element.isConnected
+      if (lecture.epoch !== epoch || lecture.uid !== compte() || !element.isConnected
           || route(element.getAttribute("data-video-public-src")) !== lecture.path) {
         arreterLecture(element);
         return false;
       }
+      delete transfert.lecture;
       element.src = url;
       return lancerVideoPublique(element, lecture.volontaire);
     } catch (_) {
@@ -3049,11 +3059,11 @@ var passioMediaProteges = (function () {
         el.setAttribute(attribut,u);if(el._pmpEssais)delete el._pmpEssais[attribut];delete el._pmpEvince;enAttente.delete(el);
         if(el.getAttribute("aria-label")==="Média indisponible")el.removeAttribute("aria-label");
       }
-    },function(){
+    },function(echec){
       if(capture!==epoch||!el.isConnected||!el._pmpReferences||el._pmpReferences[attribut]!==src)return;
       // L'observateur reprendra le chargement au retour de la carte. Un
       // défilement ne consomme aucun des essais réservés aux pannes réseau.
-      if(!proche(el)){if(el._pmpEssais)delete el._pmpEssais[attribut];return;}
+      if(echec&&echec.horsEcran){if(el._pmpEssais)delete el._pmpEssais[attribut];return;}
       el.setAttribute("aria-label","Média indisponible");
       // Un échec passager (courtier froid, réseau qui décroche) laissait la carte vide
       // jusqu'au prochain défilement. Deux reprises bornées, seulement si l'image est
