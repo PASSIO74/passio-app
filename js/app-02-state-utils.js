@@ -2259,7 +2259,9 @@ async function supaLoadUserState() {
       try {
         const uid = localStorage.getItem("passio_uid");
         const attente = localStorage.getItem(CLE_RESTAURATION_REQUISE);
-        if (uid !== uidInitial && uid !== compteLu) return false;
+        // Si un autre compte est déjà enregistré, même une lecture lancée
+        // juste après la bascule appartient à l'ancien onglet.
+        if (uid !== compteLu && (uid !== uidInitial || RE_UID_COMPTE.test(uid))) return false;
         if (attente && attente !== attenteInitiale && attente !== compteLu) return false;
       } catch (e) {}
       return true;

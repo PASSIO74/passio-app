@@ -473,6 +473,7 @@ test.describe("Exploration anonyme puis connexion à un vrai compte", () => {
       try {
         supa = simule;
         window._supaReal = true;
+        window._etatCompteCharge = false;
         await supaLoadUserState();
       } finally {
         window._supaReal = false;
@@ -480,6 +481,7 @@ test.describe("Exploration anonyme puis connexion à un vrai compte", () => {
       }
     });
     expect(await page.evaluate(() => localStorage.getItem("passio_restauration_requise"))).toBeNull();
+    expect(await page.evaluate(() => window._etatCompteCharge)).toBe(true);
     await expect.poll(() => page.evaluate(() => state.selectedFeedPassions.includes("moto"))).toBe(true);
     expect(await page.evaluate(() => JSON.parse(localStorage.getItem("passio_first_run_v1")).migre)).toBe(true);
   });
@@ -505,11 +507,11 @@ test.describe("Exploration anonyme puis connexion à un vrai compte", () => {
     expect(await page.evaluate(() => JSON.parse(localStorage.getItem("passio_first_run_v1")).migre)).toBe(false);
   });
 
-  for (const issue of ["sans ligne", "avec profils", "erreur réseau", "autre onglet"]) {
-    test("une lecture de A terminée sous B laisse B en attente — " + issue, async ({ page }) => {
+  for (const issue of ["sans ligne", "avec profils", "erreur réseau", "autre onglet", "onglet déjà remplacé", "purge", "état remplacé"]) {
+    test("une lecture de A périmée ne valide aucune restauration — " + issue, async ({ page }) => {
       await ouvrirEnRestauration(page);
       const resultat = await page.evaluate(async cas => {
-        const precedent = supa, reel = window._supaReal;
+        const precedent = supa, reel = window._supaReal, etatInitial = state, purgeInitiale = _accountPurged;
         const b = "22222222-2222-4333-8444-555555555555";
         let finir, echouer, compteLu, ecritures = 0;
         const attente = new Promise((ok, ko) => { finir = ok; echouer = ko; });
@@ -517,16 +519,25 @@ test.describe("Exploration anonyme puis connexion à un vrai compte", () => {
           from: () => simule, select: () => simule,
           eq: (_, uid) => { compteLu = uid; return simule; },
           maybeSingle: () => attente,
-          upsert: async () => { ecritures++; return { error: null }; },
+          upsert: () => { ecritures++; return simule; },
         };
         try {
           supa = simule;
           window._supaReal = true;
+          if (cas === "onglet déjà remplacé") {
+            localStorage.setItem("passio_uid", b);
+            localStorage.setItem("passio_restauration_requise", b);
+          }
           const lecture = supaLoadUserState();
           // Dans l'autre onglet, le stockage change avant l'événement storage.
-          if (cas !== "autre onglet") MY_UID = window.MY_UID = b;
-          localStorage.setItem("passio_uid", b);
-          localStorage.setItem("passio_restauration_requise", b);
+          const attendu = MY_UID;
+          if (cas === "purge") _accountPurged = true;
+          else if (cas === "état remplacé") state = { ...state };
+          else {
+            if (!cas.includes("onglet")) MY_UID = window.MY_UID = b;
+            localStorage.setItem("passio_uid", b);
+            localStorage.setItem("passio_restauration_requise", b);
+          }
           state.selectedFeedPassions = ["musique"];
           window._etatCompteCharge = false;
           window._comptePassionsServeur = undefined;
@@ -541,18 +552,20 @@ test.describe("Exploration anonyme puis connexion à un vrai compte", () => {
           const restaure = await lecture;
           return {
             compteLu, ecritures, restaure, charge: window._etatCompteCharge,
-            attenteB: localStorage.getItem("passio_restauration_requise") === b,
+            attente: localStorage.getItem("passio_restauration_requise") === (cas === "purge" || cas === "état remplacé" ? attendu : b),
             sansVerdict: window._comptePassionsServeur === undefined,
             passions: state.selectedFeedPassions,
           };
         } finally {
           supa = precedent;
           window._supaReal = reel;
+          state = etatInitial;
+          _accountPurged = purgeInitiale;
         }
       }, issue);
       expect(resultat).toEqual({
         compteLu: UID_COMPTE, ecritures: 0, restaure: false, charge: false,
-        attenteB: true, sansVerdict: true, passions: ["musique"],
+        attente: true, sansVerdict: true, passions: ["musique"],
       });
       await page.clock.runFor(100);
       expect(await page.evaluate(() => JSON.parse(localStorage.getItem("passio_first_run_v1")).migre)).toBe(false);
