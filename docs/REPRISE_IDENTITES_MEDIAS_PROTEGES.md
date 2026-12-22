@@ -15,3 +15,11 @@ Le restaurateur écrit uniquement le nouvel UUID dans la ligne de registre corre
 Le générateur de `schema.sql` vérifie dans le catalogue source les trois tables publiques ordinaires et leur marque de migration exacte. Sur une cible vide, le DDL recrée la marque en même temps que chaque registre. Une table préexistante portant le même nom doit déjà porter cette marque. Une source historique dépourvue des trois registres garde son parcours habituel. Un ancien DDL qui a perdu les marques ne permet pas de prouver la reconstruction d’un registre protégé.
 
 Les bancs utilisent des fichiers synthétiques et un PostgreSQL jetable. La preuve de restauration commerciale exige encore une restauration autorisée et une lecture fonctionnelle des médias sur la cible isolée. Le changement ne crée aucune ressource ni activation.
+
+## Rejouer le cycle de lecture hors ligne
+
+`node --test --test-name-pattern "cycle synthétique" tests/unit/restaurer-phases.test.mjs` lance le véritable exporteur avec un compte fictif, une publication, ses trois registres et une image PNG. Le test vérifie l’archive sur disque puis appelle les phases de restauration sur une cible simulée dont le schéma existe déjà. Il contrôle le propriétaire, le changement d’identifiant physique et le caractère privé du stockage.
+
+Le courtier HTTP et son adaptateur servent ensuite les octets restaurés au propriétaire simulé. Le test vérifie que le visiteur anonyme ne reçoit aucun fichier, puis modifie un octet à taille constante et exige le rejet de la reprise. La durée affichée va de la validation de l’archive à la première lecture autorisée. Elle mesure seulement le banc local.
+
+Les services Auth, SQL, RPC et Storage sont simulés. Pour qualifier une reprise réelle, chronométrer séparément sur une cible isolée la reconstruction du schéma, la remise en service des fonctions, la reconnexion, puis les lectures autorisées et refusées sous les règles d’accès réelles. Consigner uniquement les durées, décomptes et résultats. Le banc n’appelle aucun service distant et ne demande aucun secret.
