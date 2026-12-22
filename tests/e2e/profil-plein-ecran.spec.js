@@ -46,7 +46,7 @@ async function postDans(page, cible) {
     const ri = img.getBoundingClientRect();
     return {
       vw: window.innerWidth, postL: r.left, postW: r.width, postRad: getComputedStyle(post).borderTopLeftRadius,
-      imgL: ri.left, imgW: ri.width, imgRad: getComputedStyle(img).borderTopLeftRadius, fit: getComputedStyle(img).objectFit,
+      imgL: ri.left, imgW: ri.width, imgH: ri.height, ratio: img.naturalHeight / img.naturalWidth, imgRad: getComputedStyle(img).borderTopLeftRadius, fit: getComputedStyle(img).objectFit,
       header: top(".post-header"), media: top(".post-media-porte"), actions: top(".post-actions"), body: top(".post-body"),
     };
   });
@@ -59,7 +59,7 @@ function bordABord(m) {
   expect(Math.round(m.imgL)).toBe(0);
   expect(Math.round(m.imgW)).toBe(m.vw);
   expect(m.imgRad).toBe("0px");
-  expect(m.fit).toBe("contain");
+  expect(Math.abs(m.imgH - m.imgW * m.ratio), "photo entière, sans bande").toBeLessThan(2);
   expect(m.header).toBeLessThan(m.media);
   expect(m.media).toBeLessThan(m.body);
   expect(m.body).toBeLessThan(m.actions);

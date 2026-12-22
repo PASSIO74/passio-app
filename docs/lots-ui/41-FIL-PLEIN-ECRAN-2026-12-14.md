@@ -57,3 +57,15 @@ Benjamin, capture de l'onglet « Publications » de son profil : « fais la mêm
 - Même ordre : en-tête, média (ou publication citée), texte, actions, « Aimé par ». Téléphone seulement, sous `:root.passio-ui-v2`.
 
 Verrou : `tests/e2e/profil-plein-ecran.spec.js` ① ② ③.
+
+## Suite du 2026-12-22 — plus aucune bordure autour des contenus
+
+Benjamin, capture du fil (photo 3:4 entre deux bandes claires) : « fais en sorte que tous les contenus prennent toute la largeur, je ne veux pas de bordure blanche, pareil sur les profils ».
+
+- Cause ① : le plafond de `125vw` avec `contain` réduisait toute photo plus haute que 4:5, donc la bordait. La boîte de l'`<img>` faisait bien 390 px : les verrous mesuraient la boîte, pas l'image peinte dedans.
+- Cause ② : la barre de défilement de `.app-main` prenait 6 px à droite (Android). Elle est masquée sur téléphone.
+- Bloc `CONTENU-SANS-BORDURE` (fin de `styles.css`) : le média suit SA proportion, pleine largeur et entier, jusqu'à `220vw` (une capture de téléphone tient entière) ; au-delà il est coupé au centre (`cover`), jamais bordé. **Remplace la règle « toujours `contain` jusqu'à 125vw »** ci-dessus : une photo haute peut dépasser l'écran.
+- Même chose pour les vidéos (le plafond de 560 px est en ligne, d'où le `!important`), la photo d'un repartage, les grilles Photos et Bobines des profils, et la page d'une publication.
+- Inchangé : le cadre corail des activités (demande du 2026-12-16), la tablette et l'ordinateur, la coupure `passio_ui_v2="0"`.
+
+Verrou : `tests/e2e/contenu-sans-bordure.spec.js` (9), qui calcule la largeur réellement PEINTE.

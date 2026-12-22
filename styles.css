@@ -16052,3 +16052,65 @@ label.field > span.ev-champ-erreur {
 .inv-apercu-actions { display: grid; gap: 10px; margin-top: 22px; }
 .inv-apercu-aide { margin: 0; font-size: 14px; line-height: 1.45; color: #1f1235; }
 .inv-apercu-aide:empty { display: none; }
+
+/* ══════ CONTENU-SANS-BORDURE : DÉBUT ══════
+   2026-12-22 — Benjamin, capture du fil à l'appui (photo 3:4 entre deux bandes
+   claires) : « fais en sorte que tous les contenus prennent toute la largeur, je ne
+   veux pas de bordure blanche, pareil sur les profils ». Deux causes : le plafond de
+   125vw avec `contain` (toute photo plus haute que 4:5 était réduite, donc bordée) et
+   la barre de défilement de `.app-main`, qui prenait 6 px à droite.
+   Le média suit désormais SA proportion : pleine largeur ET entier. Au-delà de 220vw
+   (plus haut qu'une capture de téléphone), il est coupé au centre, jamais bordé ; un
+   toucher l'ouvre en entier. Même périmètre et même coupure que FIL-PLEIN-ECRAN.
+   Fiche : docs/lots-ui/41-FIL-PLEIN-ECRAN-2026-12-14.md
+   Verrou : tests/e2e/contenu-sans-bordure.spec.js. */
+@media (max-width: 599px) {
+  :root.passio-ui-v2 :is(.app-main, #postDetailPage, .modal:has(#visitedContent)) { scrollbar-width: none; }
+  :root.passio-ui-v2 :is(.app-main, #postDetailPage, .modal:has(#visitedContent))::-webkit-scrollbar { width: 0; display: none; }
+
+  :root.passio-ui-v2 :is(#screen-feed #feedList, #screen-profiles #myPosts, #visitedContent, #postDetailPage #postDetailContent) > .post .post-media:not(.post-cover):not(.post-cover-photo) > :is(img, video) {
+    width: 100%;
+    height: auto;
+    max-height: 220vw !important; /* `!important` : la vidéo porte un plafond de 560 px en ligne */
+    object-fit: cover;
+    border-radius: 0 !important;
+  }
+
+  /* Publication citée d'un repartage : bord à bord, son média aussi. La carte
+     d'activité garde son cadre corail (demande du 2026-12-16). */
+  :root.passio-ui-v2 :is(#screen-feed #feedList, #screen-profiles #myPosts, #visitedContent) > .post > .post-citee:not(.post-citee--activite) {
+    margin-left: 0;
+    margin-right: 0;
+    border-width: 1px 0;
+    border-radius: 0;
+  }
+  :root.passio-ui-v2 :is(#screen-feed #feedList, #screen-profiles #myPosts, #visitedContent, #postDetailContent) > .post > .post-citee:not(.post-citee--activite) .post-media {
+    margin-left: -12px;
+    margin-right: -12px;
+    border: 0;
+    border-radius: 0;
+  }
+
+  /* Grilles Photos et Bobines des profils. */
+  :root.passio-ui-v2 #screen-profiles #myPosts > div[style*="grid-template-columns"],
+  :root.passio-ui-v2 #visitedContent > div[style*="grid-template-columns"] {
+    margin-left: 0;
+    margin-right: 0;
+    gap: 2px !important;
+  }
+  :root.passio-ui-v2 :is(#screen-profiles #myPosts, #visitedContent) > div[style*="grid-template-columns"] > div { border-radius: 0 !important; }
+
+  /* Page d'une publication. */
+  :root.passio-ui-v2 #postDetailContent > .post {
+    margin-left: -16px;
+    margin-right: -16px;
+    border-width: 1px 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  :root.passio-ui-v2 #postDetailContent > .post:not(.post--activite) > .dbl-like { margin-left: -16px; margin-right: -16px; }
+  :root.passio-ui-v2 #postDetailContent > .post > .dbl-like > .post-media { border: 0; border-radius: 0 !important; }
+  :root.passio-ui-v2 #postDetailContent > .post > .dbl-like > :not(.post-media) { margin-left: 16px; margin-right: 16px; }
+  :root.passio-ui-v2 #postDetailContent > .post > .post-citee:not(.post-citee--activite) { margin-left: -16px; margin-right: -16px; border-width: 1px 0; border-radius: 0; }
+}
+/* ══════ CONTENU-SANS-BORDURE : FIN ══════ */
