@@ -77,7 +77,7 @@ test.describe("PWA — première installation et mise à jour", () => {
     // Sans compilation, la feuille n'a pas d'empreinte. L'installation
     // doit garder l'adresse utilisée par la page dans les deux cas.
     const feuille = page.locator('link[rel="stylesheet"][href^="styles.css"]');
-    expect(await feuille.evaluate((lien) => caches.match(lien.href).then(Boolean))).toBe(true);
+    await expect.poll(() => feuille.evaluate((lien) => caches.match(lien.href).then(Boolean))).toBe(true);
 
     expect(sonde.messages).not.toContain("SW_UPDATED");
     expect(sonde.toasts).not.toContain(TOAST_MAJ);
