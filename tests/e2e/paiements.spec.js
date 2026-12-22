@@ -249,6 +249,12 @@ test.describe("Paiements Stripe", () => {
     await page.evaluate(() => { localStorage.removeItem("passio_paiements"); window.PASSIO_PAIEMENTS = false; PassioPaiements.decorer(); });
     await page.waitForTimeout(200);
     expect(await appels(page)).toEqual([]);
+    // L'application iPhone n'affiche aucun paiement tant que PASSIO n'encaisse pas (2026-12-22).
+    expect(await page.evaluate(() => {
+      window.PASSIO_PAIEMENTS = undefined; window.PASSIO_IOS = { apple: true };
+      const dansApp = PassioPaiements.actif(); delete window.PASSIO_IOS;
+      return [dansApp, PassioPaiements.actif()];
+    })).toEqual([false, true]);
     await page.evaluate(() => { window.PASSIO_PAIEMENTS = undefined; PassioPaiements.decorer(); });
     await expect(bloc(page).locator("button")).toHaveText("Payer ma place · 15\u00a0€");
   });

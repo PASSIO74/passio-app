@@ -111,6 +111,8 @@ test("④ API en échec ou vide : la liste locale ; un échec n'est pas gardé e
     out.refus = await passioFetchGifs("refus", 5);
     return out;
   });
+  // Aucune image de secours sans crédit (2026-12-22) : la grille est vide, elle ne va pas chez Giphy.
+  expect(r.locale).toEqual([]);
   expect(r.refus).toEqual(r.locale);
   mode = "coupe";
   expect(await page.evaluate(() => passioFetchGifs("coupe", 5))).toEqual(r.locale);

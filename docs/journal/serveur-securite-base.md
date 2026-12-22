@@ -2650,6 +2650,11 @@ dessous. Je ne veux pas pénaliser les pros. »
 
 ## 💳 PAIEMENTS — LA PLACE D'UNE ACTIVITÉ PAYANTE, PAR STRIPE, 10 % POUR PASSIO (2026-12-21)
 
+> **2026-12-22 — masqués dans l'application iPhone** (`window.PASSIO_IOS`, `actif()` de `js/paiements.js`) jusqu'au
+> passage en société. L'annulation d'une activité depuis l'iPhone ne déclenche donc aucun remboursement : sans
+> conséquence en mode TEST, à rouvrir AVANT de passer Stripe en clé réelle. Le même jour, la liste de GIFs de
+> secours (Giphy, sans crédit) est vidée.
+
 Demande de Benjamin : « l'app va être en début d'année téléchargeable sur les stores et je suis en train de
 créer l'entreprise pour pouvoir encaisser l'argent ; maintenant il faut que tu crées et mettes en place dans
 l'application tout le système monétaire avec Stripe (10 % de commission sur chaque événement) ».

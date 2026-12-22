@@ -28,6 +28,7 @@
 // Coupures, prioritaires sur tout :
 //   window.PASSIO_PAIEMENTS === false
 //   localStorage.passio_paiements === "0"
+//   window.PASSIO_IOS (application iPhone) — provisoire, voir `actif()`
 // ═══════════════════════════════════════════════════════════════════════════
 (function () {
   "use strict";
@@ -47,6 +48,9 @@
 
   function actif() {
     try { if (window.PASSIO_PAIEMENTS === false) return false; } catch (e) {}
+    // Application iPhone : rien des paiements ne s'affiche tant que PASSIO n'encaisse pas (Benjamin,
+    // 21/12/2026). ⚠️ À RETIRER au passage en société, AVEC la fiche App Store et la note aux examinateurs.
+    try { if (window.PASSIO_IOS) return false; } catch (e) {}
     try { if (localStorage.getItem("passio_paiements") === "0") return false; } catch (e) {}
     return true;
   }
