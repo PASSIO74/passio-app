@@ -113,7 +113,7 @@
 - `docs/ARCHITECTURE.md`, `docs/CONTROLE_16_MISSIONS.md`, `docs/CHECKLIST_COMMERCIALISATION.md`.
 - Skills projet : `/ship`, `/migration`, `/e2e-multi`. Subagents : `audit-passio`, `migration-checker`.
 - **Le fil prend tout l'écran, comme Instagram (2026-12-14)** — carte bord à bord, média pleine largeur, ordre en-tête · média · texte · actions (texte au-dessus des actions depuis le 2026-12-15) : **`docs/lots-ui/41-FIL-PLEIN-ECRAN-2026-12-14.md`**.
-  ⚠️ Invariants : téléphone seulement (< 600 px), sous `:root.passio-ui-v2` ; ordre par `order` CSS, le DOM de `renderPostHTML` ne bouge pas ; photo toujours en `contain`.
+  ⚠️ Invariants : téléphone seulement (< 600 px), sous `:root.passio-ui-v2` ; ordre par `order` CSS, le DOM de `renderPostHTML` ne bouge pas ; depuis le 2026-12-22, le média suit SA proportion, pleine largeur et entier jusqu'à `220vw` (bloc `CONTENU-SANS-BORDURE`) : jamais de bande sur les côtés, mesurer la largeur PEINTE et non la boîte de l'`<img>`.
 - **Le souvenir d'une sortie se comprend (2026-12-15)** — bandeau « X a organisé cette sortie », carte de la sortie (date, titre, ville) à la place du lien seul, ligne 📍 pré-remplie masquée : **`docs/lots-ui/42-SOUVENIR-DE-SORTIE-2026-12-15.md`**.
   ⚠️ Invariants : un seul bouton `[data-v3-activity]` ; la ligne 📍 est enveloppée, jamais effacée ; tout sous `.passio-ui-3`.
 - **Écran de lancement : plus de flash à l'ouverture (2026-12-20)** — le logo couvre le démarrage, l'application apparaît une fois en place : **`docs/lots-ui/43-ECRAN-LANCEMENT-2026-12-20.md`**.
