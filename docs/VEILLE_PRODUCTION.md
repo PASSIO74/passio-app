@@ -121,6 +121,8 @@ La veille Supabase (pg_cron, 5 min) écrit à la fin de chaque passage utile un 
 | `warn` | la production a une migration d'avance depuis plus de trois jours, ou aucun journal n'explique l'écart | UNE note `[COPIE DE TEST]`, label `copie-test`, réécrite à chaque passage |
 | `unknown` | une base ou un journal non lu | rien ne s'ouvre, rien ne se referme |
 
+- Une migration qui ne touche qu'à des **lignes** (une purge, un message, un lot de passions) ne date pas un écart : `porteStructure` lit son fichier dans `migrations/`. Fichier introuvable : elle compte.
+- **La note est publique** : ce qui manque ou diffère est nommé (c'est déjà dans `migrations/`), ce que la seule copie porte est compté sans être nommé.
 - **Jamais `alert`, jamais dans une `[VEILLE]`** : « Régler » en confierait le corps à un agent, et la structure d'une base ne se change que depuis le poste (ADR-012). Même traitement que le scan de sécurité (`HORS_ISSUE`).
 - **Sur le téléphone** : « La copie de test a pris du retard », avec le geste (double-cliquer `Remettre-copie-de-test` sur le PC) et un lien vers la note. La ligne ne colore pas le voyant et vient après le filet : elle ne prive pas un voyant orange de son bouton.
 - **Le geste** : `docs/STAGING.md`, « La tenir au niveau de la production ».

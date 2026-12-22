@@ -2834,13 +2834,19 @@ production sans lui le fait dériver, et rien ne le disait : 17 jours (recalé l
 - ⚠️ **NOS SCHÉMAS SE DÉDUISENT, ILS NE SE LISTENT PAS.** La première version comparait les trois schémas de la
   production. À 15 h 55 UTC elle a dit « aucun écart » sur 3 358 éléments, et la CI a rougi au passage suivant :
   `record "new" has no field "notification_geste"` à toute modification d'activité. La copie portait un quatrième
-  schéma, `diffusion_privee`, dont le déclencheur sur `events` lisait une colonne que l'outil venait de retirer.
+  schéma, celui d'un essai, dont le déclencheur sur `events` lisait une colonne que l'outil venait de retirer.
   Est à nous tout ce qui n'est ni à PostgreSQL ni à la plateforme ; et un déclencheur se compare dès qu'il touche
   une de nos tables, où que vive sa fonction.
-- ⚠️ **LE JOURNAL SE LIT DANS LES DEUX SENS.** Celui de la copie nommait le chantier (capacité, branche locale
-  `audit/capacite-million-20261206`, posé le 10/12) ; je n'avais regardé que ce qui manquait à la copie, et conclu
-  à un vieil essai sans trace. L'outil nomme désormais chaque essai, et refuse d'en retirer un de moins de trois
-  jours sans `--ecraser-essai`.
+- ⚠️ **LE JOURNAL SE LIT DANS LES DEUX SENS.** Celui de la copie nommait ce chantier, posé le 10/12 et jamais
+  poussé sur GitHub ; je n'avais regardé que ce qui manquait à la copie, et conclu à un vieil essai sans trace.
+  L'outil nomme désormais chaque essai, et refuse d'en retirer un de moins de trois jours sans `--ecraser-essai`.
+- **Une migration de données ne date pas un écart** (relecture) : une purge appliquée à la seule production il y a
+  un mois faisait sonner le premier écart normal, tolérance neutralisée. Et la remise à niveau n'apporte que la
+  STRUCTURE d'une migration : son journal dit `structure`, pas `applique`.
+- **`replica identity using index` suit l'index** (relecture) : contrainte recréée, la table diffusée n'a plus
+  d'identité et refuse tout `update`. Elle est reposée même quand la table, elle, n'a pas changé.
+- **La note est publique** (relecture) : ce que la seule copie porte (un chantier pas poussé, un correctif de
+  sécurité essayé avant la production) se compte sans être nommé. `node scripts/parite-copie-test.mjs` le nomme.
 - Un `revoke all on table` retire aussi les droits de COLONNE du rôle : ils sont tous reposés, même inchangés
   (`events.address` n'est privée que par eux).
 - PostgreSQL ne rend pas toujours ce qu'il a lu : un `between` en tête d'une suite de `and` se relit avec une paire
@@ -2850,9 +2856,9 @@ production sans lui le fait dériver, et rien ne le disait : 17 jours (recalé l
 - Une tâche planifiée qui appelle un projet ne vit que sur la production (doublon du 06/11) : son absence de la
   copie est normale, sa présence non.
 
-**Ce qui n'est PAS comparé** : les données (le référentiel des passions compris), les Edge Functions, les réglages
-d'authentification, les secrets, les versions d'extensions, les lignes des tables retirées.
+**Ce qui n'est PAS comparé** : les données (le référentiel des passions compris), les propriétaires, les options de
+stockage des tables, les versions d'extensions, les Edge Functions, les réglages d'authentification, les secrets.
 
 Preuves : la production reconstruite à l'identique depuis une base vide (PostgreSQL 17) ; la copie rejouée dans
-ses deux états du 22/12, mêmes comptes d'écarts que le réel ; `tests/sql/recaler-copie-test.test.sh` (21 contrôles
-sur deux bases jetables, 16 défauts réinjectés, tous vus) ; `parite-schema` et `recaler-copie-test` (24 tests).
+ses deux états du 22/12, mêmes comptes d'écarts que le réel ; `tests/sql/recaler-copie-test.test.sh` (22 contrôles
+sur deux bases jetables, 20 défauts réinjectés, tous vus) ; `parite-schema` et `recaler-copie-test` (27 tests).
