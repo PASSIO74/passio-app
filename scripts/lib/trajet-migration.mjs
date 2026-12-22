@@ -22,8 +22,8 @@
 // copie SEULE exige toujours une revue qui la nomme), et l'appelant ne vient ici
 // qu'une fois TOUTE la barrière de la production franchie.
 // ⚠️ UNE TÂCHE PLANIFIÉE QUI APPELLE UN PROJET ne vit que sur la production : jouée
-// aussi sur la copie, elle y referait la veille en double (06/11). Celle qu'une
-// migration vient d'y poser est retirée aussitôt.
+// aussi sur la copie, elle y referait la veille en double (06/11). Celles que la
+// migration nomme en sont retirées à chaque passage, la copie visée seule comprise.
 // ⚠️ AUCUN RÉSEAU ICI : `requeter(ref, sql, { lecture })` est fourni par l'appelant.
 // Il rend des lignes, ou lève une erreur qui porte `.statut` si l'API a répondu.
 // ═══════════════════════════════════════════════════════════════════════════
@@ -73,6 +73,9 @@ const refusNet = (e) => e.statut >= 400 && e.statut < 500 && e.statut !== 408;
  */
 export async function appliquerSur({ ref, sql, fichier, attestation = null, requeter, dire }) {
   const emp = BAR.empreinte(sql);
+  // Composé AVANT tout envoi : une erreur d'ici (un BOM devant le `begin;`) n'est pas une réponse perdue.
+  let envoi;
+  try { envoi = BAR.sqlAvecJournal(sql, { fichier, cible: ref, attestation, outil: OUTIL }); } catch (e) { return { issue: "refusee", motif: `${e.message}\n   RIEN n'a été envoyé.` }; }
   // Ne pas savoir journaliser INTERDIT d'appliquer (ASTRA-33 ③).
   try {
     await requeter(ref, sqlCreation());
@@ -81,7 +84,7 @@ export async function appliquerSur({ ref, sql, fichier, attestation = null, requ
     return { issue: "refusee", statut: e.statut, motif: `le journal des migrations n'a pas pu être préparé sur ${ref} (${String(e.message).slice(0, 220)}).\n   RIEN n'a été appliqué : on ne s'autorise pas une migration qu'on ne saurait pas journaliser (ASTRA-33 ③).` };
   }
   let lignes;
-  try { lignes = await requeter(ref, BAR.sqlAvecJournal(sql, { fichier, cible: ref, attestation, outil: OUTIL })); } catch (e) {
+  try { lignes = await requeter(ref, envoi); } catch (e) {
     const texte = String(e.message).slice(0, 600);
     if (refusNet(e)) return { issue: "refusee", motif: `l'API a refusé (${e.statut}) : ${texte}\n   La transaction n'a pas été validée : ni la migration ni sa ligne de journal.` };
     return { issue: "perdue", motif: `la réponse s'est perdue (${texte}) : ${ref} a PEUT-ÊTRE reçu la migration.` };
@@ -123,7 +126,22 @@ async function dejaPasseeSurLaCopie({ fichier, empreinte, requeter }) {
   } catch (e) { return null; }
 }
 
-const tachesExternes = (requeter) => requeter(COPIE_REF, `select jobname from cron.job where command ~* '${APPELLE_UN_PROJET}'`, { lecture: true }).then((l) => l.map((x) => String(x.jobname)));
+/** Les tâches planifiées qu'une migration nomme (`cron.schedule('<nom>', …)`), commentaires exclus. PUR. */
+export function tachesNommees(sql) {
+  const s = String(sql).replace(/\/\*[\s\S]*?\*\//g, " ").replace(/--[^\n]*/g, " ");
+  return [...new Set([...s.matchAll(/\bcron\.schedule(?:_in_database)?\s*\(\s*(?:job_name\s*(?::=|=>)\s*)?'((?:[^']|'')+)'/gi)].map((m) => m[1].replace(/''/g, "'")))];
+}
+
+/** Parmi elles, celles qui appellent un projet : elles ne vivent pas sur la copie, neuves ou restées d'un passage interrompu. */
+async function retirerTachesExternes({ sql, requeter, dire }) {
+  const noms = tachesNommees(sql);
+  if (!noms.length) return;
+  try {
+    for (const l of await requeter(COPIE_REF, `select jobname, cron.unschedule(jobname::text) as retiree from cron.job where jobname in (${noms.map(litt).join(", ")}) and command ~* '${APPELLE_UN_PROJET}'`)) {
+      dire(`\n🧹 tâche planifiée « ${l.jobname} » retirée de la copie : elle appelle un projet, elle ne vit que sur la production.`);
+    }
+  } catch (e) { dire(`\n⚠️ tâches planifiées de la copie non vérifiées (${String(e.message).slice(0, 160)}) : une tâche qui appelle la production y ferait doublon. Relancer.`); }
+}
 
 /** Tout le trajet. Rend le code de sortie : 0 appliquée · 1 la production l'a reçue, ou peut-être, et son état est à lire · 2 elle n'a rien reçu. */
 export async function suivreTrajet({ trajet, sql, fichier, attestation = null, requeter, dire, lireMigration }) {
@@ -134,12 +152,12 @@ export async function suivreTrajet({ trajet, sql, fichier, attestation = null, r
   if (parLaCopie) {
     dire(`\n── 1/2 · copie de test (${COPIE_REF}) ──`);
     const le = await dejaPasseeSurLaCopie({ fichier, empreinte: BAR.empreinte(sql), requeter });
-    if (le) dire(`Déjà passée ici le ${le} UTC : même contenu, contrôles verts. Je ne la rejoue pas.`);
-    else {
-      const surveiller = /\bcron\./i.test(sql);
-      const avant = surveiller ? await tachesExternes(requeter).catch(() => null) : [];
+    if (le) {
+      dire(`Déjà passée ici le ${le} UTC : même contenu, contrôles verts. Je ne la rejoue pas.`);
+      await retirerTachesExternes({ sql, requeter, dire });
+    } else {
       const r = await appliquerSur({ ref: COPIE_REF, sql, fichier, attestation: avec("répétition avant la production"), requeter, dire });
-      if (r.issue !== "refusee" && surveiller) await retirerTachesNeuves({ avant, requeter, dire });
+      if (r.issue !== "refusee") await retirerTachesExternes({ sql, requeter, dire });
       if (r.issue !== "verte") {
         dire("\n❌ " + r.motif);
         dire("\n❌ arrêté sur la copie de test : LA PRODUCTION N'A RIEN REÇU.");
@@ -152,6 +170,7 @@ export async function suivreTrajet({ trajet, sql, fichier, attestation = null, r
   }
 
   const r = await appliquerSur({ ref: cible, sql, fichier, attestation: avec(trajet.copie), requeter, dire });
+  if (cible === COPIE_REF && r.issue !== "refusee") await retirerTachesExternes({ sql, requeter, dire });
   if (r.issue !== "verte") {
     dire("\n❌ " + r.motif);
     if (r.issue === "perdue") dire(`   Avant de relancer, lire son journal : node scripts/${OUTIL} --journal --projet ${cible}`);
@@ -163,17 +182,6 @@ export async function suivreTrajet({ trajet, sql, fichier, attestation = null, r
     try { const p = await parite(); dire(`${p.etat === "egale" ? "🪞" : "⚠️"} ${p.texte}`); } catch (e) { dire(`⚠️ copie de test : comparaison non faite (${String(e.message).slice(0, 160)}) — la veille la refera.`); }
   }
   return 0;
-}
-
-/** Une tâche qui appelle un projet, posée sur la copie par CETTE migration : elle n'y vit pas. Celles d'avant ne sont pas à nous. */
-async function retirerTachesNeuves({ avant, requeter, dire }) {
-  try {
-    if (!avant) throw new Error("tâches illisibles avant l'envoi");
-    for (const nom of (await tachesExternes(requeter)).filter((x) => !avant.includes(x))) {
-      await requeter(COPIE_REF, `select cron.unschedule(${litt(nom)})`);
-      dire(`\n🧹 tâche planifiée « ${nom} » retirée de la copie : elle appelle un projet, elle ne vit que sur la production.`);
-    }
-  } catch (e) { dire(`\n⚠️ tâches planifiées de la copie non vérifiées (${String(e.message).slice(0, 160)}) : une tâche qui appelle la production y ferait doublon.`); }
 }
 
 /** Ce que la personne peut faire quand la copie a dit non. */

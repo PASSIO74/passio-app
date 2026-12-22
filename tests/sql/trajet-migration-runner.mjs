@@ -25,9 +25,9 @@ async function requeter(ref, sql, { lecture = false } = {}) {
     return lignes.map((l) => Object.fromEntries(l.split(",").map((v, i) => [tete.split(",")[i], v])));
   } catch (e) { throw e.stderr === undefined ? e : Object.assign(new Error(String(e.stderr).slice(0, 500)), { statut: 400 }); }
 }
-async function appliquer(nom, sql, { sansCopie = null } = {}) {
+async function appliquer(nom, sql, { ref = PRODUCTION_REF, sansCopie = null } = {}) {
   const dit = [];
-  const code = await suivreTrajet({ trajet: choisirTrajet({ ref: PRODUCTION_REF, sql, sansCopie }), sql, fichier: `migrations/${nom}.sql`, attestation: { pr: "#1" }, requeter, dire: (x) => dit.push(x) });
+  const code = await suivreTrajet({ trajet: choisirTrajet({ ref, sql, sansCopie }), sql, fichier: `migrations/${nom}.sql`, attestation: { pr: "#1" }, requeter, dire: (x) => dit.push(x) });
   return { code, texte: dit.join("\n") };
 }
 const empreintes = (base) => psql(base, `${CHEMIN}select md5(string_agg(genre || nom || h, '|' order by genre, nom)) from (${SQL_STRUCTURE}) z;`).trim();
@@ -48,6 +48,8 @@ verifier("même structure des deux côtés, dit à l'écran", [/🪞 copie de te
 verifier("chaque base a sa ligne de journal, son verdict et son rôle", [journal("banc_copie"), journal("banc_production")],
   [[{ fichier: "migrations/presences.sql", cible: COPIE_REF, copie: "répétition avant la production", controles: 2 }], [{ fichier: "migrations/presences.sql", cible: PRODUCTION_REF, copie: "passée d'abord", controles: 2 }]]);
 verifier("la tâche qui appelle un projet ne reste que sur la production, l'autre vit sur les deux", ["banc_copie", "banc_production"].map((b) => psql(b, "select string_agg(jobname, ' ' order by jobname) from cron.job;").trim()), ["purge purge_presences", "purge purge_presences relance"]);
+const seule = await appliquer("rappel", migration("do $$ begin perform cron.schedule('rappel', '0 9 * * *', 'select net.http_post(url := ''https://exemple.supabase.co/functions/v1/rappel'')'); end $$;", [["le rappel est planifié", "exists (select 1 from cron.job where jobname = 'rappel')"]]), { ref: COPIE_REF });
+verifier("la copie visée seule ne la garde pas non plus, et la production n'a rien reçu", [seule.code, ...["banc_copie", "banc_production"].map((b) => psql(b, "select count(*) from cron.job where jobname = 'rappel';").trim())], [0, "0", "0"]);
 verifier("les lignes de chacune sont restées les siennes", ["banc_copie", "banc_production"].map((b) => psql(b, "select string_agg(id, ' ' order by id) from public.profiles;").trim()), ["e2e", "r1 r2"]);
 
 console.log("② la copie refuse : la production ne bouge pas d'un octet");
@@ -58,7 +60,7 @@ const deux = await appliquer("adresse", adresse);
 verifier("code 2, et la raison de la base", [deux.code, /column "adresse"[^\n]*does not exist/.test(deux.texte)], [2, true]);
 verifier("on dit que la copie a du retard, et le geste", /2 écarts[\s\S]*Remettre-copie-de-test/.test(deux.texte), true);
 verifier("la production n'a rien reçu, pas même une ligne de journal", [empreintes("banc_production"), journal("banc_production").length], avant);
-verifier("la copie non plus : sa transaction est annulée", journal("banc_copie").length, 1);
+verifier("la copie non plus : sa transaction est annulée", journal("banc_copie").filter((l) => l.fichier === "migrations/adresse.sql"), []);
 psql("banc_copie", "alter table public.events rename column lieu to adresse;");
 verifier("la copie remise à niveau, la même relance passe", (await appliquer("adresse", adresse)).code, 0);
 

@@ -2891,13 +2891,14 @@ diffusions). 80 passent sur la copie. Les deux refusées sont des réparations d
   journal, une simple relance aurait pris « reçue » pour « acceptée », et serait passée à la production.
 - **L'attestation de la production suffit à la répétition** : ce contenu exact a été relu pour elle. La copie ne reçoit
   rien tant que toute la barrière de la production n'est pas franchie. La viser seule exige toujours sa propre revue.
-- **Une tâche qui appelle un projet** est retirée de la copie dès sa pose (le doublon du 06/11). Seulement les neuves :
-  celle d'un essai en cours n'est pas à cet outil.
+- **Une tâche qui appelle un projet** est retirée de la copie dès sa pose (le doublon du 06/11), et à CHAQUE passage,
+  la copie visée seule comprise (relecture) : retirée au seul premier jet, un retrait raté l'y laissait, et la remise à
+  niveau refuse une copie qui en porte une. Seulement celles que la migration nomme.
 - **Une réponse perdue n'est pas un refus** : un délai ou un 5xx disait « la transaction n'a pas été validée », ce que
   personne ne savait. Sur la production : code 1, « a PEUT-ÊTRE reçu », et le journal à lire avant de relancer.
 
 **Ce que ça ne fait pas** : jouer les suites à comptes réels entre les deux (la viser seule d'abord, puis laisser la CI
 passer : `.passio/migrations/README.md`), rattraper les données, ni voir passer l'éditeur SQL.
 
-Preuves : `tests/unit/trajet-migration.test.mjs` (11), `tests/sql/trajet-migration.test.sh` (19 contrôles, deux bases
-jetables), 30 défauts réinjectés, tous vus ; l'outil réel, revue lue sur GitHub, contre deux bases jetables.
+Preuves : `tests/unit/trajet-migration.test.mjs` (11), `tests/sql/trajet-migration.test.sh` (20 contrôles, deux bases
+jetables), 36 défauts réinjectés, tous vus ; l'outil réel, revue lue sur GitHub, contre deux bases jetables.

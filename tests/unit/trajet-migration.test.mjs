@@ -11,7 +11,7 @@ import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { COPIE_REF, PRODUCTION_REF } from "../../scripts/lib/parite-schema.mjs";
-import { choisirTrajet, lignesRouges, suivreTrajet } from "../../scripts/lib/trajet-migration.mjs";
+import { choisirTrajet, lignesRouges, suivreTrajet, tachesNommees } from "../../scripts/lib/trajet-migration.mjs";
 const BAR = createRequire(import.meta.url)("../../scripts/lib/barriere-migration.js");
 
 const SQL = "begin;\ncreate table public.t (i int);\nselect 'la table existe' as controle, 'OK' as valeur;\ncommit;\n";
@@ -21,20 +21,20 @@ const ROUGE = [{ controle: "la table existe", valeur: "ECHEC" }, { controle: "se
 const refus = (statut, texte = "relation inconnue") => Object.assign(new Error(texte), { statut });
 const STRUCTURE = ["table", "colonne", "fonction", "regle", "droit"].map((genre) => ({ genre, nom: "public.t", h: "1" }));
 
-/** Deux projets joués : `envoi` est ce que rend (ou lève) la migration, `deja` la ligne de journal, `taches` avant puis après. */
+/** Deux projets joués : `envoi` est ce que rend (ou lève) la migration, `deja` la dernière ligne de journal, `taches` les tâches qui appellent un projet. */
 function banc({ copie = {}, production = {} } = {}) {
   const appels = [], dit = [];
   const cotes = { [COPIE_REF]: { envoi: VERT, taches: [], ...copie }, [PRODUCTION_REF]: { envoi: VERT, taches: [], ...production } };
   const requeter = async (ref, sql, { lecture = false } = {}) => {
     const c = cotes[ref];
-    const sorte = /^with ns as/.test(sql) ? "structure" : /^select fichier, empreinte, applique_le/.test(sql) ? "journaux" : /^select fichier, empreinte, statut/.test(sql) ? "deja" : /^select jobname/.test(sql) ? "taches"
-      : /cron\.unschedule/.test(sql) ? "retrait" : /^update public\.migrations_appliquees/.test(sql) ? "verdict" : /^create table if not exists public\.migrations_appliquees|^alter table public\.migrations_appliquees/.test(sql) ? "journal" : "migration";
+    const sorte = /^with ns as/.test(sql) ? "structure" : /^select fichier, empreinte, applique_le/.test(sql) ? "journaux" : /^select fichier, empreinte, statut/.test(sql) ? "deja"
+      : /^select jobname, cron\.unschedule/.test(sql) ? "retrait" : /^update public\.migrations_appliquees/.test(sql) ? "verdict" : /^create table if not exists public\.migrations_appliquees|^alter table public\.migrations_appliquees/.test(sql) ? "journal" : "migration";
     appels.push({ ou: ref === COPIE_REF ? "copie" : "production", sorte, sql, lecture });
     const rendre = (x) => { if (x instanceof Error) throw x; return x; };
     if (sorte === "migration") return rendre(c.envoi);
     if (sorte === "journal") return rendre(c.journal || []);
     if (sorte === "deja") return rendre(c.deja ? [c.deja] : []);
-    if (sorte === "taches") return rendre(c.taches instanceof Error ? c.taches : (c.taches.shift() || []).map((jobname) => ({ jobname })));
+    if (sorte === "retrait") { const vues = rendre(c.taches).filter((t) => sql.includes(`'${t}'`)); c.taches = c.taches.filter((t) => !vues.includes(t)); return vues.map((jobname) => ({ jobname, retiree: true })); }
     if (sorte === "structure") return rendre(c.structure || STRUCTURE);
     return [];
   };
@@ -84,6 +84,10 @@ test("la copie dit non, de quelque façon que ce soit : LA PRODUCTION NE REÇOIT
     ["sa réponse se perd (504)", { envoi: refus(504, "upstream timeout") }, /la réponse s'est perdue/],
     ["son journal ne se prépare pas", { journal: refus(403, "interdit") }, /n'a pas pu être préparé/],
   ];
+  // Un BOM devant le `begin;` (un `Set-Content` de PowerShell) : l'outil ne sait pas y glisser la ligne du journal. Rien ne part, nulle part, et on ne parle pas de réponse perdue.
+  const bom = banc(); const illisible = await bom.jouer({ sql: "\uFEFF" + SQL });
+  assert.equal(illisible.code, 2); assert.deepEqual(bom.appels.filter((a) => !a.lecture), []); assert.match(illisible.texte, /RIEN n'a été envoyé/); assert.doesNotMatch(illisible.texte, /PEUT-ÊTRE|perdue/);
+  assert.equal((await banc().jouer({ sql: "\uFEFF" + SQL, sansCopie: "la copie ne répond plus" })).code, 2, "droit à la production : rien reçu, pas « peut-être »");
   for (const [quoi, copie, motif] of cas) {
     const b = banc({ copie });
     const { code, texte } = await b.jouer();
@@ -128,22 +132,25 @@ test("la production dit non après la copie : le code et le message ne mentent p
   assert.equal(rouge.code, 1); assert.match(rouge.texte, /la transaction a pourtant été validée/);
 });
 
-test("une tâche qui appelle un projet, posée par la migration, ne reste pas sur la copie ; celles d'avant ne sont pas à nous", async () => {
+test("une tâche qui appelle un projet ne reste jamais sur la copie, à quelque passage que ce soit", async () => {
   const sql = SQL.replace("select 'la", "select cron.schedule('relance', '*/5 * * * *', 'select net.http_post(url := ''x'')');\nselect 'la");
-  const b = banc({ copie: { taches: [["essai_en_cours"], ["essai_en_cours", "relance"]] }, production: { taches: [[], ["relance"]] } });
+  // La copie porte aussi la tâche d'un essai, que cette migration ne nomme pas : elle n'est pas à nous.
+  const copie = (plus) => ({ taches: ["essai_en_cours", "relance"], ...plus });
+  const b = banc({ copie: copie(), production: { taches: ["relance"] } });
   const { code, texte } = await b.jouer({ sql });
   assert.equal(code, 0);
-  assert.deepEqual(b.ecritures(), ["copie migration", "copie retrait", "production migration"]);
-  assert.equal(b.appels.find((a) => a.sorte === "retrait").sql, "select cron.unschedule('relance')");
-  assert.match(texte, /« relance » retirée de la copie/);
-  // Même quand ses contrôles sont rouges : elle est là, elle appellerait.
-  const rouge = banc({ copie: { envoi: ROUGE, taches: [[], ["relance"]] } }); await rouge.jouer({ sql });
-  assert.deepEqual(rouge.ecritures(), ["copie migration", "copie retrait"]);
-  // Illisible : dit, sans rien retirer à l'aveugle.
+  assert.deepEqual(b.ecritures(), ["copie migration", "copie retrait", "production migration"], "jamais sur la production");
+  assert.match(b.appels.find((a) => a.sorte === "retrait").sql, /where jobname in \('relance'\) and command ~\* '\(net\[\.\]http/, "seulement celles que la migration nomme, et qui appellent un projet");
+  assert.match(texte, /« relance » retirée de la copie/); assert.doesNotMatch(texte, /essai_en_cours/);
+  const passages = {
+    "ses contrôles sont rouges": [{ envoi: ROUGE }, {}], "sa réponse s'est perdue": [{ envoi: new Error("fetch failed") }, {}], "la copie visée seule": [{}, { ref: COPIE_REF }],
+    "déjà passée, le premier retrait avait échoué": [{ deja: { fichier: FICHIER, empreinte: BAR.empreinte(sql), statut: "applique", le: "2026-12-22", verdict: VERT } }, {}],
+  };
+  for (const [quoi, [plus, options]] of Object.entries(passages)) { const x = banc({ copie: copie(plus) }); await x.jouer({ sql, ...options }); assert.ok(x.ecritures().includes("copie retrait"), quoi); }
   const aveugle = banc({ copie: { taches: refus(500, "indisponible") } });
-  assert.match((await aveugle.jouer({ sql })).texte, /tâches planifiées de la copie non vérifiées/); assert.deepEqual(aveugle.ecritures(), ["copie migration", "production migration"]);
-  // Une migration sans tâche ne pose pas la question.
-  const sans = banc(); await sans.jouer(); assert.ok(!sans.appels.some((a) => a.sorte === "taches"));
+  assert.match((await aveugle.jouer({ sql })).texte, /tâches planifiées de la copie non vérifiées/, "un retrait impossible se dit");
+  for (const [x, attendu] of [[banc({ copie: { envoi: refus(400) } }), sql], [banc(), SQL]]) { await x.jouer({ sql: attendu }); assert.ok(!x.ecritures().includes("copie retrait"), "rien de posé, rien à retirer"); }
+  assert.deepEqual(tachesNommees("-- select cron.schedule('dite', …)\nselect cron.schedule(\n  'l''une', 'x', 'y'); perform cron.schedule(job_name := 'deux', 'x'); select cron.unschedule('trois');"), ["l'une", "deux"]);
 });
 
 test("les autres trajets ne touchent qu'une base, et le journal de la production dit pourquoi", async () => {
