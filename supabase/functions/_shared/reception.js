@@ -453,6 +453,8 @@ export function ligneReception(b) {
     return { titre: "Ta dernière alerte n'a été acceptée pour aucun appareil",
       reference: "Aucun abonnement aux notifications n'a répondu : ouvre PASSIO avec le compte éditeur et active les notifications quand elles sont proposées." };
   }
+  // L'iPhone de l'application n'accuse jamais réception (2026-12-22) : rien à régler, l'écran le dit seul.
+  if (a.etat === "non_mesuree" && a.raison === "iphone_seul") return null;
   if (a.etat === "non_mesuree") {
     const ad = a.adresse ? " — URL : " + (a.adresse.url || "?") + ", clé anon : " + (a.adresse.anon || "?") + ", clés publiables : " + (a.adresse.publiables || "?") : "";
     const pourquoi = a.raison === "sans_adresse"

@@ -168,3 +168,37 @@ test("⑨ retour OAuth : l'écriture d'état est fermée avant l'attente du cons
 test("⑩ un compte Apple neuf attend l'accord avant la création de son profil", () => {
   assert.match(app08, /provider === "google" \|\| user\?\.app_metadata\?\.provider === "apple"\) \{\s*if \(!user\.user_metadata\?\.cgu_accepted_at/);
 });
+
+// SUPPRESSION DU COMPTE (2026-12-22) : le lien « Se connecter avec Apple » se coupe avec le compte.
+function bancSuppression({ revocation = true, providers = ["apple"], ...reste } = {}) {
+  const b = banc(reste);
+  if (b.bac.window.PASSIO_IOS) b.bac.window.PASSIO_IOS.revocation = revocation;
+  b.bac._sessionSdkPersistee = () => (providers ? { user: { app_metadata: { providers } } } : null);
+  return b;
+}
+test("⑪ suppression : le code part au serveur, et l'application sait pourquoi on la sollicite", async () => {
+  const b = bancSuppression({ reponse: { code: "c.0.abc" } });
+  assert.deepEqual({ ...await b.bac._codeAppleSuppression() }, { code: "c.0.abc" });
+  assert.equal(b.postes[0].pour, "suppression");
+  assert.match(b.postes[0].nonce, /^[0-9a-f]{64}$/);
+  assert.equal(b.supa.length, 0, "aucune connexion");
+});
+test("⑫ suppression : compte sans Apple, autre navigateur, ancienne version de l'app — rien n'est demandé", async () => {
+  for (const o of [{ providers: ["google"] }, { providers: null }, { ios: false }, { revocation: false }]) {
+    const b = bancSuppression(o);
+    assert.deepEqual({ ...await b.bac._codeAppleSuppression() }, { code: null }, JSON.stringify(o));
+    assert.equal(b.postes.length, 0);
+  }
+});
+test("⑬ suppression : fenêtre refermée = annulée ; panne d'Apple = on supprime quand même", async () => {
+  assert.deepEqual({ ...await bancSuppression({ reponse: { erreur: "annule" } }).bac._codeAppleSuppression() }, { annule: true });
+  assert.deepEqual({ ...await bancSuppression({ reponse: { erreur: "echec" } }).bac._codeAppleSuppression() }, { code: null });
+  const b = bancSuppression({ reponse: { code: "x" } });
+  const [un, deux] = await Promise.all([b.bac._codeAppleSuppression(), b.bac._codeAppleSuppression()]);
+  assert.deepEqual([un.code, deux.annule], ["x", true], "un second appui n'ouvre rien et ne supprime rien");
+});
+test("⑭ connexion : le message à l'application n'a pas changé (aucun « pour »)", async () => {
+  const b = banc({ mode: "signin" });
+  await b.bac.onbAppleAuth();
+  assert.deepEqual(Object.keys(b.postes[0]).sort(), ["action", "nonce"]);
+});

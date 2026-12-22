@@ -138,6 +138,7 @@ jobs:
           node --test tests/unit/paiements.test.mjs
           node --test tests/unit/paiements-chemins.test.mjs
           node --test tests/unit/push-sur.test.mjs
+          node --test tests/unit/apple-serveur.test.mjs
           node --test tests/unit/autonomie.test.mjs
           node --test tests/unit/autonomie-seuils-sql.test.mjs
           node --test tests/unit/purge-analytics-courte.test.mjs

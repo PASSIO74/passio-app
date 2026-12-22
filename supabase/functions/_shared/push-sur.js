@@ -16,6 +16,12 @@
 // couvre les lignes antérieures et le temps qui sépare les deux déploiements.
 // ═════════════════════════════════════════════════
 
+// L'iPhone de l'application n'est pas un navigateur : son adresse a une forme FERMÉE (jeton
+// hexadécimal chez Apple) et son envoi passe par `envoyerApns` — ici, le seul entonnoir des
+// quatre émetteurs (appels et notifications, confirmations, rappels, pilotage).
+import { envoyerApns, estApns } from "./apple-serveur.js";
+export { estApns } from "./apple-serveur.js";
+
 const SERVICES = /^(fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|web\.push\.apple\.com|[a-z0-9-]+\.notify\.windows\.com)$/;
 
 /** Délai laissé au service push (option `timeout` de web-push), en ms. */
@@ -28,6 +34,7 @@ export const MAX_ABONNEMENTS_LUS = 10;
 /** Vrai si l'abonnement vise un service push connu, sans port ni identifiants. */
 export function endpointPushSur(sub) {
   if (!sub || typeof sub.endpoint !== "string" || sub.endpoint.length > 1024) return false;
+  if (estApns(sub)) return true;
   let u;
   try { u = new URL(sub.endpoint); } catch (_e) { return false; }
   return u.protocol === "https:" && !u.port && !u.username && !u.password && SERVICES.test(u.hostname);
@@ -43,7 +50,7 @@ export function envoyerPushBorne(envoyer, sub, charge, opts = {}, delaiMs = DELA
   const delai = new Promise((_ok, ko) => {
     minuterie = setTimeout(() => ko(new Error("service push muet")), delaiMs + MARGE_MS);
   });
-  const envoi = Promise.resolve().then(() => envoyer(sub, charge, { ...opts, timeout: delaiMs }));
+  const envoi = Promise.resolve().then(() => (estApns(sub) ? envoyerApns : envoyer)(sub, charge, { ...opts, timeout: delaiMs }));
   return Promise.race([envoi, delai]).finally(() => clearTimeout(minuterie));
 }
 

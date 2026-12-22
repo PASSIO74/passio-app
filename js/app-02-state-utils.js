@@ -6493,6 +6493,17 @@ window.purgerJetonAuthLocal = purgerJetonAuthLocal;
 async function _retirerAbonnementPush(opts) {
   opts = opts || {};
   var travail = (async function () {
+    if (window.PassioPushIOS) {
+      // L'adresse AVANT le retrait natif : après, l'app n'en a plus. Le retrait part quoi qu'il
+      // arrive — une ligne qui resterait se nettoie au premier envoi (Apple répond 410).
+      var adresse = opts.navigateurSeul ? null : await window.PassioPushIOS.adresse();
+      window.PassioPushIOS.retirer();
+      if (adresse && window._supaReal && typeof supa !== "undefined" && supa && supa.from) {
+        var ri = await supa.from("push_subscriptions").delete().eq("endpoint", adresse);
+        if (ri && ri.error && typeof diagLog === "function") diagLog("push_retrait serveur " + ri.error.message);
+      }
+      return;
+    }
     if (!("serviceWorker" in navigator)) return;
     var reg = await navigator.serviceWorker.getRegistration();
     var sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
@@ -6733,6 +6744,8 @@ async function doDeleteAccount() {
     toast("Tape SUPPRIMER pour confirmer");
     return;
   }
+  const _lienApple = await _codeAppleSuppression();
+  if (_lienApple.annule) { toast("Suppression annulée : ton compte est toujours là"); return false; }
   closeModal();
   toast("Suppression en cours…");
   // ⚠️ PLUS AUCUNE SUPPRESSION CÔTÉ CLIENT AVANT LE VERDICT (ASTRA-12, 2026-09-15).
@@ -6775,7 +6788,7 @@ async function doDeleteAccount() {
     var _delCid = null;
     try { if (window.tel && tel.flowStart) _delCid = tel.flowStart("delete_account"); } catch (e) {}
     var verdict = null;
-    try { verdict = await supa.functions.invoke("delete-account"); } catch (e) { verdict = { error: e }; }
+    try { verdict = await supa.functions.invoke("delete-account", _lienApple.code ? { body: { appleCode: _lienApple.code } } : undefined); } catch (e) { verdict = { error: e }; }
     if (await _demandeReconnexion(verdict)) {
       try { if (_delCid && window.tel && tel.settle) tel.settle(_delCid, "saved", false, { message: "reauth_requise", code: "reauth_requise" }); } catch (e) {}
       window._suppressionEnCours = false;
@@ -7775,7 +7788,7 @@ function _majBoutonApple() {
   b.style.display = appleDisponible() ? "flex" : "none";
 }
 var _appleEnCours = false;
-function _attendreJetonApple(empreinte) {
+function _attendreJetonApple(empreinte, pour) {
   return new Promise(function (resolve) {
     var fini = false;
     function rendre(detail) {
@@ -7789,7 +7802,7 @@ function _attendreJetonApple(empreinte) {
     // Trois minutes : la fenêtre d'Apple peut demander Face ID, un code, un choix d'adresse.
     var garde = setTimeout(function () { rendre({ erreur: "delai" }); }, 180000);
     window.addEventListener("passio-apple", ecoute);
-    try { window.webkit.messageHandlers.passio.postMessage({ action: "apple", nonce: empreinte }); }
+    try { window.webkit.messageHandlers.passio.postMessage(pour ? { action: "apple", nonce: empreinte, pour: pour } : { action: "apple", nonce: empreinte }); }
     catch (e) { rendre({ erreur: "echec" }); }
   });
 }
@@ -7853,6 +7866,30 @@ async function onbAppleAuth() {
   } finally {
     _appleEnCours = false;
   }
+}
+
+// SUPPRESSION DU COMPTE (2026-12-22) : Apple demande que le lien « Se connecter avec Apple » soit
+// coupé avec le compte. L'app redemande la fenêtre d'Apple et rend un code à usage unique, que
+// `delete-account` échange puis révoque — rien d'Apple n'est gardé chez nous.
+// Rend { annule: true } si la personne referme la fenêtre, sinon { code: "…" | null } : une panne
+// d'Apple n'empêche jamais de supprimer son compte.
+async function _codeAppleSuppression() {
+  if (!appleDisponible() || !window.PASSIO_IOS.revocation) return { code: null };
+  if (_appleEnCours) return { annule: true };   // une fenêtre d'Apple est déjà ouverte : jamais deux suppressions
+  try {
+    const s = typeof _sessionSdkPersistee === "function" ? _sessionSdkPersistee() : null;
+    const identites = (s && s.user && s.user.identities) || [];
+    const fournisseurs = (s && s.user && s.user.app_metadata && s.user.app_metadata.providers) || [];
+    if (!identites.some(function (i) { return i && i.provider === "apple"; }) && fournisseurs.indexOf("apple") === -1) return { code: null };
+  } catch (e) { return { code: null }; }
+  _appleEnCours = true;
+  try {
+    const octets = new Uint8Array(32);
+    crypto.getRandomValues(octets);
+    const rendu = await _attendreJetonApple(Array.prototype.map.call(octets, function (o) { return ("0" + o.toString(16)).slice(-2); }).join(""), "suppression");
+    if (rendu.erreur === "annule") return { annule: true };
+    return { code: typeof rendu.code === "string" && rendu.code ? rendu.code : null };
+  } catch (e) { return { code: null }; } finally { _appleEnCours = false; }
 }
 
 // L'écran de connexion peut être peint avant tout changement d'onglet.

@@ -124,6 +124,12 @@ test("⑨ « non mesurée » : une alerte partie sans adresse d'accusé, ou sans
   }
 });
 
+test("⑨ bis — alerte prise par le seul iPhone de l'application (il n'accuse rien) : non mesurée, et rien à régler", () => {
+  const b = bilanReception({ envois: [alerte(DELAI_ACCUSE_MS + 1000, [], "iphone_seul")], maintenant: T });
+  assert.equal(b.derniereAlerte.etat, "non_mesuree");
+  assert.equal(ligneReception(b), null);
+});
+
 test("⑩ la famille du service d'un abonnement, lue dans l'hôte de son adresse — jamais qui ; toute famille a son libellé", () => {
   assert.equal(serviceDe("https://fcm.googleapis.com/fcm/send/abc"), "chrome");
   assert.equal(serviceDe("https://wns2-par02p.notify.windows.com/w/?token=x"), "edge");

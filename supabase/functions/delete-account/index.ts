@@ -19,6 +19,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.118.0";
 import { traiterSuppression } from "../_shared/suppression-compte.js";
 import { connexionRecente, REPONSE_REAUTH } from "../_shared/connexion-recente.js";
 import { REVISION } from "../_shared/revision.js";
+import { revoquerApple } from "../_shared/apple-serveur.js";
 
 const corsHeaders = {
   // La révision servie, sur toute réponse (dossier de livraison §6) — lisible par le client et par curl.
@@ -58,6 +59,14 @@ Deno.serve(async (req) => {
     Deno.env.get("SUPABASE_URL")!,
     Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
   );
+
+  // 2 bis. Compte relié à Apple : le code à usage unique obtenu par l'app iPhone sert à couper le
+  // lien chez Apple, AVANT que l'identité disparaisse avec le compte. Un échec est journalisé (un
+  // code fermé, jamais le code d'Apple) et ne bloque pas la suppression : c'est un droit.
+  let appleCode: unknown = null;
+  try { appleCode = ((await req.json()) as { appleCode?: unknown } | null)?.appleCode ?? null; } catch { /* corps vide : les autres clients */ }
+  const lienApple = await revoquerApple({ user: userData.user, code: appleCode });
+  if (lienApple !== "sans_objet") console.log("suppression : lien Apple " + lienApple);
 
   // 3. Purge vérifiée sous barrière → suppression Auth → rétention du marqueur.
   const { status, body } = await traiterSuppression(admin, uid);

@@ -1776,6 +1776,7 @@ async function ensureCallPushSubscription() {
       try { if (typeof diagLog === "function") diagLog("push_subscription: identite locale != session"); } catch (e) {}
       return false;
     }
+    if (window.PassioPushIOS) return await _abonnerIphone();
     const reg = await navigator.serviceWorker.ready;
     let sub = await reg.pushManager.getSubscription();
     let clePublique = CALL_VAPID_PUBLIC;
@@ -1838,6 +1839,22 @@ async function ensureCallPushSubscription() {
   } catch (e) { console.warn("[call] ensureCallPushSubscription:", e && e.message); return false; }
 }
 window.ensureCallPushSubscription = ensureCallPushSubscription;
+
+// L'APPLICATION iPHONE (2026-12-22, js/push-ios.js) : Apple rend un jeton d'appareil, le même
+// pour tous les comptes de ce téléphone. Par la RPC et non par un upsert : elle seule peut
+// reprendre la ligne laissée par le compte précédent (déconnexion hors ligne) — l'app ne sait
+// pas demander un jeton neuf comme un navigateur. Mêmes gardes que l'appelant.
+async function _abonnerIphone() {
+  const adresse = await window.PassioPushIOS.adresse();
+  if (!adresse) return false;
+  const r = await supa.rpc("enregistrer_iphone", { p_endpoint: adresse });
+  if (!r || r.error || r.data !== true) {
+    try { if (typeof diagLog === "function") diagLog("push_iphone refus " + String((r && r.error && r.error.code) || "?")); } catch (e) {}
+    return false;
+  }
+  window._callPushReady = true;
+  return true;
+}
 
 // Demande la permission de notification (geste utilisateur) puis s'abonne.
 // Appelée la 1ʳᵉ fois que l'utilisateur ouvre une conversation, pour qu'il

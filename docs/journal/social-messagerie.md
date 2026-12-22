@@ -48,6 +48,7 @@
 - 🚫 FILTRE DES CONTENUS — injures refusées à la publication, masquées à l'affichage (2026-12-20)
 - ✉️ « MESSAGE » D'UN PROFIL NE MARCHAIT QU'UNE FOIS — une fonction qui s'écrasait elle-même (2026-12-21)
 - 🔔 CHAQUE MESSAGE PRÉVIENT — la fenêtre de 5 minutes est retirée, la cloche regroupe par conversation (2026-12-21)
+- 🍎 L'APPLICATION iPHONE : NOTIFICATIONS, LIENS, FIN DU LIEN APPLE (2026-12-22)
 
 ## 🔒 SUIVRE UN COMPTE PRIVÉ — « quand je clique dessus il ne se passe rien » (2026-09-22)
 
@@ -1421,3 +1422,32 @@ Verrous : `notification-message.spec.js` ② ② bis ⑨ ⑩ ⑩ bis ⑩ ter ⑪
 `tests/unit/lien-metier.test.mjs` (budget des messages), `notify-call-chemins.test.mjs` ⑮ bis, banc
 `tests/sql/migration-rencontrer-diffusion.test.sh` ⑤ (le défaut reproduit avant, 3 sur 3 après, sourdine,
 plafond par compte, garde d'empreinte, retour).
+
+## 🍎 L'APPLICATION iPHONE : NOTIFICATIONS, LIENS, FIN DU LIEN APPLE (2026-12-22)
+
+L'app de l'App Store est une vue web : ni `Notification`, ni `PushManager`. Version 8 de l'app (`ios/`,
+branche `feat/android-play`) et ce lot vont ensemble ; une app plus ancienne ne pose pas `PASSIO_IOS.push`
+et garde exactement le comportement d'avant.
+
+- **Une seule porte d'envoi.** `envoyerPushBorne` (`_shared/push-sur.js`) reconnaît l'adresse d'un iPhone
+  (`https://api.push.apple.com/3/device/<jeton>`, forme fermée) et la confie à `envoyerApns`
+  (`_shared/apple-serveur.js`) ; les quatre émetteurs n'ont rien à savoir. Les textes, regroupements et
+  destinations sont ceux de `sw.js` : **les changer là-bas, c'est les changer dans `chargeApns` aussi.**
+- ⚠️ Un iPhone n'accuse jamais réception (pas de service worker à l'affichage) : il est compté ENVOYÉ, jamais
+  attendu dans la mesure. Sinon chaque push mesurée devenait une push perdue.
+- ⚠️ Seul un jeton d'appareil mort (410, `BadDeviceToken`, `DeviceTokenNotForTopic`) retire la ligne. Une clé
+  refusée (403) ne doit effacer aucun abonnement.
+- `js/push-ios.js` présente l'autorisation native sous la forme `Notification` : les écrans existants marchent
+  sans le savoir. L'abonnement passe par la RPC `enregistrer_iphone` : le jeton est celui du TÉLÉPHONE, le même
+  pour tous ses comptes, et un upsert serait refusé à jamais après une déconnexion hors ligne.
+- **Suppression du compte** : Apple demande de couper « Se connecter avec Apple ». L'app redemande la fenêtre
+  d'Apple, `delete-account` échange le code (usage unique), vérifie que c'est bien LE compte Apple de ce compte
+  PASSIO, et révoque. Un échec est journalisé et ne bloque jamais la suppression ; fenêtre refermée = annulé.
+- **Liens** : `.well-known/apple-app-site-association` (JSON, copié par le build). ⚠️ Les retours de connexion
+  (`?code=`, `#access_token=`, `?error=`…) y sont EXCLUS : ouverts dans l'app, ils casseraient une connexion
+  commencée dans Safari. Apple garde ce fichier en cache (jusqu'à un jour) et ne le lit qu'à l'installation.
+- Secrets des fonctions : `APPLE_SERVEUR_CLE`, `APPLE_SERVEUR_CLE_ID`, `APPLE_SERVEUR_EQUIPE`. Absents : rien
+  ne part vers les iPhone, aucune ligne n'est effacée, la suppression de compte marche.
+
+Verrous : `tests/unit/apple-serveur.test.mjs`, `push-ios.test.mjs`, `connexion-apple.test.mjs` ⑪-⑭,
+`delete-account-chemins.test.mjs`. Migration : `migration_notifications_iphone_2026-12-22.sql` et son banc.
