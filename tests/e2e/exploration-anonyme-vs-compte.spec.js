@@ -522,13 +522,12 @@ test.describe("Exploration anonyme puis connexion à un vrai compte", () => {
       localStorage.setItem("passio_uid", uid);
     }, UID_COMPTE);
 
-    // Le compte a déjà ses propres passions. Une fois la lecture confirmée,
-    // la prochaine navigation doit abandonner définitivement celles de l'invité.
+    // Le compte a déjà ses propres passions. Dès confirmation, la reprise
+    // doit écarter celles de l'invité sans navigation ni deuxième connexion.
     await page.evaluate(() => {
       state.selectedFeedPassions = ["musique"];
       window._comptePassionsServeur = true;
       _restaurationConfirmee();
-      PassioFirstRun.surNavigation("feed");
     });
     await expect.poll(async () => (await prefs()).migre).toBe(true);
     expect((await prefs()).passions).toEqual([]);

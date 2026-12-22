@@ -708,7 +708,14 @@ function _exigerRestaurationAvantEcriture(uidCompte) {
 }
 
 function _restaurationConfirmee() {
+  let attendu = null;
+  try { attendu = localStorage.getItem(CLE_RESTAURATION_REQUISE); } catch (e) {}
   try { localStorage.removeItem(CLE_RESTAURATION_REQUISE); } catch (e) {}
+  // La reprise des choix d'invité est indépendante des aides à la navigation.
+  try {
+    if (attendu && window.PassioFirstRun && PassioFirstRun.apresRestauration)
+      PassioFirstRun.apresRestauration(attendu);
+  } catch (e) {}
 }
 
 function _peutPousserEtat() {

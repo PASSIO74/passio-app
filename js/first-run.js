@@ -2776,9 +2776,7 @@
     // Sans ce garde, les deux chemins se croiseraient un jour et enverraient
     // deux fois `guest_signup_completed`.
     // Garder le retour et les préférences tant que la relecture est attendue.
-    if (_apresFait) return;
-    if (restaurationEnAttente()) { _restaurationDifferee = uidSupabase(); return; }
-    _restaurationDifferee = null;
+    if (_apresFait || restaurationEnAttente()) return;
     // ⚠️ `onbFinish` (app-02) appelle ici SANS CONDITION, donc aussi pour une
     // inscription qui n'a jamais traversé le parcours de première visite —
     // drapeau coupé, ou compte créé par le chemin historique. Sans cette sortie,
@@ -2891,13 +2889,6 @@
 
   // Appelé par `goTo` (app-02) après le changement d'écran.
   function surNavigation(screen) {
-    // Une lecture rejouée après le délai peut enfin avoir restauré le compte.
-    // Reprendre à la navigation suivante sans laisser tourner de minuteur.
-    if (_restaurationDifferee && uidSupabase() === _restaurationDifferee && !restaurationEnAttente()) {
-      _essaisHydratation = 0;
-      planifierMigration(0, _restaurationDifferee);
-      _restaurationDifferee = null;
-    }
     if (!reperesAutorises()) return;
     if (screen !== "feed") _lectureApresValidation = false;
     fermerBulle();
@@ -3107,6 +3098,7 @@
     prefiller: prefiller,
     // Crochets moteurs
     surNavigation: surNavigation,
+    apresRestauration: apresRestauration,
     filDecouverte: filDecouverte,
     contenuOuvert: contenuOuvert,
     etiquetteDemo: etiquetteDemo,
@@ -3150,12 +3142,18 @@
   // retient que ce qui ne peut PAS venir de l'exploration.
   var ESSAIS_HYDRATATION = 12;      // 12 × 600 ms ≈ 7 s
   var _essaisHydratation = 0;
-  var _restaurationDifferee = null;
+  // app-02 confirme la lecture de ce compte, même tardivement. Différer d'un
+  // tour pour finir l'hydratation et revérifier l'identité avant la migration.
+  function apresRestauration(compte) {
+    if (!compte || uidSupabase() !== compte || restaurationEnAttente()) return;
+    _essaisHydratation = 0;
+    planifierMigration(0, compte);
+  }
 
   // Le minuteur d'un compte en restauration ne doit pas migrer les choix
   // vers un autre compte connecté dans l'intervalle.
   function planifierMigration(delai, compte) {
-    var attendu = compte || (restaurationEnAttente() && uidSupabase());
+    var attendu = compte || uidSupabase();
     setTimeout(function () {
       if (!attendu || uidSupabase() === attendu) migrerQuandLeCompteAParle();
     }, delai);
@@ -3167,14 +3165,12 @@
       var p = prefs();
       var aFaire = (!p.migre && (p.passions.length || p.specialites.length || p.intents.length)) || !!p.retour;
       if (!aFaire) return;
-      var attend = restaurationEnAttente();
-      if ((window._etatCompteCharge !== true || attend) && _essaisHydratation < ESSAIS_HYDRATATION) {
+      if (restaurationEnAttente()) return; // seule la confirmation de cette lecture peut relancer
+      if (window._etatCompteCharge !== true && _essaisHydratation < ESSAIS_HYDRATATION) {
         _essaisHydratation++;
         planifierMigration(600);
         return;
       }
-      if (attend) { _restaurationDifferee = uidSupabase(); return; }
-      _restaurationDifferee = null;
       apresAuthentification();
       try { if (typeof renderFeed === "function" && ecranActif() === "feed") renderFeed(); } catch (e) {}
       // Les passions attachées au compte doivent se voir sur les DEUX rails.
