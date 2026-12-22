@@ -705,7 +705,7 @@ test.describe("avec le vrai worker : ce qui part sur le réseau", () => {
     await expect(page.locator("#v4a6Agenda h2").filter({ hasText: /^Planning$/ })).toHaveCount(1);
   });
 
-  test("④ une version qui ne change qu'un script ne fait retélécharger QUE lui", async ({ page }) => {
+  test("④ une version qui ne change qu'un script ne fait retélécharger QUE lui", async ({ page, context }) => {
     // Première visite : les 9 scripts et la feuille de style, rien d'autre de
     // versionné. Chacun part une fois pour la page (le preload sert l'exécution), et
     // au plus une fois de plus pour l'installation du worker : sous WebKit, son
@@ -767,8 +767,19 @@ test.describe("avec le vrai worker : ce qui part sur le réseau", () => {
     await expect.poll(horsB, { message: "prémisse : le cache de A a été vidé — aucune entrée hors du cache de B", timeout: 5000, intervals: [100] }).toEqual({});
 
     expect(artefacts.B.css, "prémisse : B garde la même feuille de style").toBe(artefacts.A.css);
+    // Le décompte des fichiers versionnés ne voit pas un second transfert
+    // de la même feuille à l'adresse sans empreinte, ni sa copie dans le cache.
+    expect.soft(etat.journal.filter((r) => r.rel === "styles.css" && !r.query).length,
+      "installation et mise à jour sans demande de styles.css nu").toBe(0);
+    expect.soft(enCache.filter((u) => u.endsWith("/styles.css")), "pas de doublon dans le cache de A").toEqual([]);
     expect(requetesVersionnees(avantB).map((r) => r.rel + r.query), "seul le script modifié repart sur le réseau — ni les 8 autres, ni la feuille de style")
       .toEqual(["app/" + SOURCE_MODIFIEE + "?v=" + changes[0].v]);
+    await context.setOffline(true);
+    await page.reload();
+    await expect.poll(() => lireBuild(page), { timeout: 20000 }).toBe(artefacts.B.release.buildId);
+    expect(await page.evaluate(() => Array.from(document.styleSheets)
+      .filter((s) => s.href && s.href.includes("/styles.css") && s.cssRules.length)
+      .map((s) => s.href.slice(s.href.lastIndexOf("/") + 1))), "feuille appliquée hors ligne").toEqual([artefacts.B.css]);
     expect(referencesManquantes()).toEqual([]);
   });
 });

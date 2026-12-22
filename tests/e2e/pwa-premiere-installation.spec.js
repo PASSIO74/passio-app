@@ -74,6 +74,10 @@ test.describe("PWA — première installation et mise à jour", () => {
     // Prémisses : personne ne contrôlait la page, et le worker a bien installé son cache.
     expect(sonde.controleurAuDepart).toBe(false);
     expect(cles.some((k) => k.startsWith("passio-v"))).toBe(true);
+    // Sans compilation, la feuille n'a pas d'empreinte. L'installation
+    // doit garder l'adresse utilisée par la page dans les deux cas.
+    const feuille = page.locator('link[rel="stylesheet"][href^="styles.css"]');
+    expect(await feuille.evaluate((lien) => caches.match(lien.href).then(Boolean))).toBe(true);
 
     expect(sonde.messages).not.toContain("SW_UPDATED");
     expect(sonde.toasts).not.toContain(TOAST_MAJ);

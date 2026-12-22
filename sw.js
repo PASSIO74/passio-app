@@ -37,7 +37,9 @@ self.addEventListener("install", e => {
       Promise.allSettled([
         ...[
           "./index.html",
-          "./styles.css",
+          // La page compilée utilise la feuille versionnée, déjà mise en
+          // cache ci-dessous. Seule la page source utilise l'adresse nue.
+          ...(FICHIERS_VERSION.some(url => url.startsWith("./styles.css?v=")) ? [] : ["./styles.css"]),
           "./manifest.json",
           "./icon-192.png",
           "./icon-512.png",
