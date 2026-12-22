@@ -376,7 +376,10 @@
 
   // Ligne « ville · environ N km ». Ville PUBLIQUE seulement (§A24) : ni le nom
   // du lieu, ni l'adresse, ni le contact ne montent sur la carte.
+  function enVisio(ev) { return !!(window.PassioVisio && PassioVisio.est(ev)); }
+
   function ligneOu(ev) {
+    if (enVisio(ev)) return "En visio, depuis chez toi";
     var bouts = [];
     if (ev && ev.city) bouts.push(String(ev.city));
     // Première visite : « ne pas inventer une proximité géographique » sur une
@@ -587,6 +590,7 @@
       String(placesRestantes(ev)),
       nbInscrits(ev, "waitlist"),
       estAnnule(ev) ? "x" : "-",
+      enVisio(ev) ? "v" : "-",
       estTermine(ev) ? "o" : "-",
       estEnCours(ev) ? "l" : "-",
       String(demandesCarte(ev)),
@@ -678,6 +682,7 @@
     // Pas de ligne vide qui creuse un trou dans la carte : une activité sans
     // ville n'en affiche aucune plutôt qu'un séparateur orphelin.
     o.hidden = !lo;
+    bloc.classList.toggle("est-visio", enVisio(ev));
     m.textContent = ligneMonde(ev);
     var pv = bloc.querySelector(".v4a2-privee");
     if (pv) pv.hidden = !estPrivee(ev);

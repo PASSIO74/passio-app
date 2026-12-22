@@ -621,7 +621,9 @@
     var exemple = !orga && estExemple(ev);
     var pointer = !orga && !exemple && etat === "going" && peutPointer(ev);
     var refuse = !orga && !exemple && !etat && demandeRefusee(ev);
-    var sig = (etat || "none") + (vu ? "|" + vu : "") + (complet ? "|full" : "") + (orga ? "|orga:" + nbInscrits(ev, "going") : "") + (exemple ? "|exemple" : "") + (pointer ? "|pointer" : "") + (refuse ? "|refuse" + signatureRedemande(ev) : "");
+    // Le lien n'est rendu par la base qu'à l'organisation et aux participants validés.
+    var visio = window.PassioVisio && (orga || (etat === "going" && vu !== "demande")) ? PassioVisio.lien(ev) : "";
+    var sig = (etat || "none") + (vu ? "|" + vu : "") + (complet ? "|full" : "") + (orga ? "|orga:" + nbInscrits(ev, "going") : "") + (exemple ? "|exemple" : "") + (pointer ? "|pointer" : "") + (visio ? "|visio:" + ev.date + visio : "") + (refuse ? "|refuse" + signatureRedemande(ev) : "");
     // ⚠️ Le marqueur vit sur le nœud INJECTÉ, jamais sur `#eventDetailCta` : le
     // moteur historique repeint la barre par `innerHTML`, ce qui efface les
     // enfants mais conserve les attributs de l'hôte. Un marqueur posé sur l'hôte
@@ -631,6 +633,8 @@
 
     cta.innerHTML = "";
     cta.appendChild(orga ? construireCtaOrga(sig, ev) : exemple ? construireCtaExemple(sig) : refuse ? construireCtaRefus(sig, ev) : construireCta(sig, etat, complet, vu, pointer));
+    if (visio) PassioVisio.poserBouton(cta.firstChild, ev);
+    if (window.PassioVisio && PassioVisio.est(ev)) cta.firstChild.classList.add("est-visio");
     return true;
   }
 

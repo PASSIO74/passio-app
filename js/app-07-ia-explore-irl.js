@@ -1358,7 +1358,8 @@ function activiteTermineeMasqueePourMoi(ev) {
 // n'a plus de sens (et récompenserait un simple clic depuis le canapé).
 const CHECKIN_RADIUS_M = 500;
 function _canCheckIn(ev) {
-  if (!ev || _eventIsCancelled(ev)) return false;
+  // Pointer prouve qu'on est SUR PLACE : sans objet pour une visio.
+  if (!ev || _eventIsCancelled(ev) || _evEnVisio(ev)) return false;
   const now = Date.now();
   return now >= ev.date - 3600000 && now <= _eventEndAt(ev);
 }
@@ -3514,6 +3515,12 @@ function _eventMatchesCityIntent(e) {
   return v.indexOf(irlCityIntent + " ") === 0 || irlCityIntent.indexOf(v + " ") === 0;
 }
 
+function _evEnVisio(ev) { return !!(window.PassioVisio && PassioVisio.est(ev)); }
+// « à Annecy », « en visio » ou rien : la fin des phrases d'invitation.
+function _evLieuPhrase(ev) {
+  return window.PassioVisio ? PassioVisio.lieuPhrase(ev) : (ev && ev.city ? " à " + ev.city : "");
+}
+
 // Applique les 5 filtres IRL (passion / type / date / distance / heure) + retire le
 // passé. Partagé entre la liste (renderIRL) et les marqueurs (updateIrlMapMarkers)
 // pour qu'ils ne divergent jamais. (Factorisé le 2026-06-24.)
@@ -3534,6 +3541,8 @@ function _filterIrlEvents(events) {
   if (irlPassionFilters && irlPassionFilters.size > 0) {
     filtered = filtered.filter(function(e) { return irlPassionFilters.has(e.passion); });
   }
+  // 1 bis. Sur place / en visio (js/visio-rencontre.js)
+  if (window.PassioVisio) filtered = PassioVisio.filtrer(filtered);
   // 2. Type (Mes events / Inscrit)
   if (irlFilters && irlFilters.size > 0) {
     filtered = filtered.filter(function(e) {
@@ -3572,7 +3581,8 @@ function _filterIrlEvents(events) {
   // 3 bis. Ville — actif SEULEMENT quand l'intention « Ma ville » (UI-4A1) l'a
   // posé. Il s'ajoute par ET aux autres familles, comme elles toutes.
   if (irlCityIntent) {
-    filtered = filtered.filter(_eventMatchesCityIntent);
+    // Une visio n'est dans aucune ville : elle se rejoint depuis toutes.
+    filtered = filtered.filter(function (e) { return _eventMatchesCityIntent(e) || _evEnVisio(e); });
   }
   // 4. Distance — seulement autour d'un point RÉEL (ville choisie ou position
   // obtenue). Sans lui, le repli Paris filtrait en silence (2026-11-27) : le
@@ -3716,6 +3726,7 @@ function _irlActiveFilterCount() {
   if (irlCityIntent) n += 1;
   if (irlDistanceFilter && _irlAReferenceReelle()) n += 1; // inerte sans centre : ne compte pas
   if (irlTimeFilter) n += 1;
+  if (window.PassioVisio && PassioVisio.format()) n += 1;
   return n;
 }
 
@@ -3731,6 +3742,7 @@ function clearAllIrlFilters() {
   // posé par l'intention V4, sinon la pastille resterait à 1 sans aucun panneau
   // capable de l'éteindre.
   irlCityIntent = "";
+  if (window.PassioVisio) PassioVisio.remettre();
   irlDistanceFilter = "";
   irlTimeFilter = "";
   irlCustomDate = null;
@@ -3857,7 +3869,7 @@ function _resetIrlPagingIfFiltersChanged() {
     [...(irlPassionFilters || [])].sort().join(","),
     [...(irlFilters || [])].sort().join(","),
     [...(irlDateFilters || [])].sort().join(","),
-    irlCityIntent,
+    irlCityIntent, window.PassioVisio ? PassioVisio.format() : "",
     irlDistanceFilter, irlTimeFilter, irlSearchQuery, irlSort, irlShowPast,
     irlCustomDate ? irlCustomDate.start + "-" + irlCustomDate.end : "",
   ].join("|");
@@ -3976,6 +3988,8 @@ function actualiserAvisSortiesExemples() {
 }
 
 function renderIRL() {
+  // Une seconde passe : les onglets peuvent être posés juste après ce rendu.
+  if (window.PassioVisio) { PassioVisio.poserFiltre(); setTimeout(PassioVisio.poserFiltre, 80); }
   if (_prochaineSortieAccueil && (_prochaineSortieAccueil.compte !== MY_UID || _prochaineSortieAccueil.etat !== state)) {
     actualiserProchaineSortie();
   }
@@ -6023,14 +6037,18 @@ function openEventDetails(id, remplaceModale = false) {
   const lieuReserve = [ev.venue, zonePublique].filter(Boolean).join(" · ");
 
   // Build info rows (only show filled fields)
+  const enVisio = _evEnVisio(ev);
   const infoRows = [
     infoRow("Date & heure", `${dateStr} à ${timeStr}`),
-    adresseReservee
+    enVisio
+      ? infoRow("Lieu", "En visio, depuis chez toi", PassioVisio.lien(ev) ? ""
+        : `<span class="event-detail-info-note">${adresseReservee ? "Le lien s'affiche ici après validation par l'organisation." : "Le lien n'est pas encore disponible."}</span>`)
+      : adresseReservee
       ? (lieuReserve
         ? infoRow("Lieu", escapeHtml(lieuReserve), '<span class="event-detail-info-note">L\'adresse exacte s\'affiche après validation par l\'organisation.</span>')
         : infoRow("Lieu", "L'adresse exacte s'affiche après validation par l'organisation."))
       : (addressFull ? infoRow("Adresse", escapeHtml(addressFull), mapsLink) : (ev.city ? infoRow("Ville", escapeHtml(ev.city)) : "")),
-    (ev.venue && !adresseReservee) ? infoRow("Lieu", escapeHtml(ev.venue)) : "",
+    (ev.venue && !adresseReservee && !enVisio) ? infoRow("Lieu", escapeHtml(ev.venue)) : "",
     infoRow("Prix", priceStr),
     // ⚠️ LE LIEN `tel:` ÉTAIT POSÉ SUR N'IMPORTE QUEL CONTACT (2026-09-10), y
     // compris une adresse e-mail : toucher « Contact » lançait alors un appel
@@ -6095,7 +6113,8 @@ function openEventDetails(id, remplaceModale = false) {
     <!-- Côté organisateur : le QR à montrer à l'entrée. Disponible dès le jour J
          (et pas seulement pendant la fenêtre de pointage) pour préparer l'accueil. -->
     ${_canManageEvent(ev) && !over && !cancelled ? `
-      <button class="btn ghost block" style="font-size:12px;margin-bottom:8px;" data-orga-qr="${escapeHtml(ev.id)}" onclick="openEventCheckinQr('${escapeJsArg(ev.id)}')">
+      <!-- En visio, personne à accueillir : le bouton reste comme ancre de la story et de l'affiche. -->
+      <button class="btn ghost block${enVisio ? " visio-masque" : ""}" style="font-size:12px;margin-bottom:8px;" data-orga-qr="${escapeHtml(ev.id)}" onclick="openEventCheckinQr('${escapeJsArg(ev.id)}')">
         QR d'accueil des participants
       </button>` : ""}
 
@@ -7319,7 +7338,7 @@ function _messagePartageActivite(ev, quand) {
     const p = window.PassioStoryRencontre && PassioStoryRencontre.places(ev);
     if (p && p.n > 0 && p.n <= 10) tete = p.court + " ";
   } catch (e) { try { diagLog("partage activité : places — " + (e && e.message)); } catch (_) {} }
-  return tete + (ev.title || "Une activité") + ", " + quand + (ev.city ? " à " + ev.city : "") + " 👇";
+  return tete + (ev.title || "Une activité") + ", " + quand + _evLieuPhrase(ev) + " 👇";
 }
 
 // Crée un post « repost » de l'événement dans le feed (miroir de sharePostInFeed
@@ -9835,6 +9854,10 @@ function openCreateEvent(editId, passionSouhaitee) {
   // corruption s'aggravait à chaque édition (`&#39;` puis `&amp;#39;`…).
   // Le textarea `evDesc` était le seul appel correct — il sert de témoin.
   const v = (x, d) => escapeHtml(String(ed && ed[x] != null && ed[x] !== "" ? ed[x] : (d == null ? "" : d)));
+  // Une visio déjà publiée garde le choix même quand la création est coupée :
+  // sans lui, l'enregistrer la ferait passer « sur place », sans ville.
+  const _edVisio = _evEnVisio(ed);
+  const _choixVisio = !!window.PassioVisio && (PassioVisio.actif() || _edVisio);
   // Date pré-remplie DANS le markup (et non via un setTimeout après ouverture) :
   // le champ était vide pendant les premières millisecondes et une soumission
   // rapide échouait sur « Choisis une date ».
@@ -9898,6 +9921,20 @@ function openCreateEvent(editId, passionSouhaitee) {
       </div>`}
 
     <div style="font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:0.12em;color:var(--accent);margin:14px 0 8px;">Lieu</div>
+    ${_choixVisio ? `<div class="ev-visibilite ev-format" role="radiogroup" aria-label="Où se passe cette activité ?">
+      <label class="ev-visibilite-choix" for="evFormatIrl">
+        <input type="radio" name="evFormat" id="evFormatIrl" value="irl"${_edVisio ? "" : " checked"} onchange="PassioVisio.majFormulaire()"/>
+        <span><strong>Sur place</strong><small>On se retrouve quelque part.</small></span>
+      </label>
+      <label class="ev-visibilite-choix" for="evFormatVisio">
+        <input type="radio" name="evFormat" id="evFormatVisio" value="visio"${_edVisio ? " checked" : ""} onchange="PassioVisio.majFormulaire()"/>
+        <span><strong>En visio</strong><small>Chacun depuis chez soi.</small></span>
+      </label>
+    </div>
+    <label class="field${_edVisio ? "" : " visio-masque"}"><span>Lien de ta visio *</span>
+      <input type="url" class="input" id="evVisioLien" inputmode="url" autocomplete="off" autocapitalize="off" placeholder="Colle ton lien Zoom, Meet…" maxlength="500" value="${_edVisio ? v("address") : ""}"/>
+      <small class="visio-aide">Seuls les participants que tu valides verront ce lien. En visio, l'activité est gratuite.</small>
+    </label>` : ""}
     <!-- Autocomplétion : sans elle, la ville était saisie à la main puis
          géocodée « au mieux » — un lieu mal orthographié n'apparaissait jamais
          sur la carte, et l'événement devenait invisible en filtre distance. -->
@@ -9911,14 +9948,14 @@ function openCreateEvent(editId, passionSouhaitee) {
       <input type="text" class="input" id="evVenue" placeholder="Café du Coin, Parc, Studio…" maxlength="80" value="${v("venue")}"/>
     </label>
     <label class="field"><span>Adresse</span>
-      <input type="text" class="input" id="evAddress" placeholder="12 rue de la Paix" maxlength="100" value="${v("address")}" oninput="_evLieuRetouche()"/>
+      <input type="text" class="input" id="evAddress" placeholder="12 rue de la Paix" maxlength="100" value="${_edVisio ? "" : v("address")}" oninput="_evLieuRetouche()"/>
     </label>
     <div style="display:grid;grid-template-columns:1fr 2fr;gap:10px;">
       <label class="field"><span>Code postal</span>
         <input type="text" class="input" id="evPostal" placeholder="75001" maxlength="10" value="${v("postalCode")}" oninput="_evLieuRetouche()"/>
       </label>
       <label class="field"><span>Ville *</span>
-        <input type="text" class="input" id="evCity" placeholder="Paris" maxlength="60" value="${v("city")}" oninput="_evLieuRetouche()"/>
+        <input type="text" class="input" id="evCity" placeholder="Paris" maxlength="60" value="${_edVisio ? "" : v("city")}" oninput="_evLieuRetouche()"/>
       </label>
     </div>
 
@@ -9971,6 +10008,8 @@ function openCreateEvent(editId, passionSouhaitee) {
       if (dt) dt.value = ed.coverUrl;
     }
   }, 20);
+
+  if (_choixVisio) PassioVisio.majFormulaire();
 
   // Inviter directement des personnes (création seulement).
   if (!editId) { try { poserInvitationDirecte(); } catch (e) { try { diagLog("invite directe " + (e && e.message)); } catch (_) {} } }
@@ -10810,13 +10849,17 @@ async function _submitEventCorps(editId, relacher) {
   const g = (id) => document.getElementById(id);
   const title = (g("evTitle")?.value || "").trim();
   const passion = g("evPassion")?.value || "";
-  const city = (g("evCity")?.value || "").trim();
+  // En visio (js/visio-rencontre.js) : la ville dit le format, l'adresse porte le
+  // lien — la seule colonne de lieu réservée aux participants validés.
+  const enVisio = !!(window.PassioVisio && g("evFormatVisio") && PassioVisio.choixFormulaire() === "visio");
+  const city = enVisio ? PassioVisio.VILLE : (g("evCity")?.value || "").trim();
   const date = g("evDate")?.value || "";
   const time = g("evTime")?.value;
   const desc = (g("evDesc")?.value || "").trim();
-  const venue = (g("evVenue")?.value || "").trim();
-  const address = (g("evAddress")?.value || "").trim();
-  const postalCode = (g("evPostal")?.value || "").trim();
+  const lienVisioBrut = enVisio ? (g("evVisioLien")?.value || "").trim() : "";
+  const venue = enVisio ? "" : (g("evVenue")?.value || "").trim();
+  const address = enVisio ? PassioVisio.lienSur(lienVisioBrut) : (g("evAddress")?.value || "").trim();
+  const postalCode = enVisio ? "" : (g("evPostal")?.value || "").trim();
   // ⚠️ UNE SAISIE ILLISIBLE N'EST PAS « GRATUIT » (2026-11-27). Un champ `number`
   // rend `""` pour « 1e » ou « douze » : le prix partait à 0 sans un mot, et
   // `parseInt("1e3")` lisait UNE place là où le champ en annonçait mille.
@@ -10829,9 +10872,9 @@ async function _submitEventCorps(editId, relacher) {
   const erreur = (champ, message) => { if (!erreurs.some((e) => e.champ === champ)) erreurs.push({ champ, message }); };
   if (contientInterdit(title)) erreur("evTitle", MESSAGE_CONTENU_INTERDIT);
   if (contientInterdit(desc)) erreur("evDesc", MESSAGE_CONTENU_INTERDIT);
-  if (g("evPrice")?.validity?.badInput) erreur("evPrice", "Prix illisible : écris un nombre (ou laisse vide pour gratuit)");
+  if (!enVisio && g("evPrice")?.validity?.badInput) erreur("evPrice", "Prix illisible : écris un nombre (ou laisse vide pour gratuit)");
   if (g("evMax")?.validity?.badInput) erreur("evMax", "Nombre de places illisible : écris un nombre entier (ou laisse vide)");
-  const prixBrut = String(g("evPrice")?.value || "").trim().replace(",", ".");
+  const prixBrut = enVisio ? "" : String(g("evPrice")?.value || "").trim().replace(",", ".");
   const price = prixBrut === "" ? 0 : Number(prixBrut);
   // ⚠️ IRL-11, second volet (contre-revue Astra, 2026-09-15) : `parseInt("0") || null`
   // faisait d'une capacité SAISIE à 0 une capacité ILLIMITÉE — l'inverse de ce
@@ -10854,6 +10897,10 @@ async function _submitEventCorps(editId, relacher) {
 
   if (title.length < 3) erreur("evTitle", "Titre trop court (3 caractères min)");
   if (!city) erreur("evCity", "Indique une ville");
+  if (!enVisio && window.PassioVisio && PassioVisio.est({ city: city })) erreur("evCity", "Pour une visio, choisis « En visio » plus haut");
+  // Lien illisible au chargement (`_adresseInconnue`) : vide, il n'écrase rien en base.
+  const _lienGarde = enVisio && !lienVisioBrut && editId && (function () { const ex = _findCanonicalEvent(editId); return !!(ex && ex._adresseInconnue && _evEnVisio(ex)); })();
+  if (enVisio && !address && !_lienGarde) erreur("evVisioLien", lienVisioBrut ? "Ce lien n'est pas valable : il doit commencer par https://" : "Colle le lien de ta visio");
   if (!date) erreur("evDate", "Choisis une date");
   if (!time) erreur("evTime", "Choisis une heure de départ");
   if (!passion) erreur("evPassion", "Sélectionne une passion");
@@ -10903,7 +10950,7 @@ async function _submitEventCorps(editId, relacher) {
     if (new Date(existing.date).toDateString() !== new Date(ts).toDateString()) changements.push("la date");
     if (_eventTimeLabel(existing) !== time) changements.push("l’horaire");
     if ([["venue", venue], ["address", address], ["postalCode", postalCode], ["city", city]]
-        .some(([champ, valeur]) => String(existing[champ] || "").trim() !== valeur)) changements.push("le lieu de rendez-vous");
+        .some(([champ, valeur]) => String(existing[champ] || "").trim() !== valeur)) changements.push(enVisio && _evEnVisio(existing) ? "le lien de la visio" : "le lieu de rendez-vous");
     if (changements.length) avisModification = "a modifié " + changements.join(", ").replace(/, ([^,]+)$/, " et $1") + " de ta sortie.";
   }
 
@@ -10943,7 +10990,8 @@ async function _submitEventCorps(editId, relacher) {
   // ② dictionnaire de villes, ③ géocodage Nominatim de l'adresse complète.
   const picked = window._evPickedCoords;
   const pointDuLieu = !!(picked && _evPointValide(picked.lat, picked.lng) && (picked.lieu == null || picked.lieu === _evSignatureLieu(city, postalCode, address)));
-  if (pointDuLieu) { ev.lat = picked.lat; ev.lng = picked.lng; }
+  if (enVisio) { ev.lat = null; ev.lng = null; }
+  else if (pointDuLieu) { ev.lat = picked.lat; ev.lng = picked.lng; }
   else {
     // Le lieu a été retapé : l'ancien point n'est plus le sien. Mieux vaut une
     // activité sans point (la carte retombe sur la ville) qu'un point ailleurs.
@@ -11361,7 +11409,7 @@ function inviterActivite(ev, quand) {
   const canal = navigator.share ? "native" : "clipboard";
   const url = (window.tel && tel.shareLink) ? tel.shareLink(rawUrl, "event", ev.id, canal) : rawUrl;
   const texte = "Je t'invite ! " + (ev.title || "Une activité")
-    + (quand ? ", " + quand : "") + (ev.city ? " à " + ev.city : "") + ". Tu viens ? 👇";
+    + (quand ? ", " + quand : "") + _evLieuPhrase(ev) + ". Tu viens ? 👇";
   try { if (window.tel && tel.action) tel.action("activite_invite_partagee", { v: 1, canal: canal }); } catch (e) {}
   partagerOuCopier({ title: ev.title || "PASSIO", text: texte, url: url }, "Lien d'invitation copié — colle-le dans ta conversation");
   closeModal();
@@ -12266,7 +12314,7 @@ function _messageInvitationContacts(ev) {
   var fabriquer = function (url) {
     return {
       url: url,
-      texte: "Je t'invite ! " + (ev.title || "Une activité") + ", " + quand + (ev.city ? " à " + ev.city : "")
+      texte: "Je t'invite ! " + (ev.title || "Une activité") + ", " + quand + _evLieuPhrase(ev)
         + ". Dis-moi si tu viens 👉 " + url
         + "\nInstalle PASSIO (gratuit) pour voir qui vient et discuter avec le groupe 😉",
     };

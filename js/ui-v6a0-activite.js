@@ -150,7 +150,7 @@
     if (d) {
       try { quand = new Date(d + "T12:00:00").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" }); } catch (e) { quand = d; }
     }
-    var parts = [texteOption("evPassion"), [quand, valeur("evTime")].filter(Boolean).join(" · "), valeur("evVenue") || valeur("evCity")].filter(Boolean);
+    var parts = [texteOption("evPassion"), [quand, valeur("evTime")].filter(Boolean).join(" · "), window.PassioVisio && PassioVisio.choixFormulaire() === "visio" ? PassioVisio.VILLE : (valeur("evVenue") || valeur("evCity"))].filter(Boolean);
     meta.textContent = parts.join("  ·  ");
     var desc = document.createElement("div"); desc.className = "v6a0-apercu-desc";
     desc.textContent = valeur("evDesc");
@@ -196,6 +196,8 @@
     var quand = grille("evDate");
     if (quand) quand.classList.add("v6a0-quand");      // la date prend sa ligne (CSS)
     apres(quand);
+    apres(r.querySelector(".ev-format"));
+    apres(champ("evVisioLien"));
     apres(champ("evPlaceSearch"));
     apres(el("evPlaceSuggestions"));
     apres(el("evPlacePicked"));
