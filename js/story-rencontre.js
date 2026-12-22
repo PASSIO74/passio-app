@@ -108,7 +108,7 @@
     if (!ev) return "";
     var p = places(ev);
     var d = texteDate(ev);
-    var lieu = ev.city ? " à " + ev.city : "";
+    var lieu = window.PassioVisio ? PassioVisio.lieuPhrase(ev) : (ev.city ? " à " + ev.city : "");
     var tete = p && p.n > 0 && p.n <= 10 ? p.court + " " : "";
     return tete + (ev.title || "Une activité") + (d ? ", " + d.toLowerCase() : "") + lieu
       + ". Inscris-toi sur PASSIO 👇";

@@ -16052,3 +16052,17 @@ label.field > span.ev-champ-erreur {
 .inv-apercu-actions { display: grid; gap: 10px; margin-top: 22px; }
 .inv-apercu-aide { margin: 0; font-size: 14px; line-height: 1.45; color: #1f1235; }
 .inv-apercu-aide:empty { display: none; }
+
+/* ═══ ACTIVITÉS EN VISIO (2026-12-22) — js/visio-rencontre.js ═══ */
+.visio-masque { display:none !important; }
+.visio-aide { display:block; margin-top:6px; font-size:12px; line-height:1.4; color:var(--muted); }
+#visioFiltre { display:flex; gap:8px; margin:0 0 12px; }
+#visioFiltre button { min-height:44px; padding:0 16px; border-radius:22px; border:1px solid var(--border-strong); background:var(--bg-card); color:var(--text-dim); font-family:inherit; font-size:14px; font-weight:600; cursor:pointer; }
+#visioFiltre button[aria-pressed="true"] { background:var(--accent); border-color:var(--accent); color:#fff; }
+:root.passio-ui-4a2 .est-visio .v4a2-ou { color:var(--accent); font-weight:600; }
+:root.passio-ui-4a2 .est-visio .v4a2-go { background:var(--accent); border-color:var(--accent); }
+.visio-rejoindre { margin:4px 0 8px; }
+.visio-rejoindre .btn { display:flex; align-items:center; justify-content:center; min-height:48px; text-decoration:none; }
+.visio-note { margin-top:6px; font-size:12px; text-align:center; color:var(--muted); }
+:root.passio-ui-4b #eventDetailCta .est-visio [data-v4b-rsvp-go] { background:var(--accent); border-color:var(--accent); }
+.ev-format { margin-bottom:14px; }
