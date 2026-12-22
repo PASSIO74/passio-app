@@ -1432,7 +1432,7 @@
       if (_taux < 1 && Math.random() > _taux) return;
       if (overCap()) return;
     }
-    var u = currentUser();
+    var u = fields.sansCompte === true ? { id: null, label: null } : currentUser();
     var ev = {
       event_id: uid16(),
       client_ts: new Date().toISOString(),
@@ -1555,9 +1555,9 @@
       return cid;
     },
     // step : consigne une étape nommée du flow (status "ok"|"error"|"slow").
-    step: function (cid, key, status, meta) {
+    step: function (cid, key, status, meta, sansCompte) {
       if (!cid) return;
-      track("flow", "step", { correlation_id: cid, status: status || "ok",
+      track("flow", "step", { correlation_id: cid, status: status || "ok", sansCompte: sansCompte,
         severity: status === "error" ? "error" : "info",
         meta: _flowMeta(meta, { step: String(key || "step").slice(0, 40) }) });
     },
@@ -1565,7 +1565,9 @@
     // `err` accepte une erreur Supabase ({ message, code }) ou une Error.
     // ⚠️ Les clés de meta passent par la liste noire PII : « code » y figure
     // (→ `rc`), tout comme « message » (→ `detail`, redacté comme le reste).
-    settle: function (cid, key, ok, err) {
+    // Un geste interrompu au changement de compte garde son identifiant de
+    // corrélation sans attribuer sa fin à la personne qui vient d'arriver.
+    settle: function (cid, key, ok, err, sansCompte) {
       if (!cid) return;
       var meta = null;
       if (!ok && err) {
@@ -1574,14 +1576,14 @@
         // 22 caractères) arrivaient amputés à 20 au pilotage.
         if (err.code != null) meta.rc = String(err.code).slice(0, 40);
       }
-      this.step(cid, key, ok ? "ok" : "error", meta);
-      this.flowEnd(cid, ok ? "ok" : "error");
+      this.step(cid, key, ok ? "ok" : "error", meta, sansCompte);
+      this.flowEnd(cid, ok ? "ok" : "error", null, sansCompte);
     },
     // flowEnd : clôt le flow (et lève l'ambiance de corrélation réseau).
-    flowEnd: function (cid, status, meta) {
+    flowEnd: function (cid, status, meta, sansCompte) {
       if (!cid) return;
       if (_activeFlow && _activeFlow.cid === cid) _activeFlow = null;
-      track("flow", "end", { correlation_id: cid, status: status || "ok",
+      track("flow", "end", { correlation_id: cid, status: status || "ok", sansCompte: sansCompte,
         severity: status === "error" ? "error" : "info",
         meta: _flowMeta(meta, { step: "done" }) });
     },

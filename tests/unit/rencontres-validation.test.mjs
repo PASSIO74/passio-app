@@ -44,6 +44,87 @@ test('une demande confirmée réveille l’organisation sans doubler sa notifica
   if(pushes.length)assert.deepEqual(pushes[0],['orga','event_join','']);
  }
 });
+test('la bascule de compte défait le geste en vol sans transférer de réponse ni écraser celle du compte suivant', async () => {
+  for (const cas of ['inscription', 'retrait', 'relecture du refus', 'nouveau geste', 'nouvel utilisateur', 'état remplacé']) {
+    let terminer, signaler;
+    const attente = new Promise(resolve => { terminer = resolve; });
+    const depart = new Promise(resolve => { signaler = resolve; });
+    const suspendre = () => { signaler(); return attente; };
+    const retrait = cas === 'retrait';
+    const ev = { id: 'e', attendees: retrait ? ['orga', 'a'] : ['orga'], maybes: [], waitlist: [],
+      counts: { going: retrait ? 2 : 1, confirmes: 1 }, fromSupabase: true };
+    const effets = [], fins = [];
+    const tel = { flowStart: () => 'geste-a', settle: (id, etape, ok, err, sansCompte) => fins.push([id, etape, ok, err.code, sansCompte]) };
+    const c = vm.createContext({
+      window: { _supaReal: true, tel }, tel, MY_UID: 'a', RSVP_LABELS: { going: 'oui', maybe: 'peut-être' },
+      state: { user: { eventRsvp: {}, joinedEvents: [] }, seed: { events: [ev] } },
+      _findCanonicalEvent: () => ev, _eventIsCancelled: () => false, _eventIsFull: () => false,
+      _canManageEvent: () => false, requireAdmission: async () => true,
+      _patchEventCardJoin() {}, _refreshEventDetailIfOpen() {}, saveState: () => effets.push('sauvegarde'),
+      toast: () => effets.push('toast'), irlFunnelTrackJoin: () => effets.push('funnel'),
+      supaLeaveEvent: suspendre, _activiteEncoreLisible: suspendre,
+      supaSetEventRsvp: (_id, _choix, resultat) => {
+        if (cas !== 'relecture du refus') return suspendre();
+        resultat.code = '42501';
+        return false;
+      },
+    });
+    const session = vm.runInContext(readFileSync(new URL('../../js/participation.js', import.meta.url), 'utf8') + '\npassioParticipation', c);
+    vm.runInContext('let _vueRefusSortie=null; const _ecrituresRsvp=new Map();' +
+      ['_suspendreLectureRefus', '_sortiePourParticipation', 'myRsvp', '_setMyRsvpLocal', '_ajusterCompteInscrits',
+       '_etatParticipationAffiche', '_setEventRsvpUn', 'setEventRsvp'].map(fn).join('\n'), c);
+    if (retrait) c._setMyRsvpLocal('e', 'going');
+    const geste = c.setEventRsvp('e', retrait ? null : 'going');
+    await depart;
+    assert.equal(c.myRsvp('e'), retrait ? null : 'going', cas);
+    assert.equal(ev.counts.going, retrait ? 1 : 2, cas);
+    c.MY_UID = 'b';
+    if (cas === 'état remplacé') c.state = { user: { eventRsvp: { e: 'maybe' }, joinedEvents: ['e'] } };
+    if (cas === 'nouvel utilisateur') c.state.user = { eventRsvp: { e: 'going' }, joinedEvents: ['e'] };
+    if (cas === 'nouveau geste') {
+      // L'authentification renouvelle la session avant le premier clic du nouveau compte.
+      session();
+      assert.equal(c.myRsvp('e'), null);
+      assert.equal(ev.counts.going, 1);
+      assert.deepEqual([...ev.attendees], ['orga']);
+      c._setMyRsvpLocal('e', 'going');
+      ev.attendees.push('b');
+      ev.counts.going++;
+    }
+    terminer(true);
+    await geste;
+    assert.deepEqual(fins, [['geste-a', 'saved', false, 'session', true]], cas);
+    assert.equal(vm.runInContext('_ecrituresRsvp.size', c), 0, cas);
+    assert.deepEqual(effets, cas === 'relecture du refus' ? ['funnel'] : [], cas);
+    const choix = cas === 'état remplacé' ? 'maybe' : ['nouveau geste', 'nouvel utilisateur'].includes(cas) ? 'going' : null;
+    assert.equal(c.myRsvp('e'), choix, cas);
+    assert.deepEqual([...c.state.user.joinedEvents], choix ? ['e'] : [], cas);
+    if (cas !== 'état remplacé') {
+      const attendus = retrait ? ['orga', 'a'] : cas === 'nouveau geste' ? ['orga', 'b'] : ['orga'];
+      assert.deepEqual([...ev.attendees], attendus, cas);
+      assert.equal(ev.counts.going, attendus.length, cas);
+    }
+  }
+});
+test('la participation automatique en échec ne masque pas une lecture et une file périmée rend false', async () => {
+  const c = vm.createContext({ MY_UID: 'a', state: { user: {} }, supaSetEventRsvp: async () => false });
+  const session = vm.runInContext(readFileSync(new URL('../../js/participation.js', import.meta.url), 'utf8') + '\npassioParticipation', c);
+  vm.runInContext(extraireFonction(readFileSync(new URL('../../js/app-08-ui-modals-tour.js', import.meta.url), 'utf8'), 'supaJoinEvent'), c);
+  const s = session();
+  const client = { from: () => client, select: () => client, eq: () => ({ data: [{ event_id: 'e', rsvp: 'maybe' }] }) };
+  const lecture = await s.lire(client);
+  assert.equal(await c.supaJoinEvent('e'), false);
+  assert.equal(s.fusionner(lecture, false), true);
+  assert.equal(c.state.user.eventRsvp.e, 'maybe');
+  let finir;
+  const premier = s.executer('e', () => new Promise(resolve => { finir = resolve; }));
+  c.supaSetEventRsvp = async () => true;
+  const enAttente = c.supaJoinEvent('e');
+  c.MY_UID = 'b';
+  finir();
+  await premier;
+  assert.equal(await enAttente, false);
+});
 test('le refus efface la présence périmée, mais une lecture dépassée ne touche jamais une nouvelle inscription',async()=>{
  for(const cas of ['refus','réinscription','compte changé','fiche fermée','erreur réseau']){
   let repondre, rsvp='waitlist';

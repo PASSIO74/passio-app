@@ -6293,6 +6293,7 @@ function purgeAccountScopedData() {
   try { if (typeof _outboxInvaliderEnVol === "function") _outboxInvaliderEnVol(); } catch (e) {}
   // L'identité aussi : les fonctions d'écriture testent `!MY_UID` et s'abstiennent.
   try { MY_UID = null; window.MY_UID = null; } catch (e) {}
+  try { passioParticipation(); } catch (_) {}
   // Caches en mémoire : le rechargement les emporte, mais il peut échouer ou tarder.
   try { if (typeof _clearProfileCache === "function") _clearProfileCache(); } catch (e) {}
   // ⚠️ Le cache « ligne profiles assurée » est indexé par UID, donc un changement
@@ -8924,6 +8925,7 @@ async function onbDoAuth() {
       if (_authMode !== "signin") { try { attribuerEtatLocalAuCompte(uidCompte); } catch (e) {} }
       MY_UID = uidCompte;
       window.MY_UID = MY_UID;   // reflet pour telemetry.js / platform.js (`let` de portée script)
+      try { passioParticipation(); } catch (_) {}
       localStorage.setItem("passio_uid", MY_UID);
       if (_authMode === "signin") {
         // Compte existant → marque onboardé et recharge : boot() lance l'app directement
@@ -8962,6 +8964,7 @@ async function onbSkipAuth() {
   // s'abstiennent — ne rien écrire vaut mieux qu'écrire sous le nom d'un autre.
   MY_UID = null;
   window.MY_UID = null;
+  try { passioParticipation(); } catch (_) {}
   try { localStorage.removeItem("passio_uid"); } catch (e) {}
   onbNext();
   try {
@@ -8970,6 +8973,7 @@ async function onbSkipAuth() {
       if (!error && data && data.session) {
         MY_UID = data.session.user.id;
         window.MY_UID = MY_UID;
+        try { passioParticipation(); } catch (_) {}
         // ⚠️ DÉCLARER LA PROPRIÉTÉ, PAS ADOPTER. `signInAnonymously` rend un
         // VRAI uuid : sans cette ligne, le handler `onAuthStateChange` (app-08)
         // verrait « un autre compte » que l'instantané pris au chargement, et

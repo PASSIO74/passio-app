@@ -4716,15 +4716,17 @@ async function _setEventRsvpUn(id, rsvp, marquer, actuelle) {
   // mode local il n'y a rien à confirmer. Réglé par `settle` au verdict de
   // l'écriture (plus bas) ou dans `annuler` (refus).
   let _rsvpCid = null;
+  let regle = false;
   const suiviRefus = window._supaReal ? _suspendreLectureRefus(id, meId) : null;
   try {
     if (window._supaReal && window.tel && tel.flowStart) _rsvpCid = tel.flowStart(rsvp ? "event_join" : "event_leave", { eventId: id, rsvp: rsvp || "none" });
   } catch (e) {}
   const _rsvpRegle = (ok, motif) => {
+    regle = true;
     if (suiviRefus) suiviRefus();
     try {
       if (!_rsvpCid || !window.tel || !tel.settle) return;
-      tel.settle(_rsvpCid, "saved", ok, ok ? null : { message: motif, code: motif });
+      tel.settle(_rsvpCid, "saved", ok, ok ? null : { message: motif, code: motif }, motif === "session");
       _rsvpCid = null;
     } catch (e) {}
   };
@@ -4754,10 +4756,10 @@ async function _setEventRsvpUn(id, rsvp, marquer, actuelle) {
     _rsvpRegle(false, (rsvp && _motifRc) || (rsvp && _mineur ? "majorite" : "refus"));
   };
   const strip = (arr) => (arr || []).filter(x => x !== meId && x !== "me");
-  marquer();
   ev.attendees = strip(ev.attendees);
   ev.maybes = strip(ev.maybes);
   ev.waitlist = strip(ev.waitlist);
+  if (ev.counts) ev.counts = { ...ev.counts };
   if (rsvp === "going") ev.attendees.push(meId);
   else if (rsvp === "maybe") ev.maybes.push(meId);
   else if (rsvp === "waitlist") ev.waitlist.push(meId);
@@ -4773,7 +4775,30 @@ async function _setEventRsvpUn(id, rsvp, marquer, actuelle) {
   if (rsvp === "going" || rsvp === "maybe" || rsvp === "waitlist") _ajusterCompteInscrits(ev, rsvp, +1);
 
   _setMyRsvpLocal(id, rsvp);
-  saveState();
+  const etat = state, utilisateur = state.user, reponses = utilisateur?.eventRsvp;
+  const optimiste = { attendees: ev.attendees, maybes: ev.maybes, waitlist: ev.waitlist, counts: ev.counts };
+  marquer(() => {
+    if (regle) return;
+    _rsvpRegle(false, "session");
+    if (state !== etat) return;
+    // Une relecture ou le nouveau compte peuvent déjà avoir remplacé ces
+    // données. Ne toucher qu'aux objets posés par le geste abandonné.
+    for (const cle of Object.keys(optimiste)) {
+      if (optimiste[cle] && ev[cle] === optimiste[cle]) ev[cle] = avant[cle];
+    }
+    if (utilisateur && state.user === utilisateur && utilisateur.eventRsvp === reponses && myRsvp(id) === rsvp) {
+      // Même en cas de retrait, la réponse d'avant appartient à l'ancien compte.
+      _setMyRsvpLocal(id, null);
+    }
+    // Sortir du callback d'authentification avant de relire la fiche.
+    Promise.resolve().then(() => {
+      if (state !== etat) return;
+      _patchEventCardJoin(id);
+      _refreshEventDetailIfOpen(id);
+    });
+  });
+  // Ne pas programmer la réplication d'une réponse encore provisoire.
+  if (!window._supaReal) saveState();
   _patchEventCardJoin(id);
   _refreshEventDetailIfOpen(id);
 
@@ -4781,9 +4806,10 @@ async function _setEventRsvpUn(id, rsvp, marquer, actuelle) {
     // Le serveur d'abord : « Désinscrit » ne se dit que si la place est rendue.
     if (window._supaReal) {
       const parti = await supaLeaveEvent(id);
-      if (!actuelle()) { if (suiviRefus) suiviRefus(); return; }
+      if (!actuelle()) return;
       if (!parti) { annuler("⚠️ Désinscription non enregistrée — réessaie"); return; }
       _rsvpRegle(true);
+      saveState();
       _majAdresseActivite(ev);
       if (prev === "going") signalerChangementSortie();
     }
@@ -4812,7 +4838,7 @@ async function _setEventRsvpUn(id, rsvp, marquer, actuelle) {
   // Le motif appartient au geste, même si une autre activité répond entre-temps.
   const resultat = {};
   if (window._supaReal) rsvpOk = await supaSetEventRsvp(id, rsvp, resultat);
-  if (!actuelle()) { if (suiviRefus) suiviRefus(); return; }
+  if (!actuelle()) return;
   irlFunnelTrackJoin(id, rsvp, rsvpOk);
   // ⚠️ Un refus serveur ANNULE l'optimiste et s'arrête là : ni annonce, ni
   // notification à l'organisateur, ni conversation rejointe (ROB-02).
@@ -4830,7 +4856,7 @@ async function _setEventRsvpUn(id, rsvp, marquer, actuelle) {
     let fermee = motif === "introuvable";
     if (!fermee && (motif === "bloque" || (!motif && code === "42501" && !_mineurDeclare))) {
       fermee = (await _activiteEncoreLisible(ev)) === false;
-      if (!actuelle()) { if (suiviRefus) suiviRefus(); return; }
+      if (!actuelle()) return;
       if (fermee && !motif) window._irlRefusMotif = "introuvable";
     }
     // n° 212 : la base a fermé la redemande — le pied le dit dès maintenant (la
@@ -4860,7 +4886,7 @@ async function _setEventRsvpUn(id, rsvp, marquer, actuelle) {
     else await _convergerApresRefus(ev, fermee ? "fermee" : motif);
     return;
   }
-  if (rsvpOk === true) { _rsvpRegle(true); _majAdresseActivite(ev); }
+  if (rsvpOk === true) { _rsvpRegle(true); saveState(); _majAdresseActivite(ev); }
   if (rsvpOk === true && (prev === "going" || rsvp === "going")) signalerChangementSortie();
   // ⚠️ TOUTE SORTIE DE « je viens » LIBÈRE UNE PLACE, pas seulement le retrait
   // (revue du 2026-11-03). Seule la branche « retirer ma réponse » promouvait :

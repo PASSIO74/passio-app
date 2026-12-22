@@ -138,3 +138,22 @@ test("aucune insertion sous un autre compte si la session change pendant la mise
   assert.equal(resultat.ok, false);
   assert.equal(inserts, 0);
 });
+
+test("le retrait est réservé au compte initial et ignore un verdict tardif après une bascule", async () => {
+  for (const bascule of [false, true]) {
+    const { contexte, session } = ouvrir();
+    const filtre = [], lent = differer();
+    const client = {
+      from: () => client, delete: () => client,
+      eq: (colonne, valeur) => { filtre.push([colonne, valeur]); return client; },
+      select: () => lent.attente,
+    };
+    let validations = 0;
+    const retrait = session().retirer(client, "atelier", res => { validations++; return { ok: !res.error }; });
+    if (bascule) contexte.MY_UID = "b";
+    lent.resoudre({ data: [{ event_id: "atelier" }] });
+    assert.equal(await retrait, !bascule);
+    assert.deepEqual(filtre, [["event_id", "atelier"], ["user_id", "a"]]);
+    assert.equal(validations, bascule ? 0 : 1);
+  }
+});

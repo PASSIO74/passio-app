@@ -6,20 +6,36 @@ const passioParticipation = (() => {
 
   function creer(etat, compte) {
     const files = new Map();
+    const abandons = new Map();
     const dernierGeste = new Map();
     const lecturesDepassees = new Map();
     let ordre = 0, derniereFusion = 0, derniereLecture = 0;
     const actuelle = () => state === etat && MY_UID === compte && active === session;
+
+    // L'écran du compte suivant peut réutiliser le même état avant le retour
+    // du réseau. Défaire les gestes en vol AVANT de lui donner la main.
+    function fermer() {
+      for (const [id, abandonner] of abandons) {
+        abandons.delete(id);
+        abandonner();
+      }
+    }
 
     // Un retrait ne doit pas passer entre l'UPDATE et l'INSERT d'une inscription.
     // Deux activités différentes restent indépendantes. Une garde qui arrête le
     // geste avant son affichage optimiste ne rend pas une lecture obsolète.
     function executer(id, action) {
       let pose = false;
-      const lancer = () => actuelle() ? action(() => { pose = true; }, actuelle) : undefined;
+      function marquer(abandonner) {
+        pose = true;
+        if (abandonner) abandons.set(id, abandonner);
+      }
+      const lancer = () => actuelle() ? action(marquer, actuelle) : undefined;
       const precedent = files.get(id);
       const geste = precedent ? precedent.then(lancer) : lancer();
       function regler() {
+        if (!actuelle()) fermer();
+        abandons.delete(id);
         if (pose) dernierGeste.set(id, ++ordre);
         if (files.get(id) === fin) files.delete(id);
       }
@@ -122,7 +138,7 @@ const passioParticipation = (() => {
 
     // Une liste partie avant le refus peut encore présenter l'activité comme
     // ouverte. Une nouvelle lecture pourra la rétablir si elle a été rouverte.
-    const session = { actuelle, executer, lire, fusionner, enregistrer, retirer,
+    const session = { actuelle, fermer, executer, lire, fusionner, enregistrer, retirer,
       invaliderSortie: (id, numero) => lecturesDepassees.set(id, numero),
       sortieDepassee: ev => ev._lectureSortie <= lecturesDepassees.get(ev.id),
       lectureRecente: () => Date.now() - derniereLecture < 30000 };
@@ -151,7 +167,11 @@ const passioParticipation = (() => {
   }
 
   return function sessionParticipation() {
-    if (!active || !active.actuelle()) active = creer(state, MY_UID);
+    if (!active || !active.actuelle()) {
+      const precedente = active;
+      active = creer(state, MY_UID);
+      if (precedente) precedente.fermer();
+    }
     return active;
   };
 })();

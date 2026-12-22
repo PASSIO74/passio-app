@@ -7818,6 +7818,7 @@ async function boot() {
       // 100 ms après le chargement depuis `passio_uid` — donc AVANT que
       // `getSession()` n'ait répondu, et avec l'ancienne valeur (2026-09-16).
       window.MY_UID = MY_UID;
+      try { passioParticipation(); } catch (_) {}
       // LOT E : première session vue après une inscription faite sur cet appareil.
       try { signalerInscriptionConfirmee(session); } catch (e) {}
       try { signalerInscriptionViaLien(session); } catch (e) {}
@@ -8063,6 +8064,7 @@ async function boot() {
         const _oauthEnAttente = !!localStorage.getItem("passio_oauth_pending");
         MY_UID = _uidSession;
         window.MY_UID = MY_UID;   // reflet pour telemetry.js / platform.js (`let` de portée script)
+        try { passioParticipation(); } catch (_) {}
         localStorage.setItem("passio_uid", MY_UID);
         // LOT E : même signal que dans `boot` (garde par retrait du marqueur).
         try { signalerInscriptionConfirmee(session); } catch (e) {}
@@ -15377,10 +15379,13 @@ async function supaSetEventRsvp(eventId, rsvp, resultat) {
 
 // La participation automatique à la création partage la file de la fiche.
 async function supaJoinEvent(eventId) {
-  return passioParticipation().executer(eventId, marquer => {
-    marquer();
-    return supaSetEventRsvp(eventId, "going");
+  const session = passioParticipation();
+  const ok = await session.executer(eventId, async marquer => {
+    const inscrit = await supaSetEventRsvp(eventId, "going");
+    if (inscrit) marquer();
+    return inscrit;
   });
+  return session.actuelle() && ok === true;
 }
 
 async function supaLeaveEvent(eventId) {
