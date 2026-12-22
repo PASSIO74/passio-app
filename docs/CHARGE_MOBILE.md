@@ -50,3 +50,9 @@ Le banc a tourné avec Node 24, Playwright 1.65.0 et les sources de l’applicat
 | WebKit, iPhone 13 | 3 | 150 ms | 704 ms | non mesurée |
 
 La photo est apparue en moins de 330 ms en médiane dans les quatre scénarios Chromium. Sous WebKit Windows, la médiane à une page a baissé de 89 ms malgré le délai supplémentaire. Cette variation illustre le bruit de mesure sur un poste partagé. Le témoin vidéo WebKit a renvoyé l’erreur 4. Les 24 parcours WebKit confirment donc le geste et la lecture explicite des octets, les 24 parcours Chromium confirment aussi le décodage et la lecture vidéo. Ces résultats ne permettent pas de prédire la rapidité d’un téléphone physique.
+
+## Comparaison avec la préproduction du 22 décembre
+
+Le banc serveur séparé `scripts/charge-realiste.mjs` a exercé 25 comptes simultanés pendant 90 secondes, avec des pages de 20 publications. Les 677 requêtes HTTP et les 364 parcours ont abouti. Le 95e centile atteint 990 ms par requête et 2 270 ms par parcours. Ce dernier dépasse le seuil de 1 000 ms. Les messages, le temps réel et les compteurs dépassent aussi leurs seuils. Le banc a donc arrêté la montée en charge avant le palier 50. Il faudra répéter le test sur un poste au repos avant d’attribuer les délais au serveur. Cette campagne ne valide aucun palier supérieur.
+
+La campagne a signalé cinq erreurs de nettoyage. Après reprise ciblée, le recomptage des identifiants du manifeste dans les 13 tables concernées a confirmé leur disparition. Le banc autorise désormais deux nouvelles tentatives après une coupure réseau reconnue, uniquement pour consulter ou supprimer les lignes des lots déjà recensés pendant le nettoyage. Le filtre, la cadence et le budget restent identiques. Une tentative interrompue reste dans le diagnostic. Le verdict final du nettoyage dépend des opérations qui n’ont pas abouti et des créations de comptes incertaines.

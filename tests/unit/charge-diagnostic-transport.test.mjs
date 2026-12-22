@@ -157,7 +157,10 @@ test('nettoyage : mêmes GET et DELETE après coupure, ligne suivante conservée
     return new Response('[]');
   });
   h.setPhase('nettoyage');
-  await h.supprimer('nettoyage_posts', 'posts', lot);
+  // La réponse initiale a été perdue. Ne pas inventer un nombre de lignes
+  // supprimées à partir des réponses vides. Le nettoyage attend la résolution.
+  const lignes = await h.supprimer('nettoyage_posts', 'posts', lot);
+  assert.equal(lignes.length, 0);
   assert.deepEqual(appels.map(a => a[0]), ['GET', 'GET', 'DELETE', 'DELETE', 'DELETE']);
   assert.deepEqual(appels[0], appels[1]); assert.deepEqual(appels[2], appels[3]);
   assert.deepEqual(appels.map(a => new URL(a[1]).searchParams.get('id')), [lot.id, lot.id, 'eq.p1', 'eq.p1', 'eq.p2']);
@@ -165,6 +168,23 @@ test('nettoyage : mêmes GET et DELETE après coupure, ligne suivante conservée
   assert.equal(h.nettoyageBudget.requetes, 5);
   assert.deepEqual(h.measurements.map(m => m.ok), [false, true, false, true, true]);
   assert.ok(!JSON.stringify(h.measurements).includes('ECONNRESET'));
+});
+
+test('nettoyage : la lecture interrompue des clés ne repart que sous le nom de nettoyage', async () => {
+  for (const nom of ['nettoyage_posts', 'reset_posts']) {
+    const h = requests(async () => h.calls() === 1
+      ? {status:200, body:{getReader:() => ({read:async () => { throw coupure(); }})}}
+      : new Response('[]'));
+    h.setPhase('nettoyage');
+    const essai = h.supprimer(nom, 'posts', lot);
+    if (nom === 'nettoyage_posts') {
+      assert.equal((await essai).length, 0);
+      assert.equal(h.calls(), 2);
+    } else {
+      await assert.rejects(essai);
+      assert.equal(h.calls(), 1);
+    }
+  }
 });
 
 test('nettoyage : échéance de transport reprise, interruption volontaire jamais reprise', async () => {
