@@ -1388,24 +1388,36 @@ muet (un privé du 09/12, 70 min après le précédent) n'a pas cette cause et r
 **Correctif** : la fenêtre part des deux côtés — `_notifierMessage` (app-08) appelle la base à chaque message,
 et `migrations/migration_notifier_chaque_message_2026-12-21.sql` réécrit la fonction sans la lecture de fenêtre
 (retour arrière : `…_retour_2026-12-21.sql`). Le client d'abord, sans prérequis : la base d'avant lui répond
-« fenetre », sans erreur. Ce qui borne encore une rafale : 20 diffusions par minute et par compte, le budget du
-jour en lignes, le plafond de `notify-call`.
+« fenetre », sans erreur. Ce qui borne encore une rafale : 20 diffusions par minute et par compte et le budget du
+jour en lignes (base), puis les plafonds de `notify-call` ci-dessous.
+
+- ⚠️ **Les plafonds de push étaient cachés par la fenêtre** (relevé à la relecture `audit-passio`). `reserverPush`
+  comptait tous les genres ensemble : 10 pushes par heure d'une même personne — le 11e message ne sonnait
+  plus, et une organisatrice bavarde perdait la push de son ANNULATION. Les messages ont leur budget, disjoint
+  (180 par heure et par destinataire, 60 par couple ; le reste garde 30 et 10). Et chaque message invoque
+  `notify-call`, dont le plafond (20/min, 200/h) couvre aussi les APPELS : les messages ont leur seau
+  (`notify-call-messages`, 30/min, 600/h) — le corps est lu avant le plafond pour le choisir.
 
 - ⚠️ **Sur le téléphone, rien ne s'empile** : toute push de message porte l'étiquette `passio-notif-message`
   (`sw.js`, `renotify`) — la suivante REMPLACE la précédente et sonne.
 - ⚠️ **La cloche, elle, s'empilait** : une ligne par message. `_regrouperNotifs` tient désormais les messages
-  d'une conversation sur UNE ligne (« Léa t'a envoyé 3 messages », « 3 nouveaux messages dans <groupe> »),
+  d'une conversation sur UNE ligne (« Léa t'a envoyé 3 messages », « 3 nouveaux messages dans <groupe> » —
+  on ne compte que les NON LUS quand il y en a, et la pastille compte une conversation une fois),
   et ouvrir la conversation — ou toucher la ligne — les marque TOUS lus, en base en un appel
   (`marquerNotifsMessageLues`). Avant, seule la ligne touchée l'était.
 - ⚠️ **Une discussion bavarde chassait le reste** : la cloche lisait les 30 dernières lignes, tous genres
   confondus, et en gardait 50. `supaLoadNotifications` lit les messages À PART (40) du reste (30), et
-  `_bornerNotifs` compte 50 LIGNES — une conversation = une ligne, 20 messages gardés au plus.
+  `_bornerNotifs` compte 50 LIGNES — une conversation = une ligne, 20 messages gardés au plus. Une des deux
+  lectures en échec = rien de lu (une moitié effacerait l'autre). Limite connue : les 40 messages lus sont
+  les plus récents toutes conversations confondues, une seule très active peut encore en masquer d'autres.
 - ⚠️ Un message lu EN DIRECT : la notification d'une conversation OUVERTE à l'écran arrive « lue »
   (`mergeSupaNotifs`), et l'est en base. Décidé sur l'écran de l'appareil, jamais sur la charge d'un message
-  diffusé (un membre peut la forger).
+  diffusé (un membre peut la forger). `openConversation` ne pose `_openedConvId` qu'une fois la conversation
+  TROUVÉE (introuvable, rien n'est ouvert). Limite connue : onglet caché, conversation restée ouverte = lu.
 - Le texte poussé ne distingue toujours pas une discussion d'activité d'un groupe (« … a écrit dans un
   groupe ») : il est dérivé à trois endroits (fonction, déclencheur de texte, `lien-metier.js`), hors de ce lot.
 
-Verrous : `notification-message.spec.js` ② ② bis ⑨ ⑩ ⑩ bis ⑪ ⑫, `rencontrer-diffusion.spec.js` ① bis, banc
+Verrous : `notification-message.spec.js` ② ② bis ⑨ ⑩ ⑩ bis ⑩ ter ⑪ ⑫, `rencontrer-diffusion.spec.js` ① bis,
+`tests/unit/lien-metier.test.mjs` (budget des messages), `notify-call-chemins.test.mjs` ⑮ bis, banc
 `tests/sql/migration-rencontrer-diffusion.test.sh` ⑤ (le défaut reproduit avant, 3 sur 3 après, sourdine,
 plafond par compte, garde d'empreinte, retour).

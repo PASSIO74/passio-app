@@ -6486,8 +6486,17 @@ function _storyActionsUne(s) {
 }
 
 // ======== NOTIFICATIONS ========
+// Les messages d'une conversation ne font qu'UNE ligne dans la cloche
+// (`_regrouperNotifs`) : ils ne comptent qu'une fois à sa pastille (2026-12-21).
 function unreadCount() {
-  return (state.notifications || []).filter(n => n.unread).length;
+  var convs = {};
+  return (state.notifications || []).filter(function (n) {
+    if (!n || !n.unread) return false;
+    if (n.kind !== "message" || !n.refId) return true;
+    if (convs[n.refId]) return false;
+    convs[n.refId] = 1;
+    return true;
+  }).length;
 }
 
 // LOT-24 (MSG-C15) : un message reçu comptait DEUX FOIS au titre et à l'icône
@@ -6681,7 +6690,11 @@ function _notifViseActivite(n) {
 // lit dans la messagerie ; inconnue ici, dans le gabarit du serveur (« … a écrit
 // dans un groupe »).
 function _texteMessagesGroupes(x, noms) {
-  var n = x.membres.length, conv = null;
+  // Des non lus : on ne compte QU'EUX (dix messages lus puis un neuf ne font pas
+  // « 11 nouveaux messages »). Tous lus : le nombre gardé.
+  var nonLus = x.membres.filter(function (m) { return m.unread; });
+  var n = nonLus.length || x.membres.length, conv = null;
+  if (n < 2) return _notifTexteAfficheHtml(nonLus[0] || x.tete);
   try { conv = (getConversations() || []).find(function (c) { return c && c.id === x.tete.refId; }) || null; } catch (e) {}
   var groupe = conv ? !!conv.isGroup : / dans /.test(String(x.tete.text || "").replace(/<[^>]*>/g, ""));
   if (!groupe) {
@@ -12440,8 +12453,10 @@ async function supaCreateGroup(groupName, memberIds, passionId, rapport) {
 // 21/12 dans la discussion d'une activité, trois messages en une minute, UNE
 // notification — les deux suivants sont restés muets. La fenêtre est retirée ici
 // ET en base (`migration_notifier_chaque_message_2026-12-21.sql`). Ce qui retient
-// encore une rafale : 20 diffusions par minute et par compte, le budget du jour,
-// le plafond de `notify-call`. Sur le téléphone les pushes de message partagent
+// encore une rafale : 20 diffusions par minute et par compte et le budget du jour
+// (base) ; 30 invocations par minute et 600 par heure, 60 pushes par heure d'une
+// même personne et 180 par destinataire (`notify-call`, seau et budget propres aux
+// messages). Sur le téléphone les pushes de message partagent
 // UNE étiquette (`passio-notif-message`, sw.js) : la suivante REMPLACE la
 // précédente et sonne, elles ne s'empilent pas ; dans la cloche, les messages
 // d'une même conversation tiennent sur UNE ligne (`_regrouperNotifs`).
@@ -15861,10 +15876,11 @@ async function supaLoadNotifications() {
       return q.order("created_at", { ascending: false }).limit(messages ? 40 : 30);
     };
     const [autres, messages] = await Promise.all([lire(false), lire(true)]);
-    const error = (autres && autres.error) || null;
+    // UNE des deux en échec = rien de lu : `mergeSupaNotifs` remplace les lignes du
+    // serveur par ce qu'on lui rend — une moitié ferait disparaître l'autre de la cloche.
+    const error = (autres && autres.error) || (messages && messages.error) || null;
     if (error) { console.warn("supaLoadNotifications:", error.message); return []; }
-    if (messages && messages.error) console.warn("supaLoadNotifications (messages):", messages.error.message);
-    const data = ((autres && autres.data) || []).concat((messages && !messages.error && messages.data) || []);
+    const data = ((autres && autres.data) || []).concat((messages && messages.data) || []);
     return (data || []).map(r => ({
       id: r.id, kind: r.kind, fromId: r.from_id, refId: r.ref_id,
       text: r.content || "",

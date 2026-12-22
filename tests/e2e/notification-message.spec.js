@@ -229,7 +229,7 @@ test.describe("Notification d'un message privé", () => {
         { id: "evgrp_a", isGroup: true, groupName: "Rando <b>du</b> lac", userIds: [], messages: [] },
       ];
       var liste = [
-        n("n1", "conv_p", "u_leane", 1000), n("n2", "conv_p", "u_leane", 2000, true), n("n3", "conv_p", "u_leane", 3000, true),
+        n("n1", "conv_p", "u_leane", 1000), n("n2", "conv_p", "u_leane", 2000), n("n3", "conv_p", "u_leane", 3000, true),
         n("n4", "evgrp_a", "u_a", 4000), n("n5", "evgrp_a", "u_b", 5000),
         n("n6", "conv_seule", "u_c", 6000),
         { id: "l1", kind: "like", refId: "p1", fromId: "u_a", text: "a aimé", createdAt: t - 7000, unread: false },
@@ -249,7 +249,8 @@ test.describe("Notification d'un message privé", () => {
       };
     });
     expect(r.nb).toBe(5);
-    expect(r.textes[0]).toBe("Léane t'a envoyé 3 messages");
+    // Deux non lus et un lu : on ne compte que les non lus (pas « 3 messages »).
+    expect(r.textes[0]).toBe("Léane t'a envoyé 2 messages");
     expect(r.textes[1]).toBe("2 nouveaux messages dans Rando <b>du</b> lac"); // le nom du groupe reste du TEXTE
     expect(r.balise).toBe(0);
     expect(r.textes[4]).toBe("2 nouveaux messages dans un groupe");
@@ -266,6 +267,23 @@ test.describe("Notification d'un message privé", () => {
       return box.querySelector(".notif-text").textContent.trim();
     });
     expect(repli).toBe("Zoé Martin t'a envoyé un message · 2 messages");
+    // Dix messages lus puis UN neuf : la ligne dit le neuf, pas « 11 nouveaux messages » ;
+    // tous lus : le nombre gardé. La pastille compte une conversation UNE fois.
+    const suite = await page.evaluate(() => {
+      var t = Date.now(), liste = [];
+      conversationsState = [{ id: "evgrp_k", isGroup: true, groupName: "Rando", userIds: [], messages: [] }];
+      for (var i = 0; i < 11; i++) liste.push({ id: "k" + i, kind: "message", refId: "evgrp_k", fromId: "u_a", text: "Alex a écrit dans un groupe", createdAt: t - i, unread: i === 0, fromSupabase: true });
+      var lire = function (l) { var b = document.createElement("div"); b.innerHTML = _notifListHtml(l); return b.querySelector(".notif-text").textContent.trim(); };
+      var unNeuf = lire(liste);
+      state.notifications = liste.concat([{ id: "j1", kind: "like", refId: "p1", fromId: "u_b", text: "a aimé", createdAt: t - 50, unread: true }]);
+      liste[1].unread = true; liste[2].unread = true;
+      var pastille = unreadCount();
+      liste.forEach(function (x) { x.unread = false; });
+      return { unNeuf: unNeuf, pastille: pastille, tousLus: lire(liste) };
+    });
+    expect(suite.unNeuf).toBe("Alex a écrit dans un groupe");
+    expect(suite.pastille).toBe(2);   // trois messages non lus d'UNE conversation + un j'aime
+    expect(suite.tousLus).toBe("11 nouveaux messages dans Rando");
   });
 
   test("⑩ ouvrir la conversation (ou toucher sa ligne) marque TOUS ses messages lus, en base aussi", async ({ page }) => {
@@ -312,6 +330,14 @@ test.describe("Notification d'un message privé", () => {
     });
     expect(r.erreur).toBeUndefined();
     expect(r.lus).toEqual(["n_o1:false", "n_x1:true"]);
+    // Conversation INTROUVABLE : rien ne s'ouvre, donc rien n'est « ouvert » — sinon ses
+    // prochaines notifications arriveraient lues (`mergeSupaNotifs`) sans jamais avoir été vues.
+    const fantome = await page.evaluate(() => {
+      window._openedConvId = null;
+      try { openConversation("conv_pas_encore_chargee"); } catch (e) {}
+      return window._openedConvId;
+    });
+    expect(fantome).toBeNull();
   });
 
   test("⑩ ter — conversation OUVERTE : la notification de son message arrive lue, celle d'une autre non", async ({ page }) => {
@@ -394,6 +420,19 @@ test.describe("Notification d'un message privé", () => {
     expect(r.avant).toBe(false);      // le défaut qu'aurait créé « chaque message prévient »
     expect(r.abonnement).toBe(true);
     expect(r.messages).toBe(35);
+    // UNE des deux lectures en échec : RIEN n'est rendu (une moitié ferait disparaître l'autre
+    // de la cloche, `mergeSupaNotifs` remplaçant les lignes du serveur par ce qu'il reçoit).
+    const panne = await page.evaluate(async () => {
+      supa.from = function () {
+        var genre = "";
+        var q = { select: function () { return q; }, eq: function (c, v) { if (c === "kind") genre = v; return q; }, neq: function () { return q; },
+          order: function () { return q; }, limit: function () { return q; },
+          then: function (ok) { return Promise.resolve(genre === "message" ? { data: null, error: { message: "timeout" } } : { data: [{ id: "n_f1", user_id: MY_UID, kind: "follow", seen: false, created_at: new Date().toISOString() }], error: null }).then(ok); } };
+        return q;
+      };
+      return (await supaLoadNotifications()).length;
+    });
+    expect(panne).toBe(0);
   });
 
   test("⑦ au rechargement, les messages reçus hors ligne restent NON LUS", async ({ page }) => {
