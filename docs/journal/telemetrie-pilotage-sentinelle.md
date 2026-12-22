@@ -3340,7 +3340,8 @@ Les deux suivent le chemin existant : issue `[VEILLE]` (voyant rouge du pilotage
   ligne, ouvrait un faux bloc jusqu'à la fermeture suivante : des pans entiers de fichier avalés, et
   **441 des 2 562 fonctions de premier niveau absentes de l'ensemble** (remesuré : `sendMessage`,
   `submitEvent`…) : leur panne n'aurait valu qu'une attention, c'est-à-dire le silence que le lot
-  devait lever. Le retrait n'ôtait pourtant que 143 noms sur 10 400. Conséquence assumée : un mot écrit
+  devait lever. Un retrait EXACT des commentaires n'ôterait pourtant que 143 noms sur 10 400.
+  Conséquence assumée : un mot écrit
   COMME du code dans un commentaire ou un texte (« erreur(s) », « supa.rpc ») reste citable. Verrou :
   toute fonction de premier niveau, tout `window.x =` et tout nom appelé par un handler en ligne du
   vrai dépôt est dans `lireNomsDuCode()` (2 562, 52 et 449 le 22/12) — remettre un retrait par motif
@@ -3355,8 +3356,10 @@ Les deux suivent le chemin existant : issue `[VEILLE]` (voyant rouge du pilotage
 - ⚠️ **UN COMPTE EST EXIGÉ** (`join auth.users` sur `auth_uid`, posé par le serveur), à l'adresse
   confirmée ; les comptes de test (`%passio-e2e.test`, le jeu persistant `fixe.` compris) et les
   erreurs LEVÉES par une extension de navigateur ou un script de l'appareil (leur adresse est la source,
-  ou le premier cadre de la pile) sont écartés — pas une erreur de notre code dont la pile traverse une
-  extension. Conséquence
+  ou le PREMIER cadre de la pile : la 2e ligne quand la pile a la forme de Chromium, la 1re sinon) sont
+  écartés — pas une erreur de notre code dont la pile traverse une extension. Résidu connu, sous
+  Chromium : un message sur deux lignes, ou un cadre natif avant celui de l'extension, laisse compter
+  une erreur d'extension (au pire une fausse alerte, si son nom est aussi un nom du code). Conséquence
   assumée : un VISITEUR sans compte qui casse sur une erreur de code n'alerte pas — n'importe qui
   pouvant écrire ces lignes, elles ne peuvent pas rougir un voyant. C'est l'angle mort qui reste
   (voir « À faire »). Les comptes de l'équipe, eux, comptent : une erreur est une erreur.
@@ -3382,11 +3385,11 @@ Les deux suivent le chemin existant : issue `[VEILLE]` (voyant rouge du pilotage
 - La ligne tient toujours dans les 400 caractères que lit le pilotage du poste (`LIGNE_MAX`) : deux
   défauts nommés au plus, « dans `fonction` » retiré d'abord, puis le second nom (`CODE_TEXTE_MAX`).
 
-**Preuves.** `tests/sql/veille-petit-effectif.test.sh` (60 contrôles : les requêtes LUES dans le script
+**Preuves.** `tests/sql/veille-petit-effectif.test.sh` (62 contrôles : les requêtes LUES dans le script
 et jouées sur PostgreSQL — chaque forme des trois moteurs, comptage, comptes écartés, extensions,
-plafond par compte, borne de 200 lignes, plantages, refus, tâche nommée ; 12 défauts réinjectés, tous
+plafond par compte, borne de 200 lignes, plantages, refus, tâche nommée ; 13 défauts réinjectés, tous
 vus). `tests/unit/veille-production.test.mjs` (12 verrous de plus, dont `mesurer()` exécutée contre une
-fausse API et les noms du vrai dépôt ; 30 défauts réinjectés, tous vus). Les requêtes ont été jouées telles quelles sur la
+fausse API et les noms du vrai dépôt ; 31 défauts réinjectés, tous vus). Les requêtes ont été jouées telles quelles sur la
 production le 22/12 (lecture seule) : `codeDefauts` rend exactement les deux défauts connus du mois
 (`_convOrigineProfil`, 6 fois, corrigé le 21/12 par #1357 ; `currentMood` dans `renderFeed`, 1 fois le
 30/11, corrigé le 12/12 par la garde de `goTo`, #1247), tous deux hors des 48 h ; `fonctionsAppels` :
@@ -3396,7 +3399,11 @@ de texte ; trois faux verts démontrés (éviction par un compte, appels en cha�
 lettres) et des verrous lâches (`mesurer()` non couverte, limite et ordre non éprouvés). Sur la version
 poussée (`audit-passio`) : « ne pas fusionner » — la reprise avait introduit la perte des 441 fonctions
 ci-dessus ; plus un relais massif qui ne valait qu'une attention, et une lecture des tâches en échec
-qui effaçait un plantage mesuré. Tout est repris dans ce lot.
+qui effaçait un plantage mesuré. Troisième passe (`audit-passio`, sur la reprise) : « fusion possible
+après corrections mineures » — le premier cadre de la pile se lisait mal sous WebKit et Gecko (notre
+fonction appelée par une extension était encore écartée), et un verrou ne verrouillait plus (une
+alerte rabaissée par la branche d'attention du relais). Tout est repris dans ce lot ; ces dernières
+corrections n'ont été relues par aucun sous-agent, seulement éprouvées par réinjection.
 
 **Formes connues NON reconnues** (elles ne rendent aucune ligne) : Gecko « `x is null` » sans
 « can't access property », « X is not a constructor », « X is not iterable », les erreurs de syntaxe.

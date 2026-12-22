@@ -700,8 +700,8 @@ const dateIso = (x) => (typeof x === "string" && RE_DATE_ISO.test(x) && Number.i
 // commentaires par motif : un type MIME « image/ » suivi d'une étoile dans une chaîne, ou un chemin
 // « /media/ » suivi d'une étoile dans un commentaire de ligne, ouvrait un faux bloc jusqu'à la
 // prochaine fermeture — 441 des 2 562 fonctions de premier niveau disparaissaient de l'ensemble
-// (`sendMessage`, `submitEvent`…), et leur panne n'aurait valu qu'une attention. Mesuré : le
-// retrait n'ôtait que 143 noms sur 10 400. Un mot écrit comme du code dans un commentaire ou un
+// (`sendMessage`, `submitEvent`…), et leur panne n'aurait valu qu'une attention. Mesuré : un
+// retrait EXACT des commentaires n'ôterait que 143 noms sur 10 400. Un mot écrit comme du code dans un commentaire ou un
 // texte (« erreur(s) », « supa.rpc ») reste donc citable : c'est un nom isolé entre des phrases
 // fixes, et c'est le prix de ne JAMAIS perdre une vraie fonction.
 // (Ce commentaire est en lignes, et n'écrit ni l'ouverture ni la fermeture d'un bloc : un bloc
@@ -851,7 +851,8 @@ export function signalFonctions(m) {
     const heure = dateIso(m.dernier500) ? `, le dernier à ${m.dernier500.slice(11, 16)} UTC` : "";
     const taches = (Array.isArray(m.taches) ? m.taches : []).filter((x) => typeof x === "string" && RE_TACHE.test(x)).slice(0, FONCTIONS_TACHES_MAX);
     lignes.push(`${n500} réponse(s) HTTP 500${heure}` + (taches.length ? ` — tâche(s) partie(s) à ce moment : ${taches.join(", ")}` : ""));
-    gestes.push("une fonction Edge appelée par une tâche planifiée lève une erreur (HTTP 500) : Supabase › Edge Functions › Logs de la fonction d'une des tâches citées, à l'heure indiquée");
+    gestes.push("une fonction Edge appelée par une tâche planifiée lève une erreur (HTTP 500) : Supabase › Edge Functions › Logs "
+      + (taches.length ? "de la fonction d'une des tâches citées" : "des fonctions que les tâches planifiées appellent") + ", à l'heure indiquée");
   }
   if (refus > 0) {
     lignes.push(`${refus} appel(s) refusé(s) (HTTP 4xx)`);
@@ -1052,8 +1053,10 @@ export const SQL = {
   // par forme, le nom en premier groupe ; un relevé du bon genre SANS nom lisible rend un nom vide
   // (compté, jamais écrit). Compte EXIGÉ (`auth_uid`, posé par le serveur), à l'adresse confirmée,
   // comptes de test écartés ; une erreur LEVÉE par une extension de navigateur est écartée (son
-  // adresse est la source, ou le premier cadre de la pile : la 2e ligne chez Chromium, la 1re chez
-  // WebKit et Gecko) — pas une erreur de notre code dont la pile traverse une extension.
+  // adresse est la source, ou le PREMIER cadre de la pile : la 2e ligne quand la pile a la forme de
+  // Chromium — un message, puis des « at … » —, la 1re sinon, chez WebKit et Gecko) — pas une erreur
+  // de notre code dont la pile traverse une extension. Regarder les deux premières lignes dans tous
+  // les cas écartait encore, sur iPhone, notre fonction appelée par une extension (second audit).
   // ⚠️ CODE_GENRES_PAR_COMPTE défauts par COMPTE au plus, puis CODE_LIGNES_MAX lignes : avec la seule limite
   // globale, un compte qui écrit 20 noms neufs faisait sortir le vrai défaut de la mesure — un faux
   // vert à la portée de n'importe quel inscrit (relecture adversariale du 22/12).
@@ -1086,8 +1089,8 @@ export const SQL = {
             and not coalesce(u.is_anonymous, false) and coalesce(u.email, '') not like '%passio-e2e.test'
             and e.message ~ ' is not a function| is not defined|Can.t find variable: |before initialization|Cannot (?:read|[s]et) propert(?:y|ies) |is not an object [(]evaluating |can.t access property '
             and coalesce(e.source, '') !~* 'extension://|user-script:|webkit-masked-url:'
-            and split_part(coalesce(e.stack, ''), chr(10), 1) !~* 'extension://|user-script:|webkit-masked-url:'
-            and split_part(coalesce(e.stack, ''), chr(10), 2) !~* 'extension://|user-script:|webkit-masked-url:') x) y) g
+            and split_part(coalesce(e.stack, ''), chr(10), case when strpos(coalesce(e.stack, ''), chr(10) || '    at ') > 0 then 2 else 1 end)
+                !~* 'extension://|user-script:|webkit-masked-url:') x) y) g
     where g.rang <= ${CODE_GENRES_PAR_COMPTE}
     group by 1, 2 order by max(g.quand) desc limit ${CODE_LIGNES_MAX}`,
   // Les réponses aux appels que la base lance (pg_net) : des comptages, et l'heure du dernier plantage.
@@ -1176,7 +1179,8 @@ export async function mesurerFonctions(env) {
   // la première : un plantage MESURÉ reste une alerte, sans nom de tâche.
   let taches = [];
   if (n500 > 0) {
-    try { const t = await lireSql(env, SQL.fonctionsTaches); if (Array.isArray(t)) taches = t.map((l) => String(l && l.tache)); } catch { taches = []; }
+    try { const t = await lireSql(env, SQL.fonctionsTaches); if (Array.isArray(t)) taches = t.map((l) => String(l && l.tache)); }
+    catch (e) { taches = []; console.warn("fonctions : tâches non lues (" + String((e && e.message) || e).slice(0, 120) + ") — le plantage reste mesuré"); }
   }
   return { total: Number(a.total), n500, nRelais: Number(a.nRelais), nRefus: Number(a.nRefus), sansReponse: Number(a.sansReponse), dernier500: a.dernier500 || null, taches };
 }

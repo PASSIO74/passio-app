@@ -42,7 +42,8 @@
 #   · `order by max(g.quand) desc` → `asc` ............................. ⑦ ⑧
 #   · `limit 200` retiré ............................................... ⑧
 #   · extensions : la source non regardée .............................. ③
-#   · extensions : la 2e ligne de la pile non regardée ................. ③
+#   · extensions : toujours la 1re ligne (pile Chromium ignorée) ....... ③
+#   · extensions : toujours la 2e ligne (pile WebKit : 2e cadre lu) .... ③
 #   · extensions : toute la pile regardée (un cadre profond écarte) .... ③
 # pg_net, pg_cron et le schéma auth n'existent pas dans un PostgreSQL nu : des
 # tables minimales, aux colonnes que les requêtes lisent, les remplacent.
@@ -188,7 +189,11 @@ verif "③ la même erreur dans NOTRE code : comptée" "$(extension "'https://pa
 verif "③ levée par une extension (premier cadre, pile WebKit ou Gecko) : rien" "$(extension "''" "'inject@moz-extension://abc/content.js:1:2'")" ""
 verif "③ levée par une extension (premier cadre après le message, pile Chromium) : rien" \
   "$(extension "''" "E'TypeError: Cannot read properties of null (reading ''parentNode'')\\n    at inject (chrome-extension://abc/content.js:1:2)\\n    at renderFeed (https://passio-app.netlify.app/app/app-02.js:1:2)'")" ""
-verif "③ levée par NOTRE code, appelé depuis une extension (cadre plus profond) : comptée" \
+verif "③ levée par NOTRE code, appelé depuis une extension (2e cadre, pile WebKit) : comptée" \
+  "$(extension "'https://passio-app.netlify.app/app/app-02.js'" "E'renderFeed@https://passio-app.netlify.app/app/app-02.js:1:2\\nenvelopper@chrome-extension://abc/content.js:1:2'")" "parentNode"
+verif "③ levée par NOTRE code, appelé depuis un script masqué de l'appareil (2e cadre, source vide) : comptée" \
+  "$(extension "''" "E'renderFeed@https://passio-app.netlify.app/app/app-02.js:1:2\\n@webkit-masked-url://hidden/:1:2'")" "parentNode"
+verif "③ levée par NOTRE code, appelé depuis une extension (cadre plus profond, pile Chromium) : comptée" \
   "$(extension "'https://passio-app.netlify.app/app/app-02.js'" "E'TypeError: Cannot read properties of null (reading ''parentNode'')\\n    at renderFeed (https://passio-app.netlify.app/app/app-02.js:1:2)\\n    at envelopper (chrome-extension://abc/content.js:1:2)'")" "parentNode"
 verif "③ levée par une extension (source, Firefox) : rien" "$(extension "'moz-extension://abc/content.js'" "null")" ""
 verif "③ levée par un script de l'appareil (WebKit) : rien" "$(extension "null" "'inject@user-script:1:2'")" ""

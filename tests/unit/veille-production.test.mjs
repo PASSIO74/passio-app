@@ -1179,8 +1179,15 @@ test("fonctions : UNE réponse 500 est une ALERTE qui nomme l'heure et les tâch
   assert.equal(signalFonctions({ ...sain, nRelais: 19 }).etat, "warn");
   assert.equal(signalFonctions({ ...sain, total: 12, nRelais: FONCTIONS_RELAIS_ALERTE_MIN - 1 }).etat, "warn", "9 sur 12 : la part y est, pas le nombre");
   assert.ok(19 / 96 < FONCTIONS_RELAIS_ALERTE_PART && 24 / 96 >= FONCTIONS_RELAIS_ALERTE_PART);
-  // Une alerte n'est jamais rabaissée par le relais, et le verdict porte le signal.
+  // Une alerte n'est jamais rabaissée par le relais — ni par sa branche d'alerte (30), ni par sa branche d'attention (12 sur 96).
+  // Mutation : `&& etat === "ok"` retiré de la branche d'attention → un plantage avec 12 réponses du relais rend « warn » → rougit.
   assert.equal(signalFonctions({ ...sain, n500: 1, nRelais: 30 }).etat, "alert");
+  assert.equal(signalFonctions({ ...sain, n500: 1, nRelais: 12 }).etat, "alert");
+  assert.equal(signalFonctions({ ...sain, nRefus: FONCTIONS_REFUS_MIN, nRelais: 12 }).etat, "alert");
+  // Sans tâche nommée (lecture en échec, ou aucune à ce moment), le geste ne renvoie pas à des « tâches citées ».
+  const sansNom = signalFonctions({ ...sain, n500: 1, dernier500: "2026-12-21T09:00:07Z", taches: [] });
+  assert.match(sansNom.geste, /Logs des fonctions que les tâches planifiées appellent/);
+  assert.doesNotMatch(sansNom.geste, /tâches citées/);
   // La ligne tient sous 400 caractères au pire : trois tâches nommées au plus, de 40 caractères au plus.
   const longue = "t" + "a".repeat(39), tropLongue = "t" + "a".repeat(40);
   const pire = signalFonctions({ total: 1_000_000, n500: 1_000_000, nRelais: 500_000, nRefus: 1_000_000, sansReponse: 500_000, dernier500: "2026-12-21T09:00:07Z", taches: [longue, tropLongue, longue + "", "tache_b" + "b".repeat(33), "tache_c" + "c".repeat(33), "tache_d"] });
@@ -1291,8 +1298,8 @@ test("petit effectif : ce que les requêtes ont le droit de rendre — un compte
   assert.match(SQL.codeDefauts, /not like '%passio-e2e\.test'/);
   assert.match(SQL.codeDefauts, /u\.deleted_at is null and u\.email_confirmed_at is not null/);
   assert.match(SQL.codeDefauts, /interval '30 days'/);
-  assert.equal((SQL.codeDefauts.match(/!~\* 'extension:\/\/\|user-script:\|webkit-masked-url:'/g) || []).length, 3, "la source, et les deux premières lignes de la pile");
-  assert.match(SQL.codeDefauts, /split_part\(coalesce\(e\.stack, ''\), chr\(10\), 2\)/);
+  assert.equal((SQL.codeDefauts.match(/!~\* 'extension:\/\/\|user-script:\|webkit-masked-url:'/g) || []).length, 2, "la source, et le PREMIER cadre de la pile");
+  assert.match(SQL.codeDefauts, /split_part\(coalesce\(e\.stack, ''\), chr\(10\), case when strpos\(coalesce\(e\.stack, ''\), chr\(10\) \|\| ' {4}at '\) > 0 then 2 else 1 end\)/);
   assert.match(SQL.codeDefauts, new RegExp(`where g\\.rang <= ${CODE_GENRES_PAR_COMPTE}\\s+group by 1, 2 order by max\\(g\\.quand\\) desc limit ${CODE_LIGNES_MAX}$`));
   assert.ok(CODE_GENRES_PAR_COMPTE === 5 && CODE_LIGNES_MAX === 200);
   assert.doesNotMatch(SQL.codeDefauts, /\\/, "aucune barre oblique inverse : le motif part tel quel dans du JSON");
