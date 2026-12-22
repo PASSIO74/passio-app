@@ -5592,6 +5592,13 @@ function majSectionCompte() {
     var el = document.getElementById(id);
     if (el) el.style.display = visiteur ? "none" : "";
   });
+  // Relier Apple : application iPhone, compte ouvert et pas déjà relié (2026-12-22).
+  var lier = document.getElementById("settingsLierApple");
+  if (lier) {
+    var ok = false;
+    try { ok = !visiteur && appleDisponible() && _compteReliableApple(); } catch (e) {}
+    lier.style.display = ok ? "" : "none";
+  }
 }
 
 function toggleSettingsSection(el) {
@@ -7896,6 +7903,67 @@ async function _codeAppleSuppression() {
   } catch (e) { return { code: null }; } finally { _appleEnCours = false; }
 }
 
+// RELIER APPLE À UN COMPTE EXISTANT (2026-12-22). Un compte né par Google ou par e-mail n'est
+// reconnu par Apple que si l'adresse est la même ; avec « Masquer mon adresse », Apple ouvrait un
+// second compte, vide. Ici la personne est DÉJÀ dans son compte : l'identité Apple s'y ajoute.
+// ⚠️ `linkIdentity`, JAMAIS `signInWithIdToken` : ce dernier changerait de compte.
+// Prérequis hors dépôt : « Allow manual linking » activé dans Supabase (Authentication).
+function _compteReliableApple() {
+  const s = typeof _sessionSdkPersistee === "function" ? _sessionSdkPersistee() : null;
+  const u = s && s.user;
+  if (!u || !u.id || u.is_anonymous) return false;
+  const fournisseurs = (u.app_metadata && u.app_metadata.providers) || [];
+  return fournisseurs.indexOf("apple") === -1
+    && !(u.identities || []).some(function (i) { return i && i.provider === "apple"; });
+}
+async function lierCompteApple() {
+  if (_appleEnCours) return false;
+  if (!appleDisponible()) { toast("Relier Apple n'est possible que dans l'application iPhone."); return false; }
+  if (!_compteReliableApple()) { toast("Ton compte Apple est déjà relié."); return false; }
+  const compte = _sessionSdkPersistee().user.id;
+  _appleEnCours = true;
+  try {
+    const octets = new Uint8Array(32);
+    crypto.getRandomValues(octets);
+    const hex = function (t) { return Array.prototype.map.call(t, function (o) { return ("0" + o.toString(16)).slice(-2); }).join(""); };
+    const nombre = hex(octets);
+    const empreinte = hex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(nombre))));
+    const rendu = await _attendreJetonApple(empreinte);
+    if (rendu.erreur === "annule") return false;
+    if (!rendu.jeton) { toast("Apple n'a pas répondu. Réessaie."); return false; }
+    // Le compte a pu changer pendant que la fenêtre d'Apple était ouverte.
+    const apres = _sessionSdkPersistee();
+    if (!apres || !apres.user || apres.user.id !== compte) { toast("Ton compte a changé entre-temps : rien n'a été relié."); return false; }
+    const { error } = await supa.auth.linkIdentity({ provider: "apple", token: rendu.jeton, nonce: nombre });
+    if (error) {
+      if (error.code === "identity_already_exists") { _expliquerAppleDejaPris(); return false; }
+      try { if (typeof diagLog === "function") diagLog("lien_apple_refus " + (error.code || error.status || "?")); } catch (e) {}
+      toast("Impossible de relier Apple pour l'instant. Ton compte n'a pas changé.");
+      return false;
+    }
+    toast("C'est relié : « Continuer avec Apple » ouvrira ce compte.");
+    return true;
+  } catch (e) {
+    // Pas une porte de connexion : `signalerExceptionAuth` ne compte que celles-là.
+    try { if (typeof diagLog === "function") diagLog("lien_apple_exception " + ((e && e.name) || "?")); } catch (e2) {}
+    toast("Impossible de relier Apple pour l'instant. Ton compte n'a pas changé.");
+    return false;
+  } finally { _appleEnCours = false; }
+}
+function _expliquerAppleDejaPris() {
+  openModal(
+    '<div class="modal-title">Ton Apple ouvre déjà un autre compte</div>' +
+    '<p style="font-size:14px;line-height:1.5;margin:8px 0 12px;">Un second compte PASSIO a été créé avec Apple. Pour relier Apple à ton compte habituel :</p>' +
+    '<ol style="font-size:14px;line-height:1.5;margin:0 0 14px 20px;padding:0;">' +
+      '<li>déconnecte-toi, puis touche « Continuer avec Apple » ;</li>' +
+      '<li>vérifie que ce compte est bien vide : sa suppression est définitive ;</li>' +
+      '<li>supprime-le dans Paramètres › Compte ;</li>' +
+      '<li>reviens dans ton compte habituel et relie Apple.</li>' +
+    '</ol>' +
+    '<button class="btn primary block" onclick="closeModal()">J’ai compris</button>'
+  );
+}
+
 // L'écran de connexion peut être peint avant tout changement d'onglet.
 try {
   if (typeof document !== "undefined") {
@@ -7984,8 +8052,19 @@ function _motifConsentement(user) {
     var parGoogle = app.provider === "google"
       || ((user && user.identities) || []).some(function (i) { return i && i.provider === "google"; });
     var age = Date.now() - new Date(user && user.created_at).getTime();
+    if (_compteAppleNeuf(user)) return "apple_neuf";
     return parGoogle && age >= 0 && age < 30 * 60 * 1000 ? "google_neuf" : "sans_trace";
   } catch (e) { return "sans_trace"; }
+}
+// Né par Apple, et par Apple SEULEMENT, il y a moins de 30 min : ce critère autorise aussi la
+// suppression du doublon (`abandonnerCompteAppleNeuf`), il ne s'élargit donc pas.
+function _compteAppleNeuf(user) {
+  if (!user || !user.id || (user.user_metadata || {}).cgu_accepted_at) return false;
+  var ids = user.identities || [], f = (user.app_metadata || {}).providers || [];
+  var age = Date.now() - new Date(user.created_at).getTime();
+  return ids.length > 0 && ids.every(function (i) { return i && i.provider === "apple"; })
+    && f.every(function (p) { return p === "apple"; })
+    && age >= 0 && age < 30 * 60 * 1000;
 }
 function consentementRequis() {
   try { return localStorage.getItem(CONSENTEMENT_REQUIS_KEY) === "1"; } catch (e) { return false; }
@@ -8011,6 +8090,11 @@ function planifierConsentementRequis() {
 function ouvrirConsentementRequis() {
   if (!consentementRequis() || typeof openModal !== "function") return;
   if (typeof suspendreQrPourConsentement === "function") suspendreQrPourConsentement();
+  // Le retour de connexion recharge la page : le motif se relit alors dans la session gardée.
+  if (!window._consentementMotif) {
+    try { window._consentementMotif = _motifConsentement((_sessionSdkPersistee() || {}).user); } catch (e) {}
+  }
+  const appleNeuf = window._consentementMotif === "apple_neuf";
   // ENT-C16 (audit UX/UI du 2026-11-10) : deux réponses seulement — la croix
   // générique promettait une sortie que la modale ne donne pas (elle se rouvre
   // tant qu'aucune réponse n'est donnée) ; case de 22 px dans une ligne de 44 px ;
@@ -8026,8 +8110,11 @@ function ouvrirConsentementRequis() {
     '<p id="consentRequisIntro" style="font-size:13px;color:var(--muted);margin:8px 0 12px;">' +
       (window._consentementMotif === "google_neuf"
         ? 'Ton compte vient d’être créé avec Google. Si tu avais déjà un compte PASSIO avec ton e-mail, refuse et reconnecte-toi avec lui. Sinon, accepte les conditions générales et la politique de confidentialité pour l’utiliser — rien n’a été accepté à ta place.'
+        : appleNeuf
+        ? 'Apple vient d’ouvrir un NOUVEAU compte PASSIO, vide. Si tu avais déjà un compte (Google ou e-mail), touche « J’ai déjà un compte » : ce compte vide sera supprimé et tu te reconnecteras comme d’habitude. Tu pourras ensuite relier Apple dans Paramètres › Compte. Sinon, accepte les conditions générales et la politique de confidentialité — rien n’a été accepté à ta place.'
         : 'Nous n’avons pas de trace de ton accord aux conditions en vigueur, réservées aux 18 ans et plus. Pour continuer à utiliser ton compte, accepte les conditions générales et la politique de confidentialité — rien n’a été accepté à ta place.') +
     '</p>' +
+    (appleNeuf ? '<button class="btn ghost block consent-requis-btn" id="consentAppleDejaCompte" onclick="abandonnerCompteAppleNeuf()" style="margin-bottom:12px;">J’ai déjà un compte</button>' : '') +
     '<label class="field consent-requis-ligne">' +
       '<input type="checkbox" id="consentRequisCase"/>' +
       '<span style="font-size:13px;">J’ai 18 ans ou plus et j’accepte les <a href="#" onclick="event.preventDefault();event.stopPropagation();openTermsOfService();return false;">conditions générales</a> et la <a href="#" onclick="event.preventDefault();event.stopPropagation();openPrivacyPolicy();return false;">politique de confidentialité</a>.</span>' +
@@ -8081,6 +8168,36 @@ async function accepterConsentementRequis() {
   closeModal();
   toast("Merci — c’est enregistré");
   return true;
+}
+// « J'ai déjà un compte » : le compte Apple né à l'instant est vide ; le garder empêcherait de relier
+// Apple au vrai. ⚠️ SUPPRESSION : le critère est RELU au serveur juste avant (`getUser`), jamais
+// déduit de l'écran. Au moindre doute, rien n'est supprimé : on déconnecte seulement.
+async function abandonnerCompteAppleNeuf() {
+  if (window._abandonAppleEnCours) return false;
+  window._abandonAppleEnCours = true;
+  var boutons = document.querySelectorAll("#modalContent .consent-requis-btn");
+  boutons.forEach(function (b) { b.disabled = true; });
+  var supprime = false;
+  try {
+    var u = await supa.auth.getUser();
+    var user = u && !u.error && u.data && u.data.user;
+    if (user && user.id === MY_UID && _compteAppleNeuf(user)) {
+      discardPendingStateSave();
+      window._suppressionEnCours = true;   // aucune écriture d'état pendant la purge (SUP-10)
+      var v = await supa.functions.invoke("delete-account");
+      supprime = !!(v && !v.error && v.data && v.data.ok === true);
+    }
+  } catch (e) {}
+  if (!supprime) {
+    window._suppressionEnCours = false;
+    try { if (typeof diagLog === "function") diagLog("compte_apple_neuf non supprimé"); } catch (e) {}
+  }
+  if (typeof oublierQrDeConsentement === "function") oublierQrDeConsentement();
+  try { localStorage.removeItem(CONSENTEMENT_REQUIS_KEY); } catch (e) {}
+  closeModal();
+  try { await doLogout("signin"); } catch (e) {}
+  window._abandonAppleEnCours = false;
+  return supprime;
 }
 async function refuserConsentementRequis() {
   if (typeof oublierQrDeConsentement === "function") oublierQrDeConsentement();
