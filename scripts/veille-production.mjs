@@ -642,6 +642,238 @@ export function signalBattement(m, now) {
   return { etat: "ok", texte: b.raisons[0] + regularite };
 }
 
+// ── Le PETIT EFFECTIF (2026-12-22) : une panne que subit UNE personne ───────
+// Mesuré le 21/12 : « _convOrigineProfil is not a function » (le bouton
+// « Message » d'un profil, mort au second toucher) a été relevé six fois dans
+// `client_errors` entre le 22/11 et le 13/12, chez un compte, et corrigé le
+// 21/12 seulement — aucune alarme n'a rien dit entre-temps. Toutes étaient
+// calibrées pour une foule : la Sentinelle ne retient un défaut que chez
+// 3 comptes anciens distincts en 24 h (`retenirPreuves`, E-01 : son issue
+// devient la spécification d'un agent dont la PR se fusionne seule), le
+// pilotage passe à l'orange 15 minutes, et `signalErreurs` ci-dessus attend
+// 10 erreurs sur 2 appareils. Avec une dizaine de comptes actifs par semaine,
+// aucun de ces seuils n'est jamais atteint.
+// De même une fonction appelée par une tâche planifiée répondait 500 chaque
+// jour à 10 h (corrigé le 21/12) : `cron.job_run_details` dit « succeeded »
+// dès que l'appel est PARTI, et personne ne lisait la réponse.
+// Ces deux signaux ne comptent pas des foules : ils disent UN fait certain.
+//
+// ⚠️ `client_errors` S'ÉCRIT AVEC LA CLÉ ANON, PUBLIQUE, et « Régler » confie
+// le corps d'une [VEILLE] à un agent. Le signal `code` ne laisse donc sortir
+// AUCUN texte venu d'un navigateur : la requête ne rend que des agrégats et
+// des NOMS extraits par motif, et un nom n'est écrit que s'il est déjà écrit
+// en position de code dans le dépôt PUBLIC (`nomsDuCode`) — même règle que
+// les boutons morts de la Sentinelle (« un libellé déjà écrit dans le
+// code »). Un relevé sans compte (identité posée par le serveur) ne compte
+// pas. Ce qui n'a pas de nom du code est COMPTÉ, jamais écrit, et ne vaut
+// qu'une attention.
+
+/** Au-delà, l'erreur n'est plus « en cours » : l'alerte tombe d'elle-même. */
+export const CODE_FRAIS_H = 48;
+/** Défauts NOMMÉS dans la ligne, au plus. */
+export const CODE_NOMMES_MAX = 2;
+/** Le pilotage du poste coupe une ligne du [TABLEAU] à 400 caractères (`LIGNE_MAX`), symbole et clé compris. */
+export const CODE_TEXTE_MAX = 380;
+/** Genres de défaut qu'UN compte peut occuper dans la mesure, et lignes rendues au plus (voir `SQL.codeDefauts`). */
+export const CODE_GENRES_PAR_COMPTE = 5;
+export const CODE_LIGNES_MAX = 200;
+const RE_NOM_CODE = /^[A-Za-z_$][A-Za-z0-9_$]{0,47}$/;
+const RE_DATE_ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+// Des mots du langage : « undefined is not a function » ne nomme rien.
+const NOMS_SANS_SENS = new Set(["undefined", "null", "this", "true", "false", "NaN", "Infinity", "arguments",
+  "window", "self", "document", "globalThis", "prototype", "constructor", "function", "object", "Object"]);
+// `min` : une fonction ou une variable d'une ou deux lettres est un nom de code minifié (« t is not a
+// function ») ; une PROPRIÉTÉ, elle, garde son nom (`id`, `at`) — deux lettres suffisent.
+const GENRES_CODE = Object.freeze({
+  fonction: { phrase: "n'est pas une fonction", min: 3 },
+  variable: { phrase: "n'existe pas, ou est lue trop tôt", min: 3 },
+  propriete: { phrase: "est lu sur une valeur absente", min: 2 },
+});
+const entierBorne = (x) => { const n = Math.floor(Number(x)); return Number.isFinite(n) && n > 0 ? Math.min(n, 1_000_000) : 0; };
+const dateIso = (x) => (typeof x === "string" && RE_DATE_ISO.test(x) && Number.isFinite(Date.parse(x)) ? x : null);
+
+// Les noms écrits en POSITION DE CODE : `function X`, `const|let|var X`, `.X` et `X(`. PUR.
+// ⚠️ PAS « tous les mots du fichier » (relecture adversariale du 22/12) : les commentaires et les
+// textes d'interface portent des milliers de mots, et un relevé fabriqué aurait pu en faire citer
+// (« `secrets` n'existe pas (dans `les`) »). Quatre positions seulement : 31 180 mots → 10 400 noms.
+// ⚠️ ET AUCUN TEXTE N'EST RETIRÉ AVANT (audit du même jour). Une première reprise retirait les
+// commentaires par motif : un type MIME « image/ » suivi d'une étoile dans une chaîne, ou un chemin
+// « /media/ » suivi d'une étoile dans un commentaire de ligne, ouvrait un faux bloc jusqu'à la
+// prochaine fermeture — 441 des 2 562 fonctions de premier niveau disparaissaient de l'ensemble
+// (`sendMessage`, `submitEvent`…), et leur panne n'aurait valu qu'une attention. Mesuré : un
+// retrait EXACT des commentaires n'ôterait que 143 noms sur 10 400. Un mot écrit comme du code dans un commentaire ou un
+// texte (« erreur(s) », « supa.rpc ») reste donc citable : c'est un nom isolé entre des phrases
+// fixes, et c'est le prix de ne JAMAIS perdre une vraie fonction.
+// (Ce commentaire est en lignes, et n'écrit ni l'ouverture ni la fermeture d'un bloc : un bloc
+// qui les citerait se fermerait sur sa propre explication — c'est arrivé en l'écrivant.)
+export function nomsDuCode(texte) {
+  const code = String(texte || "");
+  const noms = new Set();
+  for (const re of [
+    /\bfunction\s*\*?\s+([A-Za-z_$][A-Za-z0-9_$]*)/g,
+    /\b(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)/g,
+    /\.([A-Za-z_$][A-Za-z0-9_$]*)/g,
+    /([A-Za-z_$][A-Za-z0-9_$]*)\(/g,
+  ]) for (const m of code.matchAll(re)) noms.add(m[1]);
+  return noms;
+}
+
+/**
+ * Lignes de `SQL.codeDefauts` → défauts NOMMABLES. PUR.
+ * Un nom est gardé s'il a la forme d'un identifiant, la longueur de son genre, s'il n'est pas un
+ * mot du langage et s'il EST dans `connus` (`nomsDuCode`). Tout le reste — motif sans nom lisible,
+ * texte fabriqué, nom d'un code disparu, ligne illisible — est COMPTÉ en relevés (`sansNom`, avec la
+ * date du plus récent), jamais écrit.
+ * @param {Array<object>} lignes
+ * @param {Set<string>} connus
+ */
+export function defautsDuCode(lignes, connus) {
+  const sur = connus instanceof Set ? connus : new Set();
+  const nomSur = (x, min) => (typeof x === "string" && x.length >= min && RE_NOM_CODE.test(x) && !NOMS_SANS_SENS.has(x) && sur.has(x) ? x : null);
+  const parCle = new Map();
+  let sansNom = 0, sansNomDernier = null;
+  for (const l of Array.isArray(lignes) ? lignes : []) {
+    const genre = l && Object.hasOwn(GENRES_CODE, String(l.genre)) ? String(l.genre) : null;
+    const dernier = dateIso(l && l.dernier);
+    const n = entierBorne(l && l.n);
+    const nom = genre ? nomSur(l.nom, GENRES_CODE[genre].min) : null;
+    if (!genre || !nom || !dernier || !n) {
+      sansNom += Math.max(1, n);
+      if (dernier && (!sansNomDernier || dernier > sansNomDernier)) sansNomDernier = dernier;
+      continue;
+    }
+    const ligne = { genre, nom, ou: nomSur(l.ou, 3), n, comptes: Math.max(1, entierBorne(l.comptes)), jours: Math.max(1, entierBorne(l.jours)), premier: dateIso(l.premier) || dernier, dernier };
+    const cle = genre + ":" + nom;
+    const deja = parCle.get(cle);
+    if (!deja) { parCle.set(cle, ligne); continue; }
+    // La requête rend UNE ligne par (genre, nom) : un doublon ne peut venir que d'une réponse
+    // inattendue. On additionne les fois ; comptes et jours ne s'additionnent pas.
+    deja.n += ligne.n;
+    deja.comptes = Math.max(deja.comptes, ligne.comptes);
+    deja.jours = Math.max(deja.jours, ligne.jours);
+    if (ligne.premier < deja.premier) deja.premier = ligne.premier;
+    if (ligne.dernier > deja.dernier) { deja.dernier = ligne.dernier; deja.ou = ligne.ou || deja.ou; }
+  }
+  return { defauts: [...parCle.values()], sansNom, sansNomDernier };
+}
+
+const ilYA = (ms) => {
+  const h = Math.max(0, ms) / H;
+  return h < 1 ? "il y a moins d'une heure" : h < 48 ? `il y a ${Math.round(h)} h` : `il y a ${Math.round(h / 24)} j`;
+};
+
+/**
+ * Une erreur de CODE chez un compte réel, sur 30 jours (`client_errors`).
+ * Une seule occurrence fraîche suffit : « X n'est pas une fonction » quand X
+ * est un nom du code n'est jamais un appareil exotique.
+ * @param {{defauts:Array<{genre:string,nom:string,ou:string|null,n:number,comptes:number,jours:number,dernier:string}>, sansNom:number, sansNomDernier:string|null}} m
+ */
+export function signalCode(m, now) {
+  const ko = inconnu(m, "code");
+  if (ko) return ko;
+  if (!Array.isArray(m.defauts)) return { etat: "unknown", texte: "code : mesure illisible" };
+  const t = Number.isFinite(now) ? now : Date.now();
+  const estFrais = (iso) => typeof iso === "string" && t - Date.parse(iso) <= CODE_FRAIS_H * H;
+  // Nommés d'abord : ce qui touche le plus de comptes, puis le plus de jours, puis le plus récent —
+  // un relevé isolé et tardif ne prend pas la place d'un défaut que plusieurs personnes subissent.
+  const frais = m.defauts.filter((d) => estFrais(d.dernier))
+    .sort((a, b) => (b.comptes - a.comptes) || (b.jours - a.jours) || (a.dernier < b.dernier ? 1 : a.dernier > b.dernier ? -1 : 0));
+  const anciens = m.defauts.length - frais.length;
+  const sansNom = entierBorne(m.sansNom);
+  const sansNomFrais = sansNom > 0 && estFrais(m.sansNomDernier);
+  const reste = [];
+  if (anciens > 0) reste.push(`${anciens} autre(s) sur 30 j, sans occurrence depuis ${CODE_FRAIS_H} h`);
+  if (sansNom > 0) {
+    reste.push(`${sansNom} relevé(s) sur 30 j sans nom du code` + (sansNomFrais ? `, le dernier ${ilYA(t - Date.parse(m.sansNomDernier))} : à lire dans \`client_errors\`` : ""));
+  }
+  if (!frais.length) {
+    // Une erreur de code SANS nom lisible (index, appel en chaîne inconnu, texte fabriqué) : elle ne
+    // nomme rien, donc elle ne rougit rien — mais elle ne passe pas pour le calme.
+    return { etat: sansNomFrais ? "warn" : "ok", texte: [`aucune erreur de code nommée chez un compte depuis ${CODE_FRAIS_H} h`, ...reste].join(" ; ") };
+  }
+  const decrire = (d, avecOu) => `\`${d.nom}\` ${GENRES_CODE[d.genre].phrase}${avecOu && d.ou && d.ou !== d.nom ? ` (dans \`${d.ou}\`)` : ""} : ${d.n} fois, ${d.comptes} compte(s), ${d.jours} jour(s), ${ilYA(t - Date.parse(d.dernier))}`;
+  const composer = (combien, avecOu) => {
+    const lignes = frais.slice(0, combien).map((d) => decrire(d, avecOu));
+    if (frais.length > combien) lignes.push(`et ${frais.length - combien} autre(s) en cours`);
+    return ["erreur de code chez un compte", ...lignes, ...reste].join(" ; ");
+  };
+  // La ligne tient TOUJOURS dans sa borne : on retire d'abord « dans … », puis le second nom.
+  let texte = composer(CODE_NOMMES_MAX, true);
+  if (texte.length > CODE_TEXTE_MAX) texte = composer(CODE_NOMMES_MAX, false);
+  if (texte.length > CODE_TEXTE_MAX) texte = composer(1, false);
+  return {
+    etat: "alert",
+    texte,
+    geste: "dans le pilotage, « Régler » sur cette ligne : le correctif part du nom cité, à chercher dans `js/` (une fonction écrasée ou jamais déclarée, un `.catch` posé sur ce qui n'est pas une promesse, un état lu avant d'exister). "
+      + "Un appareil resté sur une ancienne version peut rejouer une erreur déjà corrigée : vérifie d'abord `main`. L'alerte tombe seule " + CODE_FRAIS_H + " h après la dernière occurrence.",
+  };
+}
+
+// Les appels HTTP que la BASE lance (pg_net : tâches planifiées vers les fonctions Edge).
+// `net._http_response` ne garde que 6 h (`pg_net.ttl`) : la fenêtre est celle-là, et l'alerte
+// tombe d'elle-même.
+//  · 500 et 546 (limite de ressources d'une fonction Edge) : c'est NOTRE code qui a levé ou débordé
+//    → alerte dès la première.
+//  · 4xx : l'appel est REFUSÉ (secret désaccordé, adresse fausse). Un refus isolé peut être le
+//    plafond d'une fonction ; six en 6 h, c'est une tâche de 15 min refusée depuis 1 h 30 → alerte.
+//  · 502/503/504 et appels sans réponse : le relais de la plateforme — mesuré le 22/12 : 2 % à 5 %
+//    en temps normal — ne valent qu'une attention à partir d'une part nette, et une alerte quand
+//    ils deviennent la règle (une fonction qui ne démarre plus ne répond que par lui).
+//  · aucun appel du tout : deux tâches appellent toutes les 5 et 15 min, zéro n'est pas le calme.
+export const FONCTIONS_RELAIS_MIN = 5;
+export const FONCTIONS_RELAIS_PART = 0.1;
+// Au-delà, ce n'est plus le bruit du relais : une fonction qui ne DÉMARRE plus répond aussi par le
+// relais, à chaque appel. 20 % : la plus petite des deux tâches appelantes pèse 24 appels sur 96.
+export const FONCTIONS_RELAIS_ALERTE_MIN = 10;
+export const FONCTIONS_RELAIS_ALERTE_PART = 0.2;
+export const FONCTIONS_REFUS_MIN = 6;
+/** Tâches nommées au plus, et leur longueur : la ligne tient sous les 400 caractères du [TABLEAU]. */
+export const FONCTIONS_TACHES_MAX = 3;
+const RE_TACHE = /^[a-z][a-z0-9_]{1,39}$/;
+
+/**
+ * @param {{total:number, n500:number, nRelais:number, nRefus:number, sansReponse:number, dernier500:string|null, taches:string[]}} m
+ */
+export function signalFonctions(m) {
+  const ko = inconnu(m, "fonctions");
+  if (ko) return ko;
+  const lu = (x) => (typeof x === "number" && Number.isFinite(x) && x >= 0 ? Math.floor(x) : null);
+  const total = lu(m.total), n500 = lu(m.n500), relais = lu(m.nRelais), refus = lu(m.nRefus), muets = lu(m.sansReponse);
+  if (total === null || n500 === null || relais === null || refus === null || muets === null) return { etat: "unknown", texte: "fonctions : mesure illisible" };
+  if (total === 0) {
+    return { etat: "warn", texte: "aucun appel lancé par la base sur 6 h : les tâches planifiées n'appellent plus, ou pg_net est arrêté (voir aussi `battement`)" };
+  }
+  const lignes = [`${total} appel(s) lancé(s) par la base sur 6 h`];
+  const gestes = [];
+  let etat = "ok";
+  if (n500 > 0) {
+    etat = "alert";
+    const heure = dateIso(m.dernier500) ? `, le dernier à ${m.dernier500.slice(11, 16)} UTC` : "";
+    const taches = (Array.isArray(m.taches) ? m.taches : []).filter((x) => typeof x === "string" && RE_TACHE.test(x)).slice(0, FONCTIONS_TACHES_MAX);
+    lignes.push(`${n500} réponse(s) HTTP 500${heure}` + (taches.length ? ` — tâche(s) partie(s) à ce moment : ${taches.join(", ")}` : ""));
+    gestes.push("une fonction Edge appelée par une tâche planifiée lève une erreur (HTTP 500) : Supabase › Edge Functions › Logs "
+      + (taches.length ? "de la fonction d'une des tâches citées" : "des fonctions que les tâches planifiées appellent") + ", à l'heure indiquée");
+  }
+  if (refus > 0) {
+    lignes.push(`${refus} appel(s) refusé(s) (HTTP 4xx)`);
+    if (refus >= FONCTIONS_REFUS_MIN) {
+      etat = "alert";
+      gestes.push("des appels planifiés sont refusés (HTTP 4xx) : un secret ou une adresse ne correspond plus — Supabase › Integrations › Cron (la commande de la tâche) et Edge Functions › Secrets");
+    }
+  }
+  const sansRelais = relais + muets;
+  if (sansRelais > 0) {
+    const part = sansRelais / total;
+    lignes.push(`${sansRelais} sans réponse du relais (${Math.round(part * 100)} %)`);
+    if (sansRelais >= FONCTIONS_RELAIS_ALERTE_MIN && part >= FONCTIONS_RELAIS_ALERTE_PART) {
+      etat = "alert";
+      gestes.push("une part anormale des appels planifiés n'aboutit pas (502/503/504 ou sans réponse) : une fonction Edge qui ne démarre plus, ou la plateforme en panne — status.supabase.com puis Supabase › Edge Functions › Logs");
+    } else if (sansRelais >= FONCTIONS_RELAIS_MIN && part >= FONCTIONS_RELAIS_PART && etat === "ok") etat = "warn";
+  }
+  const geste = gestes.length ? gestes.join(" ; ") + ". Dans le pilotage, « Régler » confie la recherche. L'alerte tombe seule 6 h après la dernière réponse en cause." : undefined;
+  return { etat, texte: lignes.join(" ; "), geste };
+}
+
 const SYMBOLE = { alert: "[ALERTE]", warn: "[ATTENTION]", ok: "[ok]", unknown: "[?]" };
 // Ce qui n'entre JAMAIS dans le corps d'une [VEILLE] : « Régler » confie ce corps à un agent, et le
 // tri du scan de sécurité est à Benjamin (voir SCAN ; relecture de #866). Il reste dans le résumé,
@@ -666,6 +898,8 @@ export function verdictVeille(mesures, now) {
     { cle: "base", ...signalBase(m.base) },
     { cle: "jetons", ...signalJetons(m.jetons) },
     { cle: "battement", ...signalBattement(m.battement, t) },
+    { cle: "code", ...signalCode(m.code, t) },
+    { cle: "fonctions", ...signalFonctions(m.fonctions) },
   ];
   const enAlerte = signaux.filter((s) => s.etat === "alert");
   const alerte = enAlerte.length > 0;
@@ -813,7 +1047,69 @@ export const SQL = {
   activation: sqlActivation(),
   // Le battement de la veille du pilotage (2026-11-06) : le dernier, et leur nombre sur 24 h.
   battement: `select properties, created_at from analytics_events where event = '${BATTEMENT}' and user_id = '${AUTEUR_BATTEMENT}' order by created_at desc limit 1`,
-  battements24h: `select count(*)::int as n from analytics_events where event = '${BATTEMENT}' and user_id = '${AUTEUR_BATTEMENT}' and created_at > now() - interval '24 hours'`,
+  battements24h: `select count(*)::int as n from analytics_events where event = '${BATTEMENT}' and user_id = '${AUTEUR_BATTEMENT}' and created_at > now() - interval '24 hours'`,  // Le petit effectif (2026-12-22). ⚠️ AUCUN texte du navigateur ne sort : le genre, un NOM extrait
+  // par motif (le DERNIER identifiant avant « is not a function », jamais la phrase) et des comptages.
+  // Les trois moteurs écrivent la même erreur différemment (Chromium, WebKit, Gecko) : une alternative
+  // par forme, le nom en premier groupe ; un relevé du bon genre SANS nom lisible rend un nom vide
+  // (compté, jamais écrit). Compte EXIGÉ (`auth_uid`, posé par le serveur), à l'adresse confirmée,
+  // comptes de test écartés ; une erreur LEVÉE par une extension de navigateur est écartée (son
+  // adresse est la source, ou le PREMIER cadre de la pile : la 2e ligne quand la pile a la forme de
+  // Chromium — un message, puis des « at … » —, la 1re sinon, chez WebKit et Gecko) — pas une erreur
+  // de notre code dont la pile traverse une extension. Regarder les deux premières lignes dans tous
+  // les cas écartait encore, sur iPhone, notre fonction appelée par une extension (second audit).
+  // ⚠️ CODE_GENRES_PAR_COMPTE défauts par COMPTE au plus, puis CODE_LIGNES_MAX lignes : avec la seule limite
+  // globale, un compte qui écrit 20 noms neufs faisait sortir le vrai défaut de la mesure — un faux
+  // vert à la portée de n'importe quel inscrit (relecture adversariale du 22/12).
+  // Ni `;`, ni commentaire, ni barre oblique inverse : `[(]`, `[.]` et `[s]et` (`estSelectSeul` refuse le mot nu).
+  codeDefauts: `select g.genre, g.nom, mode() within group (order by g.ou) as ou,
+      count(*)::int as n, count(distinct g.qui)::int as comptes,
+      count(distinct (g.quand at time zone 'UTC')::date)::int as jours,
+      to_char(min(g.quand) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as premier,
+      to_char(max(g.quand) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as dernier
+    from (select y.*, dense_rank() over (partition by y.qui order by y.dernier_du_compte desc, y.genre, y.nom) as rang
+      from (select x.*, max(x.quand) over (partition by x.qui, x.genre, x.nom) as dernier_du_compte
+        from (select e.created_at as quand, e.auth_uid as qui,
+            case when e.message ~ ' is not a function' then 'fonction'
+                 when e.message ~ ' is not defined|Can.t find variable: |before initialization' then 'variable'
+                 else 'propriete' end as genre,
+            coalesce(
+              substring(e.message from '([A-Za-z_$][A-Za-z0-9_$]*)(?:[(][.][.][.][)])? is not a function'),
+              substring(e.message from '([A-Za-z_$][A-Za-z0-9_$]*) is not defined'),
+              substring(e.message from 'Can.t find variable: ([A-Za-z_$][A-Za-z0-9_$]*)'),
+              substring(e.message from 'Cannot access .([A-Za-z_$][A-Za-z0-9_$]*). before initialization'),
+              substring(e.message from 'Cannot (?:read|[s]et) properties of (?:null|undefined) [(](?:reading|[s]etting) .([A-Za-z_$][A-Za-z0-9_$]*).[)]'),
+              substring(e.message from 'Cannot (?:read|[s]et) property .([A-Za-z_$][A-Za-z0-9_$]*). of (?:null|undefined)'),
+              substring(e.message from '(?:null|undefined) is not an object [(]evaluating .*[^A-Za-z0-9_$]([A-Za-z_$][A-Za-z0-9_$]*).[)]'),
+              substring(e.message from 'can.t access property .([A-Za-z_$][A-Za-z0-9_$]*).,'),
+              ''
+            ) as nom,
+            coalesce(substring(e.stack from ' at (?:async )?([A-Za-z_$][A-Za-z0-9_$]*) [(]'), substring(e.stack from '^([A-Za-z_$][A-Za-z0-9_$]*)@')) as ou
+          from client_errors e join auth.users u on u.id = e.auth_uid
+          where e.created_at > now() - interval '30 days' and u.deleted_at is null and u.email_confirmed_at is not null
+            and not coalesce(u.is_anonymous, false) and coalesce(u.email, '') not like '%passio-e2e.test'
+            and e.message ~ ' is not a function| is not defined|Can.t find variable: |before initialization|Cannot (?:read|[s]et) propert(?:y|ies) |is not an object [(]evaluating |can.t access property '
+            and coalesce(e.source, '') !~* 'extension://|user-script:|webkit-masked-url:'
+            and split_part(coalesce(e.stack, ''), chr(10), case when strpos(coalesce(e.stack, ''), chr(10) || '    at ') > 0 then 2 else 1 end)
+                !~* 'extension://|user-script:|webkit-masked-url:') x) y) g
+    where g.rang <= ${CODE_GENRES_PAR_COMPTE}
+    group by 1, 2 order by max(g.quand) desc limit ${CODE_LIGNES_MAX}`,
+  // Les réponses aux appels que la base lance (pg_net) : des comptages, et l'heure du dernier plantage.
+  fonctionsAppels: `select count(*)::int as total,
+      count(*) filter (where r.status_code in (500, 546))::int as "n500",
+      count(*) filter (where r.status_code > 500 and r.status_code <> 546)::int as "nRelais",
+      count(*) filter (where r.status_code between 400 and 499)::int as "nRefus",
+      count(*) filter (where r.status_code is null)::int as "sansReponse",
+      to_char(max(r.created) filter (where r.status_code in (500, 546)) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as "dernier500"
+    from net._http_response r`,
+  // Quelle tâche ? La réponse ne porte pas l'adresse appelée : on nomme les tâches qui APPELLENT
+  // (leur commande contient net.http) et qui sont parties dans les 90 s avant un plantage. Deux
+  // tâches parties à la même seconde sont nommées toutes les deux : la requête ne tranche pas.
+  fonctionsTaches: `select j.jobname as tache, count(distinct r.id)::int as n
+    from net._http_response r
+    join cron.job_run_details d on d.start_time <= r.created and d.start_time > r.created - interval '90 seconds'
+    join cron.job j on j.jobid = d.jobid
+    where r.status_code in (500, 546) and j.command ~* 'net[.]http'
+    group by 1 order by 2 desc, 1 limit 4`,
 };
 
 for (const [k, q] of Object.entries(SQL)) if (!estSelectSeul(q)) throw new Error(`SQL.${k} n'est pas un SELECT seul`);
@@ -857,6 +1153,36 @@ export async function mesurerBattement(env) {
   const l = await lireSql(env, SQL.battement);
   const n = await lireSql(env, SQL.battements24h);
   return { ligne: Array.isArray(l) && l[0] ? l[0] : null, n24: Number(n && n[0] && n[0].n) };
+}
+
+/** Les noms du code de l'interface (index.html et js/*.js du dépôt extrait) : ce qu'un relevé a le droit de nommer. */
+export async function lireNomsDuCode(racine = new URL("../", import.meta.url)) {
+  const { readFile, readdir } = await import("node:fs/promises");
+  const morceaux = [await readFile(new URL("index.html", racine), "utf8")];
+  for (const nom of (await readdir(new URL("js/", racine))).filter((n) => n.endsWith(".js")).sort()) {
+    morceaux.push(await readFile(new URL("js/" + nom, racine), "utf8"));
+  }
+  return nomsDuCode(morceaux.join("\n"));
+}
+export async function mesurerCode(env, { lireCode = lireNomsDuCode } = {}) {
+  const lignes = await lireSql(env, SQL.codeDefauts);
+  // Une réponse 2xx qui n'est pas un tableau n'est pas « aucune erreur » : la mesure échoue, le signal est `unknown`.
+  if (!Array.isArray(lignes)) throw new Error("réponse illisible sur codeDefauts");
+  return defautsDuCode(lignes, await lireCode());
+}
+export async function mesurerFonctions(env) {
+  const r = await lireSql(env, SQL.fonctionsAppels);
+  if (!Array.isArray(r) || !r[0]) throw new Error("réponse illisible sur fonctionsAppels");
+  const a = r[0];
+  const n500 = Number(a.n500);
+  // La seconde lecture ne part que s'il y a quelque chose à nommer — et son échec ne retire rien à
+  // la première : un plantage MESURÉ reste une alerte, sans nom de tâche.
+  let taches = [];
+  if (n500 > 0) {
+    try { const t = await lireSql(env, SQL.fonctionsTaches); if (Array.isArray(t)) taches = t.map((l) => String(l && l.tache)); }
+    catch (e) { taches = []; console.warn("fonctions : tâches non lues (" + String((e && e.message) || e).slice(0, 120) + ") — le plantage reste mesuré"); }
+  }
+  return { total: Number(a.total), n500, nRelais: Number(a.nRelais), nRefus: Number(a.nRefus), sansReponse: Number(a.sansReponse), dernier500: a.dernier500 || null, taches };
 }
 
 /**
@@ -993,6 +1319,8 @@ export async function mesurer(env, { jetons } = {}) {
     base: await mesure(() => mesurerBase(env)),
     jetons: jetons ?? await mesure(() => mesurerJetons(env)),
     battement: await mesure(() => mesurerBattement(env)),
+    code: await mesure(() => mesurerCode(env)),
+    fonctions: await mesure(() => mesurerFonctions(env)),
   };
 }
 

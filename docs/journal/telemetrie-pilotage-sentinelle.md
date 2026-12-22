@@ -70,6 +70,7 @@
 - 📍 OUVERTURES DU JOUR — UN MEMBRE CLASSÉ « SANS COMPTE », ET LA VILLE DE CHAQUE APPAREIL (2026-12-01)
 - 🪪 PILOTAGE — LE NOM, PAS « MEMBRE EN VÉRIFICATION » (2026-12-19)
 - 📣 DIRECTION COMMERCIALE — LA NOTE D'INCIDENT FAISAIT TOMBER LE PASSAGE : 500 chaque jour à 10 h (2026-12-21)
+- 🔔 LE PETIT EFFECTIF — UNE PANNE QUE SUBIT UNE SEULE PERSONNE SONNE AUSSI : `code` ET `fonctions` DANS LA VEILLE (2026-12-22)
 
 ## 🤖 SENTINELLE AUTONOME — la chaîne tourne dans GitHub, et voici COMMENT ELLE MEURT (2026-09-09)
 
@@ -3273,3 +3274,148 @@ fonction. Une note perdue ne casse plus le passage.
 - Les 503 des fonctions `pilotage` et `commercial` appelées par `pg_net` (≈ 2 % des passages, corps
   « upstream connect error … connection timeout », aucun identifiant d'exécution) viennent du relais de
   la plateforme, avant le code : le passage suivant reprend (5 ou 15 min). Rien à corriger dans le dépôt.
+
+## 🔔 LE PETIT EFFECTIF — UNE PANNE QUE SUBIT UNE SEULE PERSONNE SONNE AUSSI : `code` ET `fonctions` DANS LA VEILLE (2026-12-22)
+
+**Le constat (mesuré le 21 et le 22/12).** Deux défauts ont duré en production, relevés par la base,
+sans qu'aucune alarme ne dise rien :
+- « `_convOrigineProfil` is not a function » (le bouton « Message » d'un profil, mort au second
+  toucher) : six relevés dans `client_errors`, le 22/11, le 09/12 et le 13/12, chez UN compte, corrigé
+  le 21/12 (la table ne garde que 30 jours : le défaut peut être plus ancien) ;
+- la fonction `commercial` répondait 500 chaque jour à 10 h (fiche du 21/12).
+
+**Pourquoi rien n'a sonné : chaque alarme était calibrée pour une foule.**
+- La Sentinelle ne retient un défaut JS que chez **3 comptes anciens (7 jours) distincts en 24 h**
+  (`retenirPreuves`, `BOUTON_MORT.comptesMin` — audit E-01 du 06/11). C'est voulu, et ça le reste : son
+  issue devient la spécification d'un agent dont la PR se fusionne seule.
+- Le voyant du pilotage passe à l'orange sur `erreursJs15` : quinze minutes, puis plus rien.
+- `signalErreurs` (veille) attend 10 erreurs dans l'heure sur 2 appareils.
+- `cron.job_run_details` dit « succeeded » dès que `net.http_post` est PARTI ; la réponse de la
+  fonction n'était lue par personne (aucune lecture de `net._http_response` ni des journaux Edge).
+Avec 33 comptes dont 11 connectés sur 7 jours (mesuré le 22/12), aucun de ces seuils n'est jamais
+atteint. Le soir du 13/12 (trois relevés en 24 h), le défaut passait le premier seuil (`classer` :
+3 occurrences) mais pas le second (`retenirPreuves` : un seul compte) : au mieux un « sous le seuil »
+dans le résumé d'un run, qu'aucun canal ne porte jusqu'au pilote. Aucune enquête n'a été ouverte
+(vérifié : aucune issue `sentinelle` à ce titre) ; le résumé de ce run, lui, n'a pas été relu — c'est
+le code qui le dit.
+
+**Ce qui change : deux signaux de plus dans `scripts/veille-production.mjs`** (douze signaux). Ils ne
+comptent pas une foule, ils disent un fait certain — donc ils alertent dès la première fois.
+- **`code`** (`SQL.codeDefauts`, `defautsDuCode`, `signalCode`) : sur 30 jours de `client_errors`, les
+  erreurs « X n'est pas une fonction » (le DERNIER nom avant la phrase : `a.b.X`, `f(...).catch`,
+  `X(...)`), « X n'existe pas » (dont la lecture avant initialisation), « X lu ou écrit sur une valeur
+  absente », comme les écrivent Chromium, WebKit et Gecko. **ALERTE** dès UN relevé de moins de 48 h
+  (`CODE_FRAIS_H`) chez UN compte, quand X est un nom du code ; au-delà, l'alerte tombe seule et le
+  défaut reste compté, sans nom. Une erreur du même genre SANS nom du code (lecture d'un index, forme
+  inconnue, texte fabriqué, nom d'un code disparu) est comptée en relevés et ne vaut qu'une
+  **attention** tant qu'elle est fraîche : elle ne nomme rien, elle ne rougit rien, elle ne passe pas
+  pour le calme.
+- **`fonctions`** (`SQL.fonctionsAppels`, `SQL.fonctionsTaches`, `signalFonctions`) : les réponses aux
+  appels que la BASE lance (`pg_net`, fenêtre de 6 h). **ALERTE** dès UNE réponse 500 ou 546 (notre
+  code a levé, ou débordé ses ressources), avec l'heure et les tâches qui APPELLENT (commande
+  contenant `net.http`) parties dans les 90 s d'avant ; **ALERTE** à partir de 6 appels refusés (4xx :
+  un secret ou une adresse désaccordés — une tâche de 15 min refusée depuis 1 h 30). 502/503/504 et
+  appels sans réponse sont le relais de la plateforme : dits, une attention à partir de 5 ET de 10 %
+  (mesuré le 22/12 : 4 sur 96 en 6 h), et une **ALERTE** à partir de 10 ET de 20 % — une fonction qui ne
+  démarre plus ne répond que par le relais, et la plus petite des deux tâches appelantes pèse 24 appels
+  sur 96. Aucun appel du tout : une attention (deux tâches appellent toutes les 5 et 15 min ; `battement`
+  alerte de son côté). Si la lecture des tâches échoue, le plantage mesuré reste une alerte, sans nom.
+Les deux suivent le chemin existant : issue `[VEILLE]` (voyant rouge du pilotage, « Régler »), ligne du
+`[TABLEAU]`. Aucun workflow n'est touché.
+
+- ⚠️ **AUCUN TEXTE D'UN NAVIGATEUR NE SORT, ET CE N'EST PAS UNE PRÉCAUTION DE STYLE.** `client_errors`
+  s'écrit avec la clé anon, publique, et « Régler » confie le corps d'une `[VEILLE]` à un agent. La
+  requête ne rend que le genre, des comptages, des dates et un NOM extrait par motif ; et ce nom n'est
+  écrit que s'il est déjà écrit EN POSITION DE CODE dans `index.html` ou `js/*.js` (`nomsDuCode`), ni
+  mot du langage, ni nom de code minifié (trois lettres au moins pour une fonction ou une variable,
+  deux pour une propriété), ni trop long. Tout le reste est compté (`sansNom`), jamais écrit. Même
+  règle que les boutons morts : « un libellé déjà écrit dans le code ».
+- ⚠️ **« NOM DU CODE » N'EST PAS « MOT DU FICHIER »** (relecture adversariale du 22/12). La première
+  version prenait tous les identifiants du texte : 31 180 mots, dont ceux des commentaires et des
+  textes d'interface — un relevé fabriqué pouvait faire écrire « `secrets` n'existe pas (dans `les`) ».
+  `nomsDuCode` ne garde que quatre positions (`function X`, `const|let|var X`, `.X`, `X(`) : 10 400 noms.
+- ⚠️ **ET ON NE RETIRE AUCUN TEXTE AVANT DE CHERCHER CES POSITIONS** (audit du même jour, sur la version
+  déjà poussée). La reprise retirait d'abord les commentaires par motif : un type MIME « image/ » suivi
+  d'une étoile dans une chaîne, ou un chemin « /media/ » suivi d'une étoile dans un commentaire de
+  ligne, ouvrait un faux bloc jusqu'à la fermeture suivante : des pans entiers de fichier avalés, et
+  **441 des 2 562 fonctions de premier niveau absentes de l'ensemble** (remesuré : `sendMessage`,
+  `submitEvent`…) : leur panne n'aurait valu qu'une attention, c'est-à-dire le silence que le lot
+  devait lever. Un retrait EXACT des commentaires n'ôterait pourtant que 143 noms sur 10 400.
+  Conséquence assumée : un mot écrit
+  COMME du code dans un commentaire ou un texte (« erreur(s) », « supa.rpc ») reste citable. Verrou :
+  toute fonction de premier niveau, tout `window.x =` et tout nom appelé par un handler en ligne du
+  vrai dépôt est dans `lireNomsDuCode()` (2 562, 52 et 449 le 22/12) — remettre un retrait par motif
+  le fait rougir. Et l'explication, d'abord écrite dans un commentaire de bloc, citait la fermeture
+  d'un bloc : elle a fermé son propre commentaire (erreur de syntaxe, vue à la vérification). Elle est
+  en commentaires de ligne.
+- ⚠️ **UN COMPTE N'OCCUPE QUE CINQ DÉFAUTS DE LA MESURE** (`CODE_GENRES_PAR_COMPTE`, puis
+  `CODE_LIGNES_MAX` = 200 lignes). Avec la seule limite globale (20 dans la première version), un
+  compte qui écrivait 20 noms neufs — le débit que `client_errors_limiter_debit` lui accorde en une
+  minute — faisait SORTIR le vrai défaut de la mesure : un faux vert à la portée de n'importe quel
+  inscrit, démontré par la relecture. Il faut maintenant plus de quarante comptes confirmés.
+- ⚠️ **UN COMPTE EST EXIGÉ** (`join auth.users` sur `auth_uid`, posé par le serveur), à l'adresse
+  confirmée ; les comptes de test (`%passio-e2e.test`, le jeu persistant `fixe.` compris) et les
+  erreurs LEVÉES par une extension de navigateur ou un script de l'appareil (leur adresse est la source,
+  ou le PREMIER cadre de la pile : la 2e ligne quand la pile a la forme de Chromium, la 1re sinon) sont
+  écartés — pas une erreur de notre code dont la pile traverse une extension. Résidu connu, sous
+  Chromium : un message sur deux lignes, ou un cadre natif avant celui de l'extension, laisse compter
+  une erreur d'extension (au pire une fausse alerte, si son nom est aussi un nom du code). Conséquence
+  assumée : un VISITEUR sans compte qui casse sur une erreur de code n'alerte pas — n'importe qui
+  pouvant écrire ces lignes, elles ne peuvent pas rougir un voyant. C'est l'angle mort qui reste
+  (voir « À faire »). Les comptes de l'équipe, eux, comptent : une erreur est une erreur.
+- ⚠️ **CE QU'UN COMPTE MALVEILLANT PEUT ENCORE FAIRE, ET CE QU'IL NE PEUT PAS.** Avec un compte confirmé,
+  il peut écrire des relevés qui nomment des noms EXISTANTS du code (une fonction, une propriété), tenir
+  le voyant rouge tant qu'il recommence, et — s'ils sont plus récents — occuper les deux places nommées :
+  le vrai défaut n'est alors plus que « et N autre(s) en cours » (l'ordre nomme d'abord ce qui touche
+  le plus de comptes, puis le plus de jours). C'est une nuisance, pas une injection : ni phrase, ni
+  lien — un nom isolé, pris parmi les 10 400 écrits en position de code, entre des phrases fixes. Il ne peut pas éteindre une vraie alerte, et rien ne se fusionne seul : la
+  PR d'un « Régler » attend toujours une relecture. Si la nuisance se présente, le remède est d'exiger
+  un compte ancien (`filtreCompteAncien`) — au prix de ne plus voir la panne que subit une personne
+  inscrite du jour, la plus précieuse à voir pendant le lancement.
+- ⚠️ **`estSelectSeul` REFUSE LE MOT `set`, même dans un motif** : « Cannot set properties » s'écrit
+  `[s]et`. Ni `;`, ni commentaire, ni barre oblique inverse dans ces requêtes : `[(]`, `[.]`.
+- ⚠️ **La fenêtre de `fonctions` est celle de `pg_net`** (`pg_net.ttl` = 6 h) : un cron GitHub servi
+  toutes les 2 à 5 h voit presque toujours un 500 de la journée, pas toujours. Un 500 de 3 h du matin
+  peut passer entre deux passages : c'est une borne connue, pas une garantie. Et à `:00`, `:15`, `:30`,
+  `:45` les deux seules tâches appelantes partent ensemble : un plantage de l'une nomme les deux.
+- ⚠️ **Une erreur déjà corrigée peut alerter 48 h** si un appareil resté sur une ancienne version la
+  rejoue : `client_errors` ne porte pas la version du client. Le geste le dit (« vérifie d'abord
+  `main` »). La télémétrie la porte (`app_version`) mais ne vit que 3 à 7 jours : la croiser est le
+  raffinement suivant, pas ce lot.
+- La ligne tient toujours dans les 400 caractères que lit le pilotage du poste (`LIGNE_MAX`) : deux
+  défauts nommés au plus, « dans `fonction` » retiré d'abord, puis le second nom (`CODE_TEXTE_MAX`).
+
+**Preuves.** `tests/sql/veille-petit-effectif.test.sh` (62 contrôles : les requêtes LUES dans le script
+et jouées sur PostgreSQL — chaque forme des trois moteurs, comptage, comptes écartés, extensions,
+plafond par compte, borne de 200 lignes, plantages, refus, tâche nommée ; 13 défauts réinjectés, tous
+vus). `tests/unit/veille-production.test.mjs` (12 verrous de plus, dont `mesurer()` exécutée contre une
+fausse API et les noms du vrai dépôt ; 31 défauts réinjectés, tous vus). Les requêtes ont été jouées telles quelles sur la
+production le 22/12 (lecture seule) : `codeDefauts` rend exactement les deux défauts connus du mois
+(`_convOrigineProfil`, 6 fois, corrigé le 21/12 par #1357 ; `currentMood` dans `renderFeed`, 1 fois le
+30/11, corrigé le 12/12 par la garde de `goTo`, #1247), tous deux hors des 48 h ; `fonctionsAppels` :
+96 appels, aucun plantage, aucun refus, 4 réponses du relais. Les deux signaux naissent « ok ».
+Deux relectures par des sous-agents, toutes deux utiles. Avant la PR (`passio-red-team`) : aucune fuite
+de texte ; trois faux verts démontrés (éviction par un compte, appels en chaîne, propriété de deux
+lettres) et des verrous lâches (`mesurer()` non couverte, limite et ordre non éprouvés). Sur la version
+poussée (`audit-passio`) : « ne pas fusionner » — la reprise avait introduit la perte des 441 fonctions
+ci-dessus ; plus un relais massif qui ne valait qu'une attention, et une lecture des tâches en échec
+qui effaçait un plantage mesuré. Troisième passe (`audit-passio`, sur la reprise) : « fusion possible
+après corrections mineures » — le premier cadre de la pile se lisait mal sous WebKit et Gecko (notre
+fonction appelée par une extension était encore écartée), et un verrou ne verrouillait plus (une
+alerte rabaissée par la branche d'attention du relais). Tout est repris dans ce lot ; ces dernières
+corrections n'ont été relues par aucun sous-agent, seulement éprouvées par réinjection.
+
+**Formes connues NON reconnues** (elles ne rendent aucune ligne) : Gecko « `x is null` » sans
+« can't access property », « X is not a constructor », « X is not iterable », les erreurs de syntaxe.
+Les erreurs réseau typées `TypeError` (« Failed to fetch », « Load failed ») sont hors du genre,
+délibérément.
+
+**À faire, pas dans ce lot.** ① Le visiteur sans compte : un parcours de visiteur rejoué à heure fixe
+contre le site servi (lecture seule, aucun compte) couvrirait l'angle mort sans rien croire de ce
+qu'un inconnu écrit. ② Croiser `app_version` pour ne plus alerter sur une version dépassée.
+③ `signalErreurs` et le voyant du pilotage gardent leurs seuils de foule : c'est `code` qui porte le
+petit effectif, ils ne sont pas à resserrer.
+④ **À l'échelle, `code` devra redescendre à une attention** quand les comptes touchés sont une part
+infime des comptes actifs (le modèle existe : `retenue5xx` de `signalApi`) — sinon les appareils restés
+sur une ancienne version tiendront le voyant rouge en permanence. Sans objet tant que les comptes actifs
+se comptent en dizaines ; à reprendre avec la mesure de charge.
