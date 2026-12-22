@@ -661,10 +661,10 @@ export function signalBattement(m, now) {
 // ⚠️ `client_errors` S'ÉCRIT AVEC LA CLÉ ANON, PUBLIQUE, et « Régler » confie
 // le corps d'une [VEILLE] à un agent. Le signal `code` ne laisse donc sortir
 // AUCUN texte venu d'un navigateur : la requête ne rend que des agrégats et
-// des NOMS extraits par motif, et un nom n'est écrit que s'il est déjà un nom
-// que le code PUBLIC du dépôt déclare, appelle ou lit (`nomsDuCode`) — même
-// règle que les boutons morts de la Sentinelle (« un libellé déjà écrit dans
-// le code »). Un relevé sans compte (identité posée par le serveur) ne compte
+// des NOMS extraits par motif, et un nom n'est écrit que s'il est déjà écrit
+// en position de code dans le dépôt PUBLIC (`nomsDuCode`) — même règle que
+// les boutons morts de la Sentinelle (« un libellé déjà écrit dans le
+// code »). Un relevé sans compte (identité posée par le serveur) ne compte
 // pas. Ce qui n'a pas de nom du code est COMPTÉ, jamais écrit, et ne vaut
 // qu'une attention.
 
@@ -692,20 +692,22 @@ const GENRES_CODE = Object.freeze({
 const entierBorne = (x) => { const n = Math.floor(Number(x)); return Number.isFinite(n) && n > 0 ? Math.min(n, 1_000_000) : 0; };
 const dateIso = (x) => (typeof x === "string" && RE_DATE_ISO.test(x) && Number.isFinite(Date.parse(x)) ? x : null);
 
-/**
- * Les noms que le code déclare, appelle ou lit. PUR.
- * ⚠️ PAS « tous les mots du fichier » (relecture adversariale du 22/12) : les commentaires et les
- * textes d'interface portent des milliers de mots français, et un relevé fabriqué aurait pu en
- * faire citer (« `supprime` n'est pas une fonction (dans `les`) »). Les commentaires sont retirés,
- * puis seules quatre positions comptent : `function X`, `const|let|var X`, `.X` et `X(`.
- * Retirer `// …` ampute la fin d'une ligne qui porte une adresse `https://…` : cela ne peut que
- * RÉTRÉCIR l'ensemble, jamais y faire entrer un mot.
- */
+// Les noms écrits en POSITION DE CODE : `function X`, `const|let|var X`, `.X` et `X(`. PUR.
+// ⚠️ PAS « tous les mots du fichier » (relecture adversariale du 22/12) : les commentaires et les
+// textes d'interface portent des milliers de mots, et un relevé fabriqué aurait pu en faire citer
+// (« `secrets` n'existe pas (dans `les`) »). Quatre positions seulement : 31 180 mots → 10 400 noms.
+// ⚠️ ET AUCUN TEXTE N'EST RETIRÉ AVANT (audit du même jour). Une première reprise retirait les
+// commentaires par motif : un type MIME « image/ » suivi d'une étoile dans une chaîne, ou un chemin
+// « /media/ » suivi d'une étoile dans un commentaire de ligne, ouvrait un faux bloc jusqu'à la
+// prochaine fermeture — 441 des 2 562 fonctions de premier niveau disparaissaient de l'ensemble
+// (`sendMessage`, `submitEvent`…), et leur panne n'aurait valu qu'une attention. Mesuré : le
+// retrait n'ôtait que 143 noms sur 10 400. Un mot écrit comme du code dans un commentaire ou un
+// texte (« erreur(s) », « supa.rpc ») reste donc citable : c'est un nom isolé entre des phrases
+// fixes, et c'est le prix de ne JAMAIS perdre une vraie fonction.
+// (Ce commentaire est en lignes, et n'écrit ni l'ouverture ni la fermeture d'un bloc : un bloc
+// qui les citerait se fermerait sur sa propre explication — c'est arrivé en l'écrivant.)
 export function nomsDuCode(texte) {
-  const code = String(texte || "")
-    .replace(/\/\*[\s\S]*?\*\//g, " ")
-    .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/\/\/[^\n]*/g, " ");
+  const code = String(texte || "");
   const noms = new Set();
   for (const re of [
     /\bfunction\s*\*?\s+([A-Za-z_$][A-Za-z0-9_$]*)/g,
@@ -815,12 +817,19 @@ export function signalCode(m, now) {
 //  · 4xx : l'appel est REFUSÉ (secret désaccordé, adresse fausse). Un refus isolé peut être le
 //    plafond d'une fonction ; six en 6 h, c'est une tâche de 15 min refusée depuis 1 h 30 → alerte.
 //  · 502/503/504 et appels sans réponse : le relais de la plateforme — mesuré le 22/12 : 2 % à 5 %
-//    en temps normal — ne valent qu'une attention, à partir d'une part nette.
+//    en temps normal — ne valent qu'une attention à partir d'une part nette, et une alerte quand
+//    ils deviennent la règle (une fonction qui ne démarre plus ne répond que par lui).
 //  · aucun appel du tout : deux tâches appellent toutes les 5 et 15 min, zéro n'est pas le calme.
 export const FONCTIONS_RELAIS_MIN = 5;
 export const FONCTIONS_RELAIS_PART = 0.1;
+// Au-delà, ce n'est plus le bruit du relais : une fonction qui ne DÉMARRE plus répond aussi par le
+// relais, à chaque appel. 20 % : la plus petite des deux tâches appelantes pèse 24 appels sur 96.
+export const FONCTIONS_RELAIS_ALERTE_MIN = 10;
+export const FONCTIONS_RELAIS_ALERTE_PART = 0.2;
 export const FONCTIONS_REFUS_MIN = 6;
-const RE_TACHE = /^[a-z][a-z0-9_]{1,62}$/;
+/** Tâches nommées au plus, et leur longueur : la ligne tient sous les 400 caractères du [TABLEAU]. */
+export const FONCTIONS_TACHES_MAX = 3;
+const RE_TACHE = /^[a-z][a-z0-9_]{1,39}$/;
 
 /**
  * @param {{total:number, n500:number, nRelais:number, nRefus:number, sansReponse:number, dernier500:string|null, taches:string[]}} m
@@ -840,7 +849,7 @@ export function signalFonctions(m) {
   if (n500 > 0) {
     etat = "alert";
     const heure = dateIso(m.dernier500) ? `, le dernier à ${m.dernier500.slice(11, 16)} UTC` : "";
-    const taches = (Array.isArray(m.taches) ? m.taches : []).filter((x) => typeof x === "string" && RE_TACHE.test(x)).slice(0, 4);
+    const taches = (Array.isArray(m.taches) ? m.taches : []).filter((x) => typeof x === "string" && RE_TACHE.test(x)).slice(0, FONCTIONS_TACHES_MAX);
     lignes.push(`${n500} réponse(s) HTTP 500${heure}` + (taches.length ? ` — tâche(s) partie(s) à ce moment : ${taches.join(", ")}` : ""));
     gestes.push("une fonction Edge appelée par une tâche planifiée lève une erreur (HTTP 500) : Supabase › Edge Functions › Logs de la fonction d'une des tâches citées, à l'heure indiquée");
   }
@@ -855,7 +864,10 @@ export function signalFonctions(m) {
   if (sansRelais > 0) {
     const part = sansRelais / total;
     lignes.push(`${sansRelais} sans réponse du relais (${Math.round(part * 100)} %)`);
-    if (sansRelais >= FONCTIONS_RELAIS_MIN && part >= FONCTIONS_RELAIS_PART && etat === "ok") etat = "warn";
+    if (sansRelais >= FONCTIONS_RELAIS_ALERTE_MIN && part >= FONCTIONS_RELAIS_ALERTE_PART) {
+      etat = "alert";
+      gestes.push("une part anormale des appels planifiés n'aboutit pas (502/503/504 ou sans réponse) : une fonction Edge qui ne démarre plus, ou la plateforme en panne — status.supabase.com puis Supabase › Edge Functions › Logs");
+    } else if (sansRelais >= FONCTIONS_RELAIS_MIN && part >= FONCTIONS_RELAIS_PART && etat === "ok") etat = "warn";
   }
   const geste = gestes.length ? gestes.join(" ; ") + ". Dans le pilotage, « Régler » confie la recherche. L'alerte tombe seule 6 h après la dernière réponse en cause." : undefined;
   return { etat, texte: lignes.join(" ; "), geste };
@@ -1039,7 +1051,9 @@ export const SQL = {
   // Les trois moteurs écrivent la même erreur différemment (Chromium, WebKit, Gecko) : une alternative
   // par forme, le nom en premier groupe ; un relevé du bon genre SANS nom lisible rend un nom vide
   // (compté, jamais écrit). Compte EXIGÉ (`auth_uid`, posé par le serveur), à l'adresse confirmée,
-  // comptes de test écartés ; extensions de navigateur écartées (ce n'est pas notre code).
+  // comptes de test écartés ; une erreur LEVÉE par une extension de navigateur est écartée (son
+  // adresse est la source, ou le premier cadre de la pile : la 2e ligne chez Chromium, la 1re chez
+  // WebKit et Gecko) — pas une erreur de notre code dont la pile traverse une extension.
   // ⚠️ CODE_GENRES_PAR_COMPTE défauts par COMPTE au plus, puis CODE_LIGNES_MAX lignes : avec la seule limite
   // globale, un compte qui écrit 20 noms neufs faisait sortir le vrai défaut de la mesure — un faux
   // vert à la portée de n'importe quel inscrit (relecture adversariale du 22/12).
@@ -1072,7 +1086,8 @@ export const SQL = {
             and not coalesce(u.is_anonymous, false) and coalesce(u.email, '') not like '%passio-e2e.test'
             and e.message ~ ' is not a function| is not defined|Can.t find variable: |before initialization|Cannot (?:read|[s]et) propert(?:y|ies) |is not an object [(]evaluating |can.t access property '
             and coalesce(e.source, '') !~* 'extension://|user-script:|webkit-masked-url:'
-            and coalesce(e.stack, '') !~* 'extension://|user-script:|webkit-masked-url:') x) y) g
+            and split_part(coalesce(e.stack, ''), chr(10), 1) !~* 'extension://|user-script:|webkit-masked-url:'
+            and split_part(coalesce(e.stack, ''), chr(10), 2) !~* 'extension://|user-script:|webkit-masked-url:') x) y) g
     where g.rang <= ${CODE_GENRES_PAR_COMPTE}
     group by 1, 2 order by max(g.quand) desc limit ${CODE_LIGNES_MAX}`,
   // Les réponses aux appels que la base lance (pg_net) : des comptages, et l'heure du dernier plantage.
@@ -1157,8 +1172,12 @@ export async function mesurerFonctions(env) {
   if (!Array.isArray(r) || !r[0]) throw new Error("réponse illisible sur fonctionsAppels");
   const a = r[0];
   const n500 = Number(a.n500);
-  // La seconde lecture ne part que s'il y a quelque chose à nommer.
-  const taches = n500 > 0 ? (await lireSql(env, SQL.fonctionsTaches)).map((l) => String(l && l.tache)) : [];
+  // La seconde lecture ne part que s'il y a quelque chose à nommer — et son échec ne retire rien à
+  // la première : un plantage MESURÉ reste une alerte, sans nom de tâche.
+  let taches = [];
+  if (n500 > 0) {
+    try { const t = await lireSql(env, SQL.fonctionsTaches); if (Array.isArray(t)) taches = t.map((l) => String(l && l.tache)); } catch { taches = []; }
+  }
   return { total: Number(a.total), n500, nRelais: Number(a.nRelais), nRefus: Number(a.nRefus), sansReponse: Number(a.sansReponse), dernier500: a.dernier500 || null, taches };
 }
 

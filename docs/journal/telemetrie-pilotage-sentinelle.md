@@ -3315,25 +3315,38 @@ comptent pas une foule, ils disent un fait certain — donc ils alertent dès la
   code a levé, ou débordé ses ressources), avec l'heure et les tâches qui APPELLENT (commande
   contenant `net.http`) parties dans les 90 s d'avant ; **ALERTE** à partir de 6 appels refusés (4xx :
   un secret ou une adresse désaccordés — une tâche de 15 min refusée depuis 1 h 30). 502/503/504 et
-  appels sans réponse sont le relais de la plateforme : dits, et une attention à partir de 5 ET de 10 %
-  (mesuré le 22/12 : 4 sur 96 en 6 h). Aucun appel du tout : une attention (deux tâches appellent toutes
-  les 5 et 15 min ; `battement` alerte de son côté).
+  appels sans réponse sont le relais de la plateforme : dits, une attention à partir de 5 ET de 10 %
+  (mesuré le 22/12 : 4 sur 96 en 6 h), et une **ALERTE** à partir de 10 ET de 20 % — une fonction qui ne
+  démarre plus ne répond que par le relais, et la plus petite des deux tâches appelantes pèse 24 appels
+  sur 96. Aucun appel du tout : une attention (deux tâches appellent toutes les 5 et 15 min ; `battement`
+  alerte de son côté). Si la lecture des tâches échoue, le plantage mesuré reste une alerte, sans nom.
 Les deux suivent le chemin existant : issue `[VEILLE]` (voyant rouge du pilotage, « Régler »), ligne du
 `[TABLEAU]`. Aucun workflow n'est touché.
 
 - ⚠️ **AUCUN TEXTE D'UN NAVIGATEUR NE SORT, ET CE N'EST PAS UNE PRÉCAUTION DE STYLE.** `client_errors`
   s'écrit avec la clé anon, publique, et « Régler » confie le corps d'une `[VEILLE]` à un agent. La
   requête ne rend que le genre, des comptages, des dates et un NOM extrait par motif ; et ce nom n'est
-  écrit que s'il est un nom que le code DÉCLARE, APPELLE ou LIT (`nomsDuCode`, sur `index.html` et
-  `js/*.js`), ni mot du langage, ni nom de code minifié (trois lettres au moins pour une fonction ou
-  une variable, deux pour une propriété), ni trop long. Tout le reste est compté (`sansNom`), jamais
-  écrit. Même règle que les boutons morts : « un libellé déjà écrit dans le code ».
+  écrit que s'il est déjà écrit EN POSITION DE CODE dans `index.html` ou `js/*.js` (`nomsDuCode`), ni
+  mot du langage, ni nom de code minifié (trois lettres au moins pour une fonction ou une variable,
+  deux pour une propriété), ni trop long. Tout le reste est compté (`sansNom`), jamais écrit. Même
+  règle que les boutons morts : « un libellé déjà écrit dans le code ».
 - ⚠️ **« NOM DU CODE » N'EST PAS « MOT DU FICHIER »** (relecture adversariale du 22/12). La première
   version prenait tous les identifiants du texte : 31 180 mots, dont ceux des commentaires et des
-  textes d'interface — un relevé fabriqué pouvait faire écrire « `supprime` n'est pas une fonction
-  (dans `les`) ». `nomsDuCode` retire les commentaires puis ne garde que quatre positions
-  (`function X`, `const|let|var X`, `.X`, `X(`) : 8 414 noms. Retirer `// …` ampute la fin d'une ligne
-  qui porte une adresse `https://…` : cela ne peut que rétrécir l'ensemble.
+  textes d'interface — un relevé fabriqué pouvait faire écrire « `secrets` n'existe pas (dans `les`) ».
+  `nomsDuCode` ne garde que quatre positions (`function X`, `const|let|var X`, `.X`, `X(`) : 10 400 noms.
+- ⚠️ **ET ON NE RETIRE AUCUN TEXTE AVANT DE CHERCHER CES POSITIONS** (audit du même jour, sur la version
+  déjà poussée). La reprise retirait d'abord les commentaires par motif : un type MIME « image/ » suivi
+  d'une étoile dans une chaîne, ou un chemin « /media/ » suivi d'une étoile dans un commentaire de
+  ligne, ouvrait un faux bloc jusqu'à la fermeture suivante : des pans entiers de fichier avalés, et
+  **441 des 2 562 fonctions de premier niveau absentes de l'ensemble** (remesuré : `sendMessage`,
+  `submitEvent`…) : leur panne n'aurait valu qu'une attention, c'est-à-dire le silence que le lot
+  devait lever. Le retrait n'ôtait pourtant que 143 noms sur 10 400. Conséquence assumée : un mot écrit
+  COMME du code dans un commentaire ou un texte (« erreur(s) », « supa.rpc ») reste citable. Verrou :
+  toute fonction de premier niveau, tout `window.x =` et tout nom appelé par un handler en ligne du
+  vrai dépôt est dans `lireNomsDuCode()` (2 562, 52 et 449 le 22/12) — remettre un retrait par motif
+  le fait rougir. Et l'explication, d'abord écrite dans un commentaire de bloc, citait la fermeture
+  d'un bloc : elle a fermé son propre commentaire (erreur de syntaxe, vue à la vérification). Elle est
+  en commentaires de ligne.
 - ⚠️ **UN COMPTE N'OCCUPE QUE CINQ DÉFAUTS DE LA MESURE** (`CODE_GENRES_PAR_COMPTE`, puis
   `CODE_LIGNES_MAX` = 200 lignes). Avec la seule limite globale (20 dans la première version), un
   compte qui écrivait 20 noms neufs — le débit que `client_errors_limiter_debit` lui accorde en une
@@ -3341,7 +3354,9 @@ Les deux suivent le chemin existant : issue `[VEILLE]` (voyant rouge du pilotage
   inscrit, démontré par la relecture. Il faut maintenant plus de quarante comptes confirmés.
 - ⚠️ **UN COMPTE EST EXIGÉ** (`join auth.users` sur `auth_uid`, posé par le serveur), à l'adresse
   confirmée ; les comptes de test (`%passio-e2e.test`, le jeu persistant `fixe.` compris) et les
-  erreurs levées par une extension de navigateur ou un script de l'appareil sont écartés. Conséquence
+  erreurs LEVÉES par une extension de navigateur ou un script de l'appareil (leur adresse est la source,
+  ou le premier cadre de la pile) sont écartés — pas une erreur de notre code dont la pile traverse une
+  extension. Conséquence
   assumée : un VISITEUR sans compte qui casse sur une erreur de code n'alerte pas — n'importe qui
   pouvant écrire ces lignes, elles ne peuvent pas rougir un voyant. C'est l'angle mort qui reste
   (voir « À faire »). Les comptes de l'équipe, eux, comptent : une erreur est une erreur.
@@ -3350,7 +3365,7 @@ Les deux suivent le chemin existant : issue `[VEILLE]` (voyant rouge du pilotage
   le voyant rouge tant qu'il recommence, et — s'ils sont plus récents — occuper les deux places nommées :
   le vrai défaut n'est alors plus que « et N autre(s) en cours » (l'ordre nomme d'abord ce qui touche
   le plus de comptes, puis le plus de jours). C'est une nuisance, pas une injection : ni phrase, ni
-  lien, ni nom hors du code. Il ne peut pas éteindre une vraie alerte, et rien ne se fusionne seul : la
+  lien — un nom isolé, pris parmi les 10 400 écrits en position de code, entre des phrases fixes. Il ne peut pas éteindre une vraie alerte, et rien ne se fusionne seul : la
   PR d'un « Régler » attend toujours une relecture. Si la nuisance se présente, le remède est d'exiger
   un compte ancien (`filtreCompteAncien`) — au prix de ne plus voir la panne que subit une personne
   inscrite du jour, la plus précieuse à voir pendant le lancement.
@@ -3367,18 +3382,21 @@ Les deux suivent le chemin existant : issue `[VEILLE]` (voyant rouge du pilotage
 - La ligne tient toujours dans les 400 caractères que lit le pilotage du poste (`LIGNE_MAX`) : deux
   défauts nommés au plus, « dans `fonction` » retiré d'abord, puis le second nom (`CODE_TEXTE_MAX`).
 
-**Preuves.** `tests/sql/veille-petit-effectif.test.sh` (58 contrôles : les requêtes LUES dans le script
+**Preuves.** `tests/sql/veille-petit-effectif.test.sh` (60 contrôles : les requêtes LUES dans le script
 et jouées sur PostgreSQL — chaque forme des trois moteurs, comptage, comptes écartés, extensions,
-plafond par compte, borne de 200 lignes, plantages, refus, tâche nommée ; 10 défauts réinjectés, tous
+plafond par compte, borne de 200 lignes, plantages, refus, tâche nommée ; 12 défauts réinjectés, tous
 vus). `tests/unit/veille-production.test.mjs` (12 verrous de plus, dont `mesurer()` exécutée contre une
-fausse API ; 25 défauts réinjectés, tous vus). Les requêtes ont été jouées telles quelles sur la
+fausse API et les noms du vrai dépôt ; 30 défauts réinjectés, tous vus). Les requêtes ont été jouées telles quelles sur la
 production le 22/12 (lecture seule) : `codeDefauts` rend exactement les deux défauts connus du mois
 (`_convOrigineProfil`, 6 fois, corrigé le 21/12 par #1357 ; `currentMood` dans `renderFeed`, 1 fois le
 30/11, corrigé le 12/12 par la garde de `goTo`, #1247), tous deux hors des 48 h ; `fonctionsAppels` :
 96 appels, aucun plantage, aucun refus, 4 réponses du relais. Les deux signaux naissent « ok ».
-Relecture adversariale par un sous-agent avant la PR : aucune fuite de texte ; trois faux verts
-démontrés (éviction par un compte, appels en chaîne, propriété de deux lettres) et des verrous lâches
-(`mesurer()` non couverte, limite et ordre non éprouvés), tous repris dans ce lot.
+Deux relectures par des sous-agents, toutes deux utiles. Avant la PR (`passio-red-team`) : aucune fuite
+de texte ; trois faux verts démontrés (éviction par un compte, appels en chaîne, propriété de deux
+lettres) et des verrous lâches (`mesurer()` non couverte, limite et ordre non éprouvés). Sur la version
+poussée (`audit-passio`) : « ne pas fusionner » — la reprise avait introduit la perte des 441 fonctions
+ci-dessus ; plus un relais massif qui ne valait qu'une attention, et une lecture des tâches en échec
+qui effaçait un plantage mesuré. Tout est repris dans ce lot.
 
 **Formes connues NON reconnues** (elles ne rendent aucune ligne) : Gecko « `x is null` » sans
 « can't access property », « X is not a constructor », « X is not iterable », les erreurs de syntaxe.

@@ -19,7 +19,8 @@
 #   ③ ce qui ne compte pas : un relevé sans compte (identité posée par le
 #     serveur), un compte de test e2e (jetable ou persistant), un compte
 #     supprimé, anonyme ou à l'adresse jamais confirmée, un relevé de plus de
-#     30 jours, une erreur levée par une extension de navigateur ;
+#     30 jours, une erreur LEVÉE par une extension de navigateur (mais une
+#     erreur de notre code dont la pile traverse une extension compte) ;
 #   ④ rien de ce que le navigateur a écrit ne sort : les colonnes rendues sont
 #     le genre, le nom extrait, des nombres et des dates ;
 #   ⑤ les réponses aux appels de la base : total, plantages (500 et 546),
@@ -35,9 +36,14 @@
 #   · le filtre `net[.]http` retiré de fonctionsTaches ................. ⑥
 #   · `u.email_confirmed_at is not null` retiré de codeDefauts ......... ③
 #   · le motif WebKit « is not an object » retiré ...................... ①
+#   · le `(...)` optionnel retiré du motif des fonctions ............... ①
+#   · « before initialization » retiré du filtre de genre .............. ①
 #   · `where g.rang <= 5` retiré ....................................... ⑦
-#   · `order by max(g.quand) desc` → `asc` ............................. ⑧
-#   · le filtre des extensions retiré .................................. ③
+#   · `order by max(g.quand) desc` → `asc` ............................. ⑦ ⑧
+#   · `limit 200` retiré ............................................... ⑧
+#   · extensions : la source non regardée .............................. ③
+#   · extensions : la 2e ligne de la pile non regardée ................. ③
+#   · extensions : toute la pile regardée (un cadre profond écarte) .... ③
 # pg_net, pg_cron et le schéma auth n'existent pas dans un PostgreSQL nu : des
 # tables minimales, aux colonnes que les requêtes lisent, les remplacent.
 # ══════════════════════════════════════════════════════════════════
@@ -179,7 +185,11 @@ verif "③ il y a 31 jours : rien" "$(semer_un "'$VRAIE'" "31 days")" ""
 # Une extension de navigateur ou un script de l'appareil n'est pas notre code.
 extension() { Q "truncate public.client_errors; insert into public.client_errors (message, source, stack, auth_uid, created_at) values ('Uncaught TypeError: Cannot read properties of null (reading ''parentNode'')', $1, $2, '$VRAIE', now() - interval '1 hour')" >/dev/null; JOUER codeDefauts | COLS 2; }
 verif "③ la même erreur dans NOTRE code : comptée" "$(extension "'https://passio-app.netlify.app/app/app-02.js'" "'    at inject (https://passio-app.netlify.app/app/app-02.js:1:2)'")" "parentNode"
-verif "③ levée par une extension (pile) : rien" "$(extension "''" "'    at inject (chrome-extension://abc/content.js:1:2)'")" ""
+verif "③ levée par une extension (premier cadre, pile WebKit ou Gecko) : rien" "$(extension "''" "'inject@moz-extension://abc/content.js:1:2'")" ""
+verif "③ levée par une extension (premier cadre après le message, pile Chromium) : rien" \
+  "$(extension "''" "E'TypeError: Cannot read properties of null (reading ''parentNode'')\\n    at inject (chrome-extension://abc/content.js:1:2)\\n    at renderFeed (https://passio-app.netlify.app/app/app-02.js:1:2)'")" ""
+verif "③ levée par NOTRE code, appelé depuis une extension (cadre plus profond) : comptée" \
+  "$(extension "'https://passio-app.netlify.app/app/app-02.js'" "E'TypeError: Cannot read properties of null (reading ''parentNode'')\\n    at renderFeed (https://passio-app.netlify.app/app/app-02.js:1:2)\\n    at envelopper (chrome-extension://abc/content.js:1:2)'")" "parentNode"
 verif "③ levée par une extension (source, Firefox) : rien" "$(extension "'moz-extension://abc/content.js'" "null")" ""
 verif "③ levée par un script de l'appareil (WebKit) : rien" "$(extension "null" "'inject@user-script:1:2'")" ""
 

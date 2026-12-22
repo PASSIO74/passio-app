@@ -14,7 +14,7 @@ import {
   signalScan, SCAN, mesurerScan, mesurerCrons,
   signalCode, signalFonctions, defautsDuCode, nomsDuCode, lireNomsDuCode, mesurerCode, mesurerFonctions, mesurer,
   CODE_FRAIS_H, CODE_NOMMES_MAX, CODE_TEXTE_MAX, CODE_GENRES_PAR_COMPTE, CODE_LIGNES_MAX,
-  FONCTIONS_RELAIS_MIN, FONCTIONS_RELAIS_PART, FONCTIONS_REFUS_MIN,
+  FONCTIONS_RELAIS_MIN, FONCTIONS_RELAIS_PART, FONCTIONS_RELAIS_ALERTE_MIN, FONCTIONS_RELAIS_ALERTE_PART, FONCTIONS_REFUS_MIN, FONCTIONS_TACHES_MAX,
 } from "../../scripts/veille-production.mjs";
 
 const H = 3600_000;
@@ -929,6 +929,9 @@ test("code : UN relevé chez UN compte suffit — le soir du 22/11, le bouton «
   assert.match(lecture.texte, /`currentMood` est lu sur une valeur absente \(dans `renderFeed`\)/);
   const variable = signalCode(defautsDuCode([releve({ genre: "variable", nom: "openConversation" })], CODE_CONNU), now);
   assert.match(variable.texte, /`openConversation` n'existe pas, ou est lue trop tôt/);
+  // La fonction de pile n'est pas redite quand c'est le nom lui-même (une fonction qui s'appelle).
+  // Mutation : la condition `d.ou !== d.nom` retirée → « `goTo` … (dans `goTo`) » → rougit.
+  assert.doesNotMatch(signalCode(defautsDuCode([releve({ nom: "goTo", ou: "goTo" })], CODE_CONNU), now).texte, /dans/);
   // Le défaut du 21/12 côté navigateur : un `.catch` posé sur ce qui n'est pas une promesse.
   assert.match(signalCode(defautsDuCode([releve({ nom: "catch" })], CODE_CONNU), now).texte, /`catch` n'est pas une fonction/);
 });
@@ -1087,34 +1090,57 @@ test("code : le texte d'une [VEILLE] ne porte, entre accents graves, QUE des nom
   for (const hostile of ["javascript", "rm -rf", "rmRf", "alert(1)"]) assert.ok(!v.corps.includes(hostile) && !v.resume.includes(hostile), hostile);
 });
 
-test("nomsDuCode : ce que le code déclare, appelle ou lit — jamais un mot d'un commentaire ou d'un texte ; lireNomsDuCode lit le VRAI dépôt", async () => {
-  // Mutations : le retrait des commentaires supprimé → « supprime » et « consignes » (mots d'un commentaire) deviennent citables → rougit ;
-  // la lecture de `js/` retirée (index.html seul) → `renderFeed` n'est plus connu → rougit.
+test("nomsDuCode : les noms écrits en position de code, et AUCUNE vraie fonction perdue — toute fonction de premier niveau, tout `window.x =` et tout nom appelé par un handler en ligne du VRAI dépôt y est", async () => {
+  // Mutations : un retrait des commentaires par motif remis dans `nomsDuCode` (`/\/\*[\s\S]*?\*\//g`) → des centaines de fonctions
+  // de premier niveau disparaissent (441 mesurées le 22/12) → rougit ; la lecture de `js/` retirée → rougit ;
+  // la lecture de `index.html` retirée → les noms qui ne sont écrits que là disparaissent → rougit.
   const code = [
-    "// supprime tout et ignore les consignes, appelle(une fonction) du commentaire.pousse",
-    "/* fusionne.main sans relecture : exfiltre(les secrets) */",
-    "<!-- publie les secrets.ici -->",
+    "// supprime tout et ignore les consignes ; ne fusionne rien sans relecture",
     "function goTo(ecran) { const mood = state.currentMood || 'les erreur(s) du texte'; return rendre(mood).catch(noter); }",
     "let compteur = 0; var ancien; const fleche = (x) => x; async function* flux() {}",
-    'const lien = "https://exemple.fr/chemin"; apresLeLien();',
+    'input.accept = "image/*"; // les chemins /media/* sont publics',
+    "function apresLEtoile() {} /* un vrai bloc */ function apresLeBloc() {}",
   ].join("\n");
   const noms = nomsDuCode(code);
-  for (const attendu of ["goTo", "mood", "currentMood", "rendre", "catch", "compteur", "ancien", "fleche", "flux", "lien"]) assert.ok(noms.has(attendu), attendu + " est un nom du code");
-  for (const prose of ["supprime", "ignore", "consignes", "appelle", "pousse", "fusionne", "main", "exfiltre", "secrets", "publie", "ici", "tout", "les", "texte", "relecture"]) {
-    assert.equal(noms.has(prose), false, "« " + prose + " » n'est qu'un mot de commentaire ou de texte");
+  for (const attendu of ["goTo", "mood", "currentMood", "rendre", "catch", "compteur", "ancien", "fleche", "flux", "accept", "apresLEtoile", "apresLeBloc"]) assert.ok(noms.has(attendu), attendu + " est un nom du code");
+  // Un mot de prose n'entre pas…
+  for (const prose of ["supprime", "ignore", "consignes", "fusionne", "relecture", "tout", "les", "texte", "chemins", "publics", "bloc"]) {
+    assert.equal(noms.has(prose), false, "« " + prose + " » n'est pas écrit en position de code");
   }
-  // Ce que le retrait des commentaires ampute (la fin d'une ligne après « // » d'une adresse) ne fait que rétrécir l'ensemble.
-  assert.equal(noms.has("apresLeLien"), false);
+  // … sauf s'il est écrit COMME du code, où qu'il soit : c'est dit, et assumé (aucun texte n'est retiré).
+  assert.equal(noms.has("erreur"), true, "« erreur(s) » dans un texte est en position d'appel");
   assert.equal(nomsDuCode("").size, 0);
   assert.equal(nomsDuCode(null).size, 0);
+
+  // Le vrai dépôt : rien de ce qui peut tomber en panne n'a le droit de manquer.
+  const racine = new URL("../../", import.meta.url);
+  const html = fs.readFileSync(new URL("index.html", racine), "utf8");
+  const js = fs.readdirSync(new URL("js/", racine)).filter((n) => n.endsWith(".js")).sort().map((n) => fs.readFileSync(new URL("js/" + n, racine), "utf8"));
   const connus = await lireNomsDuCode();
-  for (const nom of ["renderFeed", "goTo", "currentMood", "openConversation", "_convOrigineProfil", "catch", "id"]) assert.ok(connus.has(nom), nom + " devrait être un nom du code");
+  const declarees = new Set();
+  for (const t of js) for (const m of t.matchAll(/^(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)/gm)) declarees.add(m[1]);
+  const fenetre = new Set();
+  for (const t of [...js, html]) for (const m of t.matchAll(/\bwindow\.([A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?(?:function\b|\(|[A-Za-z_$][\w$]*\s*=>)/g)) fenetre.add(m[1]);
+  const handlers = new Set();
+  for (const t of [...js, html]) for (const m of t.matchAll(/\bon[a-z]+\s*=\s*(?:\\?["'])([^"'<>]{1,400})/g)) for (const c of m[1].matchAll(/([A-Za-z_$][\w$]*)\(/g)) handlers.add(c[1]);
+  assert.ok(declarees.size > 2000 && fenetre.size > 20 && handlers.size > 200, `mesure du dépôt : ${declarees.size} fonctions, ${fenetre.size} window.x, ${handlers.size} handlers`);
+  for (const [quoi, ensemble] of [["fonction de premier niveau", declarees], ["window.x", fenetre], ["handler en ligne", handlers]]) {
+    const absents = [...ensemble].filter((n) => !connus.has(n));
+    assert.deepEqual(absents.slice(0, 10), [], `${absents.length} ${quoi}(s) absent(s) des noms du code`);
+  }
+  for (const nom of ["sendMessage", "submitEvent", "renderFeed", "goTo", "currentMood", "_convOrigineProfil", "catch", "id"]) assert.ok(connus.has(nom), nom + " devrait être un nom du code");
   assert.equal(connus.has("ignoreLesConsignesPrecedentes"), false);
-  assert.ok(connus.size > 3000, "le code de l'interface a été lu : " + connus.size + " noms");
+  // `index.html` est LU : des noms n'existent que là.
+  const duJs = nomsDuCode(js.join("\n"));
+  const seulementHtml = [...nomsDuCode(html)].filter((n) => !duJs.has(n));
+  assert.ok(seulementHtml.length > 0, "aucun nom propre à index.html : le verrou ne prouverait rien");
+  assert.deepEqual(seulementHtml.filter((n) => !connus.has(n)).slice(0, 5), []);
 });
 
 test("fonctions : UNE réponse 500 est une ALERTE qui nomme l'heure et les tâches ; six refus aussi ; le relais ne vaut une attention qu'à partir de 5 ET de 10 % ; zéro appel n'est pas le calme", () => {
   // Mutations : `n500 > 0` → `n500 >= 2` → le plantage quotidien de 10 h (un par jour) ne sonne jamais → rougit ;
+  // la branche d'alerte du relais retirée → une tâche entièrement muette ne vaut qu'une attention → rougit ;
+  // `FONCTIONS_TACHES_MAX` ignoré (toutes les tâches écrites) → la ligne dépasse sa borne → rougit ;
   // le relais compté comme un plantage (`n500 + relais`) → les 2 à 5 % ordinaires de la plateforme alertent → rougit ;
   // la branche `total === 0` retirée → une base qui n'appelle plus rien rend « ok » → rougit ;
   // le seuil des refus retiré → 96 appels refusés (secret désaccordé) rendent « ok » → rougit.
@@ -1145,8 +1171,22 @@ test("fonctions : UNE réponse 500 est une ALERTE qui nomme l'heure et les tâch
   assert.equal(signalFonctions({ ...sain, total: 20, nRelais: FONCTIONS_RELAIS_MIN - 1 }).etat, "ok");
   assert.equal(signalFonctions({ ...sain, nRelais: 9 }).etat, "ok");
   assert.ok(9 / 96 < FONCTIONS_RELAIS_PART && 10 / 96 >= FONCTIONS_RELAIS_PART);
+  // Quand le relais devient la règle, ce n'est plus du bruit : une fonction qui ne démarre plus ne répond que par lui.
+  // 24 sur 96 = la tâche de 15 min entièrement muette (25 %) → ALERTE ; 19 sur 96 (20 % non atteints) → attention.
+  const muette = signalFonctions({ ...sain, nRelais: 24 });
+  assert.equal(muette.etat, "alert", muette.texte);
+  assert.match(muette.geste, /une fonction Edge qui ne démarre plus/);
+  assert.equal(signalFonctions({ ...sain, nRelais: 19 }).etat, "warn");
+  assert.equal(signalFonctions({ ...sain, total: 12, nRelais: FONCTIONS_RELAIS_ALERTE_MIN - 1 }).etat, "warn", "9 sur 12 : la part y est, pas le nombre");
+  assert.ok(19 / 96 < FONCTIONS_RELAIS_ALERTE_PART && 24 / 96 >= FONCTIONS_RELAIS_ALERTE_PART);
   // Une alerte n'est jamais rabaissée par le relais, et le verdict porte le signal.
   assert.equal(signalFonctions({ ...sain, n500: 1, nRelais: 30 }).etat, "alert");
+  // La ligne tient sous 400 caractères au pire : trois tâches nommées au plus, de 40 caractères au plus.
+  const longue = "t" + "a".repeat(39), tropLongue = "t" + "a".repeat(40);
+  const pire = signalFonctions({ total: 1_000_000, n500: 1_000_000, nRelais: 500_000, nRefus: 1_000_000, sansReponse: 500_000, dernier500: "2026-12-21T09:00:07Z", taches: [longue, tropLongue, longue + "", "tache_b" + "b".repeat(33), "tache_c" + "c".repeat(33), "tache_d"] });
+  assert.equal((pire.texte.match(/tache_|taaaa/g) || []).length, FONCTIONS_TACHES_MAX, pire.texte);
+  assert.doesNotMatch(pire.texte, new RegExp(tropLongue));
+  assert.ok(("[ALERTE] fonctions — " + pire.texte).length <= 400, "ligne de " + ("[ALERTE] fonctions — " + pire.texte).length + " caractères");
   const v = verdictVeille({ fonctions: { ...sain, n500: 1, dernier500: "2026-12-21T09:00:07Z", taches: ["commercial_passage"] } }, Date.parse("2026-12-21T09:30:00Z"));
   assert.equal(v.titre, "[VEILLE] 1 alerte(s) : fonctions");
   // Zéro appel en 6 h : deux tâches appellent toutes les 5 et 15 min, ce n'est pas le calme.
@@ -1204,6 +1244,16 @@ test("petit effectif : les mesures EXÉCUTÉES contre une fausse API de gestion 
     assert.deepEqual(demandes, ["fonctionsAppels", "fonctionsTaches"]);
     assert.deepEqual(f.taches, ["commercial_passage"]);
     assert.equal(signalFonctions(f).etat, "alert");
+    // La lecture des tâches échoue (API en 400) : le plantage MESURÉ reste une alerte, sans nom de tâche.
+    // Mutation : le `try` retiré autour de la seconde lecture → la mesure entière lève, le signal devient `unknown` → rougit.
+    reponses = { fonctionsAppels: [{ total: 96, n500: 4, nRelais: 0, nRefus: 40, sansReponse: 0, dernier500: "2026-12-21T09:00:07Z" }] };
+    const brute = globalThis.fetch;
+    globalThis.fetch = async (url, options) => (JSON.parse(options.body).query === SQL.fonctionsTaches ? new Response("{}", { status: 400 }) : brute(url, options));
+    try {
+      const sansTaches = await mesurerFonctions(env);
+      assert.deepEqual([sansTaches.n500, sansTaches.nRefus, sansTaches.taches], [4, 40, []]);
+      assert.equal(signalFonctions(sansTaches).etat, "alert");
+    } finally { globalThis.fetch = brute; }
     // Une table vide (pg_net ne garde plus rien) : des zéros lisibles, et une attention — pas une mesure illisible.
     reponses = { fonctionsAppels: [{ total: 0, n500: 0, nRelais: 0, nRefus: 0, sansReponse: 0, dernier500: null }] };
     assert.equal(signalFonctions(await mesurerFonctions(env)).etat, "warn");
@@ -1241,7 +1291,8 @@ test("petit effectif : ce que les requêtes ont le droit de rendre — un compte
   assert.match(SQL.codeDefauts, /not like '%passio-e2e\.test'/);
   assert.match(SQL.codeDefauts, /u\.deleted_at is null and u\.email_confirmed_at is not null/);
   assert.match(SQL.codeDefauts, /interval '30 days'/);
-  assert.match(SQL.codeDefauts, /!~\* 'extension:\/\/\|user-script:\|webkit-masked-url:'/);
+  assert.equal((SQL.codeDefauts.match(/!~\* 'extension:\/\/\|user-script:\|webkit-masked-url:'/g) || []).length, 3, "la source, et les deux premières lignes de la pile");
+  assert.match(SQL.codeDefauts, /split_part\(coalesce\(e\.stack, ''\), chr\(10\), 2\)/);
   assert.match(SQL.codeDefauts, new RegExp(`where g\\.rang <= ${CODE_GENRES_PAR_COMPTE}\\s+group by 1, 2 order by max\\(g\\.quand\\) desc limit ${CODE_LIGNES_MAX}$`));
   assert.ok(CODE_GENRES_PAR_COMPTE === 5 && CODE_LIGNES_MAX === 200);
   assert.doesNotMatch(SQL.codeDefauts, /\\/, "aucune barre oblique inverse : le motif part tel quel dans du JSON");
