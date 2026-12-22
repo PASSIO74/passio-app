@@ -2509,6 +2509,10 @@ var passioMediaProteges = (function () {
   var IMAGE_NEUTRE="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
   var cacheGate=Promise.resolve();
   function erreur() { return new Error("media_protege_indisponible"); }
+  var imageHorsEcran = erreur();
+  function verifierCibles(element, imageAdmise) {
+    if ((element && !proche(element)) || (imageAdmise && !imageAdmise())) throw imageHorsEcran;
+  }
   function compte() { return typeof MY_UID === "string" && new RegExp("^" + UUID + "$", "i").test(MY_UID) ? MY_UID : null; }
   function parser(value) {
     if (typeof value !== "string" || value.indexOf("https://media.passio.invalid/private-media/") !== 0) return null;
@@ -2900,11 +2904,15 @@ var passioMediaProteges = (function () {
     var timer = setTimeout(function () { abort.abort(); }, 120000);
     try {
       var auth = await session();
-      if (capture !== epoch || abort.signal.aborted || (kind==="image"&&element&&!proche(element)) || (imageAdmise&&!imageAdmise())) throw erreur();
+      if (capture !== epoch || abort.signal.aborted) throw erreur();
       if (kind === "image") {
+        verifierCibles(element, imageAdmise);
         // Photo publique gardée : peinte tout de suite, PROVISOIRE jusqu'à la confirmation du compte.
         var garde = await cpLire(path);
+        // Pendant la lecture IndexedDB, le fil a pu défiler. Revérifier toutes
+        // les cibles du travail partagé avant de demander des octets au courtier.
         if (capture !== epoch || abort.signal.aborted) throw erreur();
+        verifierCibles(element, imageAdmise);
         if (garde) {
           var provisoire = { url: URL.createObjectURL(garde), bytes: garde.size, path: path, cibles: [], provisoire: true };
           cible(provisoire, element, attribut); ranger(path, provisoire); cpStats.peintes++;
@@ -2933,7 +2941,12 @@ var passioMediaProteges = (function () {
       if (kind === "image") { ranger(path, entry); cpProposer(path, chunks, mime, bytes, auth.mode);
       } else media.entry = entry;
       return entry.url;
-    } catch (_) { abort.abort(); if(reader)reader.cancel().catch(function () {});else if(response&&response.body)response.body.cancel().catch(function () {}); throw erreur(); }
+    } catch (echec) {
+      abort.abort();
+      if(reader)reader.cancel().catch(function () {});else if(response&&response.body)response.body.cancel().catch(function () {});
+      // Ne laisser sortir que le report interne ou une erreur neutralisée.
+      throw echec === imageHorsEcran ? imageHorsEcran : erreur();
+    }
     finally { controles.delete(abort); clearTimeout(timer); if (kind === "image") volImages -= bytes; }
   }
   function pompe() {
@@ -2980,10 +2993,61 @@ var passioMediaProteges = (function () {
     if (travail.demarrer) { var demarrer=travail.demarrer; travail.demarrer=null; demarrer(); }
     return chargement;
   }
-  async function jouer(element, value, volontaire) {
-    var capture = epoch;
-    try { var url = await charger(value, "media", element); if(capture!==epoch || !element.isConnected) throw erreur(); element.src = url; return lancerVideoPublique(element, volontaire); }
-    catch (_) { if (typeof videoPubliqueBouton === "function") videoPubliqueBouton(element, true); return false; }
+  // UNE lecture réseau par vidéo demandée (2026-12-22). Tant que le téléchargement
+  // de CETTE vidéo est en vol, « ▶ Lire » reste affiché : sur un réseau mobile lent
+  // on rappuie, et chaque appui (comme chaque relance de l'autoplay des bobines)
+  // abandonnait la lecture en cours pour repartir de zéro — la même vidéo payée
+  // deux, trois fois. Une demande identique (même élément, même chemin, même époque,
+  // et toujours LE média courant) rejoint désormais la lecture en vol.
+  // ⚠️ Rien n'est gardé : la jonction ne vit que le temps du téléchargement. Une
+  // lecture terminée puis arrêtée repasse par le courtier, droits relus, comme avant.
+  // Un appui explicite garde la priorité sur toute relance automatique.
+  function jouer(element, value, volontaire) {
+    var path = route(value), uid = compte(), lecture = media && media.lecture;
+    if (lecture && lecture.epoch === epoch && !media.abort.signal.aborted && lecture.element === element
+        && lecture.path === path && lecture.uid === uid && element.isConnected) {
+      lecture.volontaire = lecture.volontaire || volontaire;
+      return lecture.promesse;
+    }
+    lecture = { element: element, path: path, uid: uid, epoch: epoch, volontaire: volontaire };
+    lecture.promesse = jouerUneFois(lecture);
+    return lecture.promesse;
+  }
+  async function jouerUneFois(lecture) {
+    var element = lecture.element, avant = media, transfert;
+    try {
+      // telecharger remplace media avant son premier await. Un refus immédiat
+      // de charger (chemin ou session) laisse intact le transfert précédent.
+      var chargement = charger(lecture.path, "media", element);
+      if (media && media !== avant) {
+        transfert = media;
+        transfert.lecture = lecture;
+      }
+      var url = await chargement;
+      if (!transfert || transfert !== media) throw erreur();
+      if (lecture.epoch !== epoch || lecture.uid !== compte() || !element.isConnected
+          || route(element.getAttribute("data-video-public-src")) !== lecture.path) {
+        arreterLecture(element);
+        return false;
+      }
+      delete transfert.lecture;
+      element.src = url;
+      return lancerVideoPublique(element, lecture.volontaire);
+    } catch (_) {
+      if ((!transfert || transfert === media) && typeof videoPubliqueBouton === "function") videoPubliqueBouton(element, true);
+      return false;
+    } finally {
+      if (transfert) delete transfert.lecture;
+    }
+  }
+  // Un changement de carte ou d'écran pendant le téléchargement l'arrête
+  // aussi avant l'apparition de src. Aucun autre élément n'est interrompu.
+  function arreterLecture(element) {
+    if (!media || !media.lecture || media.lecture.element !== element) return;
+    media.abort.abort();
+    retirer(media.entry);
+    media = null;
+    mediaSeq++;
   }
   function pret(element) { return element && element.getAttribute("data-pmp-epoch") === String(epoch) && /^blob:/.test(element.getAttribute("src") || ""); }
   function chargerVisuel(el,attribut){
@@ -2997,7 +3061,15 @@ var passioMediaProteges = (function () {
         el.setAttribute(attribut,u);if(el._pmpEssais)delete el._pmpEssais[attribut];delete el._pmpEvince;enAttente.delete(el);
         if(el.getAttribute("aria-label")==="Média indisponible")el.removeAttribute("aria-label");
       }
-    },function(){
+    },function(echec){
+      if(capture!==epoch||!el.isConnected||!el._pmpReferences||el._pmpReferences[attribut]!==src)return;
+      // L'observateur reprendra le chargement au retour de la carte. Un
+      // défilement ne consomme aucun des essais réservés aux pannes réseau.
+      if(echec===imageHorsEcran){
+        if(el._pmpEssais)delete el._pmpEssais[attribut];
+        if(proche(el))setTimeout(function(){if(capture===epoch)chargerVisuel(el,attribut);},0);
+        return;
+      }
       el.setAttribute("aria-label","Média indisponible");
       // Un échec passager (courtier froid, réseau qui décroche) laissait la carte vide
       // jusqu'au prochain défilement. Deux reprises bornées, seulement si l'image est
@@ -3154,7 +3226,7 @@ var passioMediaProteges = (function () {
     monter(document);
   }
   return { parser:parser, local:local, route:route, contextualiser:contextualiser, invalider:invalider, authChanged:authChanged, session:session,
-    charger:charger, jouer:jouer, pret:pret, installer:installer,avecSession:avecSession,capacites:capacites,
+    charger:charger, jouer:jouer, arreterLecture:arreterLecture, pret:pret, installer:installer,avecSession:avecSession,capacites:capacites,
     capture:function(){return {uid:compte(),epoch:epochIdentite};},courant:function(c){return !!c&&c.uid===compte()&&c.epoch===epochIdentite;},
     surInvalidation:function(f){if(typeof f==="function")invalidations.push(f);},
     purgerCaches:purgerCaches,
@@ -5864,6 +5936,7 @@ function lireVideoPubliqueBouton(bouton, evenement) {
 
 function arreterVideoPublique(video) {
   if (!video) return;
+  passioMediaProteges.arreterLecture(video);
   video.dataset.videoPublicLecture = String((Number(video.dataset.videoPublicLecture) || 0) + 1);
   try { video.pause(); } catch (e) {}
   delete video.dataset.videoPublicVolontaire;

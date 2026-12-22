@@ -111,6 +111,34 @@ test.describe('medias proteges client synthetique',()=>{
     const compte=(page,magasin)=>page.evaluate(magasin=>new Promise(ok=>{const r=indexedDB.open('passio_photos_publiques_v1');r.onsuccess=()=>{const db=r.result;if(!db.objectStoreNames.contains(magasin)){db.close();ok(-1);return;}const q=db.transaction(magasin).objectStore(magasin).count();q.onsuccess=()=>{db.close();ok(q.result);};};}),magasin);
     const garder=async(page,srv)=>{await poser(page,v(srv.A,'public'),'pub');await peinte(page,'pub');await expect.poll(async()=>(await etat(page)).posees,{timeout:8000}).toBe(1);};
 
+    for (const partage of [false,true]) test('défilement pendant la consultation du cache '+(partage?'avec une seconde carte visible':'sans autre cible'),async({page})=>{
+      const url=v(srv.A,'public'),vus=suivre(page,url);
+      // Reproduire le défilement au point précis où la lecture IndexedDB est partie.
+      await page.evaluate(({url,partage})=>{
+        const get=IDBObjectStore.prototype.get;
+        IDBObjectStore.prototype.get=function(k){
+          const req=get.call(this,k);
+          if(k===location.origin+url&&this.name==='images'){
+            IDBObjectStore.prototype.get=get;
+            document.querySelector('#premiere').style.transform='translateY(20000px)';
+            window.decalee=true;
+          }
+          return req;
+        };
+        for(const id of partage?['premiere','seconde']:['premiere']){
+          const i=document.createElement('img');i.id=id;i.style.cssText='width:40px;height:40px';
+          passioMediaProteges.poserImage(i,url);document.querySelector('#content').append(i);
+        }
+      },{url,partage});
+      await page.waitForFunction(()=>window.decalee&&!document.querySelector('#premiere')._pmpChargements?.src);
+      if(partage)await peinte(page,'seconde');
+      expect(vus.filter(x=>!x.range)).toHaveLength(partage?1:0);
+      expect(await page.locator('#premiere').evaluate(i=>[i.getAttribute('aria-label'),i._pmpEssais?.src||0])).toEqual([null,0]);
+      await page.locator('#premiere').evaluate(i=>{i.style.transform='';document.dispatchEvent(new Event('scroll'));});
+      await peinte(page,'premiere');
+      expect(vus.filter(x=>!x.range)).toHaveLength(1);
+    });
+
     test('gardee apres preuve SANS jeton, repeinte sans retelechargement, confirmee par le compte ; jamais une privee ni un original',async({page})=>{
       const vus=suivre(page,v(srv.A,'public')),jeton=await page.evaluate(async()=>(await supa.auth.getSession()).data.session.access_token);
       await poser(page,v(srv.A,'private'),'priv');await poser(page,`/private-media/posts/public/${srv.A}/original`,'orig');await poser(page,`/private-media/stories/public/${srv.A}/v720`,'story');
