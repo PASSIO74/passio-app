@@ -11953,21 +11953,28 @@ let _lectureListeSorties = null;
 
 function lectureListeSortiesConfirmee() {
   return navigator.onLine !== false && _lectureListeSorties !== null &&
-    _lectureListeSorties.etat === state && _lectureListeSorties.compte === MY_UID;
+    _lectureListeSorties.session.actuelle();
 }
 
 // Avis « liste peut-être pas à jour » (2026-11-27) : posé en tête de la liste
 // quand la dernière lecture a échoué, l'écran étant affiché et le réseau
 // annoncé présent ; reposé par `renderIRL` tant que l'échec dure. Pas de toast :
 // la relecture part aussi au retour au premier plan, il se répéterait.
-let _lectureSortiesEnEchec = false;
+let _lectureSortiesEnEchec = null;
+function reessayerLectureSorties() {
+  if (!_lectureSortiesEnEchec?.session.actuelle() || navigator.onLine === false || !_irlEcranVisible()) return;
+  // Le démarrage différé peut déjà relire sous l'avis. Seul un appui sur
+  // « Réessayer » réserve une relance, même si on appuie plusieurs fois.
+  if (_evenementsLectureEnVol) _lectureSortiesEnEchec.reessayer = true;
+  else rafraichirEvenements(true);
+}
 function avisLectureSortiesEchec() {
   const liste = document.getElementById("eventList");
-  if (!_lectureSortiesEnEchec || !liste || navigator.onLine === false || !_irlEcranVisible()) return;
+  if (!_lectureSortiesEnEchec?.session.actuelle() || !liste || navigator.onLine === false || !_irlEcranVisible()) return;
   if (liste.querySelector("#irlAvisLecture")) return;
   liste.insertAdjacentHTML("afterbegin",
     '<div class="irl-avis-exemples" id="irlAvisLecture" role="status"><p>La liste n\'a pas pu être mise à jour.</p>'
-    + '<button type="button" class="btn ghost" onclick="rafraichirEvenements(true)">Réessayer</button></div>');
+    + '<button type="button" class="btn ghost" onclick="reessayerLectureSorties()">Réessayer</button></div>');
 }
 
 function retirerAvisSortiesExemples() {
@@ -11991,19 +11998,21 @@ async function rafraichirEvenements(force, apresLecture) {
   if (_evenementsLectureEnVol) return false;
   const pas = (typeof delaiDeleste === "function") ? delaiDeleste(EVENEMENTS_RAFRAICHIR_MS) : EVENEMENTS_RAFRAICHIR_MS;
   if (!force && Date.now() - _evenementsLusA < pas) return false;
+  // La session distingue aussi un aller-retour A → B → A avec le même état.
+  const lecture = { etat: state, compte: MY_UID, session: passioParticipation() };
+  let reessayer = false;
   _evenementsLectureEnVol = true;
   _evenementsLusA = Date.now();
-  const lecture = { etat: state, compte: MY_UID };
   retirerAvisSortiesExemples();
   try {
     const evs = await supaLoadEvents(null, null, true);
-    if (lecture.etat !== state || lecture.compte !== MY_UID) return false;
+    if (!lecture.session.actuelle()) return false;
     let change = fusionnerEvenementsServeur(evs);
     try { if (await _rafraichirMesReponses(lecture)) change = true; }
     catch (e) { if (typeof diagLog === "function") diagLog("mes réponses : relecture — " + (e && e.message)); }
-    if (lecture.etat !== state || lecture.compte !== MY_UID) return false;
+    if (!lecture.session.actuelle()) return false;
     _lectureListeSorties = lecture;
-    _lectureSortiesEnEchec = false;
+    _lectureSortiesEnEchec = null;
     document.getElementById("irlAvisLecture")?.remove();
     if (evs && evs.length && typeof apresLecture === "function") apresLecture(evs);
     const irl = document.getElementById("screen-irl");
@@ -12026,17 +12035,24 @@ async function rafraichirEvenements(force, apresLecture) {
     // les seuls exemples, sans même leur avis) sans rien dire, et l'horodatage
     // posé AVANT la lecture interdisait toute relecture pendant 60 s. On relit
     // à la prochaine entrée, et l'écran le dit, avec de quoi réessayer.
-    if (lecture.etat === state && lecture.compte === MY_UID) {
+    if (lecture.session.actuelle()) {
       _evenementsLusA = 0;
-      _lectureSortiesEnEchec = true;
+      reessayer = _lectureSortiesEnEchec?.session === lecture.session && _lectureSortiesEnEchec.reessayer;
+      _lectureSortiesEnEchec = lecture;
       avisLectureSortiesEchec();
     }
     return false;
   } finally {
     _evenementsLectureEnVol = false;
+    if (_lectureSortiesEnEchec && !_lectureSortiesEnEchec.session.actuelle()) {
+      _lectureSortiesEnEchec = null;
+      document.getElementById("irlAvisLecture")?.remove();
+    }
     if (_relireSortiesApresReconnexion) {
       _relireSortiesApresReconnexion = false;
       if (navigator.onLine && _irlEcranVisible() && !lectureListeSortiesConfirmee()) rafraichirEvenements(true);
+    } else if (reessayer && navigator.onLine !== false && _irlEcranVisible()) {
+      rafraichirEvenements(true);
     }
   }
 }
