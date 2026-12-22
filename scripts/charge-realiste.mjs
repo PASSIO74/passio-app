@@ -163,7 +163,20 @@ export async function executer(options) {
       current.diagnosticTransport = { etape: etapeRequete,
         interruption: originesInterruption.get(controller) || "AUCUNE", signalInterrompu: controller.signal.aborted };
       current.motif = motifSur(e);
-      throw new Error(current.motif);
+      const echec = new Error(current.motif);
+      // Le motif générique couvre aussi des erreurs locales. Ne jamais le
+      // prendre pour preuve d'une coupure, ni propager le détail de fetch.
+      if (phase === "nettoyage" && nom.startsWith("nettoyage_") && chemin.startsWith("/rest/v1/") &&
+          (methode === "GET" || methode === "DELETE") &&
+          (etapeRequete === "ATTENTE_ENTETES" || etapeRequete === "LECTURE_CORPS") &&
+          (current.status === null || (current.status >= 200 && current.status < 300))) {
+        const origine = current.diagnosticTransport.interruption;
+        const transitoires = ["ECONNRESET", "EPIPE", "ETIMEDOUT", "EAI_AGAIN", "UND_ERR_SOCKET",
+          "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT"];
+        echec.coupureNettoyage = origine === "ECHEANCE_12_S" ||
+          (origine === "AUCUNE" && transitoires.includes(e?.cause?.code ?? e?.code));
+      }
+      throw echec;
     } finally {
       clearTimeout(timer); controleurs.delete(controller);
       current.ms = Math.round(performance.now() - depart); mesures.push(current);
@@ -206,15 +219,32 @@ export async function executer(options) {
   async function supprimer(nom, table, params, min = 0) {
     // Lire seulement les clés du périmètre exact du run, puis supprimer une
     // ligne par appel. Aucun DELETE de 120 likes en une transaction.
+    async function cibler(operation, filtre, options) {
+      // Même filtre et même budget à chaque tentative. Un DELETE déjà
+      // effectué dont la réponse a été perdue peut rendre zéro ligne.
+      const pauses = [250, 750];
+      for (let essai = 0; ; essai++) {
+        if (options.methode === "DELETE") await cadencer(table, "DELETE");
+        if (essai && arret === "INTERRUPTION") throw new Error(arret);
+        try { return await rest(operation, table, filtre, options); }
+        catch (e) {
+          if (!e.coupureNettoyage || essai >= pauses.length || arret === "INTERRUPTION" ||
+              !["id", "conv_id", "post_id", "user_id"].some(c => /^in\.\([^)]+\)$/.test(params[c]))) throw e;
+          nettoyageBudget.verifier();
+          await sleep(pauses[essai]);
+          if (arret === "INTERRUPTION") throw e;
+          nettoyageBudget.verifier();
+        }
+      }
+    }
     const cles = { post_likes: ["post_id", "user_id"], conv_reads: ["conv_id", "user_id"],
       conv_members: ["conv_id", "user_id"], user_state: ["user_id"] }[table] || ["id"];
-    const lignes = await rest(nom + "_cles", table, { ...params, select: cles.join(","), limit: "1000" }, { attentes: attendreTableau(min, cles) });
+    const lignes = await cibler(nom + "_cles", { ...params, select: cles.join(","), limit: "1000" }, { attentes: attendreTableau(min, cles) });
     if (lignes.length >= 1000) throw new Error("NETTOYAGE_PERIMETRE_TROP_GRAND");
     const sorties = [];
     for (const ligne of lignes) {
-      await cadencer(table, "DELETE");
       const filtre = { ...params, ...Object.fromEntries(cles.map(c => [c, `eq.${ligne[c]}`])) };
-      sorties.push(...await rest(nom, table, filtre, { methode: "DELETE", extra: { Prefer: "return=representation" }, attentes: attendreTableau(0, []) }));
+      sorties.push(...await cibler(nom, filtre, { methode: "DELETE", extra: { Prefer: "return=representation" }, attentes: attendreTableau(0, []) }));
     }
     return sorties;
   }
