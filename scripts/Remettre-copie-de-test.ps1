@@ -1,23 +1,36 @@
 # PASSIO - remettre la COPIE DE TEST (staging) au niveau de la vraie base, d'un double-clic.
 # C'est le geste que demande la note GitHub [COPIE DE TEST] (docs/STAGING.md). Les deux fichiers
-# Remettre-copie-de-test.* sont aussi poses dans Desktop\PASSIO : ils ne dependent pas de leur dossier.
+# Remettre-copie-de-test.* sont aussi poses a la racine de Desktop\PASSIO.
 # La vraie base n'est que LUE. Seule la copie de test est modifiee. Relancable sans risque.
 $ErrorActionPreference = "Continue"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$depot = "$env:USERPROFILE\Desktop\PASSIO"
-$wt = "$env:USERPROFILE\Desktop\PASSIO-copie-test"
-$outil = "scripts/recaler-copie-test.mjs"
-$rapport = "$depot\.passio\tmp\recalage-copie-test.txt"
 
-# Un dossier de travail a part : le depot principal, et ce qui y est en cours, ne bougent pas.
-Set-Location $depot
-git fetch origin main
-if (Test-Path $wt) { Set-Location $wt; git checkout --detach origin/main } else { git worktree add --detach $wt origin/main; Set-Location $wt }
-if (($LASTEXITCODE -ne 0) -or -not (Test-Path $outil)) { Write-Host "Copie de travail impossible : rien n'est fait." -ForegroundColor Red; Read-Host "Entree pour fermer"; exit 1 }
+function Arreter($texte) { Write-Host "`n$texte" -ForegroundColor Red; Read-Host "Entree pour fermer"; exit 1 }
+
+# Le depot est celui ou se trouve ce fichier : il peut changer de place.
+$depot = git -C "$PSScriptRoot" rev-parse --show-toplevel
+if (-not $depot) { Arreter "Dossier PASSIO introuvable : rien n'est fait." }
+$tmp = "$depot/.passio/tmp/recalage"
+$outil = "$tmp/outil"
+$rapport = "$depot/.passio/tmp/recalage-copie-test.txt"
+
+# L'outil est extrait de la derniere version en ligne, a part : ni le depot, ni ce qui y est en cours, ne bougent.
+# Pas de dossier de travail git : deplace, il ne se retrouve plus (22/12).
+git -C "$depot" fetch origin main
+$ref = "origin/main"
+New-Item -ItemType Directory -Force $tmp | Out-Null
+if (Test-Path $outil) { Remove-Item -Recurse -Force $outil }
+git -C "$depot" archive --format=zip -o "$tmp/outil.zip" $ref scripts/recaler-copie-test.mjs scripts/lib migrations
+if ($LASTEXITCODE -ne 0) { Arreter "Outil introuvable dans $ref : rien n'est fait." }
+Expand-Archive -Path "$tmp/outil.zip" -DestinationPath $outil -Force
+if (-not (Test-Path "$outil/scripts/recaler-copie-test.mjs")) { Arreter "Outil non extrait : rien n'est fait." }
 
 Write-Host "`n== Copie de test : remise a niveau ==" -ForegroundColor Cyan
-node $outil --appliquer --attendre-ci --rapport $rapport
-if ($LASTEXITCODE -eq 0) {
+$debut = Get-Date
+node "$outil/scripts/recaler-copie-test.mjs" --appliquer --attendre-ci --rapport "$rapport"
+$code = $LASTEXITCODE
+# Un compte rendu neuf, sinon l'outil n'a pas tourne : un code 0 ne suffit pas.
+if (($code -eq 0) -and (Test-Path $rapport) -and ((Get-Item $rapport).LastWriteTime -ge $debut)) {
   Write-Host "`nFini : la copie de test a la meme structure que la vraie base." -ForegroundColor Green
 } else {
   Write-Host "`nPas termine. La vraie base n'a pas ete touchee." -ForegroundColor Yellow

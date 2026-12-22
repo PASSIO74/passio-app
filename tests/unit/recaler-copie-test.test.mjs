@@ -235,3 +235,34 @@ test("ce qui est retiré est archivé avec de quoi le recréer", () => {
   assert.deepEqual(p.instructions, ["drop function public.essai()"]);
   assert.equal(archiveAvant(p.retires), "-- fonction public.essai()\nCREATE FUNCTION public.essai() …;\n");
 });
+
+test("le double-clic extrait l'outil avec TOUT ce qu'il importe, sans dossier de travail git ni accent", () => {
+  // 22/12 : le deuxième double-clic a échoué, « missing but already registered worktree » — le dossier avait changé de place.
+  const ps1 = fs.readFileSync("scripts/Remettre-copie-de-test.ps1", "utf8"), code = ps1.replace(/^\s*#.*$/gm, "");
+  assert.doesNotMatch(code, /worktree|checkout|\bpull\b|reset|stash/, "ni le dépôt, ni ce qui y est en cours, ne bougent");
+  for (const f of ["scripts/Remettre-copie-de-test.ps1", "scripts/Remettre-copie-de-test.cmd"]) assert.match(fs.readFileSync(f, "utf8"), /^[\x00-\x7F]*$/, f + " : PowerShell 5.1 lit un .ps1 sans BOM en ANSI");
+  // Mutation : importer dans l'outil un fichier hors de scripts/lib → il manquerait sur le poste → rougit.
+  const chemins = /archive --format=zip -o \S+ \$ref (.+)$/m.exec(code)[1].trim().split(" ");
+  const vus = new Set(), pile = ["scripts/recaler-copie-test.mjs"];
+  while (pile.length) {
+    const f = pile.pop();
+    if (vus.has(f)) continue;
+    vus.add(f);
+    assert.ok(chemins.some((c) => f === c || f.startsWith(c + "/")), f + " n'est pas dans l'archive : " + chemins.join(" "));
+    for (const [, cible] of fs.readFileSync(f, "utf8").matchAll(/(?:from|import)\s*\(?\s*["'](\.{1,2}\/[^"']+)["']/g)) pile.push(path.posix.join(path.posix.dirname(f), cible));
+  }
+  assert.ok(vus.size > 3, "la fermeture des imports est bien suivie : " + [...vus].join(", "));
+  // « Fini » demande un compte rendu NEUF : un outil qui n'aurait rien exécuté sort aussi en 0.
+  assert.match(code, /\$code -eq 0\) -and \(Test-Path \$rapport\) -and \(\(Get-Item \$rapport\)\.LastWriteTime -ge \$debut\)/);
+  assert.match(code, /--appliquer --attendre-ci --rapport "\$rapport"/);
+});
+
+test("lancé depuis un dossier lié, l'outil s'exécute quand même, et range ses traces à côté du compte rendu", () => {
+  // Mutation : comparer les chemins sans les résoudre → rien ne s'exécute, code 0 → rougit.
+  const d = dossier(), lien = path.join(d, "lien");
+  fs.symlinkSync(path.resolve("scripts"), lien, "dir");
+  const r = spawnSync(process.execPath, [path.join(lien, "recaler-copie-test.mjs"), "--rapport", path.join(d, "compte-rendu.txt"), "--inconnu"], { encoding: "utf8", env: { ...process.env, GITHUB_ACTIONS: "" } });
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(fs.readFileSync(path.join(d, "compte-rendu.txt"), "utf8"), /argument inconnu : --inconnu[\s\S]*Code de sortie : 2/);
+  assert.match(fs.readFileSync("scripts/recaler-copie-test.mjs", "utf8"), /dossier: join\(rapport \? dirname\(resolve\(rapport\)\)/);
+});

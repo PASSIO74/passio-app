@@ -35,7 +35,7 @@
 // ⚠️ UN POSTE, JAMAIS LA CI (ADR-012, canal ③) : c'est du DDL.
 // ═══════════════════════════════════════════════════════════════════════════
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -139,8 +139,9 @@ export async function recaler(options) {
   return { code: apres.egales ? 0 : 3, ecarts: apres, sql };
 }
 
-// Comparé en minuscules : Windows ne distingue pas « C:\\Users\\Benjamin » de « C:\\Users\\BENJAMIN ».
-if (process.argv[1] && fileURLToPath(import.meta.url).toLowerCase() === resolve(process.argv[1]).toLowerCase()) {
+/** Lancé directement ? Chemins réels (Node résout les liens du script principal), en minuscules (Windows ne les distingue pas). */
+function lanceIci() { try { return realpathSync(fileURLToPath(import.meta.url)).toLowerCase() === realpathSync(process.argv[1]).toLowerCase(); } catch (e) { return false; } }
+if (lanceIci()) {
   const args = process.argv.slice(2), lignes = [];
   const iRapport = args.indexOf("--rapport");
   const rapport = iRapport >= 0 ? args[iRapport + 1] : null;
@@ -153,7 +154,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url).toLowerCase() === resolve(
     const date = new Date().toISOString();
     dire(`Remise à niveau de la copie de test — ${date}`);
     code = (await recaler({ appliquer: args.includes("--appliquer"), attendre: args.includes("--attendre-ci"), ecraserEssai: args.includes("--ecraser-essai"), c: canal(lireJeton()),
-      dossier: join(RACINE, ".passio", "tmp", "recalage", date.slice(0, 19).replace(/[:T]/g, "-")), dire })).code;
+      // À côté du compte rendu : l'outil lui-même peut vivre dans un dossier qu'on efface (Remettre-copie-de-test.ps1).
+      dossier: join(rapport ? dirname(resolve(rapport)) : join(RACINE, ".passio", "tmp"), "recalage", date.slice(0, 19).replace(/[:T]/g, "-")), dire })).code;
   } catch (e) {
     dire(`❌ ${e instanceof Refus ? "refusé" : "échec"} : ${String((e && e.message) || e).slice(0, 700)}`);
     dire(e && e.incertain ? "Réponse perdue : la copie a peut-être été changée. Relance : l'outil relit les deux bases et ne refait que ce qui manque." : "Rien n'a été changé sur la copie si la transaction n'est pas dite « validée » plus haut.");
