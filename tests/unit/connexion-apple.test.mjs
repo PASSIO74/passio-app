@@ -1,0 +1,170 @@
+// « Continuer avec Apple » (2026-12-21) — exigé par l'App Store (règle 4.8). Le bloc est lu dans
+// js/app-02-state-utils.js tel qu'il est servi, puis exécuté seul avec des doublures.
+//   ① hors de l'application iPhone : bouton caché, et un appel ne part nulle part ;
+//   ② création de compte sans la case cochée : refus, RIEN ne part vers l'application ;
+//   ③ connexion : l'application ne reçoit que l'EMPREINTE du nombre, Supabase reçoit le nombre ;
+//      le drapeau de retour est posé, AUCUN accord n'est mémorisé (AUTH-03) ;
+//   ④ création avec la case : l'accord est mémorisé avec les versions en vigueur ;
+//   ⑤ fenêtre d'Apple refermée : ni message, ni drapeau ;
+//   ⑥ refus de Supabase : les deux clés transitoires sont retirées, un message s'affiche ;
+//   ⑦ session obtenue sans écouteur SIGNED_IN (session déjà là au démarrage) : la page se recharge ;
+//      avec l'écouteur, elle ne se recharge pas une seconde fois.
+//   ⑧ onglet changé pendant que la fenêtre d'Apple s'ouvre : aucun accord fabriqué ;
+//   ⑨ app-08 : l'écriture d'état est fermée AVANT l'attente du consentement ;
+//   ⑩ app-08 : un compte Apple neuf attend l'accord avant la création de son profil, comme Google.
+// Mutations éprouvées : envoyer le nombre à l'application au lieu de l'empreinte (③ rougit),
+// mémoriser l'accord en connexion (③), ne pas retirer le drapeau sur refus (⑥).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import vm from "node:vm";
+import { webcrypto, createHash } from "node:crypto";
+
+const app02 = fs.readFileSync("js/app-02-state-utils.js", "utf8");
+const debut = app02.indexOf("function appleDisponible()");
+const fin = app02.indexOf("// L'écran de connexion peut être peint avant tout changement d'onglet.");
+assert.ok(debut > 0 && fin > debut, "le bloc « Continuer avec Apple » est introuvable dans app-02");
+
+function banc({ ios = true, mode = "signin", coche = false, reponse = { jeton: "JETON" }, erreurSupa = null, ecouteurPresent = false } = {}) {
+  const b = { messages: [], postes: [], supa: [], stock: new Map(), amene: 0, exceptions: [], recharges: 0 };
+  const ecouteurs = new Map();
+  const bouton = { style: { display: "none" } };
+  const window = {
+    addEventListener: (n, f) => ecouteurs.set(n, f),
+    removeEventListener: (n) => ecouteurs.delete(n),
+  };
+  if (ios) {
+    window.PASSIO_IOS = { apple: true };
+    window.webkit = { messageHandlers: { passio: { postMessage: (m) => {
+      b.postes.push(m);
+      setTimeout(() => { const f = ecouteurs.get("passio-apple"); if (f) f({ detail: reponse }); }, 0);
+    } } } };
+  }
+  const bac = {
+    window, console, setTimeout, clearTimeout, Promise, Uint8Array, Array, JSON, Date, TextEncoder, crypto: webcrypto,
+    document: { getElementById: (id) => id === "authAppleBtn" ? bouton : id === "authConsent" ? { checked: coche } : null },
+    localStorage: { setItem: (k, v) => b.stock.set(k, v), removeItem: (k) => b.stock.delete(k), getItem: (k) => b.stock.get(k) ?? null },
+    // `ecouteurPresent` : l'écouteur SIGNED_IN d'app-08 consomme le drapeau pendant l'échange.
+    supa: { auth: { signInWithIdToken: async (a) => { b.supa.push(a); if (ecouteurPresent && !erreurSupa) b.stock.delete("passio_oauth_pending"); return { error: erreurSupa }; } } },
+    location: { reload: () => { b.recharges++; } },
+    _authMode: mode, PASSIO_CGU_VERSION: "cgu-test", PASSIO_CONFIDENTIALITE_VERSION: "conf-test",
+    _showAuthMsg: (t, type) => b.messages.push({ t, type }),
+    _amenerConsentementAuxYeux: () => { b.amene++; },
+    authHorsLigne: () => false,
+    rcRefusAuth: () => "refus", messagePanneAuth: () => null,
+    signalerExceptionAuth: (k, e) => { b.exceptions.push(String(e)); },
+  };
+  vm.createContext(bac);
+  vm.runInContext(app02.slice(debut, fin), bac);
+  b.bac = bac; b.bouton = bouton;
+  return b;
+}
+const sha = (t) => createHash("sha256").update(t).digest("hex");
+
+test("① hors de l'application iPhone : bouton caché, aucun départ", async () => {
+  const b = banc({ ios: false });
+  b.bac._majBoutonApple();
+  assert.equal(b.bouton.style.display, "none");
+  await b.bac.onbAppleAuth();
+  assert.equal(b.supa.length, 0);
+  assert.equal(b.messages.length, 1);
+  const i = banc({ ios: true });
+  i.bac._majBoutonApple();
+  assert.equal(i.bouton.style.display, "flex");
+});
+
+test("② création sans la case cochée : refus, rien ne part", async () => {
+  const b = banc({ mode: "signup", coche: false });
+  await b.bac.onbAppleAuth();
+  assert.equal(b.postes.length, 0);
+  assert.equal(b.supa.length, 0);
+  assert.equal(b.amene, 1);
+  assert.equal(b.stock.size, 0);
+});
+
+test("③ connexion : empreinte à l'application, nombre à Supabase, aucun accord mémorisé", async () => {
+  const b = banc({ mode: "signin" });
+  await b.bac.onbAppleAuth();
+  assert.equal(b.postes.length, 1);
+  assert.equal(b.postes[0].action, "apple");
+  assert.match(b.postes[0].nonce, /^[0-9a-f]{64}$/);
+  assert.equal(b.supa.length, 1);
+  assert.equal(b.supa[0].provider, "apple");
+  assert.equal(b.supa[0].token, "JETON");
+  assert.match(b.supa[0].nonce, /^[0-9a-f]{64}$/);
+  assert.notEqual(b.supa[0].nonce, b.postes[0].nonce, "l'application ne doit jamais recevoir le nombre lui-même");
+  assert.equal(sha(b.supa[0].nonce), b.postes[0].nonce);
+  assert.equal(b.stock.get("passio_oauth_pending"), "1");
+  assert.equal(b.stock.has("passio_oauth_cgu"), false);
+  assert.equal(b.messages.length, 0);
+});
+
+test("④ création avec la case : l'accord est mémorisé", async () => {
+  const b = banc({ mode: "signup", coche: true });
+  await b.bac.onbAppleAuth();
+  assert.equal(b.supa.length, 1);
+  const accord = JSON.parse(b.stock.get("passio_oauth_cgu"));
+  assert.equal(accord.cgu_version, "cgu-test");
+  assert.equal(accord.confidentialite_version, "conf-test");
+  assert.ok(!Number.isNaN(Date.parse(accord.cgu_accepted_at)));
+});
+
+test("⑤ fenêtre d'Apple refermée : ni message, ni drapeau", async () => {
+  const b = banc({ reponse: { erreur: "annule" } });
+  await b.bac.onbAppleAuth();
+  assert.equal(b.supa.length, 0);
+  assert.equal(b.messages.length, 0);
+  assert.equal(b.stock.size, 0);
+});
+
+test("⑥ refus de Supabase : clés transitoires retirées, message affiché", async () => {
+  const b = banc({ mode: "signup", coche: true, erreurSupa: { status: 400, message: "Unsupported provider" } });
+  await b.bac.onbAppleAuth();
+  assert.equal(b.stock.has("passio_oauth_pending"), false);
+  assert.equal(b.stock.has("passio_oauth_cgu"), false);
+  assert.equal(b.messages.length, 1);
+  assert.equal(b.messages[0].type, "error");
+  const sansJeton = banc({ reponse: { erreur: "echec" } });
+  await sansJeton.bac.onbAppleAuth();
+  assert.equal(sansJeton.supa.length, 0);
+  assert.equal(sansJeton.messages.length, 1);
+});
+
+test("⑦ sans écouteur SIGNED_IN, la page se recharge ; avec lui, non", async () => {
+  const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
+  const sans = banc({ mode: "signin" });
+  await sans.bac.onbAppleAuth();
+  assert.equal(sans.recharges, 0);
+  await attendre(950);
+  assert.equal(sans.recharges, 1);
+  const avec = banc({ mode: "signin", ecouteurPresent: true });
+  await avec.bac.onbAppleAuth();
+  await attendre(950);
+  assert.equal(avec.recharges, 0);
+  const refus = banc({ erreurSupa: { status: 400, message: "x" } });
+  await refus.bac.onbAppleAuth();
+  await attendre(950);
+  assert.equal(refus.recharges, 0);
+});
+
+test("⑧ l'onglet change pendant l'attente : la case non cochée ne devient pas un accord", async () => {
+  const b = banc({ mode: "signin", coche: false });
+  const depart = b.bac.onbAppleAuth();
+  b.bac._authMode = "signup";
+  await depart;
+  assert.equal(b.supa.length, 1);
+  assert.equal(b.stock.has("passio_oauth_cgu"), false);
+});
+
+const app08 = fs.readFileSync("js/app-08-ui-modals-tour.js", "utf8");
+test("⑨ retour OAuth : l'écriture d'état est fermée avant l'attente du consentement", () => {
+  const i = app08.indexOf('if (event === "SIGNED_IN" && _oauthEnAttente) {');
+  assert.ok(i > 0);
+  const garde = app08.indexOf("_exigerRestaurationAvantEcriture(_uidSession)", i);
+  const attente = app08.indexOf("await _poserConsentementOAuth()", i);
+  assert.ok(garde > i && garde < attente);
+});
+
+test("⑩ un compte Apple neuf attend l'accord avant la création de son profil", () => {
+  assert.match(app08, /provider === "google" \|\| user\?\.app_metadata\?\.provider === "apple"\) \{\s*if \(!user\.user_metadata\?\.cgu_accepted_at/);
+});

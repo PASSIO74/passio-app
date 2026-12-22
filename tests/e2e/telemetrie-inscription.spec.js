@@ -1067,14 +1067,14 @@ test.describe("Télémétrie — inscription, confirmation, connexion", () => {
     sansAdresse(evs);
   });
 
-  // MUTATION : retirer l'un des cinq appels → rouge. Sans ce cas, la fonction
-  // pourrait rester vivante et n'être appelée par PERSONNE — ou une sixième
+  // MUTATION : retirer l'un des six appels → rouge. Sans ce cas, la fonction
+  // pourrait rester vivante et n'être appelée par PERSONNE — ou une septième
   // porte naître avec un `kind` hors liste, que le filtre rendrait « autre ».
-  test("⑬ contrat de source : les cinq portes appellent signalerExceptionAuth, chacune sous son nom, et « pas de connexion » ne se dit plus sans condition", async () => {
+  test("⑬ contrat de source : les six portes appellent signalerExceptionAuth, chacune sous son nom, et « pas de connexion » ne se dit plus sans condition", async () => {
     const app02 = fs.readFileSync(SOURCE_APP02, "utf8");
     // Les APPELS (`…(x, e)`), pas la déclaration (`function …(kind, e) {`).
     const appels = [...app02.matchAll(/(?<!function )signalerExceptionAuth\(([^,()]+), e\)/g)].map((m) => m[1].trim());
-    expect(appels.slice().sort()).toEqual(['"google"', '"recover"', '"resend"', '"reset"', "_mode"]);
+    expect(appels.slice().sort()).toEqual(['"apple"', '"google"', '"recover"', '"resend"', '"reset"', "_mode"]);
 
     // Chaque porte porte SON nom : un `kind` recopié d'une porte à l'autre
     // fausserait le décompte sans rien casser.
@@ -1095,11 +1095,12 @@ test.describe("Télémétrie — inscription, confirmation, connexion", () => {
     expect(corps("async function onbForgotPassword() {", "function _showResendConfirmation(")).toContain('signalerExceptionAuth("recover", e)');
     expect(corps("async function onbResendConfirmation() {", "async function onbGoogleAuth() {")).toContain('signalerExceptionAuth("resend", e)');
     expect(corps("async function onbGoogleAuth() {", "async function _poserConsentementOAuth() {")).toContain('signalerExceptionAuth("google", e)');
+    expect(corps("async function onbAppleAuth() {", "async function _poserConsentementOAuth() {")).toContain('signalerExceptionAuth("apple", e)');
     expect(corps("function _showPasswordRecoveryUI() {", "function _showAuthMsg(")).toContain('signalerExceptionAuth("reset", e)');
 
     // Les noms écrits aux portes sont ceux de la liste fermée, sans reste.
     const liste = JSON.parse(app02.match(/const PORTES_EXCEPTION_AUTH = (\[[^\]]*\]);/)[1]);
-    expect(liste.slice().sort()).toEqual(["google", "recover", "resend", "reset", "signin", "signup"]);
+    expect(liste.slice().sort()).toEqual(["apple", "google", "recover", "resend", "reset", "signin", "signup"]);
 
     // « Pas de connexion internet » ne s'affiche qu'à un appareil qui se dit
     // hors ligne : par `authHorsLigne()` avant l'envoi, et par `messagePanneAuth`

@@ -50,6 +50,7 @@
 - 🌍 UN COMPTE NEUF NAÎT PUBLIC — décision du 2026-11-12, les comptes existants inchangés (2026-11-12)
 
 ---
+- 🍎 « CONTINUER AVEC APPLE » — application iPhone seulement (2026-12-21)
 
 ## 🤖 CAPTCHA TURNSTILE À L'INSCRIPTION — le client d'abord, l'interrupteur ensuite (2026-09-13)
 
@@ -1072,3 +1073,42 @@ Demande de Benjamin : « parcours d'inscription ». **Mesuré au canal ① le 01
 
 Verrou : `tests/unit/pages-publiques.test.mjs` (5).
 
+## 🍎 « CONTINUER AVEC APPLE » — application iPhone seulement (2026-12-21)
+
+Exigé par l'App Store (règle 4.8) dès qu'une connexion tierce (Google) est proposée.
+
+- Le bouton `#authAppleBtn` est CACHÉ par défaut. `_majBoutonApple` (app-02) ne le montre que si
+  l'application iPhone a posé `window.PASSIO_IOS.apple` et son relais `webkit.messageHandlers.passio`.
+  Sur le web et sur Android, il n'existe pas à l'écran.
+- `onbAppleAuth` demande un jeton d'identité à l'application (`ios/PASSIO/EcranPassio.swift`,
+  `ASAuthorizationAppleIDProvider`), puis `supa.auth.signInWithIdToken({ provider: "apple" })`.
+- ⚠️ Nombre à usage unique : l'application ne reçoit que son EMPREINTE SHA-256, Apple la scelle dans
+  le jeton, et le nombre lui-même n'est présenté qu'à Supabase.
+- ⚠️ Même suite que Google, sans quitter la page : `passio_oauth_pending` est posé AVANT l'échange,
+  et c'est l'écouteur `SIGNED_IN` (app-08) qui pose l'accord, adopte le compte et recharge.
+- ⚠️ Même règle d'accord que Google (AUTH-03) : case exigée et accord mémorisé en création ; rien
+  de mémorisé en connexion.
+- ⚠️ `onbGoogleAuth` n'a PAS été factorisée avec elle : sa télémétrie est verrouillée à l'événement
+  près (`telemetrie-inscription.spec.js`).
+- ⚠️ L'écouteur `SIGNED_IN` n'existe que si `boot()` n'a trouvé aucune session. Google ne le voit pas
+  (il recharge la page) ; ici, si personne n'a consommé `passio_oauth_pending` 800 ms après l'échange,
+  `onbAppleAuth` recharge et `boot()` finalise (trouvé par la contre-revue du 2026-12-21).
+- Trois défauts trouvés par la contre-revue du 2026-12-22 et corrigés : l'onglet relu APRÈS la fenêtre
+  d'Apple fabriquait un accord (porte figée, ⑧) ; l'état du visiteur pouvait partir sous le compte pendant
+  l'appel du consentement (écriture fermée avant, ⑨) ; le profil public naissait avant l'accord (⑩).
+- Dettes de cette contre-revue : ni départ ni refus Apple au pilotage ; bouton muet jusqu'à 3 min si le
+  natif ne répond pas ; révocation du jeton Apple à la suppression du compte, à vérifier avant la soumission.
+- Verrou : `tests/unit/connexion-apple.test.mjs` (10).
+- « apple » est la septième valeur de `PORTES_EXCEPTION_AUTH` (2026-12-22) : absente de la liste, la porte
+  Apple serait remontée « autre » au pilotage. Trouvé par la suite ⑬ de `telemetrie-inscription.spec.js`.
+- Dettes connues, non traitées : l'écran de connexion AVEC le bouton Apple n'est mesuré par aucune
+  suite (48 px de plus sur un petit iPhone) ; un compte Apple neuf né depuis « Se connecter » reçoit
+  le texte d'accord neutre et non celui du « compte neuf » ; un `passio_oauth_pending` resté d'une
+  page fermée pendant l'échange est un défaut latent partagé avec Google.
+
+**Ce qui n'est PAS fait** : le nom rendu par Apple à la première connexion (prénom, nom) n'est pas
+reporté sur le compte — Apple ne le met pas dans le jeton, et le reporter après coup arrive trop tard
+pour `profiles_vrai_nom`. Un compte né par Apple complète donc son identité comme un compte sans nom.
+**Prérequis hors dépôt** : dans Supabase (Authentication > Providers > Apple), activer le fournisseur
+et inscrire `fr.passio.app` parmi les « Client IDs ». Sans cela, `signInWithIdToken` répond 400 et le
+bouton affiche son message de refus. **Aucun essai sur un iPhone n'a été fait à l'écriture de ce lot.**

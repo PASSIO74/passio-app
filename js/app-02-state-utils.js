@@ -7377,7 +7377,7 @@ function rcExceptionAuth(e) {
 // Les portes d'où une exception d'authentification peut partir. Liste FERMÉE :
 // `_authMode` reçoit ce que `switchAuthTab` reçoit, et une valeur de forme libre
 // voyagerait telle quelle jusqu'au pilotage (leçon du code de lien refusé, 20/11).
-const PORTES_EXCEPTION_AUTH = ["signin", "signup", "recover", "reset", "google", "resend"];
+const PORTES_EXCEPTION_AUTH = ["signin", "signup", "recover", "reset", "google", "apple", "resend"];
 
 // Le SEUL point d'émission d'une exception d'authentification :
 // `auth_exception { kind, rc }`. Les `catch` de ces portes n'émettaient rien et
@@ -7395,6 +7395,7 @@ function signalerExceptionAuth(kind, e) {
 
 function switchAuthTab(mode) {
   _authMode = mode;
+  try { _majBoutonApple(); } catch (e) {}
   document.getElementById("authTabSignin").classList.toggle("active", mode === "signin");
   document.getElementById("authTabSignup").classList.toggle("active", mode === "signup");
   // ENT-C11 : les deux onglets se disent onglets (role=tab) et disent lequel est choisi.
@@ -7744,6 +7745,123 @@ async function onbGoogleAuth() {
     _showAuthMsg("Connexion Google indisponible.", "error");
   }
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// « CONTINUER AVEC APPLE » (2026-12-21) — application iPhone seulement
+// ═══════════════════════════════════════════════════════════════════════════
+// Exigé par l'App Store (règle 4.8) dès qu'une connexion tierce est proposée.
+// L'application mène la connexion avec la fenêtre d'Apple et rend un jeton
+// d'identité ; le site l'échange contre une session (`signInWithIdToken`).
+//
+// ⚠️ ELLE NE QUITTE PAS LA PAGE, mais elle emprunte la MÊME suite que Google :
+// `passio_oauth_pending` posé avant, et c'est l'écouteur `SIGNED_IN` (app-08)
+// qui pose l'accord, adopte le compte et recharge. Rien n'est refait ici.
+// ⚠️ MÊME RÈGLE D'ACCORD QUE GOOGLE (AUTH-03) : en création, la case est exigée
+// et l'accord mémorisé ; en connexion, RIEN n'est mémorisé — un compte neuf né
+// depuis l'onglet « Se connecter » se voit demander le sien au retour.
+// ⚠️ LE NOMBRE À USAGE UNIQUE : l'application n'en reçoit que l'EMPREINTE, Apple
+// la scelle dans le jeton, et le nombre lui-même n'est présenté qu'à Supabase.
+// ⚠️ `onbGoogleAuth` N'EST PAS TOUCHÉE : sa télémétrie est verrouillée à
+// l'événement près (`telemetrie-inscription.spec.js`).
+function appleDisponible() {
+  try {
+    return !!(window.PASSIO_IOS && window.PASSIO_IOS.apple && window.webkit
+      && window.webkit.messageHandlers && window.webkit.messageHandlers.passio);
+  } catch (e) { return false; }
+}
+function _majBoutonApple() {
+  const b = document.getElementById("authAppleBtn");
+  if (!b) return;
+  b.style.display = appleDisponible() ? "flex" : "none";
+}
+var _appleEnCours = false;
+function _attendreJetonApple(empreinte) {
+  return new Promise(function (resolve) {
+    var fini = false;
+    function rendre(detail) {
+      if (fini) return;
+      fini = true;
+      window.removeEventListener("passio-apple", ecoute);
+      clearTimeout(garde);
+      resolve(detail || { erreur: "echec" });
+    }
+    function ecoute(ev) { rendre(ev && ev.detail); }
+    // Trois minutes : la fenêtre d'Apple peut demander Face ID, un code, un choix d'adresse.
+    var garde = setTimeout(function () { rendre({ erreur: "delai" }); }, 180000);
+    window.addEventListener("passio-apple", ecoute);
+    try { window.webkit.messageHandlers.passio.postMessage({ action: "apple", nonce: empreinte }); }
+    catch (e) { rendre({ erreur: "echec" }); }
+  });
+}
+async function onbAppleAuth() {
+  if (_appleEnCours) return;
+  if (!appleDisponible()) { _showAuthMsg("La connexion avec Apple n'est disponible que dans l'application iPhone.", "error"); return; }
+  // La porte est FIGÉE avant toute attente : l'onglet peut changer pendant que la fenêtre d'Apple
+  // s'ouvre, et la case n'a été contrôlée que pour celui-ci (AUTH-03).
+  const _mode = _authMode;
+  if (_mode === "signup" && !document.getElementById("authConsent")?.checked) {
+    _showAuthMsg("Pour créer ton compte, accepte les conditions générales et la politique de confidentialité.", "error");
+    _amenerConsentementAuxYeux();
+    return;
+  }
+  const _cguAccepteA = new Date().toISOString();
+  if (authHorsLigne()) return;
+  _appleEnCours = true;
+  try {
+    const octets = new Uint8Array(32);
+    crypto.getRandomValues(octets);
+    const hex = function (t) { return Array.prototype.map.call(t, function (o) { return ("0" + o.toString(16)).slice(-2); }).join(""); };
+    const nombre = hex(octets);
+    const empreinte = hex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(nombre))));
+    const rendu = await _attendreJetonApple(empreinte);
+    // Fenêtre refermée par la personne : ce n'est pas une erreur, on ne dit rien.
+    if (rendu.erreur === "annule") return;
+    if (!rendu.jeton) { _showAuthMsg("La connexion avec Apple n'a pas abouti. Réessaie.", "error"); return; }
+    try { localStorage.setItem("passio_oauth_pending", "1"); } catch (e) {}
+    try { localStorage.removeItem("passio_oauth_cgu"); } catch (e) {}
+    if (_mode === "signup") {
+      try {
+        localStorage.setItem("passio_oauth_cgu", JSON.stringify({
+          cgu_version: PASSIO_CGU_VERSION,
+          cgu_accepted_at: _cguAccepteA,
+          confidentialite_version: PASSIO_CONFIDENTIALITE_VERSION,
+        }));
+      } catch (e) {}
+    }
+    const { error } = await supa.auth.signInWithIdToken({ provider: "apple", token: rendu.jeton, nonce: nombre });
+    if (error) {
+      try { localStorage.removeItem("passio_oauth_pending"); } catch (e) {}
+      try { localStorage.removeItem("passio_oauth_cgu"); } catch (e) {}
+      const rc = rcRefusAuth(error);
+      _showAuthMsg(messagePanneAuth(rc, "google") || "La connexion avec Apple a été refusée. Réessaie, ou passe par ton e-mail.", "error");
+      return;
+    }
+    // ⚠️ L'ÉCOUTEUR `SIGNED_IN` N'EXISTE PAS TOUJOURS (contre-revue du 2026-12-21) : `boot()` ne
+    // l'enregistre que s'il n'a trouvé aucune session. Google ne le voit jamais, parce qu'il
+    // RECHARGE la page ; ce chemin-ci, non. Si personne n'a consommé le drapeau, la session
+    // existe mais l'écran n'a pas bougé : on recharge, et `boot()` finalise comme au retour Google.
+    setTimeout(function () {
+      var reste = false;
+      try { reste = !!localStorage.getItem("passio_oauth_pending"); } catch (e) {}
+      if (reste) { try { location.reload(); } catch (e) {} }
+    }, 800);
+  } catch (e) {
+    try { localStorage.removeItem("passio_oauth_pending"); } catch (e2) {}
+    try { localStorage.removeItem("passio_oauth_cgu"); } catch (e2) {}
+    signalerExceptionAuth("apple", e);
+    _showAuthMsg("Connexion avec Apple indisponible.", "error");
+  } finally {
+    _appleEnCours = false;
+  }
+}
+
+// L'écran de connexion peut être peint avant tout changement d'onglet.
+try {
+  if (typeof document !== "undefined") {
+    if (document.readyState !== "loading") _majBoutonApple();
+    else document.addEventListener("DOMContentLoaded", _majBoutonApple);
+  }
+} catch (e) {}
 
 // Pose sur le compte l'accord donné AVANT le départ vers Google. Appelée au
 // retour OAuth, une fois la session établie.
