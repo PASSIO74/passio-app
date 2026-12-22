@@ -16,7 +16,9 @@
 
 ## La tenir au niveau de la production
 
-La copie ne suit pas toute seule : une migration appliquée à la production sans elle la fait dériver, et ses suites vertes ne disent plus rien. C'est arrivé deux fois sans que personne le voie : 17 jours (recalée le 07/11), puis 26 (le 22/12 : 17 tables, 37 fonctions et 21 règles d'accès manquaient).
+Une migration appliquée à la production sans la copie la fait dériver, et ses suites vertes ne disent plus rien. C'est arrivé deux fois sans que personne le voie : 17 jours (recalée le 07/11), puis 26 (le 22/12 : 17 tables, 37 fonctions et 21 règles d'accès manquaient).
+
+**Depuis le 22/12, un changement passe par elle d'abord** : `appliquer-migration.mjs`, visé sur la production, joue la migration sur la copie et ne continue que si ses contrôles y sont verts (`.passio/migrations/README.md`). Il reste trois façons de la faire dériver : l'éditeur SQL, `--sans-copie`, et un essai posé sur elle seule. Ce qui suit est pour ces cas-là.
 
 - **Remettre à niveau, d'un double-clic** : `Remettre-copie-de-test.cmd`, dans le dossier PASSIO du Bureau (l'original est dans `scripts/`). Il lance `node scripts/recaler-copie-test.mjs --appliquer --attendre-ci` : la production n'est que lue, la copie reçoit **une** transaction qui ne touche que les écarts, puis les deux bases sont relues. Les comptes et les lignes de la copie restent. Ce qui n'existait que sur elle est retiré, et sa structure gardée dans `.passio/tmp/recalage/<date>/avant.sql`, sous le dossier PASSIO. Sans `--appliquer`, il montre le plan et n'envoie rien.
 - **Un essai posé sur la seule copie part avec** : l'outil nomme chaque migration que son journal porte et pas celui de la production. Reçue depuis moins de trois jours, c'est sans doute le travail en cours d'une autre session : il refuse, sauf `--ecraser-essai`. Pour retrouver un essai retiré, rejoue sa migration.

@@ -44,6 +44,7 @@
 - 🧹 L'HISTORIQUE DES TÂCHES pg_cron N'ÉTAIT JAMAIS PURGÉ — 75 Mo sur 189, purge planifiée à 7 jours (2026-12-21)
 - 🔔 `notifier_message_conversation` SANS FENÊTRE — chaque message prévient (2026-12-21)
 - 🪞 LA COPIE DE TEST A DÉCROCHÉ DEUX FOIS EN SILENCE — REMISE À NIVEAU D'UN DOUBLE-CLIC, COMPARÉE À CHAQUE VEILLE (2026-12-22)
+- 🚦 UN CHANGEMENT DE BASE PASSE PAR LA COPIE DE TEST, PUIS PAR LA PRODUCTION (2026-12-22, le soir)
 
 ---
 
@@ -2867,3 +2868,36 @@ Preuves : la production reconstruite à l'identique depuis une base vide (Postgr
 ses deux états du 22/12, mêmes comptes d'écarts que le réel ; `tests/sql/recaler-copie-test.test.sh` (22 contrôles
 sur deux bases jetables, 20 défauts réinjectés, tous vus) ; `parite-schema` et `recaler-copie-test` (29 tests). Le
 22/12 à 18 h 12 UTC, pour de vrai : 3 361 éléments, aucun écart, même résultat mesuré depuis GitHub.
+
+## 🚦 UN CHANGEMENT DE BASE PASSE PAR LA COPIE DE TEST, PUIS PAR LA PRODUCTION (2026-12-22, le soir)
+
+L'alerte du même jour dit que la copie a du retard, elle ne l'empêche pas. Proposé à Benjamin, qui a dit oui :
+chaque changement passe d'abord par la copie, puis par la vraie base, dans le même double-clic. `appliquer-migration.mjs`
+visé sur la production le fait donc seul (règle ⑤, `scripts/lib/trajet-migration.mjs`) : les lanceurs d'hier n'ont
+rien à changer. La copie refuse, un contrôle y est rouge ou sa réponse se perd → la production ne reçoit rien.
+
+**Mesuré avant de choisir les règles** : les 82 applications faites depuis le 07/11, rejouées dans l'ordre sur la
+structure de production de ce jour-là (`socle-production-2026-11-06.sql`, complété des vrais droits, tâches et
+diffusions). 80 passent sur la copie. Les deux refusées sont des réparations de lignes (« compte introuvable »,
+« l'ensemble n'est plus celui du 04/11 ») : d'où la règle « ne touche que des lignes → la production directement »
+(`porteStructure`). Puis les mêmes par le vrai trajet, sur deux bases : 3 530 éléments, aucun écart, après chacune.
+
+**Pièges**
+- ⚠️ **« DÉJÀ PASSÉE » VEUT DIRE « LA DERNIÈRE CHOSE REÇUE »**, pas « reçue un jour ». Relancer après un refus de la
+  production ne doit pas rejouer la copie (certaines migrations refusent d'être rejouées). Mais appliquée, défaite par
+  son retour arrière, puis réappliquée, une migration cherchée « quelque part au journal » serait sautée, et la copie
+  resterait à l'état d'avant.
+- **Un rouge reste un rouge** : l'API valide la transaction même quand le tableau dit ECHEC. Sans relire le verdict au
+  journal, une simple relance aurait pris « reçue » pour « acceptée », et serait passée à la production.
+- **L'attestation de la production suffit à la répétition** : ce contenu exact a été relu pour elle. La copie ne reçoit
+  rien tant que toute la barrière de la production n'est pas franchie. La viser seule exige toujours sa propre revue.
+- **Une tâche qui appelle un projet** est retirée de la copie dès sa pose (le doublon du 06/11). Seulement les neuves :
+  celle d'un essai en cours n'est pas à cet outil.
+- **Une réponse perdue n'est pas un refus** : un délai ou un 5xx disait « la transaction n'a pas été validée », ce que
+  personne ne savait. Sur la production : code 1, « a PEUT-ÊTRE reçu », et le journal à lire avant de relancer.
+
+**Ce que ça ne fait pas** : jouer les suites à comptes réels entre les deux (la viser seule d'abord, puis laisser la CI
+passer : `.passio/migrations/README.md`), rattraper les données, ni voir passer l'éditeur SQL.
+
+Preuves : `tests/unit/trajet-migration.test.mjs` (11), `tests/sql/trajet-migration.test.sh` (19 contrôles, deux bases
+jetables), 30 défauts réinjectés, tous vus ; l'outil réel, revue lue sur GitHub, contre deux bases jetables.

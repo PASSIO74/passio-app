@@ -1,59 +1,15 @@
 // Le corps du banc tests/sql/recaler-copie-test.test.sh : l'outil RÉEL (`recaler`) contre une fausse
 // API de gestion dont chaque projet est une base PostgreSQL jetable. Aucune adresse, aucun jeton réels.
 //   node tests/sql/recaler-copie-test-runner.mjs <hôte ou socket> <port> <dossier de travail>
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { COPIE_REF, PRODUCTION_REF, SQL_DEFINITIONS, SQL_STRUCTURE } from "../../scripts/lib/parite-schema.mjs";
 import { canal, recaler } from "../../scripts/recaler-copie-test.mjs";
+import { CHEMIN, COMMUN, PLATEFORME, compteur, ouvrir } from "./deux-projets.mjs";
 
-const [hote, port, dossier] = process.argv.slice(2);
-const psql = (base, sql) => {
-  const f = path.join(dossier, "requete.sql"); fs.writeFileSync(f, sql);
-  return execFileSync("psql", ["-h", hote, "-p", port, "-U", "postgres", "-d", base, "-X", "-q", "-At", "-v", "ON_ERROR_STOP=1", "-f", f], { encoding: "utf8", maxBuffer: 1 << 27, stdio: ["ignore", "pipe", "pipe"] });
-};
-const CHEMIN = `set search_path = "$user", public, extensions;\n`;
-const lire = (base, sql) => JSON.parse(psql(base, `${CHEMIN}select coalesce(json_agg(z), '[]') from (${sql}) z;`));
+const { psql, lire, dossier } = ouvrir(process.argv.slice(2));
 
-// ── Les deux projets ─────────────────────────────────────────────────────────
-/** Ce que Supabase apporte, en doublure : rôles, tâches, seaux, messages, diffusion. */
-const PLATEFORME = `
-do $$ declare r text; begin foreach r in array array['anon', 'authenticated', 'service_role'] loop
-  if not exists (select 1 from pg_roles where rolname = r) then execute format('create role %I nologin', r); end if; end loop; end $$;
-create schema extensions; create schema cron; create schema storage; create schema realtime;
-create table cron.job (jobid bigserial primary key, jobname text unique, schedule text, command text, active boolean not null default true);
-create function cron.schedule(job_name text, schedule text, command text) returns bigint language sql as $$ insert into cron.job (jobname, schedule, command) values (job_name, schedule, command) returning jobid $$;
-create function cron.unschedule(job_name text) returns boolean language sql as $$ delete from cron.job where jobname = job_name returning true $$;
-create table storage.buckets (id text primary key, name text not null, public boolean, file_size_limit bigint, allowed_mime_types text[]);
-create table storage.objects (id uuid primary key default gen_random_uuid(), bucket_id text, name text, owner_id text);
-create table realtime.messages (id uuid primary key default gen_random_uuid(), topic text);
-create publication supabase_realtime;
-create table public.access_policies (key text primary key, enabled boolean not null default false);
-create table public.migrations_appliquees (id bigserial primary key, fichier text not null, empreinte text not null, outil text not null, cible text not null, verdict jsonb, statut text not null default 'applique', applique_le timestamptz not null default now());
-grant usage on schema public to anon, authenticated, service_role;
-`;
-/** Ce que les deux projets avaient en commun le jour où la copie a été faite. */
-const COMMUN = `
-create table public.profiles (id text primary key, username text not null, bio text);
-create table public.events (id text primary key, auteur text not null references public.profiles (id) on delete cascade, titre text not null, adresse text, places integer not null default 10, statut text default 'ouvert',
-  constraint statut_connu check (statut in ('ouvert', 'clos')));
-create function public.compter(p_id text) returns integer language sql stable as $$ select 1 $$;
-create function public.mon_role() returns text language sql stable as $$ select 'membre'::text $$;
-create function public.toucher() returns trigger language plpgsql as $$ begin return new; end $$;
-create view public.events_ouverts with (security_invoker = true) as select id, titre from public.events where statut = 'ouvert';
-create index events_statut_idx on public.events (statut);
-create trigger t_events before update on public.events for each row execute function public.toucher();
-alter table public.profiles enable row level security; alter table public.events enable row level security;
-create policy profils_lecture on public.profiles for select using (true);
-create policy events_lecture on public.events for select to authenticated using (statut = 'ouvert');
-grant select on public.profiles to anon, authenticated; grant update (bio) on public.profiles to authenticated; grant select, insert, update on public.events to authenticated;
-grant all on public.profiles, public.events to service_role; grant execute on function public.mon_role() to authenticated;
-insert into storage.buckets values ('content', 'content', true, 1000, array['image/webp']);
-insert into public.access_policies values ('irl_adult_only', true), ('essai', true);
-select cron.schedule('purge', '0 3 * * *', 'delete from public.profiles where false');
-create table public.recus (rid uuid not null default gen_random_uuid(), qui text, constraint recus_rid_key unique (rid)); alter table public.recus replica identity using index recus_rid_key;
-alter publication supabase_realtime add table public.events, public.recus;
-`;
+// ── Les deux projets : un socle commun (deux-projets.mjs), puis ce qui les sépare ─
 /** Ce que la production a reçu depuis, et que la copie n'a pas. */
 const EN_PLUS_SUR_LA_PRODUCTION = `
 create schema rencontres_prive; grant usage on schema rencontres_prive to service_role;
@@ -137,11 +93,7 @@ async function fetchFn(url, options) {
 }
 const c = canal("sbp_factice", { fetchFn });
 
-let ok = 0, ko = 0;
-const verifier = (quoi, obtenu, attendu) => {
-  if (JSON.stringify(obtenu) === JSON.stringify(attendu)) { ok++; console.log("  ✅ " + quoi); }
-  else { ko++; console.log(`  ❌ ${quoi}\n     attendu : ${JSON.stringify(attendu)}\n     obtenu  : ${JSON.stringify(obtenu)}`); }
-};
+const { verifier, finir } = compteur();
 const essayer = async (options) => {
   const lignes = [];
   try { return { ...(await recaler({ c, dossier: path.join(dossier, "sortie"), dire: (x) => lignes.push(x), ...options })), lignes }; } catch (e) { return { erreur: String(e.message), lignes }; }
@@ -197,5 +149,4 @@ const echec = await essayer({ appliquer: true });
 verifier("l'échec nomme la dépendance", /storage\.vue/.test(echec.erreur || "") && !/validée/.test(echec.lignes.join()), true);
 verifier("rien n'est à moitié fait", empreintes("banc_copie"), avantEchec);
 
-console.log(`\n${ok} réussis, ${ko} en échec`);
-process.exitCode = ko ? 1 : 0;
+finir();

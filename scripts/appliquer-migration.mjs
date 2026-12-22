@@ -2,7 +2,8 @@
 // ═══════════════════════════════════════════════════════════════════════════
 // APPLIQUER UNE MIGRATION EN PRODUCTION — canal ③ d'ADR-012, sans copier-coller
 //
-//   node scripts/appliquer-migration.mjs migrations/<fichier>.sql [--verifier]
+//   node scripts/appliquer-migration.mjs migrations/<fichier>.sql --projet <ref> [--verifier] [--sans-copie "<raison>"]
+//   codes de sortie : 0 = appliquée · 1 = la cible l'a reçue, ou peut-être : lire son état · 2 = elle n'a rien reçu.
 //
 // Ce script envoie le fichier à l'API de gestion Supabase
 // (`POST /v1/projects/<ref>/database/query`) — c'est très exactement l'endpoint
@@ -50,6 +51,11 @@
 //      migration qui déclare `-- PREREQUIS-CLIENT: <motif>` n'est envoyée à une
 //      cible dont le client est servi (la production) que si le bundle SERVI
 //      porte le motif. Illisible = refus. `--verifier` le contrôle aussi.
+//   ⑤ LA COPIE DE TEST D'ABORD (2026-12-22) — visé sur la production, l'outil
+//      joue la même migration sur la copie, et n'envoie rien à la production si
+//      elle refuse ou si un contrôle y est rouge. `--sans-copie "<raison>"` la
+//      saute. Le trajet, ce qu'il épargne et pourquoi :
+//      `scripts/lib/trajet-migration.mjs`.
 //   Et le processus ne sort JAMAIS vert sur une phase échouée ou indéterminée.
 //
 // ⚠️ JOURNAL (NET-07 / TCI-15, 2026-09-15). Chaque application réussie laisse
@@ -65,8 +71,9 @@ import { resolve, relative, sep } from "node:path";
 import { homedir } from "node:os";
 import { createRequire } from "node:module";
 const _req = createRequire(import.meta.url);
-const { sqlCreation, sqlLecture } = _req("./lib/journal-migrations.js");
+const { sqlLecture } = _req("./lib/journal-migrations.js");
 const BAR = _req("./lib/barriere-migration.js");
+import { choisirTrajet, suivreTrajet } from "./lib/trajet-migration.mjs";
 
 const args = process.argv.slice(2);
 const verifierSeulement = args.includes("--verifier");
@@ -74,13 +81,15 @@ const sansAttestation = args.includes("--sans-attestation");
 const iJournal = args.indexOf("--journal");
 const iProjet = args.indexOf("--projet");
 const argProjet = iProjet >= 0 ? args[iProjet + 1] : null;
-const fichier = args.find((a, i) => !a.startsWith("--") && !(iJournal >= 0 && i === iJournal + 1) && !(iProjet >= 0 && i === iProjet + 1));
+const iSansCopie = args.indexOf("--sans-copie");
+const sansCopie = iSansCopie >= 0 ? String(args[iSansCopie + 1] ?? "") : null;
+const fichier = args.find((a, i) => !a.startsWith("--") && ![iJournal, iProjet, iSansCopie].some((x) => x >= 0 && i === x + 1));
 
 function echec(msg) { console.error("❌ " + msg); process.exit(2); }
-async function requeter(ref, jeton, query) {
-  const r = await fetch("https://api.supabase.com/v1/projects/" + ref + "/database/query", { method: "POST", headers: { Authorization: "Bearer " + jeton, "Content-Type": "application/json" }, body: JSON.stringify({ query }) });
+async function requeter(ref, jeton, query, { lecture = false } = {}) {
+  const r = await fetch("https://api.supabase.com/v1/projects/" + ref + "/database/query", { method: "POST", headers: { Authorization: "Bearer " + jeton, "Content-Type": "application/json" }, body: JSON.stringify(lecture ? { query, read_only: true } : { query }) });
   const t = await r.text();
-  if (!r.ok) throw new Error("API " + r.status + " : " + t.slice(0, 300));
+  if (!r.ok) throw Object.assign(new Error("API " + r.status + " : " + t.slice(0, 600)), { statut: r.status });
   try { return JSON.parse(t); } catch (e) { return []; }
 }
 
@@ -142,6 +151,10 @@ function cibleOuRefus(opts) {
 const cible = cibleOuRefus({ argProjet, envRef: process.env.SUPABASE_PROJECT_REF, refLie: lireProjetLie() });
 const ref = cible.ref;
 
+// ── ⑤ PAR OÙ IL PASSE (choisi ici, suivi tout en bas, la barrière franchie) ─
+let trajet;
+try { trajet = choisirTrajet({ ref, sql, sansCopie }); } catch (e) { echec(e.message); }
+
 // ── ② LE CONTENU ENVOYÉ EST CELUI QUI A ÉTÉ REVU ──────────────────────────
 let att;
 try { att = BAR.verifierAttestation({ fichier: rel, sql, cible, attestations: lireAttestations(), sansAttestation }); }
@@ -171,6 +184,7 @@ console.log("migration : " + rel + " (" + sql.length + " caractères)");
 console.log("empreinte : " + att.empreinte);
 console.log("cible     : " + ref + (cible.role ? " — " + cible.role + " (PROTÉGÉE)" : " — non protégée"));
 if (cible.divergeDuProjetLie) console.log("           ⚠️ le poste est lié à `" + cible.refLie + "` : la cible écrite prime, et elle diffère.");
+if (trajet.dit) console.log("trajet    : " + trajet.dit);
 if (att.attestation) {
   console.log("revue     : " + att.attestation.pr + " · " + att.attestation.relecteur + " · revendiquée le " + att.attestation.revue_le +
     (att.attestation.consigne_le && att.attestation.consigne_le !== att.attestation.revue_le ? " · CONSIGNÉE le " + att.attestation.consigne_le : "") +
@@ -213,62 +227,10 @@ const jeton = lireJeton();
 if (!jeton) echec("aucun jeton : `supabase login` sur ce poste, ou SUPABASE_ACCESS_TOKEN.");
 if (!/^sbp_/.test(jeton)) echec("le jeton ne ressemble pas à un jeton personnel (`sbp_…`) — jamais la clé service_role ici.");
 
-// ── ③ LE JOURNAL D'ABORD : ne pas savoir journaliser INTERDIT d'appliquer ──
-const phases = {};
-try {
-  await requeter(ref, jeton, sqlCreation());
-  await requeter(ref, jeton, BAR.sqlColonnesJournal());
-  phases["journal (préparation)"] = { ok: true };
-} catch (e) {
-  echec("le journal des migrations n'a pas pu être préparé sur " + ref + " (" + String(e.message).slice(0, 220) + ").\n" +
-        "   RIEN n'a été appliqué : on ne s'autorise pas une migration qu'on ne saurait pas journaliser (ASTRA-33 ③).");
-}
-
-// L'insertion du journal est injectée DANS la transaction de la migration :
-// soit les deux passent, soit aucune. Plus de fenêtre entre les deux.
-const envoye = BAR.sqlAvecJournal(sql, { fichier: rel, cible: ref, attestation: att.attestation, outil: "appliquer-migration.mjs" });
-
-const reponse = await fetch("https://api.supabase.com/v1/projects/" + ref + "/database/query", {
-  method: "POST",
-  headers: { Authorization: "Bearer " + jeton, "Content-Type": "application/json" },
-  body: JSON.stringify({ query: envoye }),
-});
-const texte = await reponse.text();
-if (!reponse.ok) echec("l'API a refusé (" + reponse.status + ") : " + texte.slice(0, 600) + "\n   La transaction n'a pas été validée : ni la migration ni sa ligne de journal.");
-phases["envoi"] = { ok: true };
-
-let lignes = [];
-try { lignes = JSON.parse(texte); } catch (e) { lignes = null; }
-if (!Array.isArray(lignes)) { lignes = []; }
-
-if (!lignes.length) {
-  // AVANT : sortie 0, sans journal. Le journal est maintenant DANS la
-  // transaction, donc il existe — mais l'absence de verdict reste un défaut du
-  // fichier, et elle ne sort pas verte.
-  phases["verdict"] = { ok: false, motif: "aucune ligne de verdict rendue — la migration n'a pas de tableau final" };
-} else {
-  console.log("\nVERDICT (" + lignes.length + " ligne" + (lignes.length > 1 ? "s" : "") + ") :");
-  const cles = Object.keys(lignes[0]);
-  for (const l of lignes) console.log("  " + cles.map((k) => String(l[k])).join("  |  "));
-  // ⚠️ Le rouge se lit dans la colonne de VERDICT (`valeur`, sinon la dernière),
-  // jamais dans le libellé du contrôle : « le statut est contraint (en_cours,
-  // echec, …) » disait ECHEC sur une migration parfaitement appliquée (16/09).
-  const colonneVerdict = (l) => (Object.prototype.hasOwnProperty.call(l, "valeur") ? l.valeur : Object.values(l)[Object.values(l).length - 1]);
-  const rouges = lignes.filter((l) => /^(ECHEC|anomalie)/i.test(String(colonneVerdict(l)).trim()));
-  phases["verdict"] = rouges.length ? { ok: false, motif: rouges.length + " ligne(s) en ECHEC — la transaction a pourtant été validée : lire l'état en base" } : { ok: true };
-}
-
-// Enrichissement FACULTATIF : le verdict imprimé, ajouté à la ligne déjà
-// committée. Son échec n'est pas un état indéterminé — le fait est journalisé.
-try {
-  await requeter(ref, jeton, "update public.migrations_appliquees set verdict = " +
-    "'" + JSON.stringify(lignes.slice(0, 50)).replace(/'/g, "''") + "'::jsonb " +
-    "where id = (select max(id) from public.migrations_appliquees where empreinte = '" + att.empreinte + "');");
-  console.log("\n📒 journal : " + rel + " consignée sur " + ref + " DANS la transaction — `--journal` pour relire.");
-} catch (e) {
-  console.log("\n📒 journal : la LIGNE est écrite (transaction commune). Le verdict n'a pas pu y être ajouté (" + String(e.message).slice(0, 160) + ") — enrichissement seul, pas un état indéterminé.");
-}
-
-const global = BAR.verdictGlobal(phases);
-if (!global.ok) { console.log("\n❌ " + global.echecs.join("\n❌ ")); process.exit(global.code); }
-console.log("\n✅ appliquée et journalisée. Maintenant : mesurer l'état en base (canal ①), pas ce tableau.");
+// ── ③ et ⑤ LE JOURNAL DANS LA TRANSACTION, LA COPIE DE TEST D'ABORD ─────────
+process.exit(await suivreTrajet({
+  trajet, sql, fichier: rel, attestation: att.attestation,
+  requeter: (r, q, options) => requeter(r, jeton, q, options),
+  lireMigration: async (f) => readFileSync(resolve(racine, f), "utf8"),
+  dire: (x) => console.log(x),
+}));

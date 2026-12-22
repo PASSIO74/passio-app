@@ -39,6 +39,8 @@ export const COPIE_REF = STAGING_REF;
 // déclencheur sur `events` appelait une colonne que la remise à niveau venait de retirer : toute modification
 // d'activité échouait sur la copie. Est à nous tout ce qui n'est ni à PostgreSQL ni à la plateforme.
 const SCHEMAS_PLATEFORME = ["auth", "cron", "extensions", "graphql", "graphql_public", "information_schema", "net", "pgbouncer", "pgmq", "pgsodium", "pgsodium_masks", "realtime", "storage", "supabase_functions", "supabase_migrations", "vault"];
+/** Une tâche planifiée dont la commande appelle un projet (pg_net, Vault) : elle ne vit que sur la production. */
+export const APPELLE_UN_PROJET = "(net[.]http|supabase[.]co|decrypted_secret)";
 const OBJETS = `with ns as (
   select oid, nspname::text as sch from pg_namespace
    where nspname !~ '^(pg_|_)' and nspname not in (${SCHEMAS_PLATEFORME.map((x) => `'${x}'`).join(", ")}) and pg_get_userbyid(nspowner) !~ '^supabase_'
@@ -129,7 +131,7 @@ const OBJETS = `with ns as (
   union all
   select 'seau', b.id, 0, jsonb_build_object('id', b.id, 'public', b.public, 'taille', b.file_size_limit::text, 'types', array_to_string(b.allowed_mime_types, ',')) from storage.buckets b
   union all
-  select case when j.command ~* '(net[.]http|supabase[.]co|decrypted_secret)' then 'tache_externe' else 'tache' end, j.jobname::text, 0, jsonb_build_object('n', j.jobname, 'quand', j.schedule, 'active', j.active, 'commande', j.command) from cron.job j
+  select case when j.command ~* '${APPELLE_UN_PROJET}' then 'tache_externe' else 'tache' end, j.jobname::text, 0, jsonb_build_object('n', j.jobname, 'quand', j.schedule, 'active', j.active, 'commande', j.command) from cron.job j
   union all
   select 'reglage', p.key, 0, jsonb_build_object('cle', p.key, 'allume', p.enabled) from public.access_policies p
 )`;
