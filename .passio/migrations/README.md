@@ -93,6 +93,10 @@ l'a reçue, ou peut-être, et son état est à lire ; 2, elle n'a rien reçu.
   tient qu'à elle, ou un retour arrière n'attend pas. La raison reste au journal
   de la production (`attestation.copie`), et la copie est alors à remettre à niveau.
 - **L'éditeur SQL et `psql` ne passent pas par elle** : même suite.
+- ⚠️ **L'outil est celui du dossier d'où il est lancé.** Un lanceur du Bureau extrait
+  la branche de sa PR : partie de `main` avant le 22/12, elle porte l'ancien outil et
+  va encore droit à la production. La mettre à jour de `main` d'abord ; l'écran doit
+  dire « trajet : la copie de test d'abord, puis la production ».
 - Une tâche planifiée qui appelle un projet (`net.http`, Vault) est retirée de la
   copie aussitôt posée : elle y ferait doublon.
 - Un contrôle d'empreinte de fonction s'écrit `md5(replace(prosrc, chr(13), ''))` :
