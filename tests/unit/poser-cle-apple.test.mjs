@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { choisirCle, verdictApple } from "../../scripts/poser-cle-apple.mjs";
+import { choisirCle, verdictApple, verdictConnexion } from "../../scripts/poser-cle-apple.mjs";
 
 test("① une seule clé possible, sinon on s'arrête : jamais un choix au hasard", () => {
   assert.equal(choisirCle(["photo.jpg", "AuthKey_ABCDE12345.p8"]).id, "ABCDE12345");
@@ -17,6 +17,12 @@ test("② seul « BadDeviceToken » prouve la clé", () => {
     assert.equal(verdictApple(s, m).ok, false);
     assert.ok(verdictApple(s, m).dire);
   }
+});
+
+test("② bis — « Sign in with Apple » : seul « invalid_grant » le prouve", () => {
+  assert.equal(verdictConnexion("invalid_grant").ok, true);
+  for (const e of ["invalid_client", undefined, "http503"]) assert.equal(verdictConnexion(e).ok, false);
+  assert.match(verdictConnexion("invalid_client").dire, /Sign in with Apple/);
 });
 
 test("③ la clé n'est jamais imprimée", () => {
