@@ -66,6 +66,13 @@ jobs:
             -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/PASSIO.xcarchive" \
             CURRENT_PROJECT_VERSION="$NUMERO" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" archive -quiet
+          # L'export ne demande à Apple que les droits qu'il LIT dans la signature de l'archive : sans
+          # signature, il n'en lit aucun, et le droit « Se connecter avec Apple » disparaissait
+          # (envoi n° 6, 2026-12-21). On pose donc une signature locale (« - »), sans certificat ni
+          # iPhone enregistré, qui ne fait que PORTER les droits ; l'export la remplace par la vraie.
+          app="$RUNNER_TEMP/PASSIO.xcarchive/Products/Applications/PASSIO.app"
+          codesign --force --sign - --generate-entitlement-der --entitlements PASSIO/PASSIO.entitlements "$app"
+          codesign -d --entitlements - --xml "$app" 2> /dev/null | plutil -p -
           cp outils/OptionsEnvoi.plist "$RUNNER_TEMP/OptionsEnvoi.plist"
           /usr/libexec/PlistBuddy -c "Add :teamID string $APPLE_EQUIPE" \
             -c "Set :destination export" "$RUNNER_TEMP/OptionsEnvoi.plist"
