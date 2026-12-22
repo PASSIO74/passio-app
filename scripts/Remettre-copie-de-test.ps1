@@ -17,6 +17,7 @@ $rapport = "$depot/.passio/tmp/recalage-copie-test.txt"
 # L'outil est extrait de la derniere version en ligne, a part : ni le depot, ni ce qui y est en cours, ne bougent.
 # Pas de dossier de travail git : deplace, il ne se retrouve plus (22/12).
 git -C "$depot" fetch origin main
+if ($LASTEXITCODE -ne 0) { Arreter "GitHub injoignable : rien n'est fait." }
 $ref = "origin/main"
 New-Item -ItemType Directory -Force $tmp | Out-Null
 if (Test-Path $outil) { Remove-Item -Recurse -Force $outil }

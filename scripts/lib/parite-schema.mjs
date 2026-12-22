@@ -217,9 +217,15 @@ export function compterParGenre(...listes) {
   return [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([g, k]) => `${k} ${(LIBELLES[g] || [g, g])[k > 1 ? 1 : 0]}`).join(", ");
 }
 
-/** Une migration qui ne touche qu'à des LIGNES (une purge, un message, un lot de passions) ne laisse aucun écart de structure. PUR. */
+/**
+ * Une migration qui ne touche qu'à des LIGNES (une purge, un message, un lot de passions) ne laisse aucun écart
+ * de structure. Ses tables TEMPORAIRES non plus : une réparation s'en sert, elles meurent avec la transaction. PUR.
+ */
 export function porteStructure(sql) {
-  const s = String(sql).replace(/\/\*[\s\S]*?\*\//g, " ").replace(/--[^\n]*/g, " ");
+  const TEMPORAIRE = /\bcreate\s+(?:(?:global|local)\s+)?temp(?:orary)?\s+table\s+(?:if\s+not\s+exists\s+)?(?:pg_temp\.)?"?(\w+)"?/gi;
+  let s = String(sql).replace(/\/\*[\s\S]*?\*\//g, " ").replace(/--[^\n]*/g, " ").replace(/\bon\s+commit\s+(?:drop|delete\s+rows|preserve\s+rows)\b/gi, " ");
+  for (const [, nom] of [...s.matchAll(TEMPORAIRE)]) s = s.replace(new RegExp(`\\bdrop\\s+table\\s+(?:if\\s+exists\\s+)?(?:pg_temp\\.)?"?${nom}"?(?!\\w)`, "gi"), " ");
+  s = s.replace(TEMPORAIRE, " ");
   return /\b(create|alter|drop|grant|revoke|comment\s+on|cron\.\w+|storage\.buckets|access_policies)\b/i.test(s);
 }
 /** Chaque migration d'une liste → `structure` : `false` si son fichier ne touche que des lignes, `null` si on ne sait pas. */
@@ -326,7 +332,7 @@ export function noteParite(m, now = Date.now()) {
       "## L'écart",
       ...[["Manque à la copie", m.manquants], ["Différent", m.differents], ["En trop sur la copie", m.enTrop]].filter(([, l]) => l.length).map(([titre, l]) => `- ${titre} : ${compterParGenre(l)}`),
       j.depuis ? `- ${pluriel(j.migrations, "migration")} de retard, la plus ancienne du ${jourDe(j.depuis)}` : "- Aucune migration de la production ne l'explique : la copie porte autre chose qu'elle. La remise à niveau l'aligne sur la production.",
-      ...(m.avance.length ? [`- ${pluriel(m.avance.length, "essai")} sur la seule copie, que la remise à niveau retirera (\`node scripts/parite-copie-test.mjs\` les nomme)`] : []),
+      ...(m.avance.length ? [`- ${pluriel(m.avance.length, "essai")} sur la seule copie, dont la remise à niveau retirera la structure (\`node scripts/parite-copie-test.mjs\` les nomme)`] : []),
       ...(noms.length ? ["", "```", ...noms.slice(0, NOMS_MAX), ...(reste > 0 ? [`… et ${reste} de plus : node scripts/parite-copie-test.mjs`] : []), "```"] : []),
       "",
       "Ouverte par `.github/workflows/veille-production.yml`, réécrite à chaque passage, refermée d'elle-même une fois la copie à niveau.",

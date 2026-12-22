@@ -221,12 +221,11 @@ test("une apostrophe ou un délimiteur dans une donnée ne sort pas de sa chaîn
   const [tache] = plan(e("tache", "l'essai", { n: "l'essai", quand: "0 * * * *", active: true, commande: "select 'a' $recalage0$" }));
   assert.match(tache, /^do \$recalage1\$ begin perform cron\.schedule\('l''essai', '0 \* \* \* \*', 'select ''a'' \$recalage0\$'\); end \$recalage1\$$/);
   // Le statut n'est pas `applique` : ses données n'ont pas été rejouées. Mutation : remettre le défaut de la colonne → rougit.
-  const [requalifier, journal] = sqlJournalRecale([{ fichier: "migrations/l'une.sql", empreinte: "a".repeat(64), le: "2026-12-01" }], { cible: COPIE_REF });
+  const [journal] = sqlJournalRecale([{ fichier: "migrations/l'une.sql", empreinte: "a".repeat(64), le: "2026-12-01" }], { cible: COPIE_REF });
   assert.ok(journal.includes("'migrations/l''une.sql'") && journal.includes(`'${COPIE_REF}', 'structure', jsonb_build_object('recalage', true`), journal);
   assert.match(journal, /j\.statut in \('applique', 'structure'\)\)$/, "une migration retirée comme essai puis reçue par la production se réinscrit");
-  assert.equal(requalifier, "update public.migrations_appliquees set statut = 'structure' where outil = 'recaler-copie-test.mjs' and statut = 'applique'");
   assert.throws(() => sqlJournalRecale([{ fichier: "x", empreinte: "'); drop table t; --", le: "" }], { cible: COPIE_REF }), /empreinte illisible/);
-  assert.deepEqual(sqlJournalRecale([], { cible: COPIE_REF }), [requalifier]);
+  assert.deepEqual(sqlJournalRecale([], { cible: COPIE_REF }), []);
 });
 
 test("ce qui est retiré est archivé avec de quoi le recréer", () => {
@@ -255,6 +254,8 @@ test("le double-clic extrait l'outil avec TOUT ce qu'il importe, sans dossier de
   // « Fini » demande un compte rendu NEUF : un outil qui n'aurait rien exécuté sort aussi en 0.
   assert.match(code, /\$code -eq 0\) -and \(Test-Path \$rapport\) -and \(\(Get-Item \$rapport\)\.LastWriteTime -ge \$debut\)/);
   assert.match(code, /--appliquer --attendre-ci --rapport "\$rapport"/);
+  // Un `fetch` raté laisserait tourner l'outil et les migrations d'avant : on s'arrête.
+  assert.match(code, /fetch origin main\nif \(\$LASTEXITCODE -ne 0\) \{ Arreter /);
 });
 
 test("lancé depuis un dossier lié, l'outil s'exécute quand même, et range ses traces à côté du compte rendu", () => {

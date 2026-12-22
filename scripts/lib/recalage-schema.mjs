@@ -198,13 +198,11 @@ export function planifierRecalage(production, copie) {
 /**
  * Les migrations dont la remise à niveau apporte la STRUCTURE d'un coup. Leur statut n'est pas `applique` :
  * leurs données (un rattrapage, un lot de passions) n'ont pas été rejouées, et le journal ne doit pas le dire. PUR.
- * La première remise à niveau (22/12) avait écrit `applique` : requalifié au passage.
  */
 export function sqlJournalRecale(retard, { cible, outil = "recaler-copie-test.mjs" }) {
-  const requalifier = `update public.migrations_appliquees set statut = 'structure' where outil = ${litt(outil)} and statut = 'applique'`;
-  if (!retard.length) return [requalifier];
+  if (!retard.length) return [];
   for (const l of retard) if (!/^[0-9a-f]{64}$/.test(l.empreinte || "")) throw new Error(`empreinte illisible au journal de la production : ${l.fichier}`);
-  return [requalifier, "insert into public.migrations_appliquees (fichier, empreinte, outil, cible, statut, verdict)\nselect v.fichier, v.empreinte, "
+  return ["insert into public.migrations_appliquees (fichier, empreinte, outil, cible, statut, verdict)\nselect v.fichier, v.empreinte, "
     + `${litt(outil)}, ${litt(cible)}, 'structure', jsonb_build_object('recalage', true, 'production_le', v.le)\n  from (values\n    `
     + retard.map((l) => `(${litt(l.fichier)}, ${litt(l.empreinte)}, ${litt(l.le)})`).join(",\n    ")
     + ") v(fichier, empreinte, le)\n where not exists (select 1 from public.migrations_appliquees j where j.fichier = v.fichier and j.empreinte = v.empreinte and j.statut in ('applique', 'structure'))"];

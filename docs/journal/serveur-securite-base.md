@@ -2841,10 +2841,13 @@ production sans lui le fait dériver, et rien ne le disait : 17 jours (recalé l
   poussé sur GitHub ; je n'avais regardé que ce qui manquait à la copie, et conclu à un vieil essai sans trace.
   L'outil nomme désormais chaque essai, et refuse d'en retirer un de moins de trois jours sans `--ecraser-essai`.
 - **Une migration de données ne date pas un écart** (relecture) : une purge appliquée à la seule production il y a
-  un mois faisait sonner le premier écart normal, tolérance neutralisée. Et la remise à niveau n'apporte que la
-  STRUCTURE d'une migration : son journal dit `structure`, pas `applique`.
+  un mois faisait sonner le premier écart normal, tolérance neutralisée. Ses tables temporaires n'y changent rien.
+  Et la remise à niveau n'apporte que la STRUCTURE d'une migration : son journal dit `structure`, pas `applique`.
 - **`replica identity using index` suit l'index** (relecture) : contrainte recréée, la table diffusée n'a plus
   d'identité et refuse tout `update`. Elle est reposée même quand la table, elle, n'a pas changé.
+- **Un dossier de travail git déplacé ne se retrouve plus** : le deuxième double-clic s'est arrêté sur « missing but
+  already registered worktree », sans rien faire. Le lanceur extrait l'outil par `git archive`, et ne dit « Fini »
+  que devant un compte rendu neuf.
 - **La note est publique** (relecture) : ce que la seule copie porte (un chantier pas poussé, un correctif de
   sécurité essayé avant la production) se compte sans être nommé. `node scripts/parite-copie-test.mjs` le nomme.
 - Un `revoke all on table` retire aussi les droits de COLONNE du rôle : ils sont tous reposés, même inchangés
@@ -2857,8 +2860,10 @@ production sans lui le fait dériver, et rien ne le disait : 17 jours (recalé l
   copie est normale, sa présence non.
 
 **Ce qui n'est PAS comparé** : les données (le référentiel des passions compris), les propriétaires, les options de
-stockage des tables, les versions d'extensions, les Edge Functions, les réglages d'authentification, les secrets.
+stockage des tables, les versions d'extensions, le détail d'un domaine ou d'un type intervalle, les Edge Functions,
+les réglages d'authentification, les secrets.
 
 Preuves : la production reconstruite à l'identique depuis une base vide (PostgreSQL 17) ; la copie rejouée dans
 ses deux états du 22/12, mêmes comptes d'écarts que le réel ; `tests/sql/recaler-copie-test.test.sh` (22 contrôles
-sur deux bases jetables, 20 défauts réinjectés, tous vus) ; `parite-schema` et `recaler-copie-test` (27 tests).
+sur deux bases jetables, 20 défauts réinjectés, tous vus) ; `parite-schema` et `recaler-copie-test` (29 tests). Le
+22/12 à 18 h 12 UTC, pour de vrai : 3 361 éléments, aucun écart, même résultat mesuré depuis GitHub.
