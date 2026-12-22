@@ -324,9 +324,14 @@ test.describe("AUDIT D — captures et relevés d'accessibilité", () => {
       await page.keyboard.press("Escape"); await page.waitForTimeout(100);
       echap["modal-discussion"] = await page.evaluate(() => ({ modale: document.getElementById("modalBackdrop").classList.contains("active") }));
     }
-    const evId = await page.evaluate(() => { const e = (state.seed.events || [])[0]; return e ? e.id : null; });
-    if (evId) {
-      await page.evaluate((id) => { goTo("irl"); openEventDetails(id); }, evId);
+    {
+      await page.evaluate(() => {
+        goTo("irl");
+        const ev = (state.seed.events || []).find(e => e.date > Date.now());
+        if (!ev) throw new Error("Une activité à venir est nécessaire pour le relevé");
+        openEventDetails(ev.id);
+      });
+      await expect(page.locator("#eventDetailPage")).toBeVisible();
       await relever(page, "page-detail-activite", releves);
       echap["page-detail-activite"] = await page.evaluate(() => {
         // Échap n'est pas câblé sur les pages plein écran : on note l'état avant/après.

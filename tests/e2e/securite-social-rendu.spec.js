@@ -35,7 +35,8 @@ test('le libellé et l’emoji du référentiel restent du texte sur la fiche ac
     passionById = function (id) {
       return Object.assign({}, original(id), {label:'<img src=x onerror="window.__socialXss++">', emoji:'<svg onload="window.__socialXss++"></svg>'});
     };
-    const ev = state.seed.events[0];
+    const ev = state.seed.events.find(e => e.date > Date.now());
+    if (!ev) throw new Error("Une activité à venir est nécessaire pour vérifier le badge");
     openEventDetails(ev.id);
   });
   const badge = page.locator('.event-detail-passion-badge');
