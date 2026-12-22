@@ -118,7 +118,7 @@ const M = [
 
   // T4 de l'audit « 100 000 » (2026-11-21) : l'état « la Sentinelle n'a pas tout traité ». Numérotées à partir de R120.
   ["R120 l'état « pas tout traité » tient le voyant de la veille (un tiers la fige en gonflant un volume)", FN, `|| !!(parcoursVeille && parcoursVeille.tronque) || partielGh.length > 0;`, `|| !!(parcoursVeille && parcoursVeille.tronque) || partielGh.length > 0 || (((e.github as { issues?: { labels: string[] }[] } | null)?.issues) || []).some((i) => i.labels.includes("sentinelle-partielle"));`, BANC, "T4-k"],
-  ["R121 le label de l'état n'est pas suivi : l'issue n'atteint jamais l'écran", PJ, `"recidive", "reparation", LABEL_SENTINELLE_PARTIELLE];`, `"recidive", "reparation"];`, BANC, "T4-k"],
+  ["R121 le label de l'état n'est pas suivi : l'issue n'atteint jamais l'écran", PJ, `"recidive", "reparation", LABEL_SENTINELLE_PARTIELLE, LABEL_COPIE_TEST];`, `"recidive", "reparation", LABEL_COPIE_TEST];`, BANC, "T4-k"],
   ["R122 l'état ne colore pas le voyant : « rien à corriger » sur fond vert", PJ, `  if (sentinellePartielle(issues)) orange.push("la Sentinelle n'a pas tout traité : le calme n'est pas prouvé");\n`, ``, BANC, "T4-k"],
   ["R123 l'état tombe dans « Une note ouverte », avec un bouton Fermer", PJ, `    if (labels.includes(LABEL_SENTINELLE_PARTIELLE)) {`, `    if (false) {`, BANC, "T4-k"],
   ["R124 l'état passe le voyant au rouge (le téléphone sonne pour un volume)", PJ, `  if (sentinellePartielle(issues)) orange.push("la Sentinelle n'a pas tout traité`, `  if (sentinellePartielle(issues)) rouge.push("la Sentinelle n'a pas tout traité`, "tests/unit/pilotage.test.mjs", "T4-b"],
