@@ -293,15 +293,14 @@ test.describe("iPhone — navigation, historique et saisie", () => {
     await bootOnboarded(page);
     await page.evaluate(() => goTo("irl"));
     const ouverte = await page.evaluate(() => {
-      // Le premier exemple commence à 20 h. Après 22 h sa fiche est
-      // réservée aux participants, ce qui ne teste plus la navigation.
-      const ev = (state.seed.events || []).find(e => e.id === "e2" && e.date > Date.now());
-      if (!ev) throw new Error("Une activité à venir est nécessaire pour tester la navigation");
+      // Une activité À VENIR : la première est « ce soir, 20 h », et sa fiche ne s'ouvre plus une fois finie (22 h).
+      const ev = (state.seed.events || []).find((e) => e.date > Date.now());
+      if (!ev) return false;
       openEventDetails(ev.id);
       const el = document.getElementById("eventDetailPage");
       return !!(el && el.style.display && el.style.display !== "none");
     });
-    expect(ouverte, "la fiche de l'activité à venir doit s'ouvrir").toBe(true);
+    expect(ouverte, "aucune activité de départ pour ce cas").toBe(true);
 
     await page.locator('.nav-item[data-screen="feed"]').first().dispatchEvent("click");
     await page.waitForTimeout(150);
