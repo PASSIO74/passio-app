@@ -12,7 +12,8 @@
 #     humain à faire, rien n'est auto-corrigé ;
 #   · quand plus rien n'est en alerte, referme l'issue qu'il avait ouverte ;
 #   · les signaux `warn` seuls n'ouvrent PAS d'issue : ils vont dans le résumé
-#     du run et dans le digest du matin (digest.yml).
+#     du run et dans le tableau. Une exception, qui a SA note : la copie de test
+#     (2026-12-22), que seul le poste peut remettre à niveau.
 # GitHub envoie un e-mail au propriétaire pour toute issue : c'est le canal.
 #
 # ⚠️ Rien de nominatif ne sort : le dépôt est PUBLIC. Comptages et libellés
@@ -39,7 +40,9 @@ on:
     paths:
       - ".github/workflows/veille-production.yml"
       - "scripts/veille-production.mjs"
+      - "scripts/lib/parite-schema.mjs"
       - "tests/unit/veille-production.test.mjs"
+      - "tests/unit/parite-schema.test.mjs"
 
 concurrency:
   group: veille-production
@@ -74,7 +77,7 @@ jobs:
       # Sur une PR qui touche ce canal : on éprouve les fonctions pures, rien d'autre.
       - name: Verrous unitaires
         if: github.event_name == 'pull_request'
-        run: node --test tests/unit/veille-production.test.mjs
+        run: node --test tests/unit/veille-production.test.mjs tests/unit/parite-schema.test.mjs
 
       # La clé anon de production est publique et vit dans js/app-08 : on la lit
       # là où elle est plutôt que d'en tenir une copie qui divergerait.
@@ -151,6 +154,11 @@ jobs:
             fs.writeFileSync("/tmp/titre.txt", v.titre);
             fs.writeFileSync("/tmp/corps.md", v.corps + "\n\n_Dernier passage : " + new Date().toISOString() + "_\n");
             fs.writeFileSync("/tmp/resume.md", "## Veille de production\n\n" + v.resume.split("\n").map((l) => "- " + l).join("\n") + "\n");
+            // La copie de test : une note à tenir ouverte, à refermer, ou une mesure non lue (on ne touche à rien).
+            const c = v.copie || {};
+            fs.writeFileSync("/tmp/copie-titre.txt", c.titre || "");
+            fs.writeFileSync("/tmp/copie-corps.md", (c.corps || "") + "\n\n_Dernier passage : " + new Date().toISOString() + "_\n");
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, "copie=" + (c.etat === "warn" && c.titre ? "decrochee" : c.etat === "ok" ? "a-niveau" : "non-lue") + "\n");
           '
           cat /tmp/resume.md >> "${GITHUB_STEP_SUMMARY}"
           cat /tmp/resume.md
@@ -192,6 +200,42 @@ jobs:
             numero="$(gh issue create --repo "${GITHUB_REPOSITORY}" --title "[TABLEAU] Veille de production" \
                        --body-file /tmp/tableau.md --label tableau | grep -oE '[0-9]+$')"
             echo "Tableau créé : #${numero}" >> "${GITHUB_STEP_SUMMARY}"
+          fi
+
+      # La copie de test (2026-12-22) : les suites à comptes réels tournent dessus, et elle a décroché deux fois
+      # sans que personne le voie (17 jours, puis 26). UNE note `[COPIE DE TEST]`, label `copie-test` SEUL : jamais
+      # `claude` ni `veille` — « Régler » confierait à un agent un geste que seul le poste peut faire (ADR-012).
+      # Le téléphone la montre (LABELS_SUIVIS, _shared/pilotage.js), le digest la rappelle. Refermée au passage qui
+      # retrouve la copie à niveau ; une mesure non lue n'ouvre ni ne referme rien. `continue-on-error` : la note
+      # n'est pas le verdict, une note non écrite n'est pas une veille muette — mais elle se dit.
+      - name: Note de la copie de test
+        if: github.event_name != 'pull_request' && steps.verdict.conclusion == 'success' && steps.verdict.outputs.copie != 'non-lue'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COPIE: ${{ steps.verdict.outputs.copie }}
+        run: |
+          set -euo pipefail
+          trap 'echo "::warning title=Note de la copie de test non tenue::[COPIE DE TEST] ni écrite ni refermée : gh, label ou API en échec ; le téléphone montre encore la précédente" ; echo "Note de la copie de test NON tenue (voir l annotation)" >> "${GITHUB_STEP_SUMMARY}"' ERR
+          gh label create copie-test --repo "${GITHUB_REPOSITORY}" --force --color "FBCA04" \
+            --description "La copie de test n'a plus la structure de la production : à remettre à niveau depuis le poste" >/dev/null 2>&1 || true
+          ouvertes="$(gh issue list --repo "${GITHUB_REPOSITORY}" --state open --label copie-test --json number --jq '.[].number')"
+          if [ "${COPIE}" = "a-niveau" ]; then
+            for n in ${ouvertes}; do
+              gh issue close "$n" --repo "${GITHUB_REPOSITORY}" --reason completed \
+                --comment "La copie de test n'a plus de retard au passage du $(date -u +%FT%TZ). Refermée automatiquement."
+              echo "Note de la copie de test refermée : #${n}" >> "${GITHUB_STEP_SUMMARY}"
+            done
+          elif [ "${COPIE}" = "decrochee" ]; then
+            existante="${ouvertes%%$'\n'*}"
+            if [ -n "${existante}" ]; then
+              gh issue edit "${existante}" --repo "${GITHUB_REPOSITORY}" --title "$(cat /tmp/copie-titre.txt)" --body-file /tmp/copie-corps.md
+              echo "Note de la copie de test mise à jour : #${existante}" >> "${GITHUB_STEP_SUMMARY}"
+            else
+              numero="$(gh issue create --repo "${GITHUB_REPOSITORY}" --title "$(cat /tmp/copie-titre.txt)" \
+                         --body-file /tmp/copie-corps.md --label copie-test | grep -oE '[0-9]+$')"
+              echo "Note de la copie de test ouverte : #${numero}" >> "${GITHUB_STEP_SUMMARY}"
+            fi
           fi
 
       - name: Ouvrir ou mettre à jour l'issue

@@ -40,6 +40,7 @@ import { lireJetonsCI } from "./sonder-jeton-ci.mjs";
 import { sqlActivation, activationDepuisLignes } from "../supabase/functions/_shared/pilotage.js";
 import { resumerBattement, BATTEMENT, AUTEUR_BATTEMENT } from "../supabase/functions/_shared/battement.js";
 import { seuilEchelle } from "../supabase/functions/_shared/echelle.js";
+import { mesurerParite, noteParite, resumerParite } from "./lib/parite-schema.mjs";
 
 // ── Constantes de calibrage (mesures de la carte mesures-prod, 2026-09-18) ──
 // Heures actives réelles du trafic humain : 09h–21h Paris (F10). Rien n'est
@@ -874,15 +875,35 @@ export function signalFonctions(m) {
   return { etat, texte: lignes.join(" ; "), geste };
 }
 
+// ── La COPIE DE TEST (2026-12-22) ───────────────────────────────────────────
+/**
+ * La copie de test (staging) a-t-elle encore la structure de la production ?
+ * Deux décrochages en silence, 17 jours (07/11) puis 26 (22/12), pendant que la
+ * CI y jouait ses suites à comptes réels. La règle et ses tolérances :
+ * `jugerParite` (scripts/lib/parite-schema.mjs).
+ * JAMAIS plus qu'une attention, et jamais dans une [VEILLE] (HORS_ISSUE) : rien
+ * n'est cassé chez personne, et seul le poste peut la remettre à niveau
+ * (ADR-012, canal ③) — un agent à qui « Régler » la confierait n'y pourrait rien.
+ * Elle a SA note, `[COPIE DE TEST]` (label `copie-test`), que le téléphone montre.
+ */
+export function signalCopie(m, now) {
+  const ko = inconnu(m, "copie de test");
+  if (ko) return ko;
+  const r = resumerParite(m, now);
+  return { etat: { egale: "ok", en_route: "ok", decrochee: "warn" }[r.etat] || "unknown", texte: r.texte };
+}
+
 const SYMBOLE = { alert: "[ALERTE]", warn: "[ATTENTION]", ok: "[ok]", unknown: "[?]" };
 // Ce qui n'entre JAMAIS dans le corps d'une [VEILLE] : « Régler » confie ce corps à un agent, et le
 // tri du scan de sécurité est à Benjamin (voir SCAN ; relecture de #866). Il reste dans le résumé,
 // donc dans le [TABLEAU] (label `tableau` seul, jamais confié à un agent) et dans le pilotage.
-const HORS_ISSUE = new Set(["scan"]);
+// `copie` de même (2026-12-22) : elle ne se règle que depuis le poste (signalCopie).
+const HORS_ISSUE = new Set(["scan", "copie"]);
 
 /**
  * Fonction PURE : mesures → verdict. Testée seule (tests/unit/veille-production.test.mjs).
- * @returns {{signaux:Array<{cle:string,etat:string,texte:string,geste?:string}>, alerte:boolean, titre:string, corps:string, resume:string}}
+ * `copie` : la note à ouvrir quand la copie de test a décroché (`etat` warn), à refermer (`ok`), à laisser (`unknown`).
+ * @returns {{signaux:Array<{cle:string,etat:string,texte:string,geste?:string}>, alerte:boolean, titre:string, corps:string, resume:string, copie:{etat:string,titre:string,corps:string}}}
  */
 export function verdictVeille(mesures, now) {
   const m = mesures || {};
@@ -900,6 +921,7 @@ export function verdictVeille(mesures, now) {
     { cle: "battement", ...signalBattement(m.battement, t) },
     { cle: "code", ...signalCode(m.code, t) },
     { cle: "fonctions", ...signalFonctions(m.fonctions) },
+    { cle: "copie", ...signalCopie(m.copie, t) },
   ];
   const enAlerte = signaux.filter((s) => s.etat === "alert");
   const alerte = enAlerte.length > 0;
@@ -920,7 +942,9 @@ export function verdictVeille(mesures, now) {
     "les 2 à 5 h en pratique : un retour au vert peut mettre quelques heures à se voir.",
     "Aucun identifiant, aucun e-mail n'y figure : le dépôt est public.",
   ].join("\n") : "";
-  return { signaux, alerte, titre, corps, resume };
+  const etatCopie = signaux.find((s) => s.cle === "copie").etat;
+  const copie = { etat: etatCopie, titre: "", corps: "", ...(etatCopie === "warn" ? noteParite(m.copie, t) : null) };
+  return { signaux, alerte, titre, corps, resume, copie };
 }
 
 // ── Garde : l'API de gestion n'exécute que du SELECT ────────────────────────
@@ -1170,6 +1194,10 @@ export async function mesurerCode(env, { lireCode = lireNomsDuCode } = {}) {
   if (!Array.isArray(lignes)) throw new Error("réponse illisible sur codeDefauts");
   return defautsDuCode(lignes, await lireCode());
 }
+/** Les deux projets, avec le même jeton et la même garde (`estSelectSeul`) : noms et empreintes du catalogue. */
+export async function mesurerCopie(env) {
+  return mesurerParite((ref, sql) => lireSql({ ...env, SUPABASE_PROJECT_REF: ref }, sql));
+}
 export async function mesurerFonctions(env) {
   const r = await lireSql(env, SQL.fonctionsAppels);
   if (!Array.isArray(r) || !r[0]) throw new Error("réponse illisible sur fonctionsAppels");
@@ -1321,6 +1349,7 @@ export async function mesurer(env, { jetons } = {}) {
     battement: await mesure(() => mesurerBattement(env)),
     code: await mesure(() => mesurerCode(env)),
     fonctions: await mesure(() => mesurerFonctions(env)),
+    copie: await mesure(() => mesurerCopie(env)),
   };
 }
 

@@ -45,7 +45,7 @@ export const RELECTEUR = "PASSIO74";
 // `veille-muette` / `digest-muet` : un canal qui ne parle plus (jeton, API) ;
 // ces issues ne portent PAS `disponibilite`, sinon la sonde du site les
 // refermerait sous 2-5 h avec « le site répond de nouveau » (constat B-05).
-export const LABELS_HUMAINS = ["humain", "recidive", "moderation", "disponibilite", "veille", "veille-muette", "digest-muet"];
+export const LABELS_HUMAINS = ["humain", "recidive", "moderation", "disponibilite", "veille", "veille-muette", "digest-muet", "copie-test"];
 export const SENTINELLE_ATTENTE_H = 6;
 export const PR_SENTINELLE_ATTENTE_H = 2;
 export const RESIDU_HORIZON_J = 7;
@@ -146,6 +146,7 @@ export function composerDigest(d, now) {
       veille: "lis « Ce que tu fais » dans l'issue ; elle se referme seule quand le signal revient",
       "veille-muette": "ouvre le run lié dans l'issue : jeton expiré (SUPABASE_ACCESS_TOKEN, SENTINELLE_TOKEN → Settings > Secrets) ou API en panne ; l'issue se referme au prochain verdict rendu",
       "digest-muet": "ouvre le run lié dans l'issue : API GitHub, SUPABASE_ACCESS_TOKEN ou registre des résidus ; l'issue se referme au prochain digest composé",
+      "copie-test": "sur le poste, dossier PASSIO du Bureau : double-clique Remettre-copie-de-test.cmd ; la note se referme seule une fois la copie à niveau",
       "sentinelle-distante": "ouvre le run lié dans l'issue : audit rouge, page publique ou canari staging",
     }[quoi];
     aFaire.push({

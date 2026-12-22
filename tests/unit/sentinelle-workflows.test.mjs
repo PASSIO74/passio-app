@@ -1129,6 +1129,65 @@ test("veille-production.yml : Tableau — issue présente → `issue edit N --bo
   assert.ok(r.summary.includes("Tableau mis à jour : #810"), r.summary);
 });
 
+// ── La note de la copie de test (2026-12-22) ────────────────────────────────
+// Même contrat que le tableau : l'étape RÉELLE « Verdict » écrit la sortie `copie` et les deux fichiers, puis l'étape
+// RÉELLE « Note de la copie de test » les lit. La règle qui décide est éprouvée dans tests/unit/parite-schema.test.mjs.
+const NOTE_COPIE = { etat: "warn", titre: "[COPIE DE TEST] 3 écarts avec la production depuis le 2026-11-26", corps: "## Ce que tu fais\nRemettre-copie-de-test.cmd" };
+function verdictAvecCopie(copie) {
+  const json = JSON.stringify({ titre: "", corps: "", resume: "[ok] base — 200", alerte: false, ...(copie === undefined ? {} : { copie }) });
+  const v = jouer(etape(VEI, "veiller", "Verdict").run, { ...fauxNode("veille"), SUPABASE_ACCESS_TOKEN: "jeton-de-test", FAUX_JSON: json, FAUX_CODE: "0" });
+  assert.equal(v.code, 0, v.sortie);
+  return /^copie=(.*)$/m.exec(v.out)?.[1];
+}
+
+test("veille-production.yml : Verdict — dit si la note de la copie de test s'ouvre, se referme, ou ne se touche pas", () => {
+  // Mutation : `c.etat === "ok" ? "a-niveau"` → `: "a-niveau"` par défaut → une mesure manquée refermerait la note → rougit.
+  assert.equal(verdictAvecCopie(NOTE_COPIE), "decrochee");
+  assert.equal(fs.readFileSync(BAC + "/copie-titre.txt", "utf8"), NOTE_COPIE.titre);
+  assert.match(fs.readFileSync(BAC + "/copie-corps.md", "utf8"), /^## Ce que tu fais\nRemettre-copie-de-test\.cmd\n\n_Dernier passage : \d{4}-/);
+  assert.equal(verdictAvecCopie({ etat: "ok", titre: "", corps: "" }), "a-niveau");
+  for (const non of [{ etat: "unknown", titre: "", corps: "" }, undefined, null, { etat: "warn", titre: "" }]) assert.equal(verdictAvecCopie(non), "non-lue", JSON.stringify(non));
+});
+
+test("veille-production.yml : Note de la copie de test — une seule note, label `copie-test` SEUL, réécrite tant que la copie est en retard, refermée ensuite", () => {
+  const t = etape(VEI, "veiller", "Note de la copie de test");
+  const ctx = (extra = {}, event = "schedule") => ({ github: { event_name: event }, steps: { verdict: { conclusion: "success", outputs: { copie: "decrochee" }, ...extra } } });
+  assert.equal(decide(t.if, ctx()), true);
+  assert.equal(decide(t.if, ctx({ outputs: { copie: "a-niveau" } })), true);
+  assert.equal(decide(t.if, ctx({ outputs: { copie: "non-lue" } })), false, "une mesure manquée n'ouvre ni ne referme rien");
+  assert.equal(decide(t.if, ctx({ conclusion: "failure" })), false);
+  assert.equal(decide(t.if, ctx({}, "pull_request")), false);
+  assert.equal(String(t["continue-on-error"]), "true", "une note non écrite n'est pas une veille muette");
+  assert.equal(t.env.GH_TOKEN, "${{ github.token }}", "jamais SENTINELLE_TOKEN : une issue de PASSIO74 est éligible à claude-code.yml");
+  assert.ok(!/--search|SENTINELLE_TOKEN|--label (claude|veille|humain)\b/.test(t.run), "ni recherche en retard, ni agent, ni « Régler »");
+  // En retard, aucune note : le label, puis la note.
+  assert.equal(verdictAvecCopie(NOTE_COPIE), "decrochee");
+  fixtures({ "issues-open": [] });
+  let r = jouer(t.run, { GH_TOKEN: "integre", COPIE: "decrochee" });
+  assert.equal(r.code, 0, r.sortie);
+  assert.equal(r.lignes.length, 2, r.log);
+  assert.match(r.lignes[0], /^label create copie-test --repo o\/r --force /);
+  assert.match(r.lignes[1], /^issue create --repo o\/r --title \[COPIE DE TEST\] 3 écarts avec la production depuis le 2026-11-26 --body-file \S+\/copie-corps\.md --label copie-test :: jeton=integre$/, r.log);
+  assert.ok(r.summary.includes("ouverte : #999"), r.summary);
+  // En retard, note déjà ouverte : la même, réécrite. Mutation : retirer la branche `existante` → une note de plus à chaque passage → rougit.
+  fixtures({ "issues-open": [{ number: 812 }, { number: 813 }] });
+  r = jouer(t.run, { GH_TOKEN: "integre", COPIE: "decrochee" });
+  assert.equal(r.code, 0, r.sortie);
+  assert.ok(!r.log.includes("issue create") && !r.log.includes("813"), r.log);
+  assert.match(r.lignes[1], /^issue edit 812 --repo o\/r --title \[COPIE DE TEST\] 3 écarts .* --body-file .*Remettre-copie-de-test\.cmd.* :: jeton=integre$/, r.log);
+  // À niveau : tout ce qui est ouvert sous ce label se referme ; rien d'ouvert, rien à faire.
+  r = jouer(t.run, { GH_TOKEN: "integre", COPIE: "a-niveau" });
+  assert.deepEqual(r.lignes.filter((x) => x.startsWith("issue ")).map((x) => x.split(" ").slice(0, 3).join(" ")), ["issue close 812", "issue close 813"], r.log);
+  fixtures({ "issues-open": [] });
+  r = jouer(t.run, { GH_TOKEN: "integre", COPIE: "a-niveau" });
+  assert.equal(r.code, 0, r.sortie);
+  assert.ok(!r.log.includes("issue "), r.log);
+  // Un échec s'annonce, même si le run reste vert.
+  r = jouer(t.run, { GH_TOKEN: "integre", COPIE: "decrochee", FAUX_ECHEC: "issue create" });
+  assert.notEqual(r.code, 0);
+  assert.match(r.flux, /::warning title=Note de la copie de test non tenue::/);
+});
+
 test("digest.yml : Tableau — issue absente → `issue create` label `tableau` SEUL (github.token), corps = marqueur, Mis à jour, Run, Émis, `# titre` puis /tmp/corps.md tel quel ; écrit aussi quand Émis : non", () => {
   // Mutation F3 : `--label tableau` → `--label tableau --label claude` → rougit.
   // Mutation F6 : `echo "<!-- tableau:digest v1 -->"` retiré → rougit.

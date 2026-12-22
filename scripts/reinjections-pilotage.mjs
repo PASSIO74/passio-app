@@ -8,7 +8,7 @@
 // doit ROUGIR. Sortie 0 si toutes rougissent, 1 sinon (une cible introuvable compte
 // comme un échec : la réinjection ne décrit plus le code).
 //
-//   node scripts/reinjections-pilotage.mjs          # ~2 min 30 pour 76 sur le poste (12/11) ; 36 s pour 123 sous Linux (21/11), 142 depuis le rebase sur #1003 et la seconde relecture du lot T2, 192 avec T3 (lot B1 et sa contre-revue, 40 s)
+//   node scripts/reinjections-pilotage.mjs          # ~2 min 30 pour 76 sur le poste (12/11) ; 36 s pour 123 sous Linux (21/11), 142 depuis le rebase sur #1003 et la seconde relecture du lot T2, 197 avec la copie de test (2026-12-22), 192 avec T3 (lot B1 et sa contre-revue, 40 s)
 //
 // ⚠️ DANS UN WORKTREE ISOLÉ, JAMAIS dans un checkout partagé avec une autre session :
 // pendant quelques secondes, le fichier muté est sur le disque. Le script refuse de
@@ -246,6 +246,12 @@ const M = [
   ["R197 une raison arrivée avec « ne répond plus » se mémorise sans annonce (jamais annoncée)", PJ, `      codes = codes.filter((c) => avant.includes(c));\n`, ``, PUR, "T3-p"],
   ["R198 une annonce datée dans le futur tait la raison", PJ, ` && t <= maintenant + 60e3;`, `;`, PUR, "T3-p"],
   ["R199 le repli par appareils (device_id du navigateur) fait un dénominateur", FN, `(a && a.exact ? a.connexions ?? null : null)`, `(a ? a.connexions ?? null : null)`, BANC, "T3-o"],
+  // La copie de test (2026-12-22) : une note que le téléphone montre, qu'aucun agent ne peut prendre.
+  ["R200 le label de la copie de test n'est pas suivi : la note n'atteint jamais l'écran", PJ, `LABEL_SENTINELLE_PARTIELLE, LABEL_COPIE_TEST];`, `LABEL_SENTINELLE_PARTIELLE];`, PUR, "copie de test :"],
+  ["R201 la note de la copie tombe aussi dans « Une note ouverte », avec un bouton Fermer", PJ, `if (labels.includes(LABEL_COPIE_TEST)) continue;`, `if (false) continue;`, PUR, "copie de test :"],
+  ["R202 la ligne de la copie, ajoutée avant le filet, prive un voyant orange de son bouton", PJ, `&& !out.some((x) => x.prio <= 1 || x.enCours)) {`, `&& !issues.some((i) => i.labels.includes(LABEL_COPIE_TEST)) && !out.some((x) => x.prio <= 1 || x.enCours)) {`, PUR, "copie de test :"],
+  ["R203 une [VEILLE] ouverte pour autre chose confie la copie de test à un agent", VP, `new Set(["scan", "copie"])`, `new Set(["scan"])`, VP_SUITE, "copie de test :"],
+  ["R204 la copie décrochée ouvre une [VEILLE], donc un « Régler »", VP, `decrochee: "warn"`, `decrochee: "alert"`, VP_SUITE, "copie de test :"],
 ];
 
 const lire = (f) => fs.readFileSync(f, "utf8");

@@ -1,0 +1,164 @@
+// Les GARDES de la remise à niveau de la copie de test (scripts/recaler-copie-test.mjs et
+// scripts/lib/recalage-schema.mjs) : la production n'est que lue, la cible ne se choisit pas, rien ne
+// part à l'essai. Ce que le SQL produit réellement : tests/sql/recaler-copie-test.test.sh, sur PostgreSQL.
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { COPIE_REF, PRODUCTION_REF, SQL_DEFINITIONS, SQL_JOURNAL, SQL_STRUCTURE } from "../../scripts/lib/parite-schema.mjs";
+import { archiveAvant, planifierRecalage, sqlJournalRecale, transaction } from "../../scripts/lib/recalage-schema.mjs";
+import { Refus, canal, ciSurLaCopie, lireJeton, recaler, verifierCible } from "../../scripts/recaler-copie-test.mjs";
+
+const OUTIL = path.resolve("scripts/recaler-copie-test.mjs");
+const dossier = () => fs.mkdtempSync(path.join(os.tmpdir(), "recalage-"));
+const e = (genre, nom, d, h = "aaaaaaaaaaaa", rang = 0) => ({ genre, nom, rang, d, h });
+const droit = (nom, d, h) => e("droit", nom, { sur: "table", q: "public.t", tq: null, col: null, role: "anon", privs: "SELECT", avec: "", ...d }, h);
+const BASE = [
+  e("table", "public.t", { q: "public.t", k: "r", rls: true, forcee: false, ri: "d", idx: null }), e("colonne", "public.t.id", { t: "public.t", c: "id", typ: "text", nn: true, id: "", gen: "", def: null }),
+  e("fonction", "public.f()", { q: "public.f()", k: "f", rend: "integer", def: "CREATE FUNCTION public.f() …" }), e("regle", "public.t · lecture", { t: "public.t", n: "lecture", permissive: "PERMISSIVE", cmd: "SELECT", roles: "public", using: "true", check: null }),
+  droit("table public.t → anon", {}),
+];
+const plan = (...enPlus) => planifierRecalage([...BASE, ...enPlus], BASE).instructions;
+
+/** Une fausse API de gestion : ce qui est demandé, à qui, et sous quelle forme. */
+function api({ production = BASE, copie = BASE, journalProduction = [], nom = "PASSIO staging", echec = null } = {}) {
+  const appels = [];
+  let recalee = false;
+  const fetchFn = async (url, o) => {
+    const ref = /projects\/([a-z0-9]{20})/.exec(url)[1], corps = o.body ? JSON.parse(o.body) : null;
+    const genre = !corps ? "nom" : corps.read_only === true ? "lecture" : "ECRITURE";
+    appels.push([ref === PRODUCTION_REF ? "production" : ref === COPIE_REF ? "copie" : ref, genre]);
+    assert.equal(o.headers.Authorization, "Bearer sbp_factice");
+    if (genre === "ECRITURE" && echec) return { ok: false, status: 400, text: async () => echec };
+    if (genre === "ECRITURE") recalee = true;
+    const rendu = !corps ? { name: nom } : genre === "ECRITURE" ? [] : corps.query === SQL_JOURNAL ? (ref === PRODUCTION_REF ? journalProduction : [])
+      : corps.query === SQL_DEFINITIONS ? (ref === PRODUCTION_REF || recalee ? production : copie) : assert.fail("lecture inattendue");
+    return { ok: true, status: 200, text: async () => JSON.stringify(rendu) };
+  };
+  return { appels, c: canal("sbp_factice", { fetchFn }) };
+}
+
+test("à l'essai, rien n'est écrit : ni sur la copie, ni ailleurs — les deux fichiers restent sur le poste", async () => {
+  // Mutation : retirer le `return` de l'essai → une écriture part → rougit.
+  const { appels, c } = api({ copie: BASE.slice(0, 5), production: [...BASE, e("index", "public.i", { q: "public.i", def: "CREATE INDEX i ON public.t (id)" })] });
+  const d = dossier(), dits = [];
+  const r = await recaler({ c, dossier: d, dire: (x) => dits.push(x) });
+  assert.equal(r.code, 3);
+  assert.deepEqual([...new Set(appels.map(([, g]) => g))], ["lecture"]);
+  assert.match(fs.readFileSync(path.join(d, "plan.sql"), "utf8"), /CREATE INDEX i ON public\.t \(id\);/);
+  assert.ok(fs.existsSync(path.join(d, "avant.sql")));
+  assert.match(dits.join("\n"), /manque : 1 index[\s\S]*Rien n'a été envoyé/);
+});
+
+test("appliqué : une seule écriture, sur la copie, après avoir vérifié son nom ; puis les deux bases sont relues", async () => {
+  const { appels, c } = api({ production: [...BASE, e("index", "public.i", { q: "public.i", def: "CREATE INDEX i ON public.t (id)" })] });
+  const r = await recaler({ appliquer: true, c, dossier: dossier() });
+  assert.equal(r.code, 0);
+  assert.deepEqual(appels[0], ["copie", "nom"], "la cible est vérifiée AVANT toute lecture");
+  assert.deepEqual(appels.filter(([, g]) => g === "ECRITURE"), [["copie", "ECRITURE"]]);
+  assert.deepEqual(appels.slice(-2), [["production", "lecture"], ["copie", "lecture"]], "le verdict vient d'une relecture, pas de la transaction");
+  // Une API qui refuse la transaction : une erreur dite, jamais « validée ».
+  const dits = [];
+  await assert.rejects(recaler({ appliquer: true, dossier: dossier(), dire: (x) => dits.push(x), c: api({ echec: "ERROR: dépendance", production: [...BASE, e("index", "public.i", { q: "public.i", def: "CREATE INDEX i ON public.t (id)" })] }).c }), /400 : ERROR: dépendance/);
+  assert.doesNotMatch(dits.join("\n"), /validée/);
+  // Déjà à niveau : aucune écriture. À niveau mais journal en retard : seul le journal part.
+  const egale = api(); assert.equal((await recaler({ appliquer: true, c: egale.c, dossier: dossier() })).code, 0);
+  assert.ok(!egale.appels.some(([, g]) => g === "ECRITURE"));
+  const journal = api({ journalProduction: [{ fichier: "migrations/a.sql", empreinte: "b".repeat(64), le: "2026-12-01" }] });
+  assert.match((await recaler({ appliquer: true, c: journal.c, dossier: dossier() })).sql, /insert into public\.migrations_appliquees/);
+});
+
+test("la cible ne se choisit pas : un projet qui ne s'appelle pas « staging » est refusé, et aucun argument n'en désigne un autre", async () => {
+  // Mutation : retirer le contrôle du nom → un staging recréé sous la même référence passerait sans être reconnu → rougit.
+  const mauvais = api({ nom: "PASSIO" });
+  await assert.rejects(recaler({ appliquer: true, c: mauvais.c, dossier: dossier() }), Refus);
+  assert.deepEqual(mauvais.appels, [["copie", "nom"]], "refusé avant de lire quoi que ce soit");
+  assert.match(await verifierCible(api().c), /staging/);
+  const cli = (args, env = {}) => spawnSync(process.execPath, [OUTIL, ...args], { encoding: "utf8", env: { ...process.env, GITHUB_ACTIONS: "", SUPABASE_ACCESS_TOKEN: "sbp_factice", ...env } });
+  for (const args of [["--projet", PRODUCTION_REF], ["--cible", COPIE_REF, "--appliquer"], ["production"]]) {
+    const r = cli(args); assert.equal(r.status, 2, r.stdout); assert.match(r.stdout, /argument inconnu/);
+  }
+  // Jamais depuis la CI (ADR-012) : elle ne fait que mesurer.
+  const ci = cli(["--appliquer"], { GITHUB_ACTIONS: "true" });
+  assert.equal(ci.status, 2); assert.match(ci.stdout, /jamais depuis la CI/);
+});
+
+test("le canal : une lecture se dit lecture, et rien d'autre que les requêtes connues ne se lit", async () => {
+  const { c, appels } = api();
+  assert.throws(() => c.lire(PRODUCTION_REF, "delete from public.profiles"), Refus);
+  assert.throws(() => c.lire(PRODUCTION_REF, "select * from auth.users"), Refus);
+  await c.lire(PRODUCTION_REF, SQL_DEFINITIONS); await c.lire(PRODUCTION_REF, SQL_JOURNAL);
+  assert.deepEqual(appels, [["production", "lecture"], ["production", "lecture"]], "`read_only` : la base elle-même refuserait une écriture");
+  assert.deepEqual(Object.keys(c).sort(), ["ecrireSurLaCopie", "lire", "nommer"], "aucun geste qui prendrait une cible en argument pour écrire");
+  assert.ok(SQL_STRUCTURE.startsWith("with ns as"), "prémisse du contrôle des lectures");
+});
+
+test("le jeton : le personnel de la CLI, jamais une clé de service, et jamais imprimé", () => {
+  const maison = dossier(); fs.mkdirSync(path.join(maison, ".supabase")); fs.writeFileSync(path.join(maison, ".supabase", "access-token"), "sbp_du_poste\n");
+  assert.equal(lireJeton({}, maison), "sbp_du_poste");
+  assert.equal(lireJeton({ SUPABASE_ACCESS_TOKEN: " sbp_de_la_variable " }, maison), "sbp_de_la_variable");
+  assert.throws(() => lireJeton({}, dossier()), /supabase login/);
+  assert.throws(() => lireJeton({ SUPABASE_ACCESS_TOKEN: "eyJhbGciOi.secret" }, maison), (x) => x instanceof Refus && !/eyJ/.test(x.message));
+});
+
+test("la CI joue sur la copie : on attend ; `gh` muet : on le dit et on continue", async () => {
+  const gh = (jobs) => (a) => JSON.stringify(/\/jobs/.test(a[1]) ? { jobs } : { workflow_runs: [{ id: 1 }] });
+  assert.equal(ciSurLaCopie(gh([{ name: "Suites production (comptes réels)", status: "in_progress" }])), true);
+  assert.equal(ciSurLaCopie(gh([{ name: "Suites production (comptes réels)", status: "queued" }, { name: "Suites navigateur (1/6)", status: "in_progress" }])), false);
+  assert.equal(ciSurLaCopie(() => JSON.stringify({})), false);
+  // L'attente vient APRÈS le plan et AVANT l'écriture.
+  const { appels, c } = api({ production: [...BASE, e("index", "public.i", { q: "public.i", def: "CREATE INDEX i ON public.t (id)" })] });
+  let vus = null;
+  await recaler({ appliquer: true, attendre: true, c, dossier: dossier(), attendreCiFn: async () => { vus = appels.filter(([, g]) => g === "ECRITURE").length; } });
+  assert.equal(vus, 0);
+  // Le nom du job attendu est celui du workflow. Mutation : renommer le job sans l'outil → rougit.
+  assert.match(fs.readFileSync(".github/workflows/deploy.yml", "utf8"), /^ {4}name: Suites production \(comptes réels\)$/m);
+});
+
+test("la transaction : tout ou rien, bornée, et refusée par une base qui porte la veille du pilotage", () => {
+  const t = transaction(["select 1"]).split(";\n\n");
+  assert.equal(t[0], "begin"); assert.equal(t.at(-1).trim(), "commit;");
+  assert.ok(t.findIndex((x) => /pilotage_veille/.test(x)) < t.indexOf("select 1"), "la garde passe avant la première instruction");
+  assert.ok(t.some((x) => /lock_timeout/.test(x)) && t.some((x) => /statement_timeout/.test(x)));
+});
+
+test("jamais de cascade, et un écart que l'outil ne sait pas rendre LÈVE au lieu d'être tu", () => {
+  for (const f of ["scripts/lib/recalage-schema.mjs", "scripts/recaler-copie-test.mjs"]) assert.doesNotMatch(fs.readFileSync(f, "utf8").replace(/^\s*(\/\/|\*).*$/gm, ""), /\bcascade\b/i, f);
+  const leve = (genre, nom, d) => assert.throws(() => plan(e(genre, nom, d)), /ne sait pas rendre/, nom);
+  leve("table", "public.parts", { q: "public.parts", k: "p", rls: false, forcee: false, ri: "d" });
+  leve("sequence", "de public.t.n", { lien: "a", tq: "public.t", col: "n" });
+  leve("colonne", "public.t.calc", { t: "public.t", c: "calc", typ: "text", nn: false, id: "", gen: "v", def: "1" });
+  leve("diffusion", "public.t", { t: "public.t", cols: "id", filtre: "(id = 1)" });
+  leve("declencheur", "public.t · d", { t: "public.t", n: "d", etat: "X", def: "CREATE TRIGGER d …" });
+  for (const genre of ["extension", "seau", "tache_externe"]) assert.throws(() => planifierRecalage(BASE, [...BASE, e(genre, "x", {})]), /ne sait pas rendre/, genre);
+  // Une colonne d'identité ou calculée qui change ne se modifie pas sur place.
+  const col = (d) => e("colonne", "public.t.n", { t: "public.t", c: "n", typ: "bigint", nn: false, id: "", gen: "", def: null, ...d }, JSON.stringify(d));
+  assert.throws(() => planifierRecalage([...BASE, col({ id: "a" })], [...BASE, col({ id: "d" })]), /ne sait pas rendre/);
+});
+
+test("un droit de table reposé emporte ceux de colonne : ils sont reposés aussi, même inchangés", () => {
+  // `revoke all on table` retire les droits de colonne du rôle : `events.address` n'est privée que par eux.
+  // Mutation : retirer la boucle `tablesReposees` → la colonne perd son droit → rougit.
+  const colonne = droit("colonne public.t.id → anon", { sur: "colonne", col: "id", privs: "UPDATE" });
+  const production = [...BASE.slice(0, 4), droit("table public.t → anon", { privs: "DELETE" }, "bbbbbbbbbbbb"), colonne];
+  assert.deepEqual(planifierRecalage(production, [...BASE, colonne]).instructions, [
+    'revoke all on table public.t from "anon"', 'grant DELETE on table public.t to "anon"', 'revoke all (id) on table public.t from "anon"', 'grant UPDATE (id) on table public.t to "anon"']);
+});
+
+test("une apostrophe ou un délimiteur dans une donnée ne sort pas de sa chaîne", () => {
+  const [tache] = plan(e("tache", "l'essai", { n: "l'essai", quand: "0 * * * *", active: true, commande: "select 'a' $recalage0$" }));
+  assert.match(tache, /^do \$recalage1\$ begin perform cron\.schedule\('l''essai', '0 \* \* \* \*', 'select ''a'' \$recalage0\$'\); end \$recalage1\$$/);
+  const [journal] = sqlJournalRecale([{ fichier: "migrations/l'une.sql", empreinte: "a".repeat(64), le: "2026-12-01" }], { cible: COPIE_REF });
+  assert.ok(journal.includes("'migrations/l''une.sql'") && journal.includes("'recalage', true"), "le journal dit que la migration est venue par la remise à niveau, pas rejouée");
+  assert.throws(() => sqlJournalRecale([{ fichier: "x", empreinte: "'); drop table t; --", le: "" }], { cible: COPIE_REF }), /empreinte illisible/);
+  assert.deepEqual(sqlJournalRecale([], { cible: COPIE_REF }), []);
+});
+
+test("ce qui est retiré est archivé avec de quoi le recréer", () => {
+  const essai = e("fonction", "public.essai()", { q: "public.essai()", k: "f", rend: "void", def: "CREATE FUNCTION public.essai() …" });
+  const p = planifierRecalage(BASE, [...BASE, essai]);
+  assert.deepEqual(p.instructions, ["drop function public.essai()"]);
+  assert.equal(archiveAvant(p.retires), "-- fonction public.essai()\nCREATE FUNCTION public.essai() …;\n");
+});

@@ -3304,3 +3304,40 @@ test("débit du pilotage : jamais plus de N requêtes en vol, toutes servies, da
   assert.equal((src.match(/fetch: fetchProjet/g) || []).length, 1, "userClient et le canari restent hors file");
   assert.match(src, /for \(let i = 0; i < aLire\.length; i \+= 4\)/, "les lots de relecture restent plus étroits que la file");
 });
+
+// ═══ La copie de test a pris du retard (2026-12-22) ═════════════════════════════════════════════
+// veille-production.yml tient UNE note (label `copie-test`) tant que la structure du staging n'est plus celle de la
+// production : deux décrochages en silence, 17 puis 26 jours. Son geste se fait sur le poste, par personne d'autre.
+const copieNote = (numero = 90, extra = {}) => iss(numero, [T4P.LABEL_COPIE_TEST], { titre: "[COPIE DE TEST] 3 écarts avec la production depuis le 2026-11-26", ...extra });
+
+test("copie de test : le label est SUIVI, c'est celui que le workflow pose, et aucun agent ne peut s'en saisir", () => {
+  // Mutation : retirer LABEL_COPIE_TEST de LABELS_SUIVIS → la note n'atteint jamais l'écran → rougit.
+  assert.equal(T4P.issueSuivie(copieNote()), true);
+  assert.equal(T4P.issueReparable(copieNote()), false);
+  assert.deepEqual(T4P.aReparer({ issues: [copieNote()], runs: {} }).filter((x) => x.cible === "issue"), []);
+  const wf = fs.readFileSync(".github/workflows/veille-production.yml", "utf8");
+  assert.ok(wf.includes("gh label create " + T4P.LABEL_COPIE_TEST + " ") && wf.includes("--label " + T4P.LABEL_COPIE_TEST + " | grep") && wf.includes("--state open --label " + T4P.LABEL_COPIE_TEST + " "));
+});
+
+test("copie de test : sa ligne dit le geste à faire sur le PC — un lien, jamais « Régler » ni « Fermer » — et ne colore pas le voyant", () => {
+  const etat = (issues, extra = {}) => T4P.aFaire({ gestesGithub: true, relances: {}, github: { issues, runs: {}, aReparer: [] }, ...extra }, T4_T);
+  const l = etat([copieNote()]).find((x) => x.id === "copie:test");
+  assert.deepEqual([l.titre, l.prio, l.etiquette, l.enCours, l.quoi], ["La copie de test a pris du retard", 1, "À trier", false, "Sur ton PC : double-clique Remettre-copie-de-test."]);
+  assert.ok(l.quoi.length <= 50, "tient sur une ligne de téléphone");
+  assert.deepEqual(l.gestes, [{ libelle: "Ouvrir", principal: true, ouvrir: "https://github.com/P/p/issues/90" }]);
+  assert.match(l.reference, /^#90 · \[COPIE DE TEST\] 3 écarts/);
+  // Mutation : retirer le `continue` de la boucle → elle s'afficherait AUSSI en « Une note ouverte », avec Fermer → rougit.
+  assert.deepEqual(etat([copieNote()]).map((x) => x.id), ["copie:test"]);
+  assert.deepEqual(etat([copieNote(90, { pr: true })]).filter((x) => x.id === "copie:test"), [], "une PR qui porterait le label n'est pas la note");
+  // Rien n'est cassé chez personne : le voyant reste vert, le téléphone ne sonne pas.
+  const base = { sante: { erreursJs15: 0, api5xx15: 0 }, github: { issues: [copieNote()], runs: { sentinelle: { le: new Date().toISOString() } } }, signalements: { ouverts: 0 } };
+  assert.equal(T4P.verdict(base).couleur, "vert");
+});
+
+test("copie de test : une note qui dure des jours ne prive pas un voyant orange de son bouton", () => {
+  // Mutation : ajouter la ligne AVANT le filet → `out.some((x) => x.prio <= 1)` est vrai, le filet se tait → rougit.
+  const l = T4P.aFaire({ gestesGithub: true, relances: {}, github: { issues: [copieNote()], runs: {}, aReparer: [] },
+    verdict: { couleur: "orange", titre: "À surveiller", raisons: ["parcours : lecture partielle"] } }, T4_T);
+  assert.deepEqual(l.filter((x) => x.prio <= 1).map((x) => x.id), ["voyant", "copie:test"], "le voyant d'abord, son bouton compris");
+  assert.ok(l[0].gestes.some((g) => g.principal && g.libelle === "Régler"));
+});

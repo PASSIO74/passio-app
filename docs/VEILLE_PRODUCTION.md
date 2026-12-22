@@ -59,7 +59,7 @@ Codes de sortie : `0` rien en alerte, `3` au moins une alerte, autre = panne du 
 
 - `cron: */30 * * * *` (servi toutes les 2 à 5 h en pratique), `workflow_dispatch`, et `pull_request` sur ses propres chemins (verrous unitaires seulement, aucune lecture).
 - ≥ 1 `alert` → **une** issue `[VEILLE] N alerte(s) : …`, label `veille`, créée avec `github.token` (elle ne déclenche rien), **jamais `claude`**. Mise à jour (titre + corps) à chaque passage tant que l'alerte dure ; refermée d'elle-même quand tout est `ok`/`warn`.
-- Les `warn` seuls n'ouvrent pas d'issue : ils sont dans le résumé du run et repris par le digest.
+- Les `warn` seuls n'ouvrent pas d'issue : ils sont dans le résumé du run et dans le tableau `[TABLEAU] Veille de production` que lit le centre de pilotage. Une exception : la copie de test, qui a SA note (dernière section).
 - Le corps de l'issue commence par **« Ce que tu fais »** : un geste par signal en alerte (le tableau du runbook les reprend).
 - `if: failure()` → issue `[VEILLE MUETTE]`, label `veille-muette` **seul**, refermée au prochain verdict rendu. Une veille qui ne parle plus ressemble à une production saine : c'est la panne qu'elle existe pour voir, elle ne peut pas se l'autoriser.
 - Permissions : `contents: read`, `issues: write`, `actions: read` (lecture des runs et de l'état des workflows). Aucun secret n'est imprimé ; la clé anon est masquée (`::add-mask::`).
@@ -73,7 +73,7 @@ Codes de sortie : `0` rien en alerte, `3` au moins une alerte, autre = panne du 
 **Ce qui t'attend** — chaque ligne porte le geste et le lien :
 
 1. PR ouvertes, non brouillon, dont un fichier touche le **périmètre critique de `deploy.yml`** (`.github/*`, `migrations/*`, `dashboard/server/{auth,config,repair,sentinel}.js`, `scripts/run_migrations.js`, `scripts/sauvegarde-donnees.js`) sans review de PASSIO74 **sur le SHA de tête** contenant « Contre-revue technique indépendante » → `gh pr review <n> --comment --body "Contre-revue technique indépendante — <ce que tu as vérifié>"`.
-2. Issues ouvertes labels `humain`, `recidive`, `moderation`, `disponibilite`, `veille`, `veille-muette`, `digest-muet`, ou titre `[SENTINELLE DISTANTE]`.
+2. Issues ouvertes labels `humain`, `recidive`, `moderation`, `disponibilite`, `veille`, `veille-muette`, `digest-muet`, `copie-test`, ou titre `[SENTINELLE DISTANTE]`.
 3. Issues `sentinelle` ouvertes depuis > 6 h sans label humain (enquête perdue ou bloquée).
 4. PR `claude/issue-*` ouvertes depuis > 2 h sans fusion.
 5. Résidus du registre (`.passio/residus/registre-residus.json`, évalués par `scripts/lib/registre-residus.js` comme `audit-registre-residus.js --json`) dont l'échéance (« échéance », « au plus tard le », « visé avant le ») est à moins de 7 jours ou dépassée.
@@ -110,3 +110,17 @@ Supprimer les deux workflows retire entièrement ces canaux ; les scripts et leu
 ## Neuvième signal : le battement de la veille du pilotage (2026-11-06)
 
 La veille Supabase (pg_cron, 5 min) écrit à la fin de chaque passage utile un battement (`analytics_events`, `pilotage_battement`) qui dit ce qu'elle a lu et décidé. Ce lecteur-ci, chez GitHub, en est le **chien de garde extérieur** : battement périmé (> 35 min) = ALERTE « le téléphone ne sonnera plus », avec le geste (job `pilotage_veille`, journaux de la fonction) ; absent ou incomplet = ATTENTION. Même règle que l'écran : `resumerBattement` (`supabase/functions/_shared/battement.js`).
+
+## Treizième signal : la copie de test (2026-12-22)
+
+`copie` compare la structure du staging à celle de la production (`mesurerCopie`, `scripts/lib/parite-schema.mjs` : deux SELECT par projet, des noms et des empreintes, jamais une définition). Les suites à comptes réels tournent sur cette copie : décrochée, leur vert ne prouve plus rien.
+
+| État | Quand | Ce qui se passe |
+|---|---|---|
+| `ok` | même structure, ou écart qu'une migration de moins de trois jours explique (dans un journal, pas encore dans l'autre) | la note éventuelle se referme |
+| `warn` | la production a une migration d'avance depuis plus de trois jours, ou aucun journal n'explique l'écart | UNE note `[COPIE DE TEST]`, label `copie-test`, réécrite à chaque passage |
+| `unknown` | une base ou un journal non lu | rien ne s'ouvre, rien ne se referme |
+
+- **Jamais `alert`, jamais dans une `[VEILLE]`** : « Régler » en confierait le corps à un agent, et la structure d'une base ne se change que depuis le poste (ADR-012). Même traitement que le scan de sécurité (`HORS_ISSUE`).
+- **Sur le téléphone** : « La copie de test a pris du retard », avec le geste (double-cliquer `Remettre-copie-de-test` sur le PC) et un lien vers la note. La ligne ne colore pas le voyant et vient après le filet : elle ne prive pas un voyant orange de son bouton.
+- **Le geste** : `docs/STAGING.md`, « La tenir au niveau de la production ».
