@@ -293,7 +293,8 @@ test.describe("iPhone — navigation, historique et saisie", () => {
     await bootOnboarded(page);
     await page.evaluate(() => goTo("irl"));
     const ouverte = await page.evaluate(() => {
-      const ev = (state.seed.events || [])[0];
+      // Une activité À VENIR : la première est « ce soir, 20 h », et sa fiche ne s'ouvre plus une fois finie (22 h).
+      const ev = (state.seed.events || []).find((e) => e.date > Date.now());
       if (!ev) return false;
       openEventDetails(ev.id);
       const el = document.getElementById("eventDetailPage");
