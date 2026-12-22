@@ -249,6 +249,15 @@ test.describe("Paiements Stripe", () => {
     await page.evaluate(() => { localStorage.removeItem("passio_paiements"); window.PASSIO_PAIEMENTS = false; PassioPaiements.decorer(); });
     await page.waitForTimeout(200);
     expect(await appels(page)).toEqual([]);
+    // L'application iPhone n'affiche aucun paiement tant que PASSIO n'encaisse pas (2026-12-22)…
+    await page.evaluate(() => { window.PASSIO_PAIEMENTS = undefined; window.PASSIO_IOS = { apple: true }; PassioPaiements.decorer(); });
+    await page.waitForTimeout(300);
+    await expect(bloc(page)).toHaveCount(0);
+    expect(await appels(page)).toEqual([]);
+    // … mais une annulation y rembourse toujours : c'est l'écran qui se tait, pas le serveur.
+    await page.evaluate((ev) => PassioPaiements.apresAnnulation(ev), EV);
+    expect((await appels(page)).map((a) => a.action || (a.body && a.body.action))).toContain("rembourser_tous");
+    await page.evaluate(() => { delete window.PASSIO_IOS; });
     await page.evaluate(() => { window.PASSIO_PAIEMENTS = undefined; PassioPaiements.decorer(); });
     await expect(bloc(page).locator("button")).toHaveText("Payer ma place · 15\u00a0€");
   });

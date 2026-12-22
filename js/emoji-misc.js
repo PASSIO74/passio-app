@@ -44,8 +44,11 @@ function passioGifPlaceholder() {
 }
 window.passioGifPlaceholder = passioGifPlaceholder;
 
-// Liste de secours (les 26 GIFs historiques dédupliqués) — utilisée sans clé ou hors-ligne.
-var PASSIO_DEFAULT_GIFS = ["https://media.giphy.com/media/3o7abKhOpu0NwenH3O/giphy.gif","https://media.giphy.com/media/xT9IgG50Lg7rusjtG8/giphy.gif","https://media.giphy.com/media/l0MYt5jPR6QX5pnqM/giphy.gif","https://media.giphy.com/media/26ufdipQqU2lhNA4g/giphy.gif","https://media.giphy.com/media/3oz8xAFtqoOUUrsh7W/giphy.gif","https://media.giphy.com/media/l4FGGafcOHmrlQxG0/giphy.gif","https://media.giphy.com/media/3ohzdKdb7d1bbVwnQU/giphy.gif","https://media.giphy.com/media/l0HlFZ3c8HWDRlCharepI/giphy.gif","https://media.giphy.com/media/FW8aI0tXVE8gKxYvRc/giphy.gif","https://media.giphy.com/media/l0Iy1Z8oW4fvfBLh2/giphy.gif","https://media.giphy.com/media/l0HlDtKUoRb0x8bDy/giphy.gif","https://media.giphy.com/media/l0Iy0QcSoQYQW3SWHf/giphy.gif","https://media.giphy.com/media/l0MYr7jgMgWI8ouOI/giphy.gif","https://media.giphy.com/media/l0HlSY9x8FZo0XO1i/giphy.gif","https://media.giphy.com/media/l4Jz3a8jO92crOLXy/giphy.gif","https://media.giphy.com/media/l0HlF5j3QRG5pxPAI/giphy.gif","https://media.giphy.com/media/3o7TKU8j7Yt9R2xNMY/giphy.gif","https://media.giphy.com/media/l0MYM8m02D0c3PoFi/giphy.gif","https://media.giphy.com/media/RH16FlVXbaAzS/giphy.gif","https://media.giphy.com/media/l46Ce3kKMKxvEiFZS/giphy.gif","https://media.giphy.com/media/l0HlHJJxcNHFqyvrm/giphy.gif","https://media.giphy.com/media/JIX9RbDfLvbl2/giphy.gif","https://media.giphy.com/media/l0HlQaQ6gWfllcjDO/giphy.gif","https://media.giphy.com/media/l3q2K6HIuvsGyp7UE/giphy.gif","https://media.giphy.com/media/l0HlMMaQ5vJ7lKOmY/giphy.gif","https://media.giphy.com/media/l4FgUMgdCHHBFcGe88/giphy.gif"];
+// Liste de secours : VIDE depuis le 2026-12-22. Elle portait 26 GIFs pointés en dur chez Giphy, hors
+// de leur API et sans la mention « Powered by GIPHY » exigée : la fiche App Store demande d'affirmer
+// que l'app a les droits sur ce qu'elle affiche. Sans KLIPY (quota, panne), la grille le dit
+// (« Aucun GIF trouvé ») au lieu de montrer des images sans crédit.
+var PASSIO_DEFAULT_GIFS = [];
 
 // Recherche de GIFs (tendances si query vide) → Promise<string[]> d'URLs.
 // Cache mémoire 10 min par requête pour économiser le quota.
@@ -269,6 +272,16 @@ window._fillEmojiGifGrid = function(query) {
   if (!gifGrid) return;
   passioFetchGifs(query || "", 26).then(function(urls) {
     gifGrid.innerHTML = "";
+    if (!urls || !urls.length) {
+      var vide = document.createElement("div");
+      vide.style.cssText = "grid-column:1/-1;padding:18px;text-align:center;color:var(--muted);font-size:13px;";
+      vide.textContent = "Aucun GIF trouvé";
+      gifGrid.appendChild(vide);
+      // Une panne ne doit pas laisser la grille vide pour toute la session : la prochaine ouverture redemande.
+      var panneau = document.getElementById("convEmojiPanel");
+      if (panneau) panneau._gifFilled = false;
+      return;
+    }
     urls.forEach(function(url) {
       var d = document.createElement("div");
       d.style.cssText = "width:100%;height:120px;border-radius:8px;overflow:hidden;cursor:pointer;";
