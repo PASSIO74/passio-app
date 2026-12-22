@@ -1,0 +1,146 @@
+#!/usr/bin/env node
+// ═══════════════════════════════════════════════════════════════════════════
+// REMETTRE LA COPIE DE TEST AU NIVEAU DE LA PRODUCTION (2026-12-22)
+//
+//   node scripts/recaler-copie-test.mjs               → montre ce qui serait fait, n'envoie rien
+//   node scripts/recaler-copie-test.mjs --appliquer   → le fait, puis recompare
+//     --attendre-ci        patiente tant que la CI joue ses suites sur la copie (`gh`)
+//     --rapport <fichier>  écrit aussi le compte rendu dans ce fichier
+//   codes de sortie : 0 = même structure, 3 = il reste des écarts, 2 = refus ou panne (rien n'a changé).
+//
+// LA PRODUCTION N'EST QUE LUE : sa structure (catalogue, `SQL_DEFINITIONS`) et le
+// journal de ses migrations. LA COPIE EST LA SEULE CIBLE, et ce n'est pas une
+// option : `COPIE_REF` est écrit en dur, aucun argument ne la change. Trois
+// gardes avant d'envoyer : la référence n'est pas celle de la production, le
+// projet qui la porte s'appelle bien « staging » chez Supabase, et la première
+// instruction de la transaction refuse une base qui porte la veille du pilotage.
+//
+// CE QUI PART est UNE transaction qui ne touche que les écarts
+// (`scripts/lib/recalage-schema.mjs`) : tout passe, ou rien. Les comptes et les
+// lignes de la copie restent. Ce qui est retiré ou remplacé est d'abord écrit
+// dans `.passio/tmp/recalage/<date>/avant.sql`, sur ce poste.
+//
+// ⚠️ PAS D'ATTESTATION ICI, et c'est voulu : la barrière des migrations exige que
+// le contenu envoyé soit celui qui a été relu ; ici le contenu EST ce que la
+// production porte déjà, relu dans son catalogue — la voie du 14/09, du 21/10 et
+// du 07/11 (`schema-executable.js`). Une migration NEUVE passe toujours par
+// `appliquer-migration.mjs`, sur la copie d'abord.
+// ⚠️ UN POSTE, JAMAIS LA CI (ADR-012, canal ③) : c'est du DDL.
+// ═══════════════════════════════════════════════════════════════════════════
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { COPIE_REF, PRODUCTION_REF, SQL_DEFINITIONS, SQL_JOURNAL, comparerStructures, compterParGenre, migrationsEnRetard, rapportParite } from "./lib/parite-schema.mjs";
+import { archiveAvant, planifierRecalage, sqlJournalRecale, transaction } from "./lib/recalage-schema.mjs";
+
+const RACINE = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const API = "https://api.supabase.com/v1/projects";
+const DEPOT = "PASSIO74/passio-app";
+const JOB_COPIE = "Suites production";
+
+export class Refus extends Error {}
+
+/** Le jeton personnel de la CLI — jamais `service_role`, qui ne parle pas à l'API de gestion. */
+export function lireJeton(env = process.env, dossier = homedir()) {
+  const p = join(dossier, ".supabase", "access-token");
+  const jeton = (env.SUPABASE_ACCESS_TOKEN || (existsSync(p) ? readFileSync(p, "utf8") : "")).trim();
+  if (!jeton) throw new Refus("aucun jeton Supabase sur ce poste : lance `supabase login`, puis recommence.");
+  if (!/^sbp_/.test(jeton)) throw new Refus("le jeton trouvé n'est pas un jeton personnel Supabase (`sbp_…`).");
+  return jeton;
+}
+
+/** Les trois seuls gestes réseau de l'outil : lire un projet, nommer un projet, écrire SUR LA COPIE. */
+export function canal(jeton, { fetchFn = globalThis.fetch } = {}) {
+  const demander = async (chemin, corps) => {
+    const r = await fetchFn(`${API}/${chemin}`, { method: corps ? "POST" : "GET", headers: { Authorization: `Bearer ${jeton}`, "Content-Type": "application/json" }, ...(corps ? { body: JSON.stringify(corps) } : {}) });
+    const t = await r.text();
+    if (!r.ok) throw new Error(`l'API Supabase a répondu ${r.status} : ${t.slice(0, 500)}`);
+    try { return JSON.parse(t); } catch (e) { throw new Error("réponse illisible de l'API Supabase"); }
+  };
+  return {
+    lire: (ref, sql) => {
+      if (!/^with ns as|^select fichier, /.test(sql)) throw new Refus("lecture inattendue");
+      return demander(`${ref}/database/query`, { query: sql, read_only: true });
+    },
+    nommer: async (ref) => String((await demander(ref)).name || ""),
+    ecrireSurLaCopie: (sql) => demander(`${COPIE_REF}/database/query`, { query: sql }),
+  };
+}
+
+export async function verifierCible(c) {
+  if (!COPIE_REF || COPIE_REF === PRODUCTION_REF) throw new Refus("la cible est la production : rien n'est envoyé.");
+  const nom = await c.nommer(COPIE_REF);
+  if (!/staging/i.test(nom)) throw new Refus(`le projet visé s'appelle « ${nom} », pas « staging » : rien n'est envoyé.`);
+  return nom;
+}
+
+/**
+ * La CI joue-t-elle ses suites à comptes réels sur la copie ? Changer la structure
+ * sous leurs pieds les ferait rougir. `gh` absent ou muet : on ne sait pas, on le dit.
+ */
+export function ciSurLaCopie(gh = (a) => execFileSync("gh", a, { encoding: "utf8", maxBuffer: 1 << 26, stdio: ["ignore", "pipe", "ignore"] })) {
+  const runs = JSON.parse(gh(["api", `repos/${DEPOT}/actions/runs?status=in_progress&per_page=30`])).workflow_runs || [];
+  return runs.some((r) => (JSON.parse(gh(["api", `repos/${DEPOT}/actions/runs/${r.id}/jobs?per_page=60`])).jobs || [])
+    .some((j) => j.status === "in_progress" && String(j.name).startsWith(JOB_COPIE)));
+}
+async function attendreCi(dire, { occupee = ciSurLaCopie, pause = 20000, essais = 135 } = {}) {
+  for (let i = 0; i < essais; i++) {
+    let o;
+    try { o = occupee(); } catch (e) { dire("… état de la CI non lu (`gh`) : je continue."); return; }
+    if (!o) return;
+    if (i === 0) dire("… la CI teste sur la copie en ce moment : j'attends qu'elle ait fini (45 min au plus).");
+    await new Promise((r) => setTimeout(r, pause));
+  }
+  throw new Refus("la CI occupe toujours la copie : relance plus tard.");
+}
+
+export async function recaler({ appliquer = false, attendre = false, c, dossier, dire = () => {}, attendreCiFn = attendreCi }) {
+  if (appliquer) dire(`Cible : « ${await verifierCible(c)} » (${COPIE_REF}). La production n'est que lue.`);
+  const lireTout = async () => [await c.lire(PRODUCTION_REF, SQL_DEFINITIONS), await c.lire(COPIE_REF, SQL_DEFINITIONS)];
+  const retard = migrationsEnRetard(await c.lire(PRODUCTION_REF, SQL_JOURNAL), await c.lire(COPIE_REF, SQL_JOURNAL));
+  const [production, copie] = await lireTout();
+  const plan = planifierRecalage(production, copie);
+  const { ecarts } = plan;
+  dire(`Éléments comparés : ${ecarts.compares}.`);
+  if (ecarts.egales && !retard.length) { dire("✅ déjà au même niveau : rien à faire."); return { code: 0, ecarts }; }
+  for (const [titre, liste] of [["manque", ecarts.manquants], ["différent", ecarts.differents], ["en trop", ecarts.enTrop]]) if (liste.length) dire(`  ${titre} : ${compterParGenre(liste)}`);
+  dire(`  migrations à inscrire à son journal : ${retard.length}`);
+  const sql = transaction([...plan.instructions, ...sqlJournalRecale(retard, { cible: COPIE_REF })]);
+  mkdirSync(dossier, { recursive: true });
+  writeFileSync(join(dossier, "plan.sql"), sql, "utf8");
+  writeFileSync(join(dossier, "avant.sql"), "-- Ce que la remise à niveau a retiré ou remplacé sur la copie de test. Gardé pour mémoire.\n\n" + archiveAvant(plan.retires), "utf8");
+  dire(`Écrit dans ${dossier} : plan.sql (${plan.instructions.length} instructions) et avant.sql.`);
+  if (!appliquer) { dire("Rien n'a été envoyé (ajoute --appliquer)."); return { code: 3, ecarts, sql }; }
+  if (attendre) await attendreCiFn(dire);
+  await c.ecrireSurLaCopie(sql);
+  dire("Transaction validée. Je relis les deux bases…");
+  const apres = comparerStructures(...(await lireTout()));
+  dire(rapportParite({ ...apres, retard: [] }));
+  return { code: apres.egales ? 0 : 3, ecarts: apres, sql };
+}
+
+// Comparé en minuscules : Windows ne distingue pas « C:\\Users\\Benjamin » de « C:\\Users\\BENJAMIN ».
+if (process.argv[1] && fileURLToPath(import.meta.url).toLowerCase() === resolve(process.argv[1]).toLowerCase()) {
+  const args = process.argv.slice(2), lignes = [];
+  const iRapport = args.indexOf("--rapport");
+  const rapport = iRapport >= 0 ? args[iRapport + 1] : null;
+  const dire = (x) => { lignes.push(x); console.log(x); };
+  let code = 2;
+  try {
+    if (process.env.GITHUB_ACTIONS) throw new Refus("jamais depuis la CI (ADR-012, canal ③) : cet outil s'exécute sur un poste.");
+    const inconnus = args.filter((a, i) => !["--appliquer", "--attendre-ci", "--rapport"].includes(a) && !(iRapport >= 0 && i === iRapport + 1));
+    if (inconnus.length) throw new Refus(`argument inconnu : ${inconnus.join(" ")} (la cible ne se choisit pas).`);
+    const date = new Date().toISOString();
+    dire(`Remise à niveau de la copie de test — ${date}`);
+    code = (await recaler({ appliquer: args.includes("--appliquer"), attendre: args.includes("--attendre-ci"), c: canal(lireJeton()),
+      dossier: join(RACINE, ".passio", "tmp", "recalage", date.slice(0, 19).replace(/[:T]/g, "-")), dire })).code;
+  } catch (e) {
+    dire(`❌ ${e instanceof Refus ? "refusé" : "échec"} : ${String((e && e.message) || e).slice(0, 700)}`);
+    dire("Rien n'a été changé sur la copie si la transaction n'est pas dite « validée » plus haut.");
+  }
+  dire(`Code de sortie : ${code}`);
+  if (rapport) { try { mkdirSync(dirname(resolve(rapport)), { recursive: true }); writeFileSync(resolve(rapport), lignes.join("\n") + "\n", "utf8"); } catch (e) { console.error("rapport non écrit : " + e.message); } }
+  process.exitCode = code;
+}

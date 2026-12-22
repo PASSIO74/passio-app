@@ -133,7 +133,8 @@ export function planifierRecalage(production, copie) {
 
   for (const g of ["extension", "seau"]) if (trop(g).length) nonPris(`${g} en trop : ${trop(g).map((l) => l.nom).join(", ")}`);
   if (change("extension").length || change("sequence").length) nonPris([...change("extension"), ...change("sequence")].map((l) => l.nom).join(", "));
-  if (trop(GENRE_PRODUCTION_SEULE).length) nonPris(`tâche qui appelle la production, présente sur la copie : ${trop(GENRE_PRODUCTION_SEULE).map((l) => l.nom).join(", ")}`);
+  // Refusé, pas retiré : c'est aussi à cela qu'on reconnaît la production.
+  if (trop(GENRE_PRODUCTION_SEULE).length) nonPris(`${trop(GENRE_PRODUCTION_SEULE).map((l) => l.nom).join(", ")} : une tâche qui appelle un projet ne vit que sur la production. La retirer d'abord de la copie (« select cron.unschedule('…') »)`);
 
   // ① Retirer ce qui est en trop, et ce qui change sans pouvoir être modifié sur place.
   pousser([...trop("tache"), ...change("tache")].map((l) => RETIRER.tache(avant(l))));
