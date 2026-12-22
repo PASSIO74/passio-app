@@ -4658,60 +4658,14 @@ function toggleJoinEvent(id) {
 }
 
 // ══════════════════════════════════════════════════════════════════════════
-// UNE FILE PAR ACTIVITÉ : DEUX RÉPONSES SUR LA MÊME ACTIVITÉ NE PARTENT JAMAIS
-// EN PARALLÈLE (2026-11-27)
-// ──────────────────────────────────────────────────────────────────────────
-// Reproduit sur le faux serveur multi-comptes (latence de 120 ms par trajet) :
-// « Je participe » puis « Retirer ma réponse » avant le verdict du premier
-// geste. S'inscrire, c'est un UPDATE (0 ligne) PUIS un INSERT ; le DELETE du
-// retrait arrivait ENTRE les deux — 0 ligne, donc « réussi » — et l'INSERT se
-// posait après lui. L'écran disait « Désinscrit », la base gardait « je viens » :
-// une place prise par quelqu'un qui croit l'avoir rendue (et, dans l'autre
-// ordre, quelqu'un qui se croit inscrit sans l'être). Même famille que la
-// réaction qui s'effaçait elle-même (`_syncReactionEmoji`, une file par cible).
-// Portes concernées : la fiche (participer puis retirer), la feuille de choix
-// (deux réponses de suite), la carte d'invitation d'une conversation.
-// ⚠️ Rien en vol → le chemin d'avant, À L'IDENTIQUE : le geste s'exécute tout de
-// suite (l'affichage optimiste n'attend rien). Un geste en vol → le suivant
-// attend son VERDICT, puis relit l'état réglé (« inchangé » se juge alors sur
-// ce que la base a répondu, pas sur un optimiste qui peut encore être annulé).
-// ⚠️ La file ne se rompt jamais : un geste qui lève laisse passer le suivant.
-const _fileRsvp = new Map();
-const _rsvpRegleA = {};   // id d'activité → heure du dernier verdict (voir `_rsvpLocalFaitFoi`)
-const _rsvpPosees = new Set();   // activités dont une réponse a passé les gardes pendant ce passage de la file
+// La file, les lectures et la fusion appartiennent à la session de participation.
 function setEventRsvp(id, rsvp) {
-  const enVol = _fileRsvp.get(id);
-  const lancer = function () { return _setEventRsvpUn(id, rsvp); };
-  const geste = enVol ? enVol.then(lancer) : lancer();
-  const regle = Promise.resolve(geste).catch(function () {}).then(function () {
-    // Un geste arrêté par une garde (invité, exemple, « inchangé ») n'a rien écrit :
-    // il ne date rien, la prochaine lecture du serveur garde la main sur cette activité.
-    if (_rsvpPosees.delete(id)) _rsvpRegleA[id] = Date.now();
-    if (_fileRsvp.get(id) === regle) _fileRsvp.delete(id);
-  });
-  _fileRsvp.set(id, regle);
-  return geste;
-}
-
-// ⚠️ UNE LECTURE PARTIE AVANT MON GESTE NE L'EFFACE PAS (2026-11-27). Mesuré sur
-// le faux serveur multi-comptes : « Je participe » touché pendant que la lecture
-// de mes réponses du démarrage (`supaLoadMyRsvps`) était en vol — la réponse,
-// antérieure à l'écriture, REMPLAÇAIT l'état local (`_fusionnerRsvpServeur`,
-// app-08, « la base fait foi ») : l'écran repassait à « pas inscrit » alors que
-// la base venait d'écrire « je viens » ; et, dans l'autre sens, une
-// désinscription revenait « inscrite ». C'est le chemin d'un lien d'invitation :
-// l'app s'ouvre sur la fiche, on répond dans les premières secondes.
-// Face à une lecture partie à `debut`, l'état LOCAL d'une activité fait foi quand
-// une réponse y est en vol, ou s'y est réglée après ce départ (la lecture ne peut
-// pas la connaître). Sans heure de départ, seule la réponse en vol compte.
-// Même règle que `_suiviLocalFaitFoi` (app-08), posée le même jour pour « Suivre ».
-function _rsvpLocalFaitFoi(id, debut) {
-  return _fileRsvp.has(id) || (Number(debut) > 0 && Number(_rsvpRegleA[id]) >= Number(debut));
+  return passioParticipation().executer(id, (marquer, actuelle) => _setEventRsvpUn(id, rsvp, marquer, actuelle));
 }
 
 // Cœur du système de participation. `rsvp` : "going" | "maybe" | "declined" |
 // "waitlist" | null (= retrait complet). Appelé par `setEventRsvp`, seule porte.
-async function _setEventRsvpUn(id, rsvp) {
+async function _setEventRsvpUn(id, rsvp, marquer, actuelle) {
   // Mode invité (première visite) : cette action engage le compte. Le gate
   // EXPLIQUE l'action puis propose la création de compte ; il ne rejoue jamais
   // l'action après coup. Rend `true` — donc inerte — hors mode invité.
@@ -4720,7 +4674,10 @@ async function _setEventRsvpUn(id, rsvp) {
   // demande pas son âge à quelqu'un qui n'a pas encore de compte. Le RETRAIT
   // (`rsvp` nul ou « declined ») n'est JAMAIS gardé : un compte que la règle
   // rattrape doit toujours pouvoir sortir. Voir docs/ADMISSION_18_PLUS.md.
-  if (rsvp && rsvp !== "declined" && !(await requireAdmission("rejoindre", function () { return setEventRsvp(id, rsvp); }))) return;
+  if (rsvp && rsvp !== "declined" && !(await requireAdmission("rejoindre", function () {
+    if (actuelle()) return setEventRsvp(id, rsvp);
+  }))) return;
+  if (!actuelle()) return;
   // Muter l'objet canonique (state), pas une copie de allEvents() — sinon le
   // compteur d'inscrits et les avatars ne se mettaient jamais à jour localement.
   const sortie = _findCanonicalEvent(id) || allEvents().find(e => e.id === id);
@@ -4774,7 +4731,7 @@ async function _setEventRsvpUn(id, rsvp) {
   // l'événement ne la comptait pas. Un échec ANNULE désormais l'affichage.
   const avant = { attendees: (ev.attendees || []).slice(), maybes: (ev.maybes || []).slice(), waitlist: (ev.waitlist || []).slice(),
     counts: ev.counts ? Object.assign({}, ev.counts) : null };
-  const annuler = (message) => {
+  const annuler = (message, motif) => {
     ev.attendees = avant.attendees; ev.maybes = avant.maybes; ev.waitlist = avant.waitlist;
     if (avant.counts) ev.counts = avant.counts;
     _setMyRsvpLocal(id, prev);
@@ -4790,11 +4747,11 @@ async function _setEventRsvpUn(id, rsvp) {
     const _mineur = (() => { try { return typeof irlProposerEstMineur === "function" && irlProposerEstMineur() === true; } catch (e) { return false; } })();
     // Une redemande bornée par la base (n° 212) est un refus LÉGITIME du limiteur :
     // le code fermé commun « limite », jamais une panne du parcours.
-    const _motifRc = window._irlRefusMotif && /^redemande_/.test(window._irlRefusMotif) ? "limite" : window._irlRefusMotif;
+    const _motifRc = motif && /^redemande_/.test(motif) ? "limite" : motif;
     _rsvpRegle(false, (rsvp && _motifRc) || (rsvp && _mineur ? "majorite" : "refus"));
   };
   const strip = (arr) => (arr || []).filter(x => x !== meId && x !== "me");
-  _rsvpPosees.add(id);   // à partir d'ici l'état local a changé : voir `_rsvpLocalFaitFoi`
+  marquer();
   ev.attendees = strip(ev.attendees);
   ev.maybes = strip(ev.maybes);
   ev.waitlist = strip(ev.waitlist);
@@ -4821,6 +4778,7 @@ async function _setEventRsvpUn(id, rsvp) {
     // Le serveur d'abord : « Désinscrit » ne se dit que si la place est rendue.
     if (window._supaReal) {
       const parti = await supaLeaveEvent(id);
+      if (!actuelle()) { if (suiviRefus) suiviRefus(); return; }
       if (!parti) { annuler("⚠️ Désinscription non enregistrée — réessaie"); return; }
       _rsvpRegle(true);
       _majAdresseActivite(ev);
@@ -4848,14 +4806,18 @@ async function _setEventRsvpUn(id, rsvp) {
   // clic ni l'affichage optimiste déjà appliqué plus haut. `null` = aucune
   // écriture tentée (mode local) → compté en échec `offline`, jamais en succès.
   let rsvpOk = null;
-  if (window._supaReal) rsvpOk = await supaSetEventRsvp(id, rsvp);
+  // Le motif appartient au geste, même si une autre activité répond entre-temps.
+  const resultat = {};
+  if (window._supaReal) rsvpOk = await supaSetEventRsvp(id, rsvp, resultat);
+  if (!actuelle()) { if (suiviRefus) suiviRefus(); return; }
   irlFunnelTrackJoin(id, rsvp, rsvpOk);
   // ⚠️ Un refus serveur ANNULE l'optimiste et s'arrête là : ni annonce, ni
   // notification à l'organisateur, ni conversation rejointe (ROB-02).
   if (window._supaReal && rsvpOk === false) {
     // Le serveur tient désormais la capacité, le statut et la date (IRL-05) :
     // quand il nomme sa raison, on la dit — et on nomme la sortie.
-    const motif = window._irlRefusMotif || null;
+    const motif = resultat.motif === undefined ? window._irlRefusMotif || null : resultat.motif;
+    const code = resultat.code === undefined ? window._irlRefusCode : resultat.code;
     // ⚠️ L'ACTIVITÉ SE LIT-ELLE ENCORE ? (2026-11-27) « Introuvable » : la base l'a
     // dit. « Bloque », ou un refus de DROIT sans motif (42501) chez un compte qui
     // ne s'est pas déclaré mineur : elle a pu se fermer pour ce compte (retiré
@@ -4863,9 +4825,9 @@ async function _setEventRsvpUn(id, rsvp) {
     // qu'une chose par geste. Un mineur déclaré, lui, lit la règle de majorité.
     const _mineurDeclare = (() => { try { return typeof irlProposerEstMineur === "function" && irlProposerEstMineur() === true; } catch (e) { return false; } })();
     let fermee = motif === "introuvable";
-    if (!fermee && (motif === "bloque" || (!motif && window._irlRefusCode === "42501" && !_mineurDeclare))) {
+    if (!fermee && (motif === "bloque" || (!motif && code === "42501" && !_mineurDeclare))) {
       fermee = (await _activiteEncoreLisible(ev)) === false;
-      if (fermee && !motif) window._irlRefusMotif = "introuvable";   // le code fermé du contrat `event_join`
+      if (!actuelle()) { if (suiviRefus) suiviRefus(); return; }   // le code fermé du contrat `event_join`
     }
     // n° 212 : la base a fermé la redemande — le pied le dit dès maintenant (la
     // relecture qui suit le verdict précisera « à partir de quand »).
@@ -4880,7 +4842,7 @@ async function _setEventRsvpUn(id, rsvp) {
       : fermee ? "Cette activité n'est plus disponible"
       : motif === "limite" ? "Tu as atteint la limite d'inscriptions pour aujourd'hui — réessaie demain"
       : motif === "bloque" ? "Tu ne peux pas t'inscrire à cette activité"
-      : "⚠️ Inscription non enregistrée — réessaie");
+      : "⚠️ Inscription non enregistrée — réessaie", fermee && !motif ? "introuvable" : motif);
     // LOT-19 (IRL-C54) : sur « complète », l'écran gardait le compteur périmé
     // (« 1 place restante ») et le bouton « Je participe », qu'un nouvel appui
     // faisait refuser de nouveau. La base a tranché : l'activité est COMPLÈTE.
