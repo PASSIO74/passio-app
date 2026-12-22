@@ -7377,7 +7377,7 @@ function rcExceptionAuth(e) {
 // Les portes d'où une exception d'authentification peut partir. Liste FERMÉE :
 // `_authMode` reçoit ce que `switchAuthTab` reçoit, et une valeur de forme libre
 // voyagerait telle quelle jusqu'au pilotage (leçon du code de lien refusé, 20/11).
-const PORTES_EXCEPTION_AUTH = ["signin", "signup", "recover", "reset", "google", "resend"];
+const PORTES_EXCEPTION_AUTH = ["signin", "signup", "recover", "reset", "google", "apple", "resend"];
 
 // Le SEUL point d'émission d'une exception d'authentification :
 // `auth_exception { kind, rc }`. Les `catch` de ces portes n'émettaient rien et

@@ -1094,6 +1094,8 @@ Exigé par l'App Store (règle 4.8) dès qu'une connexion tierce (Google) est pr
   (il recharge la page) ; ici, si personne n'a consommé `passio_oauth_pending` 800 ms après l'échange,
   `onbAppleAuth` recharge et `boot()` finalise (trouvé par la contre-revue du 2026-12-21).
 - Verrou : `tests/unit/connexion-apple.test.mjs` (7).
+- « apple » est la septième valeur de `PORTES_EXCEPTION_AUTH` (2026-12-22) : absente de la liste, la porte
+  Apple serait remontée « autre » au pilotage. Trouvé par la suite ⑬ de `telemetrie-inscription.spec.js`.
 - Dettes connues, non traitées : l'écran de connexion AVEC le bouton Apple n'est mesuré par aucune
   suite (48 px de plus sur un petit iPhone) ; un compte Apple neuf né depuis « Se connecter » reçoit
   le texte d'accord neutre et non celui du « compte neuf » ; un `passio_oauth_pending` resté d'une
