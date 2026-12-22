@@ -21,6 +21,6 @@ done
 xcrun simctl io "$id" screenshot "$sortie/ios-02-accueil.png"
 kill "$lancement" 2> /dev/null || true
 grep CONSTAT_PASSIO "$sortie/console.txt" || { echo "ECHEC : aucun constat"; tail -40 "$sortie/console.txt"; exit 1; }
-for attendu in '"hote":"passio-app.netlify.app"' '"standalone":true' '"serviceWorker":true' '"ecran":true' '"bandeauInstaller":false'; do
+for attendu in '"hote":"passio-app.netlify.app"' '"standalone":true' '"serviceWorker":true' '"ecran":true' '"bandeauInstaller":false' '"notifications":"default"' '"adresse":true'; do
   grep CONSTAT_PASSIO "$sortie/console.txt" | tr -d '\\' | grep -qF "$attendu" || { echo "ECHEC : $attendu attendu"; exit 1; }
 done

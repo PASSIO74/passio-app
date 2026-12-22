@@ -380,7 +380,9 @@ extension EcranPassio: WKNavigationDelegate {
               standalone: navigator.standalone === true, serviceWorker: !!(r && r.active),
               ecran: !!document.querySelector('#screen-feed.active'),
               cartes: document.querySelectorAll('#feedList > *').length,
-              bandeauInstaller: !!document.getElementById('installerBandeau') });
+              bandeauInstaller: !!document.getElementById('installerBandeau'),
+              notifications: typeof Notification === 'undefined' ? 'absent' : Notification.permission,
+              adresse: !!window.PassioPushIOS });
             """
             webView.callAsyncJavaScript(constat, arguments: [:], in: nil, in: .page) { resultat in
                 print("CONSTAT_PASSIO \(resultat)")
