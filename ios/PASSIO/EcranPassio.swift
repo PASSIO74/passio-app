@@ -1,11 +1,12 @@
 import AuthenticationServices
 import SafariServices
 import UIKit
+import UserNotifications
 import WebKit
 
 /// PASSIO en plein écran. Les écrans viennent du site ; ce fichier porte ce que
 /// le site ne peut pas faire seul sur iPhone : connexion Google, caméra et micro,
-/// enregistrement de fichiers, liens externes, écran hors connexion.
+/// enregistrement de fichiers, notifications, liens externes, écran hors connexion.
 final class EcranPassio: UIViewController {
     private static let hote = "passio-app.netlify.app"
     private static let schemaRetour = "fr.passio.app"
@@ -14,6 +15,11 @@ final class EcranPassio: UIViewController {
     private let horsLigne = UIStackView()
     private var connexion: ASWebAuthenticationSession?
     private var connexionApple = false
+    private var suppressionApple = false
+    private var pret = false
+    /// Lien ou notification qui a LANCÉ l'app : ouvert à la place de l'accueil.
+    private var attendue: URL?
+    private var permission = "default"
     private var fichiers: [ObjectIdentifier: URL] = [:]
 
     private var depart: URL {
@@ -41,12 +47,6 @@ final class EcranPassio: UIViewController {
         // « Installer », ni redirection vers un autre navigateur.
         let version = UIDevice.current.systemVersion.split(separator: ".").prefix(2).joined(separator: ".")
         reglages.applicationNameForUserAgent = "Version/\(version) Mobile/15E148 Safari/604.1 PassioIOS/1"
-        reglages.userContentController.addUserScript(WKUserScript(
-            source: "Object.defineProperty(navigator,'standalone',{configurable:true,get:function(){return true}});"
-                // Ce que cette version de l'application sait faire : le site n'affiche
-                // « Continuer avec Apple » que s'il lit `apple` ici.
-                + "window.PASSIO_IOS={apple:true};",
-            injectionTime: .atDocumentStart, forMainFrameOnly: true))
         reglages.userContentController.add(Relais(self), name: "passio")
 
         web = WKWebView(frame: .zero, configuration: reglages)
@@ -73,7 +73,119 @@ final class EcranPassio: UIViewController {
             horsLigne.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 32),
             horsLigne.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -32),
         ])
-        web.load(URLRequest(url: depart))
+        // L'autorisation de notifier AVANT la page : le site la lit dès son premier écran.
+        lirePermission { [weak self] in
+            guard let self else { return }
+            self.poserScript()
+            self.pret = true
+            self.web.load(URLRequest(url: self.attendue ?? self.depart))
+            self.attendue = nil
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(revenir),
+                                               name: UIApplication.didBecomeActiveNotification, object: nil)
+    }
+
+    /// Ce que cette version de l'application sait faire, lu par le site avant son premier écran.
+    /// Reposé quand l'autorisation change : un rechargement relit toujours l'état vrai.
+    private func poserScript() {
+        let controle = web.configuration.userContentController
+        controle.removeAllUserScripts()
+        controle.addUserScript(WKUserScript(
+            source: "Object.defineProperty(navigator,'standalone',{configurable:true,get:function(){return true}});"
+                + "window.PASSIO_IOS={apple:true,revocation:true,push:'\(permission)'};",
+            injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    }
+
+    // MARK: Notifications
+
+    private func lirePermission(_ suite: @escaping () -> Void) {
+        UNUserNotificationCenter.current().getNotificationSettings { [weak self] reglages in
+            let etat: String
+            switch reglages.authorizationStatus {
+            case .authorized, .provisional, .ephemeral: etat = "granted"
+            case .denied: etat = "denied"
+            default: etat = "default"
+            }
+            DispatchQueue.main.async {
+                self?.permission = etat
+                suite()
+            }
+        }
+    }
+
+    /// Retour dans l'app, peut-être depuis les réglages du téléphone.
+    @objc private func revenir() {
+        guard pret else { return }
+        let avant = permission
+        lirePermission { [weak self] in
+            guard let self, self.permission != avant else { return }
+            self.poserScript()
+            self.dire("passio-push", ["etat": self.permission, "seul": true])
+        }
+    }
+
+    /// Le site demande l'adresse de cet iPhone. La question du système n'est posée que sur un
+    /// geste de la personne (`demander`), jamais au lancement.
+    private func notifier(demander: Bool) {
+        lirePermission { [weak self] in
+            guard let self else { return }
+            if self.permission == "default", demander {
+                UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in
+                    self.lirePermission { self.inscrire() }
+                }
+            } else {
+                self.inscrire()
+            }
+        }
+    }
+
+    private func inscrire() {
+        poserScript()
+        guard permission == "granted" else { return recevoirJeton(nil) }
+        UIApplication.shared.registerForRemoteNotifications()
+    }
+
+    /// Réponse d'Apple (AppDelegate) : le jeton de cet appareil, ou rien.
+    func recevoirJeton(_ jeton: Data?) {
+        guard pret else { return }
+        var detail: [String: Any] = ["etat": permission]
+        if let jeton { detail["jeton"] = jeton.map { String(format: "%02x", $0) }.joined() }
+        dire("passio-push", detail)
+    }
+
+    private func dire(_ evenement: String, _ detail: [String: Any]) {
+        web.callAsyncJavaScript("window.dispatchEvent(new CustomEvent(nom, { detail: detail }));",
+                                arguments: ["nom": evenement, "detail": detail], in: nil, in: .page)
+    }
+
+    // MARK: Lien PASSIO ou notification touchée
+
+    /// Rend `false` si l'adresse n'est pas une page de l'app : iOS la garde alors dans Safari.
+    @discardableResult
+    func ouvrir(_ url: URL) -> Bool {
+        guard estPassio(url), var morceaux = URLComponents(url: url, resolvingAgainstBaseURL: true) else { return false }
+        guard pret else {
+            attendue = url
+            return true
+        }
+        if presentedViewController is SFSafariViewController { dismiss(animated: true) }
+        let accueil = { (chemin: String) in chemin.isEmpty || chemin == "/" }
+        let diese = morceaux.percentEncodedFragment ?? ""
+        // Page déjà ouverte : le site suit son propre routeur (`hashchange`), sans se recharger.
+        if horsLigne.isHidden, accueil(morceaux.path), morceaux.percentEncodedQuery == nil,
+           let ici = web.url, ici.host == Self.hote, accueil(ici.path) {
+            guard !diese.isEmpty else { return true }
+            web.callAsyncJavaScript("""
+                if (location.hash === h) window.dispatchEvent(new HashChangeEvent('hashchange'));
+                else location.hash = h;
+                """, arguments: ["h": "#" + diese], in: nil, in: .page)
+            return true
+        }
+        if morceaux.path.isEmpty { morceaux.path = "/" }
+        horsLigne.isHidden = true
+        web.isHidden = false
+        web.load(URLRequest(url: morceaux.url ?? url))
+        return true
     }
 
     // MARK: Hors connexion
@@ -158,11 +270,26 @@ final class EcranPassio: UIViewController {
     /// Le jeton ne quitte l'application que vers la page qui l'a demandé.
     fileprivate func recevoir(_ message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.host == Self.hote,
-              let corps = message.body as? [String: Any], corps["action"] as? String == "apple",
-              let empreinte = corps["nonce"] as? String, empreinte.count == 64, !connexionApple else { return }
+              let corps = message.body as? [String: Any], let action = corps["action"] as? String else { return }
+        switch action {
+        case "apple": demanderApple(corps)
+        case "push": notifier(demander: corps["demander"] as? Bool ?? false)
+        case "push_retrait":
+            // Déconnexion : plus rien n'arrive ici, et ce qui est affiché part avec le compte.
+            UIApplication.shared.unregisterForRemoteNotifications()
+            UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+        default: break
+        }
+    }
+
+    /// `pour: "suppression"` : le compte PASSIO va être supprimé. Apple rend alors un code à usage
+    /// unique, que le serveur échange pour couper le lien ; aucun nom ni adresse n'est redemandé.
+    private func demanderApple(_ corps: [String: Any]) {
+        guard let empreinte = corps["nonce"] as? String, empreinte.count == 64, !connexionApple else { return }
         connexionApple = true
+        suppressionApple = corps["pour"] as? String == "suppression"
         let demande = ASAuthorizationAppleIDProvider().createRequest()
-        demande.requestedScopes = [.fullName, .email]
+        demande.requestedScopes = suppressionApple ? [] : [.fullName, .email]
         demande.nonce = empreinte
         let controleur = ASAuthorizationController(authorizationRequests: [demande])
         controleur.delegate = self
@@ -172,8 +299,7 @@ final class EcranPassio: UIViewController {
 
     private func repondreApple(_ detail: [String: Any]) {
         connexionApple = false
-        web.callAsyncJavaScript("window.dispatchEvent(new CustomEvent('passio-apple', { detail: detail }));",
-                                arguments: ["detail": detail], in: nil, in: .page)
+        dire("passio-apple", detail)
     }
 
     // MARK: Liens
@@ -359,6 +485,9 @@ extension EcranPassio: ASAuthorizationControllerDelegate, ASAuthorizationControl
         var detail: [String: Any] = ["jeton": jeton]
         if let prenom = identite.fullName?.givenName { detail["prenom"] = prenom }
         if let nom = identite.fullName?.familyName { detail["nom"] = nom }
+        if suppressionApple, let donnees = identite.authorizationCode, let code = String(data: donnees, encoding: .utf8) {
+            detail = ["code": code]
+        }
         repondreApple(detail)
     }
 
