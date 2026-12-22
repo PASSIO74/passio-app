@@ -10077,7 +10077,7 @@ async function supaLoadPosts(offset = 0, authorId = null, options = {}) {
     complements.parPost.forEach(function (c) { (c.apercus || []).slice(0, FIL_APERCUS_PEINTS).forEach(function (a) { if (a && a.id) idsApercus.push(a.id); }); });
     const [commentProfs, interApercus] = await Promise.all([
       _resolveProfilesByIds(complements.auteursApercus, lectureValide),
-      idsApercus.length ? supaLoadCommentInteractions(idsApercus) : Promise.resolve(null),
+      idsApercus.length ? supaLoadCommentInteractions(idsApercus, lectureValide) : Promise.resolve(null),
     ]);
     if (!lectureValide()) return [];
     memoriserPage();
@@ -10415,10 +10415,11 @@ function _filCompteursErreurPassagere(err, status) {
 var _lecturesGroupeesIndispo = {};
 // La borne de cibles de `interactions_cibles` (migration du 2026-11-22).
 const INTERACTIONS_CIBLES_MAX = 300;
-async function _lectureGroupee(nom, params) {
+async function _lectureGroupee(nom, params, lectureValide) {
   if (_lecturesGroupeesIndispo[nom]) return null;
   var r = null;
   try { r = await supa.rpc(nom, params); } catch (e) { return { data: null, error: { message: String((e && e.message) || e) } }; }
+  if (lectureValide && !lectureValide()) return null;
   if (!r) return { data: null, error: { message: "réponse vide" } };
   if (r.error && !_filCompteursErreurPassagere(r.error, r.status)) {
     _lecturesGroupeesIndispo[nom] = true;
@@ -10753,13 +10754,15 @@ async function supaCommentRemoveReactions(commentId) {
 // rien n'est connu, et l'appelant ne doit rien en conclure. `{}` veut dire « lue,
 // et rien ». Une source illisible n'est pas une source calme : lue comme « aucune
 // épingle », une panne retirait l'épingle de l'écran (RV-38).
-async function supaLoadCommentInteractions(commentIds) {
+async function supaLoadCommentInteractions(commentIds, lectureValide) {
   var out = {};
   var lu = false;
   try {
     var uniq = [...new Set((commentIds || []).filter(Boolean))];
     if (!uniq.length) return out;
     if (typeof supa === "undefined" || !supa || !window._supaReal) return null;
+    const courante = _ciGardeLecture(lectureValide);
+    if (!courante()) return null;
     // `id` et `post_id` (R37, 2026-11-05) : un DELETE temps réel n'apporte que
     // l'identifiant de la ligne ; c'est cette lecture qui permet de savoir ce
     // qu'il retire (`_ciIndexer`, app-04). Sans eux, aucun retrait d'un autre
@@ -10769,9 +10772,11 @@ async function supaLoadCommentInteractions(commentIds) {
     // fonction ne lit que 300 cibles : au-delà, celles qui manqueraient paraîtraient
     // sans interaction — la lecture d'avant prend alors toute la liste.
     var res = uniq.length <= INTERACTIONS_CIBLES_MAX
-      ? await _lectureGroupee("interactions_cibles", { _comment_ids: uniq, _kinds: null, _limite: 1000 })
+      ? await _lectureGroupee("interactions_cibles", { _comment_ids: uniq, _kinds: null, _limite: 1000 }, courante)
       : null;
+    if (!courante()) return null;
     if (!res) res = await supa.from("comment_interactions").select("id,comment_id,post_id,user_id,kind,payload,created_at").in("comment_id", uniq).order("created_at", { ascending: true });
+    if (!courante()) return null;
     if (!res || res.error) {
       try { diagLog("ci_lecture : " + String((res && res.error && (res.error.code || res.error.message)) || "réponse vide")); } catch (_e) {}
       return null;
@@ -10792,13 +10797,14 @@ async function supaLoadCommentInteractions(commentIds) {
       // commentaire, mais par FIL (`supaLireEpingleFil`) — une page de 30 n'en porte
       // qu'une partie. Elles restent indexées ci-dessus (R37).
     });
-    // Résoudre les profils des auteurs d'interactions inconnus localement, sinon
-    // le renderer (userById) affiche « ? » comme pseudo sur les réponses/réactions
-    // reçues d'autres comptes. cacheRemoteProfile (via _resolveProfilesByIds)
-    // alimente state.seed.users → une seule requête, dédupliquée.
-    var unknownIds = [...new Set((res.data || []).map(function(r){ return r.user_id; }))]
+    // Partir des réponses retenues, pas des lignes brutes : les compteurs,
+    // épingles et retraits n'affichent pas le profil de l'auteur.
+    const auteurs = new Set();
+    for (const c of Object.values(out)) for (const reponse of c.replies) auteurs.add(reponse.authorId);
+    var unknownIds = [...auteurs]
       .filter(function(id){ return id && id !== MY_UID && !(typeof userById === "function" && userById(id)); });
-    if (unknownIds.length) await _resolveProfilesByIds(unknownIds);
+    if (unknownIds.length) await _resolveProfilesByIds(unknownIds, courante);
+    if (!courante()) return null;
   } catch(e) {
     try { diagLog("ci_lecture : " + (e && e.message)); } catch (_e) {}
     if (!lu) return null;
@@ -10868,12 +10874,14 @@ async function hydrateCommentInteractions(post, opts) {
   var lues = false;
   try {
     if (!post || !Array.isArray(post.comments) || !post.comments.length) return false;
+    const courante = _ciGardeLecture();
     var ids = post.comments.map(function(c){ return c.id; });
     if (post.id && !(opts && opts.epingle === false) && typeof _lireEpingleFil === "function") {
       var apresInteractions = new Promise(function (r) { finInteractions = r; });
       _lireEpingleFil(post.id, apresInteractions);
     }
     var map = await supaLoadCommentInteractions(ids);
+    if (!courante()) return false;
     // Rendu à l'appelant (2026-11-09) : `true` seulement si les interactions ont
     // été LUES — une relecture qui échoue garde ce qu'elle avait
     // (`_relireDiscussionPublication`, app-04). Les autres appelants l'ignorent.
@@ -10895,6 +10903,7 @@ async function hydrateCommentInteractions(post, opts) {
     post.comments.forEach(function(c){ (c.replies || []).forEach(function(r){ if (r && r.id) replyIds.push(r.id); }); });
     if (replyIds.length) {
       var rmap = await supaLoadCommentInteractions(replyIds);
+      if (!courante()) return false;
       if (rmap) post.comments.forEach(function(c){
         (c.replies || []).forEach(function(r){
           var ri = rmap[r.id]; if (!ri) return;

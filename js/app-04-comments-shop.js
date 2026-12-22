@@ -1962,6 +1962,14 @@ function _ciReactionPostTombee(postId, x) {
   window._ciStats.tombesEcartees++;
   return true;
 }
+// Une réponse retardée ne doit ni remplir l'index, ni lire des profils,
+// ni redessiner la discussion sous l'identité du lecteur suivant.
+function _ciGardeLecture(encoreValide) {
+  const lecteur = MY_UID, etat = state, generation = _profileCacheGeneration;
+  return () => lecteur === MY_UID && etat === state && generation === _profileCacheGeneration
+    && (!encoreValide || encoreValide());
+}
+
 // Les lignes d'une lecture, sans celles qu'un DELETE déjà reçu a retirées.
 function _ciSansTombees(lignes) {
   if (!Array.isArray(lignes) || !_ciTombes.size) return lignes;
@@ -2526,12 +2534,14 @@ function _applyCommentInteractionEvent(r, op) {
     // patcher la pastille ne le montrait pas — la liste se rafraîchit.
     else if (r.kind === "emoji") _patched = _patchCmtReact(r.post_id, r.comment_id);
     if (!_patched && typeof _refreshCommentThreadUI === "function") _refreshCommentThreadUI(r.post_id);
-    // Profil de l'auteur inconnu localement → le résoudre puis re-render, sinon
-    // la réponse/réaction realtime s'affiche avec « ? » comme pseudo.
-    if (op === "add" && r.user_id && typeof userById === "function" && !userById(r.user_id)
+    // Le cœur n'affiche qu'un compteur, déjà mis à jour. Seules les
+    // réponses et réactions avec un auteur affiché ont besoin de son profil.
+    if (op === "add" && (r.kind === "reply" || (_type && r.payload))
+        && r.user_id && typeof userById === "function" && !userById(r.user_id)
         && typeof _resolveProfilesByIds === "function") {
-      _resolveProfilesByIds([r.user_id]).then(function(){
-        if (r.kind === "like" && _patchCmtLike(r.post_id, r.comment_id)) return;
+      const courante = _ciGardeLecture();
+      _resolveProfilesByIds([r.user_id], courante).then(function(){
+        if (!courante()) return;
         if (r.kind === "emoji" && _patchCmtReact(r.post_id, r.comment_id)) return;
         if (typeof _refreshCommentThreadUI === "function") _refreshCommentThreadUI(r.post_id);
       }).catch(function(){});
