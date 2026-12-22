@@ -505,6 +505,60 @@ test.describe("Exploration anonyme puis connexion à un vrai compte", () => {
     expect(await page.evaluate(() => JSON.parse(localStorage.getItem("passio_first_run_v1")).migre)).toBe(false);
   });
 
+  for (const issue of ["sans ligne", "avec profils", "erreur réseau", "autre onglet"]) {
+    test("une lecture de A terminée sous B laisse B en attente — " + issue, async ({ page }) => {
+      await ouvrirEnRestauration(page);
+      const resultat = await page.evaluate(async cas => {
+        const precedent = supa, reel = window._supaReal;
+        const b = "22222222-2222-4333-8444-555555555555";
+        let finir, echouer, compteLu, ecritures = 0;
+        const attente = new Promise((ok, ko) => { finir = ok; echouer = ko; });
+        const simule = {
+          from: () => simule, select: () => simule,
+          eq: (_, uid) => { compteLu = uid; return simule; },
+          maybeSingle: () => attente,
+          upsert: async () => { ecritures++; return { error: null }; },
+        };
+        try {
+          supa = simule;
+          window._supaReal = true;
+          const lecture = supaLoadUserState();
+          // Dans l'autre onglet, le stockage change avant l'événement storage.
+          if (cas !== "autre onglet") MY_UID = window.MY_UID = b;
+          localStorage.setItem("passio_uid", b);
+          localStorage.setItem("passio_restauration_requise", b);
+          state.selectedFeedPassions = ["musique"];
+          window._etatCompteCharge = false;
+          window._comptePassionsServeur = undefined;
+          if (cas === "erreur réseau") echouer(new TypeError("Failed to fetch"));
+          else finir({
+            data: cas === "avec profils" ? {
+              updated_at: "2099-01-01T00:00:00Z",
+              data: { user: { profiles: [{ passion: "moto", id: "profil-a" }] }, selectedFeedPassions: ["moto"] },
+            } : null,
+            error: null,
+          });
+          const restaure = await lecture;
+          return {
+            compteLu, ecritures, restaure, charge: window._etatCompteCharge,
+            attenteB: localStorage.getItem("passio_restauration_requise") === b,
+            sansVerdict: window._comptePassionsServeur === undefined,
+            passions: state.selectedFeedPassions,
+          };
+        } finally {
+          supa = precedent;
+          window._supaReal = reel;
+        }
+      }, issue);
+      expect(resultat).toEqual({
+        compteLu: UID_COMPTE, ecritures: 0, restaure: false, charge: false,
+        attenteB: true, sansVerdict: true, passions: ["musique"],
+      });
+      await page.clock.runFor(100);
+      expect(await page.evaluate(() => JSON.parse(localStorage.getItem("passio_first_run_v1")).migre)).toBe(false);
+    });
+  }
+
   test("une restauration tardive préserve les passions du compte après le délai de reprise", async ({ page }) => {
     await ouvrirEnRestauration(page);
     await page.clock.runFor(10000); // l'attente de restauration survit au délai habituel
@@ -530,7 +584,7 @@ test.describe("Exploration anonyme puis connexion à un vrai compte", () => {
     await page.evaluate(() => {
       state.selectedFeedPassions = ["musique"];
       window._comptePassionsServeur = true;
-      _restaurationConfirmee();
+      _restaurationConfirmee(MY_UID);
     });
     await expect.poll(async () => (await prefs()).migre).toBe(true);
     expect((await prefs()).passions).toEqual([]);
