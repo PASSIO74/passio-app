@@ -84,6 +84,51 @@ const toasts = (page) => page.evaluate(() => (window.__toasts || []).map((t) => 
 test.describe("Rencontrer — fiabilité de la participation", () => {
   test.setTimeout(120000);
 
+  for (const motif of ["fermee", "annulee"]) {
+    test("une ancienne liste ne réouvre pas une activité " + motif, async ({ browser }) => {
+      const srv = new FauxServeur();
+      const evId = "evt_fiab_ancienne_" + motif;
+      peupler(srv, evId);
+      const { ctx, page } = await ouvrir(browser, srv, evId);
+      try {
+        const resultat = await page.evaluate(async ([id, refus]) => {
+          // Une lecture a obtenu la liste avant le refus, mais la rend après.
+          const liste = await supaLoadEvents();
+          await _convergerApresRefus(_findCanonicalEvent(id), refus);
+          fusionnerEvenementsServeur(liste);
+          const statut = () => _findCanonicalEvent(id)?.status || "absente";
+          const pendant = statut();
+          // Une réouverture réelle, lue ensuite, reste possible.
+          fusionnerEvenementsServeur(await supaLoadEvents());
+          return [pendant, statut()];
+        }, [evId, motif]);
+        expect(resultat).toEqual([motif === "fermee" ? "absente" : "cancelled", "active"]);
+      } finally { await ctx.close(); }
+    });
+  }
+
+  test("l'inscription automatique à la création et un retrait rapide utilisent la même file", async ({ browser }) => {
+    const srv = new FauxServeur();
+    const evId = "evt_fiab_automatique";
+    peupler(srv, evId);
+    const { ctx, page } = await ouvrir(browser, srv, evId);
+    try {
+      await latence(page, { PATCH: 120, POST: 120 });
+      const debut = srv.journal.length;
+      const ok = await page.evaluate(async id => {
+        _setMyRsvpLocal(id, "going");
+        const auto = supaJoinEvent(id);
+        const retrait = setEventRsvp(id, null);
+        await retrait;
+        return auto;
+      }, evId);
+      expect(ok).toBe(true);
+      expect(ecritures(srv, debut)).toEqual(["PATCH", "POST", "DELETE"]);
+      expect(ligne(srv, evId)).toBeNull();
+      expect(await ecran(page, evId)).toBeNull();
+    } finally { await ctx.close(); }
+  });
+
   test("① « Je participe » puis « Retirer » avant le verdict : le retrait part APRÈS l'inscription, écran et base disent « pas inscrit »", async ({ browser }) => {
     const srv = new FauxServeur();
     const evId = "evt_fiab_1";

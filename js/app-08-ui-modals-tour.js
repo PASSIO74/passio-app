@@ -7818,6 +7818,7 @@ async function boot() {
       // 100 ms après le chargement depuis `passio_uid` — donc AVANT que
       // `getSession()` n'ait répondu, et avec l'ancienne valeur (2026-09-16).
       window.MY_UID = MY_UID;
+      try { passioParticipation(); } catch (_) {}
       // LOT E : première session vue après une inscription faite sur cet appareil.
       try { signalerInscriptionConfirmee(session); } catch (e) {}
       try { signalerInscriptionViaLien(session); } catch (e) {}
@@ -8063,6 +8064,7 @@ async function boot() {
         const _oauthEnAttente = !!localStorage.getItem("passio_oauth_pending");
         MY_UID = _uidSession;
         window.MY_UID = MY_UID;   // reflet pour telemetry.js / platform.js (`let` de portée script)
+        try { passioParticipation(); } catch (_) {}
         localStorage.setItem("passio_uid", MY_UID);
         // LOT E : même signal que dans `boot` (garde par retrait du marqueur).
         try { signalerInscriptionConfirmee(session); } catch (e) {}
@@ -11900,12 +11902,13 @@ function _evenementsSig(evs) {
 }
 function fusionnerEvenementsServeur(evs) {
   if (!evs || !evs.length) return false;
+  const sessionRsvp = passioParticipation();
   const arr = state.seed.events || (state.seed.events = []);
   const avant = _evenementsSig(arr);
   evs.forEach(function (ev) {
     const i = arr.findIndex(function (e) { return e && e.id === ev.id; });
     const precedente = arr[i];
-    if (precedente && precedente._lectureSortie > ev._lectureSortie) return;
+    if (sessionRsvp.sortieDepassee(ev) || (precedente && precedente._lectureSortie > ev._lectureSortie)) return;
     if (ev._comptesLus === false && ev._listesLues === false && ev.organizerId === MY_UID && _compteAuthReel()) {
       // Une lecture partielle peut rafraîchir la sortie. Conserver seulement les
       // nombres connus de l'organisateur, jamais une ancienne liste de noms.
@@ -15357,93 +15360,36 @@ async function supaLoadStoryViews() {
 }
 
 // ---- EVENT JOINING / RSVP / LISTE D'ATTENTE / CHECK-IN ----
-// `rsvp` : 'going' | 'maybe' | 'declined' | 'waitlist'. La PK est (event_id,user_id)
-// → on tente l'UPDATE d'abord, puis l'INSERT (l'inverse générerait une erreur de
-// doublon à chaque changement d'avis).
-// Motif du dernier refus d'inscription, posé par le SERVEUR (trigger
-// `trg_event_attendees_capacite`, IRL-05) : `complete` / `annulee` / `passee` /
-// `introuvable`, ou null. Lu par `setEventRsvp` pour dire la vraie raison plutôt
-// que « non enregistrée ».
-// ⚠️ TOUS LES MOTIFS QUE LA BASE SAIT DIRE (2026-11-27, relevé au catalogue de
-// production : les dix déclencheurs de `event_attendees`). Trois refus n'étaient
-// pas reconnus et tombaient sur « réessaie », qu'aucun nouvel essai ne lève :
-//  · l'activité SUPPRIMÉE pendant qu'on la regarde — `activite_introuvable` pour
-//    « je viens », mais la clé étrangère (23503, la SEULE de la table) pour
-//    « peut-être » et la liste d'attente, que la garde de capacité ne juge pas ;
-//  · `inscriptions_jour_limite` (`rencontres_prive.inscription_gardee` : 20
-//    réponses par jour) → « limite », le code commun de `rate_limit_insert` ;
-//  · `organisateur_bloque` (même garde, 42501) → « bloque ». Le MOT ne va jamais
-//    à l'écran : la personne lit « plus disponible », comme pour une activité
-//    retirée — on ne dit pas à quelqu'un qu'il est bloqué.
-// Les codes rendus sont ceux de la liste fermée de `contrats-actions.js`.
-function _motifRefusRsvp(error) {
-  const m = String((error && error.message) || "");
-  const x = /activite_(complete|annulee|passee|introuvable)/.exec(m);
-  if (x) return x[1];
-  if (/inscriptions_jour_limite/.test(m)) return "limite";
-  // n° 212 (2026-11-28, `inscription_gardee`) : une seule redemande après un refus
-  // de l'organisation, 24 h après ; aucune après deux. Motifs propres à l'écran —
-  // le parcours les compte sous le code fermé « limite » (`_setEventRsvpUn`).
-  const r = /redemande_(trop_tot|epuisee)/.exec(m);
-  if (r) return "redemande_" + r[1];
-  if (/organisateur_bloque/.test(m)) return "bloque";
-  if (String((error && error.code) || "") === "23503") return "introuvable";
-  return null;
-}
-async function supaSetEventRsvp(eventId, rsvp) {
+// API booléenne conservée pour les écrans. Les motifs de refus restent aussi
+// disponibles pour le diagnostic historique, sans dépendance entre deux gestes.
+async function supaSetEventRsvp(eventId, rsvp, resultat) {
   window._irlRefusMotif = null;
-  // Le SQLSTATE du dernier refus SANS motif nommé (42501 : policy, activité
-  // fermée pour ce compte). `setEventRsvp` s'en sert pour relire l'activité.
   window._irlRefusCode = null;
-  try {
-    await supaEnsureProfileExists();
-    // ⚠️ `.select("event_id")`, jamais `.select()` : un RETURNING * demande AUSSI
-    // `feedback`/`rating`/`rated_at`, colonnes que la migration de visibilité
-    // (C-04, 2026-11-03) retire au rôle — PostgREST refuse alors l'UPDATE entier
-    // (42501), et « je viens » ne s'enregistrerait plus.
-    const upd = await supa.from("event_attendees")
-      .update({ rsvp: rsvp }).eq("event_id", eventId).eq("user_id", MY_UID).select("event_id");
-    if (!upd.error && upd.data && upd.data.length) return true;
-    if (upd.error && _motifRefusRsvp(upd.error)) { window._irlRefusMotif = _motifRefusRsvp(upd.error); return false; }
-    const ins = await supa.from("event_attendees")
-      .insert({ event_id: eventId, user_id: MY_UID, rsvp: rsvp, created_at: new Date().toISOString() });
-    if (!ins.error) return true;
-    if (_motifRefusRsvp(ins.error)) { window._irlRefusMotif = _motifRefusRsvp(ins.error); return false; }
-    // ⚠️ Un 23505 ici ne prouve QUE l'existence de la ligne, pas que son `rsvp`
-    // vaut ce qu'on demande. On arrive dans cette branche parce que l'UPDATE a
-    // touché 0 ligne : la ligne existe donc mais la policy l'a filtrée. La
-    // considérer comme un succès faisait passer l'utilisateur pour « inscrit »
-    // alors qu'il restait en liste d'attente ou en « peut-être ».
-    if (String(ins.error.code) === "23505") {
-      console.warn("RSVP : la ligne existe mais l'UPDATE n'a touché aucune ligne (policy ?) — rsvp inchangé");
-      return false;
-    }
-    // Colonne `rsvp` absente : repli sur l'ancien modèle (présence = je viens).
-    // ⚠️ Sur une colonne INCONNUE seulement (42703 de PostgreSQL, PGRST204 du
-    // cache de PostgREST). Le motif `/rsvp/` seul prenait aussi tout message qui
-    // CITE la colonne — et le repli écrit une ligne SANS `rsvp`, que la base
-    // range en « je viens » : un « peut-être » refusé serait devenu une place prise.
-    const _codeIns = String(ins.error.code || "");
-    if ((_codeIns === "42703" || _codeIns === "PGRST204") && /rsvp/.test(ins.error.message || "")) {
-      const f = await supa.from("event_attendees")
-        .insert({ event_id: eventId, user_id: MY_UID, created_at: new Date().toISOString() });
-      return !f.error || String(f.error.code) === "23505";
-    }
-    window._irlRefusCode = _codeIns || null;
-    return false;
-  } catch(e) { return false; }
+  const session = passioParticipation();
+  const verdict = await session.enregistrer(supa, eventId, rsvp, supaEnsureProfileExists);
+  if (!session.actuelle()) return false;
+  window._irlRefusMotif = verdict.motif || null;
+  window._irlRefusCode = verdict.code || null;
+  if (resultat) {
+    resultat.motif = verdict.motif || null;
+    resultat.code = verdict.code || null;
+  }
+  return verdict.ok;
 }
 
-async function supaJoinEvent(eventId) { return supaSetEventRsvp(eventId, "going"); }
+// La participation automatique à la création partage la file de la fiche.
+async function supaJoinEvent(eventId) {
+  const session = passioParticipation();
+  const ok = await session.executer(eventId, async marquer => {
+    const inscrit = await supaSetEventRsvp(eventId, "going");
+    if (inscrit) marquer();
+    return inscrit;
+  });
+  return session.actuelle() && ok === true;
+}
 
 async function supaLeaveEvent(eventId) {
-  try {
-    // Le résultat n'était jamais lu : la fonction répondait `true` même quand la
-    // policy filtrait la suppression — la place restait occupée côté serveur.
-    const res = await supa.from("event_attendees").delete()
-      .eq("event_id", eventId).eq("user_id", MY_UID).select("event_id");
-    return _writeVerdict(res, { label: "désinscription d'événement" }).ok;
-  } catch(e) { return false; }
+  return passioParticipation().retirer(supa, eventId, _writeVerdict);
 }
 
 // Pointage d'arrivée sur place (check-in).
@@ -15701,31 +15647,8 @@ function _fusionnerBlocagesServeur(bl, remplacer) {
 // Une inscription locale à une activité DU SERVEUR, sans ligne en base, est une
 // désinscription faite ailleurs (ou une écriture perdue) : elle part. Les
 // activités d'exemple, qui n'existent qu'ici, gardent leur réponse locale.
-// ⚠️ SAUF LA RÉPONSE QUE LA LECTURE NE PEUT PAS CONNAÎTRE (2026-11-27) : une
-// activité dont ma réponse est en vol, ou s'est réglée APRÈS le départ de cette
-// lecture (`map._luA`, posée par `supaLoadMyRsvps`), garde son état LOCAL — dans
-// les deux sens (ne pas l'effacer, ne pas la réécrire). Sans cela, « Je participe »
-// touché dans les premières secondes repassait à « pas inscrit » alors que la base
-// venait de l'écrire. Règle et mesure : `_rsvpLocalFaitFoi` (app-07).
 function _fusionnerRsvpServeur(map, remplacer) {
-  if (!map || typeof map !== "object" || !state || !state.user) return false;
-  state.user.eventRsvp = state.user.eventRsvp || {};
-  state.user.checkedInEvents = state.user.checkedInEvents || [];
-  var debut = Number(map._luA) || 0;
-  var local = function (evId) { try { return typeof _rsvpLocalFaitFoi === "function" && _rsvpLocalFaitFoi(evId, debut); } catch (e) { return false; } };
-  if (remplacer === true) Object.keys(state.user.eventRsvp).forEach(function (evId) {
-    if (map[evId] || local(evId)) return;
-    var ev = (typeof _findCanonicalEvent === "function") ? _findCanonicalEvent(evId) : null;
-    if (ev && ev.fromSupabase) delete state.user.eventRsvp[evId];
-  });
-  Object.keys(map).forEach(function (evId) {
-    if (local(evId)) return;
-    state.user.eventRsvp[evId] = map[evId].rsvp;
-    if (map[evId].checkedIn && state.user.checkedInEvents.indexOf(evId) === -1) state.user.checkedInEvents.push(evId);
-  });
-  state.user.joinedEvents = Object.keys(state.user.eventRsvp)
-    .filter(function (k) { return state.user.eventRsvp[k] === "going" || state.user.eventRsvp[k] === "maybe"; });
-  return true;
+  return passioParticipation().fusionner(map, remplacer, _findCanonicalEvent);
 }
 
 // ── Mes réponses suivent la relecture des activités (2026-11-27) ────────────
@@ -15737,10 +15660,9 @@ function _fusionnerRsvpServeur(map, remplacer) {
 // même lecture et la même fusion que le démarrage (`_fusionnerRsvpServeur`, qui
 // respecte un geste en vol). Pas pendant le démarrage, qui les lit lui-même, ni
 // dans les 30 s qui suivent une lecture. Rend vrai si l'écran doit être repeint.
-let _mesReponsesLuesA = 0;
 async function _rafraichirMesReponses(lecture) {
   if (window._supaInitTerminee !== true || !_compteAuthReel() || !_attendeesLisibles()) return false;
-  if (Date.now() - _mesReponsesLuesA < 30000) return false;
+  if (passioParticipation().lectureRecente()) return false;
   const signature = function () {
     const r = (state && state.user && state.user.eventRsvp) || {};
     return Object.keys(r).sort().map(function (k) { return k + "=" + r[k]; }).join("&");
@@ -15756,39 +15678,9 @@ async function _rafraichirMesReponses(lecture) {
 }
 
 async function supaLoadMyRsvps() {
-  // ⚠️ CE CHEMIN COÛTAIT DEUX REFUS, PAS UN : `if (error) throw error` tombait
-  // dans le repli ci-dessous, qui REFAISAIT la même requête refusée. Sans compte
-  // réel, le filtre `user_id = MY_UID` ne pourrait de toute façon rendre aucune
-  // ligne utile — et `{}` est déjà ce que la fonction rend quand elle échoue.
-  // Un visiteur n'a aucune inscription (`{}`) ; un COMPTE dont la lecture est
-  // refusée (mémo de refus) ne sait pas : `null` (ETAT-08, revue du 12/11).
+  // Un visiteur n'a aucune réponse. Une lecture refusée reste inconnue.
   if (!_attendeesLisibles()) return _compteAuthReel() ? null : {};
-  // Heure de DÉPART de la lecture, portée par la réponse sans en être une clé
-  // (non énumérable : `Object.keys` ne la voit pas). Toute réponse posée APRÈS
-  // elle est plus fraîche en local que dans ce que la base rend ici
-  // (`_fusionnerRsvpServeur`).
-  const debut = Date.now();
-  const dater = function (o) { try { Object.defineProperty(o, "_luA", { value: debut, enumerable: false }); } catch (e) {} _mesReponsesLuesA = Date.now(); return o; };
-  try {
-    const { data, error } = await supa.from("event_attendees")
-      .select("event_id,rsvp,checked_in_at").eq("user_id", MY_UID);
-    // Un refus est définitif : on ne passe PAS au repli « sans la colonne rsvp ».
-    // ETAT-08 : un refus ou une panne rend `null` — « je ne sais pas », jamais « aucune inscription ».
-    if (error && _attendeesRefusMemorise(error, "supaLoadMyRsvps")) return null;
-    if (error) throw error;
-    const out = {};
-    (data || []).forEach(r => { out[r.event_id] = { rsvp: r.rsvp || "going", checkedIn: !!r.checked_in_at }; });
-    return dater(out);
-  } catch(e) {
-    // Repli sans la colonne rsvp.
-    try {
-      const { data, error } = await supa.from("event_attendees").select("event_id").eq("user_id", MY_UID);
-      if (error) { _attendeesRefusMemorise(error, "supaLoadMyRsvps (repli sans rsvp)"); return null; }
-      const out = {};
-      (data || []).forEach(r => { out[r.event_id] = { rsvp: "going", checkedIn: false }; });
-      return dater(out);
-    } catch(e2) { return null; }
-  }
+  return passioParticipation().lire(supa, _attendeesRefusMemorise);
 }
 
 async function supaLoadJoinedEvents() {
@@ -16572,8 +16464,10 @@ async function supaInit() {
       // RSVP (je viens / peut-être / liste d'attente) + check-ins : rechargés
       // depuis le serveur pour être cohérents d'un appareil à l'autre.
       if (typeof supaLoadMyRsvps === "function") {
+        const sessionRsvp = passioParticipation();
         supaLoadMyRsvps().then(async function(map) {
-          if (!_fusionnerRsvpServeur(map, await _sessionEstMoi())) return;   // ETAT-08 : la base fait foi, voir la fonction
+          const sure = await _sessionEstMoi();
+          if (!sessionRsvp.actuelle() || !_fusionnerRsvpServeur(map, sure)) return;
           saveState();
           if (typeof actualiserProchaineSortie === "function") actualiserProchaineSortie();
           try {

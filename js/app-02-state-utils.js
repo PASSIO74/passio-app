@@ -707,8 +707,17 @@ function _exigerRestaurationAvantEcriture(uidCompte) {
   try { localStorage.setItem(CLE_RESTAURATION_REQUISE, uidCompte); } catch (e) {}
 }
 
-function _restaurationConfirmee() {
+function _restaurationConfirmee(compteLu) {
+  if (!compteLu || MY_UID !== compteLu || _accountPurged) return;
+  let attendu = null;
+  try { attendu = localStorage.getItem(CLE_RESTAURATION_REQUISE); } catch (e) {}
+  if (attendu !== compteLu) return;
   try { localStorage.removeItem(CLE_RESTAURATION_REQUISE); } catch (e) {}
+  // La reprise des choix d'invité est indépendante des aides à la navigation.
+  try {
+    if (window.PassioFirstRun && PassioFirstRun.apresRestauration)
+      PassioFirstRun.apresRestauration(compteLu);
+  } catch (e) {}
 }
 
 function _peutPousserEtat() {
@@ -2224,6 +2233,8 @@ function _noterRepriseUserState() {
 }
 
 async function supaLoadUserState() {
+  // Les sorties sans lecture (visiteur, hors ligne) signalent toujours la fin.
+  let lectureCourante = () => true;
   try {
     if (typeof supa === "undefined" || !supa || !window._supaReal) return false;
     if (typeof MY_UID === "undefined" || !MY_UID) return false;
@@ -2236,7 +2247,27 @@ async function supaLoadUserState() {
     // écritures (`_uidEstUnCompte`, plus haut) ; la sortie passe par `finally`,
     // donc `_etatCompteCharge` est posé comme sur toute sortie précoce.
     if (!_uidEstUnCompte()) return false;
-    const { data, error } = await supa.from("user_state").select("data,updated_at").eq("user_id", MY_UID).maybeSingle();
+    const compteLu = MY_UID, etatLu = state;
+    let uidInitial, attenteInitiale;
+    try {
+      uidInitial = localStorage.getItem("passio_uid");
+      attenteInitiale = localStorage.getItem(CLE_RESTAURATION_REQUISE);
+    } catch (e) {}
+    lectureCourante = () => {
+      if (_accountPurged || MY_UID !== compteLu || state !== etatLu) return false;
+      // L'autre onglet peut avoir changé de compte avant l'événement storage.
+      try {
+        const uid = localStorage.getItem("passio_uid");
+        const attente = localStorage.getItem(CLE_RESTAURATION_REQUISE);
+        // Si un autre compte est déjà enregistré, même une lecture lancée
+        // juste après la bascule appartient à l'ancien onglet.
+        if (uid !== compteLu && (uid !== uidInitial || RE_UID_COMPTE.test(uid))) return false;
+        if (attente && attente !== attenteInitiale && attente !== compteLu) return false;
+      } catch (e) {}
+      return true;
+    };
+    const { data, error } = await supa.from("user_state").select("data,updated_at").eq("user_id", compteLu).maybeSingle();
+    if (!lectureCourante()) return false;
     if (error) {
       // ⚠️ UNE COUPURE RÉSEAU N'EST PAS UN REFUS, ET LA CONFONDRE COÛTE LA
       // SESSION. Sans restauration confirmée, `_peutPousserEtat()` interdit
@@ -2258,7 +2289,7 @@ async function supaLoadUserState() {
       // il n'y a rien à restaurer, donc rien à protéger, et la création de la
       // ligne ci-dessous doit pouvoir passer. Ne pas lever ici laisserait un
       // compte neuf incapable d'écrire son état, pour toujours.
-      _restaurationConfirmee();
+      _restaurationConfirmee(compteLu);
       await supaSaveUserState();
       return false;
     }
@@ -2301,7 +2332,7 @@ async function supaLoadUserState() {
       if (incomingProfiles.length === 0 && localProfiles.length > 0) {
         state.onboarded = true; // session active = compte onboardé
         // La lecture a abouti : l'appareil a vu le compte, il peut écrire.
-        _restaurationConfirmee();
+        _restaurationConfirmee(compteLu);
         await supaSaveUserState();
         return false;
       }
@@ -2393,19 +2424,19 @@ async function supaLoadUserState() {
           return true;
         });
         // Re-pousse immédiatement si des différences ont été fusionnées.
-        setTimeout(function() { try { supaSaveUserState(); } catch(_e) {} }, 0);
+        setTimeout(function() { try { if (lectureCourante()) supaSaveUserState(); } catch(_e) {} }, 0);
       }
       // Restaure le profil actif local, et garantit qu'il est VIVANT.
       restaurerPassionActiveApresFusion(localCurrentId);
       // Une passion où j'ai publié APRÈS l'avoir archivée revient (app-06,
       // 2026-11-14). Différé : l'appareil doit d'abord être autorisé à écrire.
       setTimeout(function () {
-        try { if (typeof reactiverPassionsPubliees === "function") reactiverPassionsPubliees(); }
+        try { if (lectureCourante() && typeof reactiverPassionsPubliees === "function") reactiverPassionsPubliees(); }
         catch (_e) { if (typeof diagLog === "function") diagLog("reactiver_passions_fusion " + (_e && _e.message)); }
       }, 0);
       state._stateSyncedAt = data.updated_at;
       // ⚠️ L'état du compte est là : l'appareil peut de nouveau écrire.
-      _restaurationConfirmee();
+      _restaurationConfirmee(compteLu);
       // supaLoadUserState n'est appelée qu'avec une session active → l'utilisateur
       // est connecté, donc onboardé (évite de retomber sur la landing).
       state.onboarded = true;
@@ -2415,15 +2446,16 @@ async function supaLoadUserState() {
     }
     // Local plus récent → on pousse vers le serveur. La lecture a abouti et son
     // contenu a été comparé : l'appareil a bien VU le compte.
-    _restaurationConfirmee();
+    _restaurationConfirmee(compteLu);
     await supaSaveUserState();
     return false;
   } catch (e) {
+    if (!lectureCourante()) return false;
     if (estEchecReseau(e)) _noterRepriseUserState();
     console.warn("supaLoadUserState:", e && e.message);
     return false;
   }
-  finally { window._etatCompteCharge = true; }
+  finally { if (lectureCourante()) window._etatCompteCharge = true; }
 }
 
 // Miniature CDN : transforme une URL Supabase Storage publique en version
@@ -6366,6 +6398,7 @@ function purgeAccountScopedData() {
   try { if (typeof _outboxInvaliderEnVol === "function") _outboxInvaliderEnVol(); } catch (e) {}
   // L'identité aussi : les fonctions d'écriture testent `!MY_UID` et s'abstiennent.
   try { MY_UID = null; window.MY_UID = null; } catch (e) {}
+  try { passioParticipation(); } catch (_) {}
   // Caches en mémoire : le rechargement les emporte, mais il peut échouer ou tarder.
   try { if (typeof _clearProfileCache === "function") _clearProfileCache(); } catch (e) {}
   // ⚠️ Le cache « ligne profiles assurée » est indexé par UID, donc un changement
@@ -8997,6 +9030,7 @@ async function onbDoAuth() {
       if (_authMode !== "signin") { try { attribuerEtatLocalAuCompte(uidCompte); } catch (e) {} }
       MY_UID = uidCompte;
       window.MY_UID = MY_UID;   // reflet pour telemetry.js / platform.js (`let` de portée script)
+      try { passioParticipation(); } catch (_) {}
       localStorage.setItem("passio_uid", MY_UID);
       if (_authMode === "signin") {
         // Compte existant → marque onboardé et recharge : boot() lance l'app directement
@@ -9035,6 +9069,7 @@ async function onbSkipAuth() {
   // s'abstiennent — ne rien écrire vaut mieux qu'écrire sous le nom d'un autre.
   MY_UID = null;
   window.MY_UID = null;
+  try { passioParticipation(); } catch (_) {}
   try { localStorage.removeItem("passio_uid"); } catch (e) {}
   onbNext();
   try {
@@ -9043,6 +9078,7 @@ async function onbSkipAuth() {
       if (!error && data && data.session) {
         MY_UID = data.session.user.id;
         window.MY_UID = MY_UID;
+        try { passioParticipation(); } catch (_) {}
         // ⚠️ DÉCLARER LA PROPRIÉTÉ, PAS ADOPTER. `signInAnonymously` rend un
         // VRAI uuid : sans cette ligne, le handler `onAuthStateChange` (app-08)
         // verrait « un autre compte » que l'instantané pris au chargement, et

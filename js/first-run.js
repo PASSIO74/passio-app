@@ -2490,9 +2490,18 @@
     sauverPrefs();
   }
 
+  // Le démarrage peut être terminé sans session ou après une coupure réseau.
+  // Dans ces deux cas, un état local vide ne dit rien des passions du compte.
+  // Seule la lecture réussie dans app-02 lève l'exigence pour ce compte.
+  function restaurationEnAttente() {
+    var uid = uidSupabase();
+    try { return !!uid && localStorage.getItem("passio_restauration_requise") === uid; }
+    catch (e) { return false; }
+  }
+
   function migrerPreferences() {
     var s = etat();
-    if (!s) return false;
+    if (!s || restaurationEnAttente()) return false;
     var p = prefs();
     var rien = !p.passions.length && !p.specialites.length && !p.intents.length;
     if (p.migre || rien) return false;
@@ -2766,7 +2775,8 @@
     //     `onbFinish` n'est jamais atteint, c'est `reprise()` qui appelle ici.
     // Sans ce garde, les deux chemins se croiseraient un jour et enverraient
     // deux fois `guest_signup_completed`.
-    if (_apresFait) return;
+    // Garder le retour et les préférences tant que la relecture est attendue.
+    if (_apresFait || restaurationEnAttente()) return;
     // ⚠️ `onbFinish` (app-02) appelle ici SANS CONDITION, donc aussi pour une
     // inscription qui n'a jamais traversé le parcours de première visite —
     // drapeau coupé, ou compte créé par le chemin historique. Sans cette sortie,
@@ -3088,6 +3098,7 @@
     prefiller: prefiller,
     // Crochets moteurs
     surNavigation: surNavigation,
+    apresRestauration: apresRestauration,
     filDecouverte: filDecouverte,
     contenuOuvert: contenuOuvert,
     etiquetteDemo: etiquetteDemo,
@@ -3131,6 +3142,22 @@
   // retient que ce qui ne peut PAS venir de l'exploration.
   var ESSAIS_HYDRATATION = 12;      // 12 × 600 ms ≈ 7 s
   var _essaisHydratation = 0;
+  // app-02 confirme la lecture de ce compte, même tardivement. Différer d'un
+  // tour pour finir l'hydratation et revérifier l'identité avant la migration.
+  function apresRestauration(compte) {
+    if (!compte || uidSupabase() !== compte || restaurationEnAttente()) return;
+    _essaisHydratation = 0;
+    planifierMigration(0, compte);
+  }
+
+  // Le minuteur d'un compte en restauration ne doit pas migrer les choix
+  // vers un autre compte connecté dans l'intervalle.
+  function planifierMigration(delai, compte) {
+    var attendu = compte || uidSupabase();
+    setTimeout(function () {
+      if (!attendu || uidSupabase() === attendu) migrerQuandLeCompteAParle();
+    }, delai);
+  }
 
   function migrerQuandLeCompteAParle() {
     try {
@@ -3138,9 +3165,10 @@
       var p = prefs();
       var aFaire = (!p.migre && (p.passions.length || p.specialites.length || p.intents.length)) || !!p.retour;
       if (!aFaire) return;
+      if (restaurationEnAttente()) return; // seule la confirmation de cette lecture peut relancer
       if (window._etatCompteCharge !== true && _essaisHydratation < ESSAIS_HYDRATATION) {
         _essaisHydratation++;
-        setTimeout(migrerQuandLeCompteAParle, 600);
+        planifierMigration(600);
         return;
       }
       apresAuthentification();
@@ -3154,7 +3182,7 @@
       journal("reprise", e);
       if (_essaisHydratation < ESSAIS_HYDRATATION) {
         _essaisHydratation++;
-        setTimeout(migrerQuandLeCompteAParle, 600);
+        planifierMigration(600);
       }
     }
   }
@@ -3221,7 +3249,7 @@
     setTimeout(planifierReperesCompte, 1400);
     // Compte retrouvé (session, ou onboarding terminé) + préférences d'invité en
     // attente ⇒ migration. Indépendante du drapeau, et sans effet si rien à faire.
-    setTimeout(migrerQuandLeCompteAParle, 1200);
+    planifierMigration(1200);
   }
 
   window.addEventListener("passio:app-ready", reprise);

@@ -101,6 +101,30 @@ async function corpsEnvoyes(b) {
 /** Les événements partis, à plat. */
 const partis = (b) => b.envois.map((e) => JSON.parse(e.body)).flat();
 
+test("un geste interrompu à la bascule de compte se clôt sans l'identité de la personne suivante", async () => {
+  const b = demarrer({ uid: "11111111-1111-4111-8111-111111111111", label: "premier" });
+  // Sans session simulée le transport anonymiserait tout le lot, même un
+  // geste normal, et masquerait la fuite que ce test doit détecter.
+  const cle = "sb-" + new URL(b.ctx.PASSIO_SUPABASE.url).hostname.split(".")[0] + "-auth-token";
+  b.ctx.localStorage.setItem(cle, JSON.stringify({ access_token: "simulation-a" }));
+  const cid = b.tel.flowStart("event_join");
+  await corpsEnvoyes(b);
+  b.ctx.MY_UID = "22222222-2222-4222-8222-222222222222";
+  b.ctx.localStorage.setItem(cle, JSON.stringify({ access_token: "simulation-b" }));
+  b.ctx.state.user.general.username = "suivant";
+  b.tel.settle(cid, "saved", false, { code: "session" }, true);
+  b.tel.action("autre_geste");
+  await corpsEnvoyes(b);
+  const chaine = partis(b).filter(e => e.correlation_id === cid);
+  assert.deepEqual(chaine.map(e => e.action), ["start", "step", "end"]);
+  assert.equal(chaine[0].user_id, "11111111-1111-4111-8111-111111111111");
+  for (const e of chaine.slice(1)) {
+    assert.equal(e.user_id, null);
+    assert.equal(e.user_label, null);
+  }
+  assert.equal(partis(b).find(e => e.action === "autre_geste").user_id, b.ctx.MY_UID);
+});
+
 test("① le banc parle bien au VRAI module : un événement part, vers telemetry_events, en production", async () => {
   const b = demarrer();
   b.tel.action("banc_ok", { n: 1 });

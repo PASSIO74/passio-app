@@ -207,7 +207,29 @@ test.describe("Télémétrie — flow RSVP réglé au verdict", () => {
     // Les deux verdicts (inscription et désinscription) règlent le flow.
     expect((src.match(/_rsvpRegle\(true\)/g) || []).length).toBe(2);
     // Le motif fermé vient du serveur ; une redemande bornée (`redemande_*`, 2026-11-28) se range sous « limite ».
-    expect(src).toMatch(/const _motifRc = window\._irlRefusMotif && \/\^redemande_\/\.test\(window\._irlRefusMotif\) \? "limite" : window\._irlRefusMotif;/);
+    expect(src).toMatch(/const _motifRc = motif && \/\^redemande_\/\.test\(motif\) \? "limite" : motif;/);
     expect(src).toMatch(/_rsvpRegle\(false, \(rsvp && _motifRc\) \|\| \(rsvp && _mineur \? "majorite" : "refus"\)\)/);
+  });
+
+  test("deux refus simultanés gardent chacun leur motif dans le pilotage", async ({ page }) => {
+    await bootRsvp(page);
+    await page.evaluate(async () => {
+      state.seed.events.push({ ...state.seed.events[0], id: "ev1" });
+      // Le diagnostic partagé est écrasé par le deuxième appel avant que le
+      // premier ait réglé son flow. La réponse du geste reste la référence.
+      window.supaSetEventRsvp = async (id, choix, resultat) => {
+        resultat.motif = id === "ev0" ? "limite" : "annulee";
+        resultat.code = null;
+        window._irlRefusMotif = resultat.motif;
+        return false;
+      };
+      await Promise.all([setEventRsvp("ev0", "going"), setEventRsvp("ev1", "going")]);
+    });
+    const evenements = await flow(page);
+    const motifs = evenements.filter(e => e.etape === "start").map(debut => {
+      const etape = evenements.find(e => e.cid === debut.cid && e.etape === "step");
+      return [debut.meta.eventId, etape?.meta?.rc];
+    });
+    expect(motifs.sort()).toEqual([["ev0", "limite"], ["ev1", "annulee"]]);
   });
 });
