@@ -286,7 +286,7 @@ test.describe("Profils utiles aux interactions", () => {
         const ligne = __interactions[4];
         __lectures.length = 0;
         const changer = () => {
-          if (scenario === "cache vidé") _clearProfileCache();
+          if (scenario === "cache vidé" || scenario === "profil en vol") _clearProfileCache();
           else MY_UID = window.MY_UID = "nouveau_lecteur";
         };
         supa.rpc = async () => {
@@ -310,9 +310,45 @@ test.describe("Profils utiles aux interactions", () => {
       expect(r.nom).toBe(false);
       expect(r.repli).toBe(false);
       expect(r.lectures).toEqual(cas === "profil en vol" ? ["profiles"] : []);
-      if (cas !== "profil en vol") expect(r.indexee).toBe(false);
+      expect(r.indexee).toBe(false);
     });
   }
+
+  test("une réponse en direct affiche le nom, sauf si la session a changé", async ({ page }) => {
+    await preparer(page);
+    const r = await page.evaluate(async () => {
+      const ligne = __interactions[4];
+      const c = { id: ligne.comment_id, likes: 0, likedBy: [], replies: [] };
+      state.supabasePosts = [{ id: ligne.post_id, comments: [c] }];
+      const rendus = [];
+      window._refreshCommentThreadUI = () => rendus.push(userById(ligne.user_id)?.name || "?");
+      _applyCommentInteractionEvent(ligne, "add");
+      await new Promise(resolve => setTimeout(resolve, 0));
+      const premier = rendus.splice(0);
+      const autre = { ...ligne, id: "autre_rep", user_id: __profils[1].id, created_at: "2026-11-05T11:00:00Z" };
+      _applyCommentInteractionEvent(autre, "add");
+      _clearProfileCache();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      return { premier, second: rendus.length, ancienProfil: !!userById(autre.user_id), index: _ciIndex.size };
+    });
+    expect(r).toEqual({ premier: ["?", "Alice"], second: 1, ancienProfil: false, index: 0 });
+  });
+
+  test("une lecture annulée ne relance pas les réactions des réponses sous un autre compte", async ({ page }) => {
+    await preparer(page);
+    const r = await page.evaluate(async () => {
+      const c = { id: "c_r37", likes: 9, replies: [{ id: "rep_connue" }] };
+      let appels = 0;
+      supa.rpc = async () => {
+        appels++;
+        MY_UID = window.MY_UID = "autre_lecteur";
+        return { data: __interactions, error: null };
+      };
+      const lu = await hydrateCommentInteractions({ comments: [c] }, { epingle: false });
+      return { lu, appels, likes: c.likes, reponses: c.replies.map(x => x.id) };
+    });
+    expect(r).toEqual({ lu: false, appels: 1, likes: 9, reponses: ["rep_connue"] });
+  });
 });
 
 test.describe("R37 — un retrait d'interaction se voit en direct", () => {

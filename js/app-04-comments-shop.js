@@ -4004,6 +4004,15 @@ let _profileCacheGeneration = 0;
 function _clearProfileCache() {
   _profileCacheGeneration++;
   _profileCache.clear();
+  // La déconnexion peut tomber entre la lecture des interactions et la
+  // résolution de leurs auteurs. Ces index appartiennent au lecteur sortant.
+  _ciIndex.clear();
+  _ciParCle.clear();
+  _ciTombes.clear();
+  _ciTombesCle.clear();
+  _ciInconnues.clear();
+  if (_ciEcranMinuteur) clearTimeout(_ciEcranMinuteur);
+  _ciEcranMinuteur = null;
   if (typeof _feedCartesBrutes !== "undefined") _feedCartesBrutes = null;
 }
 

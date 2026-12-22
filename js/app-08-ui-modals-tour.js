@@ -10757,11 +10757,11 @@ async function supaCommentRemoveReactions(commentId) {
 async function supaLoadCommentInteractions(commentIds, lectureValide) {
   var out = {};
   var lu = false;
+  const courante = _ciGardeLecture(lectureValide);
   try {
     var uniq = [...new Set((commentIds || []).filter(Boolean))];
     if (!uniq.length) return out;
     if (typeof supa === "undefined" || !supa || !window._supaReal) return null;
-    const courante = _ciGardeLecture(lectureValide);
     if (!courante()) return null;
     // `id` et `post_id` (R37, 2026-11-05) : un DELETE temps réel n'apporte que
     // l'identifiant de la ligne ; c'est cette lecture qui permet de savoir ce
@@ -10804,12 +10804,11 @@ async function supaLoadCommentInteractions(commentIds, lectureValide) {
     var unknownIds = [...auteurs]
       .filter(function(id){ return id && id !== MY_UID && !(typeof userById === "function" && userById(id)); });
     if (unknownIds.length) await _resolveProfilesByIds(unknownIds, courante);
-    if (!courante()) return null;
   } catch(e) {
     try { diagLog("ci_lecture : " + (e && e.message)); } catch (_e) {}
     if (!lu) return null;
   }
-  return out;
+  return courante() ? out : null;
 }
 // #11 épingle (RV-38) : les lignes « pin » du PROPRIÉTAIRE du fil, DANS ce fil, de
 // la plus récente à la plus ancienne — la règle (`_epingleDesLignes`, app-04) ne
