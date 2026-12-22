@@ -2874,7 +2874,7 @@ sur deux bases jetables, 20 défauts réinjectés, tous vus) ; `parite-schema` e
 L'alerte du même jour dit que la copie a du retard, elle ne l'empêche pas. Proposé à Benjamin, qui a dit oui :
 chaque changement passe d'abord par la copie, puis par la vraie base, dans le même double-clic. `appliquer-migration.mjs`
 visé sur la production le fait donc seul (règle ⑤, `scripts/lib/trajet-migration.mjs`) : les lanceurs du Bureau gardent
-leur ligne, mais ils prennent l'outil de la branche qu'ils extraient, donc l'ancien si elle date d'avant. La copie refuse, un contrôle y est rouge ou sa réponse se perd → la production ne reçoit rien.
+leur ligne, mais ils prennent l'outil de la branche qu'ils extraient, donc l'ancien si elle date d'avant #1381. La copie refuse, un contrôle y est rouge ou sa réponse se perd → la production ne reçoit rien.
 
 **Mesuré avant de choisir les règles** : les 82 applications faites depuis le 07/11, rejouées dans l'ordre sur la
 structure de production de ce jour-là (`socle-production-2026-11-06.sql`, complété des vrais droits, tâches et
