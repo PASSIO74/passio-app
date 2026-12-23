@@ -25,8 +25,8 @@
 
   var ecran = document.getElementById("ecranLancement");
   var leve = false, quitte = false, minuteur = null;
-  var attendu = false, arrive = false, demarre = false;
-  var publications = null, photo = null, logoAttendu = null;
+  var attendu = false, arrive = false, demarre = false, limitePhoto = 0;
+  var publications = null, photo = null, logoAttendu = null, suiviPhoto = null;
   var lecteur = null, filInitial = null, filRecu = null, teteInitiale = 0, teteRecue = null;
 
   // Temps depuis le début de la navigation. Une ouverture interrompue ne
@@ -75,6 +75,8 @@
   }
 
   function cesserEcoute() {
+    if (suiviPhoto) suiviPhoto.disconnect();
+    suiviPhoto = null;
     if (photo) photo.removeEventListener("load", verifierAuRendu);
     if (logoAttendu) logoAttendu.removeEventListener("load", verifierAuRendu);
     logoAttendu = null;
@@ -144,13 +146,19 @@
     requestAnimationFrame(function () {
       if (leve || quitte || document.hidden || !photo || !photo.complete || photo.naturalWidth <= 1) return;
       if (image !== photo || photo.currentSrc !== src) return;
-      if (!window.PassioFirstRun || photoDuFil() !== photo) return;
-      if (lecteur ? window.PassioFirstRun.estVisiteur() :
-          !window.PassioFirstRun.estVisiteur() || !document.getElementById("frWelcome")) return;
-      if (!document.documentElement.classList.contains("passio-ui-v2") ||
-          document.querySelector("#landing.active, #feedSkeleton")) return;
+      // Si la pagination a avancé pendant le délai supplémentaire, la
+      // photo est prête mais la sortie directe n'est plus justifiée.
+      if (!window.PassioFirstRun || photoDuFil() !== photo ||
+          (lecteur ? window.PassioFirstRun.estVisiteur() :
+            !window.PassioFirstRun.estVisiteur() || !document.getElementById("frWelcome")) ||
+          !document.documentElement.classList.contains("passio-ui-v2") ||
+          document.querySelector("#landing.active, #feedSkeleton")) {
+        if (suiviPhoto) lever();
+        return;
+      }
       var logo = document.getElementById("logoTopbar");
       if (logo && logo.complete && logo.naturalWidth) lever(!!lecteur);
+      else if (suiviPhoto) lever();
       else if (logo && logo !== logoAttendu) {
         if (logoAttendu) logoAttendu.removeEventListener("load", verifierAuRendu);
         logoAttendu = logo;
@@ -158,10 +166,9 @@
       }
     });
   }
-  function verifierFil() {
-    if (!attendu || (!publications && !filRecu) || leve || quitte) return;
-    cesserEcoute();
-    photo = photoDuFil();
+  function suivreImage(image) {
+    if (photo) photo.removeEventListener("load", verifierAuRendu);
+    photo = image;
     if (!photo) return;
     // Seule la tête du fil confirmée par le serveur est prioritaire. Laisser
     // le chargeur des médias protégés fournir lui-même la source autorisée.
@@ -172,12 +179,48 @@
     photo.addEventListener("load", verifierAuRendu);
     if (photo.complete) verifierAuRendu();
   }
+  function verifierFil() {
+    if (!attendu || (!publications && !filRecu) || leve || quitte) return;
+    cesserEcoute();
+    suivreImage(photoDuFil());
+  }
+
+  // Le courtier peut n'avoir encore livré que le pixel transparent carré.
+  // Réserver le reste du budget du fil à cette seule photo confirmée.
+  function attendrePhoto() {
+    var reste = limitePhoto - performance.now();
+    if (reste <= 0 || !photo || !photo.dataset.pmpSrc) return false;
+    var id = photo.closest(".post").dataset.postid, source = photo.dataset.pmpSrc;
+    // Un complément du fil peut recréer la carte pendant la lecture.
+    // Suivre uniquement la même photo du même post, sans réarmer le délai.
+    function courante() {
+      var carte = premiereCarte();
+      var img = carte && carte.dataset.postid === id && carte.querySelector(".post-media img");
+      if (!img || img.dataset.pmpSrc !== source || img.getAttribute("aria-label") === "Média indisponible" ||
+          (lecteur && lecteur !== compteCourant())) return null;
+      return img;
+    }
+    var img = courante();
+    if (!img || (img.complete && img.hasAttribute("src") && img.naturalWidth !== 1)) return false;
+    if (img !== photo) suivreImage(img);
+    suiviPhoto = new MutationObserver(function () {
+      var nouvelle = courante();
+      if (!nouvelle) lever();
+      else if (nouvelle !== photo) suivreImage(nouvelle);
+    });
+    suiviPhoto.observe(document.getElementById("feedList"), {
+      childList: true, subtree: true, attributes: true, attributeFilter: ["aria-label"]
+    });
+    minuteur = setTimeout(lever, reste);
+    return true;
+  }
 
   // Sur une page encore en cours de lecture, la barre peut attendre
   // DOMContentLoaded. Laisser ses gestionnaires finir avant le fondu,
   // sans dépasser la borne de secours si un fichier manque.
   function apresPose() {
     if (leve || quitte || !ecran) return;
+    try { if (attendrePhoto()) return; } catch (e) {}
     if (document.readyState !== "loading" || performance.now() >= MAX_MS) { lever(); return; }
     var secours = minuteur = setTimeout(lever, MAX_MS - performance.now());
     document.addEventListener("DOMContentLoaded", function () {
@@ -191,7 +234,9 @@
     if (leve || !ecran || demarre) return;
     demarre = true;
     clearTimeout(minuteur);
-    var reste = Math.max(POSE_MS, MAX_MS - performance.now());
+    var maintenant = performance.now();
+    limitePhoto = Math.min(MAX_MS, maintenant + CONTENU_MS);
+    var reste = Math.max(POSE_MS, MAX_MS - maintenant);
     minuteur = setTimeout(apresPose, attendu && !arrive ? Math.min(CONTENU_MS, reste) : POSE_MS);
     verifierFil();
   }

@@ -102,6 +102,19 @@ test("« où toucher ? » : un point n'est bon que si le toucher atteint la cibl
   expect(c.cartes).toBe(1);
   expect(c.activite.id).toBe("ev-2");
   expect(c.activite.x < 120 || c.activite.x > 240 || c.activite.y < 40 || c.activite.y > 80).toBe(true);
+  // Sur une carte courte, le centre tombe entre les boutons. Comme dans
+  // ui-v4a2-cartes.js, toute leur rangée intercepte le clic par écouteur.
+  await page.setContent(`${style}<div id="screen-irl"><div class="event-card" role="button" data-evid="courte" style="position:relative">
+    <div class="v4a2-actions" style="position:absolute;inset:35% 0"><button>Détails</button></div>
+  </div></div>`);
+  await page.evaluate(() => {
+    document.querySelector(".v4a2-actions").addEventListener("click", e => e.stopPropagation());
+    document.querySelector(".event-card").addEventListener("click", () => document.body.dataset.fiche = "ouverte");
+  });
+  c = await lire("activites");
+  expect(c.activite.id).toBe("courte");
+  await page.locator(".event-card").click({ position: { x: c.activite.x, y: c.activite.y } });
+  expect(await page.locator("body").getAttribute("data-fiche")).toBe("ouverte");
   await page.setContent(`${style}<div id="screen-irl"><p>Aucune activité.</p></div>`);
   expect(await lire("activites")).toEqual({ activite: null, cartes: 0, obstacle: "" });
 });

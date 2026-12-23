@@ -3028,12 +3028,21 @@ var passioMediaProteges = (function () {
       (function (travail) { telecharger.apply(null, travail.args).then(travail.resoudre, travail.rejeter).finally(function () { actifs--; pompe(); }); })(t);
     }
   }
+  // Réutiliser uniquement une entrée de la session en cours. Enregistrer
+  // aussi la nouvelle cible pour qu'une invalidation retire son image.
+  function imageEnMemoire(path, element, attribut) {
+    var present = images.get(path);
+    if (!present || (attendu !== undefined && attendu !== compte())) return null;
+    images.delete(path); images.set(path, present);
+    cible(present, element, attribut);
+    return present.url;
+  }
   function charger(value, kind, element, attribut) {
     var path = route(value); if (!local(path)) return Promise.reject(erreur());
     if(attendu!==undefined&&attendu!==compte())return Promise.reject(erreur());
     if (kind !== "image") return telecharger(path, kind, element, attribut);
-    var present = images.get(path);
-    if (present) { images.delete(path); images.set(path, present); cible(present, element, attribut); return Promise.resolve(present.url); }
+    var url = imageEnMemoire(path, element, attribut);
+    if (url) return Promise.resolve(url);
     var travail = imagesEnCours.get(path);
     if (!travail) {
       if (file.length >= 64) return Promise.reject(erreur());
@@ -3186,7 +3195,15 @@ var passioMediaProteges = (function () {
       if (path || local(el.getAttribute("data-video-public-src") || "")) el.setAttribute("data-pmp-epoch",String(epoch));
       if(path){el._pmpReferences=el._pmpReferences||{};if(el._pmpReferences.src!==src){delete el._pmpEssais;delete el._pmpEvince;}el._pmpReferences.src=src;}
       if (path && el.tagName === "IMG") {
-        if(!pret(el)&&el.getAttribute("src")!==IMAGE_NEUTRE)el.setAttribute("src",IMAGE_NEUTRE);
+        // Le complément du fil recrée les images. Sans ce raccourci, une
+        // photo déjà chargée redevient un carré transparent jusqu'au
+        // prochain passage de l'observateur. Ne lancer aucune lecture ici.
+        if (!pret(el)) {
+          var url = attente && el.isConnected && el.closest("#feedList .post-media") &&
+            imageEnMemoire(src, el, "src");
+          if (url) { el.setAttribute("src", url); delete el._pmpEvince; }
+          else if (el.getAttribute("src") !== IMAGE_NEUTRE) el.setAttribute("src", IMAGE_NEUTRE);
+        }
         observerVisuel(el);
       } else if ((path||local(differe||"")) && (el.tagName === "VIDEO" || el.tagName === "AUDIO" || el.tagName === "SOURCE")) {
         var parent = el.tagName === "SOURCE" ? el.parentElement : el;parent.setAttribute("data-pmp-epoch",String(epoch)); if(path){el.removeAttribute("src");parent.dataset.videoPublicSrc=src;}else src=differe;
