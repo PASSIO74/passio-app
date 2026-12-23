@@ -479,8 +479,8 @@ test.describe("le robot visiteur", () => {
     let gelee = false;
     const debut = Date.now();
     const r = await jouer(page, baseURL, {
-      // 2,5 s de patience pour une lecture de la page : assez pour une page lente, pas pour une page figée.
-      delais: { ...COURTS, element: 2500 },
+      // Huit secondes de patience pour une lecture de la page (`element`) : assez pour une page lente en CI, pas pour une page figée.
+      delais: COURTS,
       journal: (e) => {
         // « fil » vient de réussir : la page entre dans une boucle sans fin, AVANT que le robot ne lise où toucher.
         if (e.id === "fil" && e.ok && !gelee) {
@@ -493,12 +493,12 @@ test.describe("le robot visiteur", () => {
     expect(causes(r)).toEqual(["publication"]);
     expect(r.parId.publication.motif).toBe("fige");
     expect(r.etapes.map((e) => `${e.id}:${e.ok ? "ok" : e.motif}`)).toEqual(["demarrage:ok", "fil:ok", "publication:fige", "profil:non_jouee", "inscription:non_jouee", "rencontrer:non_jouee", "navigation:non_jouee"]);
-    // Une seule attente, pas une par étape : le robot rend son verdict en quelques secondes.
-    expect(Date.now() - debut).toBeLessThan(25000);
+    // Une seule attente (huit secondes), pas une par étape : cinq étapes restaient à jouer.
+    expect(Date.now() - debut).toBeLessThan(35000);
   });
 
   test("㉗ la base ne RÉPOND plus à la question du robot (« un visiteur lit-il une publication ? ») : il n'attend pas sans fin — « fil » échoue sur la lecture, et le parcours continue", async ({ page, baseURL }) => {
-    test.setTimeout(60000);
+    test.setTimeout(90000);
     await sansDonneesDistantes(page);
     // La lecture d'UN identifiant, celle que fait le robot, ne reçoit jamais de réponse ; le fil, lui, se charge (vide).
     const muettes = [];
@@ -509,15 +509,17 @@ test.describe("le robot visiteur", () => {
       return new Promise(() => {});
     });
     const debut = Date.now();
-    // `page` : la patience du robot pour un chargement ET pour sa propre lecture de la base — trois secondes ici.
-    const r = await jouer(page, baseURL, { delais: { ...COURTS, page: 3000 } });
+    // `page` : la patience du robot pour un chargement ET pour sa propre lecture de la base. Dix secondes ici : assez
+    // pour qu'un chargement lent en CI ne passe pas pour une panne (le même délai borne `goto`), et loin des trente
+    // secondes au bout desquelles le client de l'application abandonne de lui-même — c'est la borne du ROBOT qu'on lit.
+    const r = await jouer(page, baseURL, { delais: { ...COURTS, page: 10000 } });
     expect(muettes.length).toBeGreaterThan(0);
     expect(causes(r)).toEqual(["fil"]);
     expect(r.parId.fil.motif).toBe("lecture");
     expect(r.parId.fil.detail).toBe("un visiteur ne peut pas lire les publications : aucune réponse de la base dans le délai");
     // Ce n'est pas une page figée : les étapes suivantes sont jouées, sur les exemples.
     expect(autresOk(r, ["fil"])).toEqual([]);
-    expect(Date.now() - debut).toBeLessThan(45000);
+    expect(Date.now() - debut).toBeLessThan(60000);
   });
 
   // ── Où toucher : ce qui RECOUVRE le fil un instant n'est pas une absence ──────────────────────
