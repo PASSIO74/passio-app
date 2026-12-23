@@ -642,7 +642,7 @@ test.describe("Reprise des lectures de démarrage après coupure réseau", () =>
       const fin = reste.search(/\n(?:async function |function |let |const |window\.)/);
       return reste.slice(0, fin > -1 ? fin : reste.length);
     };
-    expect(bloc("async function supaLoadUserState()")).toMatch(/_noterRepriseUserState\(\)/);
+    expect(bloc("async function supaLoadUserState(ouverture)")).toMatch(/_noterRepriseUserState\(\)/);
     expect(bloc("function chargerReferentielPassions()")).toMatch(/_noterReprisePassions\(\)/);
     // Le référentiel ne se déclare COMPLET que sur la sortie propre de la
     // boucle — ou, depuis le 2026-11-09, sur une liste GARDÉE, qui n'a pu être

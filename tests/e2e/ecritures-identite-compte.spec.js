@@ -221,7 +221,8 @@ test.describe("écritures Supabase : l'identité écrite est celle de la session
     // geste l'ait demandé.
     expect(app08.includes("} else if (_compteAuthReel()) {"),
       "le démarrage ne crée la ligne profiles que pour un compte").toBe(true);
-    expect(app08.includes("catch(e) { if (_compteAuthReel()) { try { await supaEnsureProfileExists(); }"),
+    expect(corpsDeFonction(app08, "supaInit")).toContain("if (ouverture && !ouverture.courante()) return;");
+    expect(/catch\(e\) \{\s+if \(ouverture && !ouverture\.courante\(\)\) return;\s+if \(_compteAuthReel\(\)\) \{ try \{ await supaEnsureProfileExists\(\); \}/.test(app08),
       "et sa branche d'échec est gardée de la même façon — sinon le refus repart par là").toBe(true);
     // La forme EXACTE du défaut : une garde qui se contente de « MY_UID est posé ».
     expect(corpsDeFonction(app08, "supaMarkRead").includes("!MY_UID"),

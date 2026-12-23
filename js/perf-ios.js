@@ -399,6 +399,24 @@
     };
   }
 
+  // La première carte peut être insérée sous l'écran de lancement. Conserver
+  // sa durée historique et joindre la disparition du logo à la même ligne.
+  // Liste fermée pour ne jamais transmettre de données du fil ou du compte.
+  function joindreOuverture(meta) {
+    try {
+      var m = W.PassioLancement && W.PassioLancement.mesure();
+      if (!m || typeof m.debut_ms !== "number" || !isFinite(m.debut_ms) || m.debut_ms < 0 ||
+          typeof m.fin_ms !== "number" || !isFinite(m.fin_ms) || m.fin_ms < m.debut_ms ||
+          ["transition", "immediat", "retrait"].indexOf(m.fin_src) < 0 ||
+          typeof m.compte !== "boolean" || typeof m.fil_pret !== "boolean") return;
+      meta.debut_ms = m.debut_ms;
+      meta.fin_ms = m.fin_ms;
+      meta.fin_src = m.fin_src;
+      meta.compte = m.compte;
+      meta.fil_pret = m.fil_pret;
+    } catch (e) {}
+  }
+
   // snapshot : publie la baseline au centre de pilotage. Un événement `perf` par
   // métrique (duration_ms = p95, le chiffre qui décide) + un événement de
   // contexte. Volume borné : au plus MAX_METRICS + 1 événements par appel, et le
@@ -437,6 +455,7 @@
       emises++;
       var meta = { phase: ph, n: s.n, p50: s.p50, p99: s.p99, mn: s.mn, mx: s.mx, avg: s.avg };
       if (names[i] === "scroll_fps" || names[i] === "frame_ms") meta.mesure = 2;
+      if (names[i] === "boot_feed") joindreOuverture(meta);
       emit("ios_stat_" + names[i], s.p95, meta);
     }
     var ctx = r.context;

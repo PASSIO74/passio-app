@@ -497,8 +497,8 @@ test.describe("Invitation — le câblage", () => {
   test("⑤ boot applique l'invitation APRÈS l'hydratation, switchAuthTab peint la ligne", () => {
     const app08 = lire("js/app-08-ui-modals-tour.js");
     const boot = corps(app08, "boot");
-    const iCharge = boot.indexOf("supaLoadUserState()");
-    const iInit = boot.indexOf("supaInit()", iCharge);
+    const iCharge = boot.indexOf("await supaLoadUserState(ouverture)");
+    const iInit = boot.indexOf("supaInit(ouverture)", iCharge);
     const iApplique = boot.indexOf("appliquerInvitation(session)");
     expect(iCharge).toBeGreaterThan(0);
     expect(iApplique).toBeGreaterThan(iInit);

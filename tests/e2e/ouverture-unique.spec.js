@@ -12,7 +12,7 @@ for (const [ancre, lent] of [["", false], ["#messages", false], ["", true], ["#m
       serveur.compte(A, "alice_ouverture");
       serveur.t.posts.push({ id: "ouverture_1", author_id: A, content: "Bonjour", passion_id: "musique",
         created_at: new Date().toISOString(), is_reel: false });
-      let stories = 0;
+      let stories = 0, lecturesEtat = 0, lecturesProfil = 0;
       let retard = false;
       if (lent) {
         const brancher = serveur.brancher.bind(serveur);
@@ -34,6 +34,9 @@ for (const [ancre, lent] of [["", false], ["#messages", false], ["", true], ["#m
       ctx.on("request", r => {
         if (r.method() !== "GET") return;
         const url = new URL(r.url());
+        if (url.pathname === "/rest/v1/user_state") lecturesEtat++;
+        if (url.pathname === "/rest/v1/profiles" && url.searchParams.get("id") === "eq." + A &&
+          url.searchParams.get("select") === "username,emoji,color,avatar_url,passion_id,bio") lecturesProfil++;
         if (url.pathname === "/rest/v1/stories") stories++;
         if (url.pathname === "/rest/v1/notifications") notifications.add(url.searchParams.get("kind"));
       });
@@ -52,6 +55,8 @@ for (const [ancre, lent] of [["", false], ["#messages", false], ["", true], ["#m
       await expect(page.locator(ancre ? "#screen-messages.active" : "#screen-feed.active")).toHaveCount(1);
       await expect.poll(() => stories).toBeGreaterThan(0);
       expect(stories, "une seule initialisation lit les stories du compte").toBe(1);
+      expect(lecturesEtat, "l'état déjà lu avec succès ne repart pas dans supaInit").toBe(1);
+      expect(lecturesProfil, "le profil public de l'ouverture est adopté une seule fois").toBe(1);
       if (!ancre) await expect(page.locator('#feedList [data-postid="ouverture_1"]').first()).toBeVisible();
       const gardes = await page.evaluate(() => {
         const verifie = compteDejaOuvertAuDemarrage;
@@ -70,3 +75,63 @@ for (const [ancre, lent] of [["", false], ["#messages", false], ["", true], ["#m
     } finally { await ctx.close(); }
   });
 }
+
+test("réouverture du compte, le profil est à jour dès sa première ouverture", async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  try {
+    const serveur = new FauxServeur();
+    serveur.compte(A, "alice_serveur");
+    const { page } = await ouvrirCompte(ctx, serveur, A, { nom: "alice_local" });
+    await expect(page.locator("#ecranLancement")).toHaveCount(0);
+    await page.evaluate(() => goTo("profiles"));
+    await expect(page.locator("#screen-profiles.active #mainProfileUsername")).toHaveText("alice_serveur");
+    await page.evaluate(() => goTo("irl"));
+    await expect(page.locator("#screen-irl.active")).toBeVisible();
+  } finally { await ctx.close(); }
+});
+
+test("réouverture du compte après un échec de lecture, nouvel essai avant le fil", async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  try {
+    const serveur = new FauxServeur();
+    serveur.compte(A, "alice_ouverture");
+    const brancher = serveur.brancher.bind(serveur);
+    let lectures = 0, auFil = null;
+    serveur.brancher = async page => {
+      await brancher(page);
+      await page.route(/supabase\.co\/rest\/v1\/user_state/, route => {
+        if (route.request().method() === "GET" && ++lectures === 1)
+          return route.fulfill({ status: 400, json: { message: "Lecture indisponible" } });
+        return route.fallback();
+      });
+    };
+    ctx.on("request", r => {
+      if (auFil === null && new URL(r.url()).pathname === "/rest/v1/stories") auFil = lectures;
+    });
+    const { page } = await ouvrirCompte(ctx, serveur, A, { nom: "alice_ouverture" });
+    await expect.poll(() => auFil).toBe(2);
+    await expect(page.locator("#screen-feed.active")).toHaveCount(1);
+  } finally { await ctx.close(); }
+});
+
+test("réouverture du compte, le profil arrivé après une bascule ne s'applique pas", async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  try {
+    const serveur = new FauxServeur();
+    serveur.compte(A, "alice_ouverture");
+    const { page } = await ouvrirCompte(ctx, serveur, A, { nom: "alice_ouverture" });
+    await page.waitForFunction(() => window._supaInitTerminee, null, { timeout: 30000 });
+    const nom = await page.evaluate(async () => {
+      const ouverture = preparerReouverture();
+      if (!ouverture) throw Error("Réouverture indisponible");
+      ouverture.etatLu = true;
+      ouverture.profil = Promise.resolve().then(() => {
+        localStorage.setItem("passio_uid", "bbbbbbbb-0000-4000-8000-000000000043");
+        return { data: { username: "nom_perime" } };
+      });
+      await supaInit(ouverture);
+      return state.user.general.username;
+    });
+    expect(nom).toBe("alice_ouverture");
+  } finally { await ctx.close(); }
+});
