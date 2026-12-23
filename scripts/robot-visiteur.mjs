@@ -21,8 +21,11 @@
 //
 // CE QU'IL NE FAIT PAS. Il ne crée aucun compte, ne remplit aucun formulaire,
 // n'écrit rien : un visiteur n'a aucun droit d'écriture, et aucun geste du
-// parcours n'en demande. Sa seule trace est la télémétrie de tout visiteur,
-// classée `robot` (`navigator.webdriver`), donc hors des chiffres d'audience.
+// parcours n'en demande. Pas même la télémétrie : le code de mesure de la page
+// tourne comme chez tout visiteur, mais ses envois sont RETENUS dans la page
+// (`retenirTelemetrie`). Mesuré sur le premier passage réel (23/12) : 109
+// lignes en onze secondes — vingt-quatre passages par jour auraient pesé
+// autant que tout le public, et rendu sourd le signal `flux` de la veille.
 //
 // CE QUI SORT D'ICI. Un compte rendu JSON (`--sortie`), lu ensuite étape par
 // étape par le workflow (`--verdict … --etape …`) : UNE étape GitHub par étape
@@ -95,6 +98,33 @@ export function observer(page, origine) {
 }
 
 /**
+ * EXÉCUTÉE DANS LA PAGE, avant tout script de l'application : un envoi de télémétrie (`POST
+ * /rest/v1/telemetry_events`) reçoit sa réponse ici, « 201 », et ne part pas. Le code de mesure de la
+ * page tourne donc entièrement — écouteurs, file, envois — sans écrire une ligne en base.
+ * ⚠️ DANS LA PAGE, pas par une route Playwright : au départ d'un document (`pagehide`), les envois
+ * `keepalive` échappent aux routes et aux écoutes (tests/e2e/app-helper.js, `gardeDepartDePage`).
+ * Le robot compte les lots retenus (`__robotLotRetenu`) et les lots PARTIS malgré tout (`observer`).
+ */
+function retenirTelemetrie() {
+  // Une ressource refusée par la politique de sécurité du site (CSP) : comptée, jamais lue — c'est
+  // la seule panne que seul le site SERVI peut montrer (ses en-têtes n'existent pas en local).
+  try { document.addEventListener("securitypolicyviolation", () => { try { window.__robotRefusCsp(); } catch (e) {} }); } catch (e) {}
+  const vrai = window.fetch;
+  if (typeof vrai !== "function") return;
+  window.fetch = function (entree, init) {
+    try {
+      const url = typeof entree === "string" ? entree : String((entree && entree.url) || entree);
+      const methode = String((init && init.method) || (entree && entree.method) || "GET").toUpperCase();
+      if (methode === "POST" && /\/rest\/v1\/telemetry_events(\?|$)/.test(url)) {
+        try { if (typeof window.__robotLotRetenu === "function") window.__robotLotRetenu(); } catch (e) {}
+        return Promise.resolve(new Response(null, { status: 201 }));
+      }
+    } catch (e) {}
+    return vrai.apply(this, arguments);
+  };
+}
+
+/**
  * Le parcours, sur une page Playwright déjà créée (le robot en crée une ; la suite
  * tests/e2e/robot-visiteur.spec.js lui passe la sienne, routes posées).
  * @returns {Promise<{etapes:Array<{id:string, ok:boolean, motif:string|null, ms:number, detail:string}>, notes:string[], mesures:object}>}
@@ -105,6 +135,10 @@ export async function parcourir(page, { url, delais = DELAIS, journal = () => {}
   const etapes = [];
   const notes = new Set();
   const mesures = {};
+  let lotsRetenus = 0, refusCsp = 0;
+  await page.exposeFunction("__robotLotRetenu", () => { lotsRetenus++; });
+  await page.exposeFunction("__robotRefusCsp", () => { refusCsp++; });
+  await page.addInitScript(retenirTelemetrie);
 
   const attendre = (fn, ms, quoi, arg) => page.waitForFunction(fn, arg, { timeout: ms })
     .catch((e) => { throw new EchecEtape("absent", `${quoi || "attente"} (${premiereLigne(e)})`); });
@@ -338,7 +372,10 @@ export async function parcourir(page, { url, delais = DELAIS, journal = () => {}
   mesures.erreursPage = obs.erreurs.length;
   mesures.lectures5xx = obs.cinqCents.length;
   mesures.requetesPerdues = obs.perdues;
-  mesures.lotsTelemetrie = obs.telemetrie;
+  mesures.refusCsp = refusCsp;
+  mesures.lotsTelemetrieRetenus = lotsRetenus;
+  mesures.lotsTelemetriePartis = obs.telemetrie;
+  if (obs.telemetrie > 0) notes.add("telemetrie_partie");
   return { etapes, notes: [...notes], mesures };
 }
 

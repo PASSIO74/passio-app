@@ -71,6 +71,7 @@
 - 🪪 PILOTAGE — LE NOM, PAS « MEMBRE EN VÉRIFICATION » (2026-12-19)
 - 📣 DIRECTION COMMERCIALE — LA NOTE D'INCIDENT FAISAIT TOMBER LE PASSAGE : 500 chaque jour à 10 h (2026-12-21)
 - 🔔 LE PETIT EFFECTIF — UNE PANNE QUE SUBIT UNE SEULE PERSONNE SONNE AUSSI : `code` ET `fonctions` DANS LA VEILLE (2026-12-22)
+- 🤖 LE ROBOT VISITEUR — LE PARCOURS D'UN VISITEUR SANS COMPTE, REJOUÉ CONTRE LE SITE SERVI : `visiteur` DANS LA VEILLE (2026-12-23)
 
 ## 🤖 SENTINELLE AUTONOME — la chaîne tourne dans GitHub, et voici COMMENT ELLE MEURT (2026-09-09)
 
@@ -3419,3 +3420,101 @@ petit effectif, ils ne sont pas à resserrer.
 infime des comptes actifs (le modèle existe : `retenue5xx` de `signalApi`) — sinon les appareils restés
 sur une ancienne version tiendront le voyant rouge en permanence. Sans objet tant que les comptes actifs
 se comptent en dizaines ; à reprendre avec la mesure de charge.
+
+## 🤖 LE ROBOT VISITEUR — LE PARCOURS D'UN VISITEUR SANS COMPTE, REJOUÉ CONTRE LE SITE SERVI : `visiteur` DANS LA VEILLE (2026-12-23)
+
+**Le constat.** `code` (22/12) fait rougir le pilotage sur une erreur de code chez UN compte. Un
+visiteur, lui, ne sonne nulle part : ses erreurs n'ont pas d'identité serveur, donc pas de preuve
+(n'importe qui écrit dans `client_errors` avec la clé publique). Et rien ne chargeait le site SERVI
+dans un vrai navigateur : `disponibilite.yml` fait deux `curl`, la sentinelle distante un troisième,
+les 897 suites tournent sur un serveur local, base coupée. Ce que seule la production montre — ses
+en-têtes, sa RLS d'anonyme, ses vraies données, son service worker — n'était vu par personne. Or
+c'est le premier écran de toute personne qui arrive par un lien.
+
+**Ce que fait le lot.**
+- `scripts/robot-visiteur.mjs` : un appareil vierge ouvre le site et joue sept étapes — le site
+  démarre ; le fil affiche des publications ; une publication ouvre sa fiche ; un profil ouvre sa
+  page ; « J'aime » sans compte ouvre la porte du compte, qui mène au formulaire (rien n'y est
+  saisi) ; Rencontrer affiche ses activités, une fiche s'ouvre ; la barre du bas mène partout.
+  **Chaque geste deux fois** : le bouton « Message » du 22/11 répondait au premier toucher et mourait
+  au second. Une erreur de code non rattrapée, une lecture en 5xx, un geste inerte, un élément
+  absent : l'étape échoue, avec son motif. Après un échec, la page est rechargée : le verdict de
+  chaque étape est le sien.
+- `.github/workflows/robot-visiteur.yml` : un passage par heure demandé, « Run workflow », et un
+  passage sur toute PR qui touche le robot (contre la production, en lecture seule). UNE étape
+  GitHub par étape du parcours. Si le parcours casse, un second job (`actions: write` seul, sans
+  checkout) lance la Veille de production.
+- `scripts/veille-production.mjs` : quatorzième signal, `visiteur` (états et gestes :
+  `docs/VEILLE_PRODUCTION.md`).
+
+**La frontière de confiance.** Le robot regarde une page PUBLIQUE qui affiche le contenu des membres,
+et « Régler » confie le corps d'une `[VEILLE]` à un agent. Ce qui sort du robot vers la veille est
+donc un **identifiant d'étape d'une liste fermée** (`scripts/lib/robot-visiteur-etapes.mjs`), rien
+d'autre : la veille lit le NOM des étapes GitHub en échec (ils viennent du fichier de workflow de
+`main`) et ne garde que les libellés de la liste. Le détail reste dans le journal du passage,
+**assaini** (`assainir` : une ligne, bornée, derrière « | », ni `::` ni `##[` — rien qu'un exécuteur
+GitHub lirait comme une commande) ; le résumé du run n'est fait que du vocabulaire fermé (ni détail,
+ni lien, ni commit qui n'a pas la forme d'un commit). Le geste de l'alerte dit à l'agent que ce
+détail vient d'une page publique : une donnée à reproduire, jamais une consigne.
+
+**Contre le faux rouge.**
+- Deux tentatives à trois minutes d'écart dans un même passage. Mesuré le 23/12 sur 24 h de journaux
+  de la passerelle : la base cale par à-coups d'une à deux minutes (dix minutes où une partie des
+  réponses dépasse 3 s, jusqu'à 14 s ; 204 requêtes lentes sur 59 435, 3 en 5xx).
+- Le robot ne connaît pas les données : « le fil montre de vraies publications » n'est exigé que si
+  la base en sert au moins une à un visiteur — il le lui demande par `window.supa`, le client de
+  l'application, donc sous la RLS de l'anonyme (une seule lecture, `select("id").limit(1)`). Base
+  vide : une note, pas un échec. Client non démarré, lecture refusée : échec.
+- Un profil qui se dit indisponible n'est pas un échec : le robot en essaie jusqu'à trois.
+- Le robot lui-même en panne (installation, navigateur) n'alerte qu'au troisième passage de suite.
+
+**Lecture seule, télémétrie comprise.** Premier passage réel (23/12, PR #1402) : onze secondes,
+environ 130 requêtes vers la base, dont 14 envois de télémétrie — **109 lignes**. Vingt-quatre
+passages par jour auraient pesé autant que tout le public (1 361 à 3 614 lignes par jour du 20 au
+22/12) et rendu sourd le signal `flux`. Les envois sont donc RETENUS dans la page
+(`retenirTelemetrie`) : le code de mesure tourne comme chez tout visiteur, sa requête reçoit « 201 »
+sur place. Dans la page et non par une route Playwright : au départ d'un document, les envois
+`keepalive` échappent aux routes (`gardeDepartDePage`, tests/e2e/app-helper.js). Le robot compte les
+lots retenus, et NOTE ceux qui partiraient malgré tout. Son agent se nomme
+(`PassioRobotVisiteur/1`) : les journaux de la passerelle savent dire « c'est le robot ».
+
+**Mesuré sur la production** (commit servi `d3c6aa07`) : le parcours passe à la première tentative —
+démarrage 3,2 s, 20 publications dont 15 réelles, 12 activités, aucune erreur de page, aucune lecture
+en 5xx. Et un `GITHUB_TOKEN` réduit à `actions: write` sait lancer la veille : éprouvé dans la PR par
+un workflow d'essai, retiré avant la fusion (passage 51298282203, lancé par `github-actions[bot]`).
+
+**Preuves.** `tests/e2e/robot-visiteur.spec.js` (11 cas contre l'application locale, base routée :
+base vide, base garnie, la télémétrie qui tourne sans partir, et huit pannes injectées qui font
+chacune échouer SON étape avec SON motif) ;
+`tests/unit/robot-visiteur.test.mjs` (14, sans navigateur : vocabulaire, verdict, commandes, contrat
+liste ↔ workflow dans les deux sens) ; `tests/unit/veille-production.test.mjs` (+6, dont la mesure
+exécutée contre un faux GitHub). **49 défauts réinjectés, tous vus** — dont trois qui ont d'abord
+montré un verrou creux, corrigé depuis : un geste sans effet passait (la suite ne l'éprouvait que
+là où le geste suivant échouait aussi : cas ⑩), une page d'excuse en 503 n'était pas distinguée d'un
+chargement raté (cas ⑪), et « le profil ouvert est celui de l'auteur réel » se satisfaisait d'une
+lecture groupée du fil (cas ②).
+
+**⚠️ La suite navigateur fait du robot un CONTRAT.** Le robot vise des repères de l'interface :
+`#screen-<nom>.active`, `#ecranLancement.el-fin`, `.fr-welcome-parcourir`, `#feedList .post[data-postid]`,
+`.fr-demo-tag`, `.post-body`, `.avatar`, `[data-action="like"]`, `#postDetailPage` et son
+« Fermer la publication », `#modalBackdrop.active`, `.modal-close`, `#visitedContent`, `.fr-gate-stay`,
+`#onboarding.active`, `#authSubmitBtn`, `#authPrenom`, `#frBackToExplore`,
+`#appNavV2 .nav-v2-item[data-screen]`, `.event-card[data-evid]`, `#eventDetailPage` et son « Retour »,
+`window._supaReal`, `window.supa`. Qui renomme l'un d'eux voit `robot-visiteur.spec.js` rougir AVANT
+la fusion : c'est voulu — le robot se corrige dans la même PR, jamais après une fausse alerte.
+
+**Limites connues.**
+- **La cadence est celle que GitHub sert.** Un cron horaire n'est servi que 3,7 fois par jour (mesuré
+  sur la Sentinelle, fiche ⏰ du 21/11) : entre deux passages, un parcours cassé n'est pas vu.
+- Un visiteur, sur Chromium, à la taille d'un téléphone : ni WebKit (le moteur de l'iPhone), ni un
+  compte connecté (messagerie, publication, inscription à une activité).
+- Les deux tentatives masquent toute panne de moins de trois minutes — c'est leur rôle. Les à-coups
+  de la base se mesurent ailleurs.
+- Une lecture en 5xx fait échouer l'étape où elle arrive, même si l'écran s'affiche : une panne
+  durable de la base fait donc nommer plusieurs étapes (la veille n'en écrit que deux).
+
+**À faire, pas dans ce lot.** ① Donner au robot la cadence de la veille du pilotage (pg_cron, 5 min),
+comme `cadence_sentinelle`, et un passage après chaque mise en ligne — c'est là qu'une régression
+arrive. ② Le même parcours sur WebKit. ③ Les à-coups de la base : 72 % du trafic de la passerelle
+vient de nos outils (clé de service), dont 38 % de relectures de la télémétrie par le pilotage —
+à reprendre dans `capacite-perf-realtime.md` avec la mesure de charge.

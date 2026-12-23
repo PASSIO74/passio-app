@@ -52,7 +52,8 @@ export const NOTES = Object.freeze({
   base_sans_publication: "la base ne sert aucune publication à un visiteur : le fil ne montre que des exemples",
   profil_indisponible: "un profil au moins s'est dit indisponible, un autre a été ouvert",
   sans_activite: "aucune activité à l'écran Rencontrer : la fiche d'une activité n'a pas été ouverte",
-  non_robot: "ce navigateur ne s'annonce pas comme un robot : il comptera dans l'audience",
+  non_robot: "ce navigateur ne s'annonce pas comme un robot : s'il émettait de la télémétrie, elle compterait dans l'audience",
+  telemetrie_partie: "des envois de télémétrie sont partis vers la base : le robot devait les retenir",
 });
 
 const PAR_ID = new Map(ETAPES.map((e) => [e.id, e]));

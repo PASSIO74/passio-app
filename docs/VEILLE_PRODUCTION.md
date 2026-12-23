@@ -126,3 +126,20 @@ La veille Supabase (pg_cron, 5 min) écrit à la fin de chaque passage utile un 
 - **Jamais `alert`, jamais dans une `[VEILLE]`** : « Régler » en confierait le corps à un agent, et la structure d'une base ne se change que depuis le poste (ADR-012). Même traitement que le scan de sécurité (`HORS_ISSUE`).
 - **Sur le téléphone** : « La copie de test a pris du retard », avec le geste (double-cliquer `Remettre-copie-de-test` sur le PC) et un lien vers la note. La ligne ne colore pas le voyant et vient après le filet : elle ne prive pas un voyant orange de son bouton.
 - **Le geste** : `docs/STAGING.md`, « La tenir au niveau de la production ».
+
+## Quatorzième signal : le robot visiteur (2026-12-23)
+
+`visiteur` lit les passages de `.github/workflows/robot-visiteur.yml` (planifiés et lancés à la main, sur `main`) : le parcours d'un visiteur **sans compte**, rejoué dans un vrai navigateur contre le site servi par `scripts/robot-visiteur.mjs` — le fil, une publication, un profil, la porte du compte et son formulaire, Rencontrer, la barre du bas, chaque geste deux fois. Lecture seule : ni compte, ni saisie, ni écriture (les envois de télémétrie de la page sont retenus dans la page).
+
+| État | Quand | Ce qui se passe |
+|---|---|---|
+| `ok` | dernier passage réussi il y a moins de 9 h | rien |
+| `alert` | une étape du **parcours** a échoué au dernier passage (dès le premier : le robot rejoue déjà deux fois, à trois minutes d'écart) | `[VEILLE]` qui NOMME l'étape — deux au plus, dans l'ordre du parcours —, « Régler » |
+| `warn` → `alert` | le robot casse **avant** le parcours (installation, navigateur), ou ses étapes sont illisibles : attention, alerte au 3ᵉ passage de suite | `[VEILLE]` avec le geste du robot, pas celui du site |
+| `warn` → `alert` | aucun passage réussi depuis 9 h, puis 24 h ; workflow désactivé : alerte | idem |
+| `unknown` | passages illisibles, ou aucun passage terminé | rien ne s'ouvre, rien ne se referme |
+
+- **Ce qui entre dans l'issue est un libellé de la liste fermée** (`scripts/lib/robot-visiteur-etapes.mjs`). Le workflow porte une étape GitHub par étape du parcours ; la veille lit le NOM des étapes en échec du dernier passage cassé (`GET …/runs/{id}/jobs`, une lecture de plus, seulement dans ce cas) et ne garde que ceux de la liste. Le détail (message d'erreur, chemin d'une lecture) reste dans le journal du passage, assaini : il vient d'une page publique.
+- **Le robot prévient lui-même** : quand le parcours casse, son second job lance un passage de cette veille (`workflow_dispatch` avec le jeton du run, `actions: write` seul) — l'alerte n'attend pas le prochain cron.
+- **Effacer l'alerte** : corrigé et en ligne, « Run workflow » sur `main` ; un passage réussi (planifié ou manuel) remet le signal à `ok`.
+- **Reproduire** : `node scripts/robot-visiteur.mjs --url https://passio-app.netlify.app --sortie /tmp/robot.json`, ou contre `npm run serve`. Fiche : `docs/journal/telemetrie-pilotage-sentinelle.md`, « 🤖 LE ROBOT VISITEUR ».

@@ -10,6 +10,7 @@
 //     seule, avec le bon motif — le bouton qui meurt au SECOND toucher (le défaut
 //     du 22/11), le geste inerte, la lecture en 5xx, le fil qui ne montre que des
 //     exemples alors que la base sert des publications, la page qui ne répond pas.
+// Et le robot n'écrit rien, pas même la télémétrie de la page (① et ⑨).
 // Le robot navigue lui-même (un appareil vierge, sans état posé) : l'isolation
 // est posée ici, avant lui — `sansDonneesDistantes`, puis les routes du cas.
 const { test, expect } = require("@playwright/test");
@@ -98,7 +99,8 @@ test.describe("le robot visiteur", () => {
     await sansDonneesDistantes(page);
     await baseGarnie(page);
     const profils = [];
-    page.on("request", (q) => { if (q.method() === "GET" && /\/rest\/v1\/profiles\?/.test(q.url()) && q.url().includes(AUTEUR)) profils.push(q.url()); });
+    // La lecture de LA fiche (`id=eq.<auteur>`) : celle que fait l'ouverture d'un profil, pas les lectures groupées du fil.
+    page.on("request", (q) => { if (q.method() === "GET" && /\/rest\/v1\/profiles\?/.test(q.url()) && q.url().includes("id=eq." + AUTEUR)) profils.push(q.url()); });
     const r = await jouer(page, baseURL);
     expect(r.etapes.filter((e) => !e.ok).map((e) => `${e.id}:${e.motif}:${e.detail}`)).toEqual([]);
     expect(r.verdict.ok).toBe(true);
@@ -178,6 +180,18 @@ test.describe("le robot visiteur", () => {
     expect(r.verdict.ok).toBe(false);
   });
 
+  test("⑪ le site répond 503 AVEC une page d'excuse : une page qui s'affiche n'est pas un site qui démarre — « demarrage » échoue sur la réponse, sans attendre l'application", async ({ page, baseURL }) => {
+    await sansDonneesDistantes(page);
+    await page.route(/\/maintenance\.html$/, (route) => route.fulfill({ status: 503, contentType: "text/html; charset=utf-8", body: "<!doctype html><title>PASSIO</title><body><div id='screen-feed' class='active'>Maintenance</div></body>" }));
+    const debut = Date.now();
+    const r = await jouer(page, baseURL, { delais: COURTS, chemin: "/maintenance.html" });
+    expect(causes(r)).toEqual(["demarrage"]);
+    expect(r.parId.demarrage.motif).toBe("page_http");
+    expect(r.parId.demarrage.detail).toBe("réponse 503");
+    // La page d'excuse porte même un faux « écran du fil » : c'est la RÉPONSE qui tranche, tout de suite.
+    expect(Date.now() - debut).toBeLessThan(10000);
+  });
+
   test("⑧ la fiche d'un profil répond 500 : « profil » échoue sur la lecture, même si une fenêtre s'est ouverte", async ({ page, baseURL }) => {
     await sansDonneesDistantes(page);
     await baseGarnie(page);
@@ -189,11 +203,39 @@ test.describe("le robot visiteur", () => {
     expect(r.parId.profil.motif).toBe("reponse_5xx");
     expect(r.parId.profil.detail).toMatch(/^GET base \/rest\/v1\/profiles → 500$/);
   });
+
+  test("⑩ un onglet MUET — « Rencontrer » ne mène plus nulle part : « rencontrer » échoue sur le geste, même si rien d'autre ne casse ensuite", async ({ page, baseURL }) => {
+    await sansDonneesDistantes(page);
+    await saboter(page, "goTo", (vrai) => function (ecran) {
+      if (ecran === "irl") return undefined;
+      return vrai.apply(this, arguments);
+    });
+    const r = await jouer(page, baseURL, { delais: COURTS });
+    expect(causes(r)).toEqual(["rencontrer"]);
+    expect(r.parId.rencontrer.motif).toBe("inerte");
+    expect(r.parId.rencontrer.detail).toContain("« Rencontrer » : rien ne s'est passé après le toucher");
+    expect(r.mesures.erreursPage).toBe(0);
+    expect(autresOk(r, ["rencontrer"])).toEqual([]);
+  });
+
+  test("⑨ la télémétrie de la page TOURNE et ne part pas : ses envois sont retenus dans la page — le robot n'écrit pas une ligne en base", async ({ page, baseURL }) => {
+    await sansDonneesDistantes(page);
+    const ecritures = ecrituresVersLaBase(page);
+    // `?telemetry=1` : en local la mesure est coupée par défaut ; ici on l'allume, comme elle l'est en production.
+    const r = await jouer(page, baseURL, { chemin: "/index.html?telemetry=1" });
+    expect(r.etapes.filter((e) => !e.ok).map((e) => `${e.id}:${e.motif}:${e.detail}`)).toEqual([]);
+    // Prémisse : la mesure a bien tourné — sans elle, « rien n'est parti » ne prouverait rien.
+    expect(await page.evaluate(() => localStorage.getItem("passio_telemetry"))).toBe("1");
+    expect(r.mesures.lotsTelemetrieRetenus).toBeGreaterThan(0);
+    expect(r.mesures.lotsTelemetriePartis).toBe(0);
+    expect(r.notes).not.toContain("telemetrie_partie");
+    expect(ecritures).toEqual([]);
+  });
 });
 
 /**
  * Tout ce qui part vers la base et qui n'est pas une lecture : ni GET/HEAD/OPTIONS, ni l'appel d'une
- * fonction (`/rest/v1/rpc/`, des lectures pour un visiteur), ni la télémétrie de tout visiteur.
+ * fonction (`/rest/v1/rpc/`, des lectures pour un visiteur). La télémétrie COMPTE : le robot la retient.
  */
 function ecrituresVersLaBase(page) {
   const vues = [];
@@ -203,7 +245,7 @@ function ecrituresVersLaBase(page) {
     let u;
     try { u = new URL(q.url()); } catch (e) { return; }
     if (!/(^|\.)supabase\.co$/.test(u.host)) return;
-    if (u.pathname.startsWith("/rest/v1/rpc/") || /^\/rest\/v1\/(telemetry_events|client_errors)$/.test(u.pathname)) return;
+    if (u.pathname.startsWith("/rest/v1/rpc/")) return;
     vues.push(m + " " + u.pathname);
   });
   return vues;
