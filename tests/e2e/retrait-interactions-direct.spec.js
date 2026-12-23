@@ -219,6 +219,160 @@ const etatCommentaire = (page) => page.evaluate((c) => {
   };
 }, C);
 
+test.describe("Profils utiles aux interactions", () => {
+  test("200 mentions, aucune identité à afficher et tous les retraits possibles", async ({ page }) => {
+    await preparer(page);
+    const r = await page.evaluate(async () => {
+      const base = __interactions[0];
+      window.__interactions = Array.from({ length: 200 }, (_, i) =>
+        ({ ...base, id: "seul_" + i, user_id: "lecteur_" + i }));
+      const lu = await supaLoadCommentInteractions([base.comment_id]);
+      const c = lu[base.comment_id];
+      return {
+        mentions: c.likes, identites: new Set(c.likedBy).size, reponses: c.replies.length,
+        indexees: __interactions.every(ligne => _ciIndex.has(ligne.id)),
+        profils: __lectures.filter(q => q.table === "profiles").length,
+      };
+    });
+    expect(r).toEqual({ mentions: 200, identites: 200, reponses: 0, indexees: true, profils: 0 });
+  });
+
+  test("seuls les auteurs de réponses, emoji et GIF encore présents sont résolus", async ({ page }) => {
+    await preparer(page);
+    const r = await page.evaluate(async () => {
+      const [like, autre, emoji, gif, texte] = __interactions;
+      __profils.push({ ...__profils[0], id: "dessin", username: "Dessin" });
+      window.__interactions = [
+        like, autre, emoji, { ...gif, user_id: "dessin" }, texte,
+        { ...like, id: "epingle", kind: "pin", user_id: "proprietaire" },
+        { ...texte, id: "tombee", user_id: "retire" },
+        { ...gif, id: "vide", user_id: "sans_gif", payload: null },
+      ];
+      _ciNoterTombe("tombee");
+      const lu = await supaLoadCommentInteractions([like.comment_id]);
+      const c = lu[like.comment_id];
+      return {
+        mentions: c.likes, auteurs: c.replies.map(x => userById(x.authorId)?.name),
+        profils: __lectures.filter(q => q.table === "profiles").map(q => q.ins.id.sort()),
+        epingle: _ciIndex.has("epingle"), retiree: _ciIndex.has("tombee"),
+      };
+    });
+    expect(r).toEqual({ mentions: 2, auteurs: ["Alice", "Dessin", "Alice"],
+      profils: [[ALICE, "dessin"].sort()], epingle: true, retiree: false });
+  });
+
+  test("un cœur en direct ne provoque ni lecture de profil ni second rendu", async ({ page }) => {
+    await preparer(page);
+    const r = await page.evaluate(async () => {
+      const ligne = __interactions[0];
+      const c = { id: ligne.comment_id, likes: 0, likedBy: [], replies: [] };
+      state.supabasePosts = [{ id: ligne.post_id, comments: [c] }];
+      let rendus = 0;
+      window._patchCmtLike = () => { rendus++; return true; };
+      _applyCommentInteractionEvent(ligne, "add");
+      await new Promise(resolve => setTimeout(resolve, 0));
+      const apres = [c.likes, c.likedBy.slice(), rendus];
+      __supprimer(ligne.id);
+      return { apres, fin: [c.likes, c.likedBy.slice(), rendus],
+        profils: __lectures.filter(q => q.table === "profiles").length };
+    });
+    expect(r).toEqual({ apres: [1, [ALICE], 1], fin: [0, [], 2], profils: 0 });
+  });
+
+  for (const cas of ["compte", "cache vidé", "repli", "profil en vol"]) {
+    test("une réponse périmée ne poursuit pas la lecture — " + cas, async ({ page }) => {
+      await preparer(page);
+      const r = await page.evaluate(async scenario => {
+        const ligne = __interactions[4];
+        __lectures.length = 0;
+        const changer = () => {
+          if (scenario === "cache vidé" || scenario === "profil en vol") _clearProfileCache();
+          else MY_UID = window.MY_UID = "nouveau_lecteur";
+        };
+        supa.rpc = async () => {
+          if (scenario !== "profil en vol") changer();
+          return scenario === "repli" ? { data: null, error: { code: "PGRST202" }, status: 404 }
+            : { data: [ligne], error: null };
+        };
+        if (scenario === "profil en vol") {
+          const from = supa.from;
+          supa.from = table => {
+            if (table === "profiles") changer();
+            return from(table);
+          };
+        }
+        const lu = await supaLoadCommentInteractions([ligne.comment_id]);
+        return { abandon: lu === null, nom: !!userById(ligne.user_id),
+          indexee: _ciIndex.has(ligne.id), repli: !!_lecturesGroupeesIndispo.interactions_cibles,
+          lectures: __lectures.map(q => q.table) };
+      }, cas);
+      expect(r.abandon).toBe(true);
+      expect(r.nom).toBe(false);
+      expect(r.repli).toBe(false);
+      expect(r.lectures).toEqual(cas === "profil en vol" ? ["profiles"] : []);
+      expect(r.indexee).toBe(false);
+    });
+  }
+
+  test("une réponse en direct affiche le nom, sauf si la session a changé", async ({ page }) => {
+    await preparer(page);
+    const r = await page.evaluate(async () => {
+      const ligne = __interactions[4];
+      const c = { id: ligne.comment_id, likes: 0, likedBy: [], replies: [] };
+      state.supabasePosts = [{ id: ligne.post_id, comments: [c] }];
+      const rendus = [];
+      window._refreshCommentThreadUI = () => rendus.push(userById(ligne.user_id)?.name || "?");
+      _applyCommentInteractionEvent(ligne, "add");
+      await new Promise(resolve => setTimeout(resolve, 0));
+      const premier = rendus.splice(0);
+      const autre = { ...ligne, id: "autre_rep", user_id: __profils[1].id, created_at: "2026-11-05T11:00:00Z" };
+      _applyCommentInteractionEvent(autre, "add");
+      _clearProfileCache();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      return { premier, second: rendus.length, ancienProfil: !!userById(autre.user_id), index: _ciIndex.size };
+    });
+    expect(r).toEqual({ premier: ["?", "Alice"], second: 1, ancienProfil: false, index: 0 });
+  });
+
+  test("une lecture annulée ne relance pas les réactions des réponses sous un autre compte", async ({ page }) => {
+    await preparer(page);
+    const r = await page.evaluate(async () => {
+      const c = { id: "c_r37", likes: 9, replies: [{ id: "rep_connue" }] };
+      let appels = 0;
+      supa.rpc = async () => {
+        appels++;
+        MY_UID = window.MY_UID = "autre_lecteur";
+        return { data: __interactions, error: null };
+      };
+      const lu = await hydrateCommentInteractions({ comments: [c] }, { epingle: false });
+      return { lu, appels, likes: c.likes, reponses: c.replies.map(x => x.id) };
+    });
+    expect(r).toEqual({ lu: false, appels: 1, likes: 9, reponses: ["rep_connue"] });
+  });
+
+  test("l'épingle en attente des interactions n'est pas appliquée au lecteur suivant", async ({ page }) => {
+    await preparer(page);
+    const r = await page.evaluate(async () => {
+      const ligne = __interactions[0];
+      const fil = ligne.post_id;
+      state.supabasePosts = [{ id: fil, authorId: ligne.user_id, comments: [{ id: ligne.comment_id }] }];
+      let lectures = 0, liberer;
+      window.supaLireEpingleFil = async () => {
+        lectures++;
+        return [{ ...ligne, kind: "pin", payload: "1" }];
+      };
+      const attente = new Promise(resolve => { liberer = resolve; });
+      const lecture = _lireEpingleFil(fil, attente);
+      await Promise.resolve();
+      MY_UID = window.MY_UID = "autre_lecteur";
+      liberer();
+      await lecture;
+      return { lectures, appliquee: !!_epingleConnue(fil) };
+    });
+    expect(r).toEqual({ lectures: 1, appliquee: false });
+  });
+});
+
 test.describe("R37 — un retrait d'interaction se voit en direct", () => {
   test("① discussion lue : like, emoji, GIF et réponse retirés par un autre compte disparaissent, sans relire la discussion", async ({ page }) => {
     await preparer(page);
