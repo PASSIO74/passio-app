@@ -4003,6 +4003,7 @@ let conversationsState = null;
 let _saveConvTimer = null;          // debounce localStorage
 const _profileCache = new Map();    // cache profils → évite requêtes répétées
 const _lecturesProfil = new Map();  // seulement le temps de la lecture réseau
+const _DELAI_LECTURE_PROFIL_MS = 10000;
 const _profilsAbsents = new Map();  // absence confirmée, jamais une erreur ni un profil de repli
 const _PROFIL_ABSENT_MS = 30000;
 const _PROFILS_ABSENTS_MAX = 128;
@@ -4032,7 +4033,9 @@ function _primeProfileCache(convs) {
   (convs || []).forEach(function(c) {
     // Jamais par-dessus une entrée déjà résolue : le nom gardé dans une
     // conversation est une COPIE, figée au moment où elle a été créée.
-    if (c.userId && c.userName && !_profileCache.has(c.userId)) {
+    // Sans profil joint, le fil stocke « Passionné ». Seul le serveur peut
+    // confirmer que c'est vraiment le nom de la personne.
+    if (c.userId && c.userName && c.userName !== "Passionné" && !_profileCache.has(c.userId)) {
       _profileCache.set(c.userId, { username: c.userName, emoji: c.userEmoji || "✨", color: c.userColor || "#8b5cf6" });
     }
   });
@@ -4063,9 +4066,24 @@ async function _fetchProfile(userId) {
 }
 
 async function _lireProfilDistant(userId, lecture) {
+  let minuteur;
   try {
-    const { data, error } = await supa.from("profiles").select("username,emoji,color,avatar_url").eq("id", userId).maybeSingle();
-    if (!lecture.valide() || _lecturesProfil.get(userId) !== lecture) return null;
+    let requete = supa.from("profiles").select("username,emoji,color,avatar_url").eq("id", userId);
+    const arret = typeof AbortController === "function" && typeof requete.abortSignal === "function" ? new AbortController() : null;
+    if (arret) requete = requete.abortSignal(arret.signal);
+    // Un transport bloqué ne doit retenir ni ce message ni tous les suivants.
+    // La limite s'applique aussi si le SDK n'honore pas l'annulation réseau.
+    const reponse = await Promise.race([
+      requete.maybeSingle(),
+      new Promise(resolve => {
+        minuteur = setTimeout(() => {
+          resolve(null);
+          if (arret) arret.abort();
+        }, _DELAI_LECTURE_PROFIL_MS);
+      }),
+    ]);
+    if (!reponse || !lecture.valide() || _lecturesProfil.get(userId) !== lecture) return null;
+    const { data, error } = reponse;
     // ⚠️ `error` n'était pas lu : une coupure réseau ou un refus RLS momentané
     // donnait `data` vide, et le repli anonyme était MIS EN CACHE. Toute la session
     // affichait alors « Passionné ✨ » sans photo pour cette personne, jusqu'au
@@ -4087,6 +4105,7 @@ async function _lireProfilDistant(userId, lecture) {
     return prof;
   } catch(e) { return null; }
   finally {
+    clearTimeout(minuteur);
     // Une ancienne réponse ne doit pas enlever le travail du nouveau compte.
     if (_lecturesProfil.get(userId) === lecture) _lecturesProfil.delete(userId);
   }

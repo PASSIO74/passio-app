@@ -26,9 +26,11 @@ test.beforeEach(async ({ page }) => {
       return {
         select() { return this; },
         eq(cle, id) { this.id = id; return this; },
+        abortSignal(signal) { this.signal = signal; return this; },
         maybeSingle() {
           return new Promise((resolve, reject) => {
-            __lecturesProfils.push({ lecteur: MY_UID, id: this.id, resolve, reject });
+            // Le transport de test ignore même l'annulation pour simuler un SDK bloqué.
+            __lecturesProfils.push({ lecteur: MY_UID, id: this.id, signal: this.signal, resolve, reject });
           });
         },
       };
@@ -41,17 +43,57 @@ test("vingt messages simultanés partagent une lecture qui survit à la synchron
     const conv = __groupeLocal();
     const traitements = Array.from({ length: 20 }, (_, i) => __recevoirMessage(conv, i));
     await Promise.resolve();
-    _applyUserState({ deletedPostIds: [] });
+    const distant = {
+      user: JSON.parse(JSON.stringify(state.user)), userPosts: [], deletedPostIds: ["retire"],
+      notifications: [{ kind: "reward", text: "+4 pts" }, { kind: "message", text: "Bonjour" }],
+    };
+    _applyUserState(distant);
+    const synchronise = state.deletedPostIds.includes("retire") && state.notifications.length === 1
+      && state.notifications[0].kind === "message";
     const lectures = __lecturesProfils.map(l => l.id);
     for (const l of __lecturesProfils) l.resolve({ data: { username: "Léa", emoji: "🌿" } });
     await Promise.all(traitements);
     const connu = (await _fetchProfile(__auteur)).username;
-    return { lectures, connu, noms: conv.messages.map(m => m.fromName), total: __lecturesProfils.length };
+    return { lectures, connu, synchronise, noms: conv.messages.map(m => m.fromName), total: __lecturesProfils.length };
   });
+  expect(resultat.synchronise).toBe(true);
   expect(resultat.lectures).toEqual(["11111111-1111-4111-8111-111111111111"]);
   expect(resultat.noms).toEqual(Array(20).fill("Léa"));
   expect(resultat.connu).toBe("Léa");
   expect(resultat.total).toBe(1);
+});
+
+test("une conversation sans nom vérifié permet une nouvelle lecture du profil", async ({ page }) => {
+  const resultat = await page.evaluate(async () => {
+    _primeProfileCache([{ userId: __auteur, userName: "Passionné" }]);
+    const lecture = _fetchProfile(__auteur);
+    await Promise.resolve();
+    __lecturesProfils[0]?.resolve({ data: { username: "Léa" } });
+    return { nom: (await lecture).username, total: __lecturesProfils.length };
+  });
+  expect(resultat).toEqual({ nom: "Léa", total: 1 });
+});
+
+test("une lecture bloquée libère les messages et une réponse tardive ne remplace pas le nouveau nom", async ({ page }) => {
+  await page.clock.install();
+  await page.evaluate(() => {
+    window.__conv = __groupeLocal();
+    window.__bloques = Promise.all([__recevoirMessage(__conv, 0), __recevoirMessage(__conv, 1)]);
+  });
+  await page.clock.fastForward(10001);
+  expect(await page.evaluate(() => __lecturesProfils[0]?.signal?.aborted)).toBe(true);
+  const resultat = await page.evaluate(async () => {
+    await __bloques;
+    const suivant = __recevoirMessage(__conv, 2);
+    await Promise.resolve();
+    __lecturesProfils[1]?.resolve({ data: { username: "Léa" } });
+    await suivant;
+    __lecturesProfils[0].resolve({ data: { username: "Ancien nom" } });
+    await Promise.resolve();
+    return { noms: __conv.messages.map(m => m.fromName), total: __lecturesProfils.length,
+      retenu: (await _fetchProfile(__auteur)).username };
+  });
+  expect(resultat).toEqual({ noms: ["Passionné", "Passionné", "Léa"], total: 2, retenu: "Léa" });
 });
 
 test("un auteur différent démarre sans attendre le premier et partage aussi sa lecture", async ({ page }) => {
