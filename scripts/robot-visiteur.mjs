@@ -241,7 +241,9 @@ function retenirEcritures() {
 export function reperer({ quoi, motif }) {
   const re = new RegExp(motif);
   const visible = (e) => { if (!e) return false; const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-  const GESTE = "[onclick], a[href], button, [role='button'], input, textarea, select, label";
+  // La rangée d'actions intercepte aussi les clics ENTRE ses boutons
+  // (ui-v4a2-cartes.js). Sur les cartes courtes, elle recouvre le centre.
+  const GESTE = "[onclick], a[href], button, [role='button'], input, textarea, select, label, .v4a2-actions";
   // Ce qui recouvrait la première cible écartée : balise, identifiant, première classe — le balisage
   // de l'application, jamais un texte. Pour le journal du passage seulement.
   let obstacle = "";
