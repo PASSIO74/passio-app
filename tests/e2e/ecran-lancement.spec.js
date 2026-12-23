@@ -125,6 +125,33 @@ for (const cas of ["texte", "changement de compte", "photo ajoutée"]) {
   });
 }
 
+test("texte prêt avant la fin de la page et du logo, lever dès le dernier signal", async ({ page }) => {
+  await filCompte(page);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "readyState", { configurable: true, value: "loading" });
+    Object.defineProperty(document.getElementById("logoTopbar"), "complete", { configurable: true, value: false });
+    document.querySelector(".post").innerHTML = '<div class="post-body">Bonjour</div>';
+    state.supabasePosts = [{ id: "reelle_1", type: "text" }];
+    window._feedTeteDerniereServie++;
+    PassioLancement.contenu();
+  });
+  await page.clock.runFor(64);
+  expect(await page.locator("#ecranLancement.el-fin").count()).toBe(0);
+  await page.evaluate(() => {
+    delete document.readyState;
+    document.dispatchEvent(new Event("DOMContentLoaded"));
+  });
+  await page.clock.runFor(64);
+  expect(await page.locator("#ecranLancement.el-fin").count()).toBe(0);
+  await page.evaluate(() => {
+    const logo = document.getElementById("logoTopbar");
+    delete logo.complete;
+    logo.dispatchEvent(new Event("load"));
+  });
+  await page.clock.runFor(64);
+  expect(await page.locator("#ecranLancement.el-fin.el-direct").count()).toBe(1);
+});
+
 test("retour sur un onglet dont la première photo est prête depuis le passage en arrière-plan", async ({ page }) => {
   await filCompte(page);
   await page.evaluate(() => {
