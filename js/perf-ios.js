@@ -221,7 +221,23 @@
   var rafScroll = null, deplace = false, finGeste = 0, imagesGeste = 0, saccadesGeste = 0;
   var trameEnAttente = 0, nbGestes = 0, duree = 0, images = 0, saccades = 0;
   var ecranLot = "";
+  // Fenêtre glissante par onglet, bornée à douze instants. Garder les gestes
+  // isolés sans tirage au sort. Le plafond ne concerne que les lignes de détail.
+  var envoisDefilement = [];
+  function autoriserDetailDefilement() {
+    var t = now(), facteur = 1;
+    try { if (typeof W.delestageFacteur === "function") facteur = W.delestageFacteur(); } catch (e) {}
+    var plafond = facteur === 4 ? 3 : facteur === 2 ? 6 : 12;
+    while (envoisDefilement.length && t - envoisDefilement[0] >= 60000) envoisDefilement.shift();
+    if (envoisDefilement.length >= plafond) return false;
+    envoisDefilement.push(t);
+    return true;
+  }
   function viderLot() { nbGestes = duree = images = saccades = 0; }
+  function arreterDefilement() {
+    // Une défaillance du mesureur ne doit pas empêcher la photo de sortie.
+    try { return terminerGeste(true); } catch (e) { viderLot(); return false; }
+  }
   function terminerGeste(sortie) {
     if (scrolling) {
       scrolling = false;
@@ -244,6 +260,7 @@
     // tomber immédiatement après le scroll, surtout à haute fréquence.
     var fps = Math.round(((images - nbGestes) / duree) * 1000);
     record("scroll_fps", fps);
+    if (!autoriserDetailDefilement()) { viderLot(); return false; }
     var meta = { mesure: 2, frames: images, dur_ms: Math.round(duree), gestes: nbGestes,
       jank_n: counters.jank_n || 0 };
     if (nbGestes === 1) meta.jank_geste = saccades;
@@ -268,7 +285,7 @@
   function frameTick() {
     rafScroll = null;
     if (!scrolling) return;
-    if (document.hidden) { terminerGeste(true); return; }
+    if (document.hidden) { arreterDefilement(); return; }
     var t = now();
     var delta = t - tLastFrame;
     // Après un blocage, le navigateur peut livrer le scroll APRÈS la trame.
@@ -292,7 +309,7 @@
     // Deux écrans ou une pause de cinq secondes séparent toujours les lots.
     var ecran = W.location ? W.location.hash : "";
     if ((scrolling || nbGestes) && (ecran !== ecranLot || (!scrolling && t - tLastScrollEvt >= 5000))) {
-      terminerGeste(true);
+      arreterDefilement();
     }
     tLastScrollEvt = t;
     if (scrolling && trameEnAttente && tLastScrollEvt - tLastFrame <= 50) {
@@ -321,7 +338,7 @@
     document.addEventListener("scroll", onScroll, opts || true);
     // Publication AVANT le flush de telemetry.js, même en session courte
     // où la photo de passage en arrière-plan ne part pas encore.
-    document.addEventListener("visibilitychange", function () { if (document.hidden) terminerGeste(true); }, true);
+    document.addEventListener("visibilitychange", function () { if (document.hidden) arreterDefilement(); }, true);
   })();
 
   // ─── Contexte : volume DOM, mémoire, connexion ─────────────────────────────
@@ -650,7 +667,7 @@
   W.addEventListener("pagehide", function () {
     // L'écouteur de telemetry.js est déjà passé. Un lot final de gestes
     // doit être envoyé même si la photo est suspendue sous pression.
-    var dernierLot = terminerGeste(true);
+    var dernierLot = arreterDefilement();
     try { if ((photo("exit") || dernierLot) && W.tel && W.tel.flush) W.tel.flush({ keepalive: true }); } catch (e) {}
   });
   // Passage en arrière-plan : sur mobile, c'est souvent la DERNIÈRE occasion —

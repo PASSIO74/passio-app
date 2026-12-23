@@ -163,6 +163,57 @@ test("les derniers gestes partent en keepalive au masquage et à la fermeture m�
   expect(durees).toEqual([[100], [100, 125]]);
 });
 
+test("le plafond glissant du détail conserve les gestes isolés et toutes les mesures locales", async ({ page }) => {
+  await bancDefilement(page);
+  const r = await page.evaluate(() => {
+    const lots = [];
+    for (const facteur of [1, 2, 4]) {
+      window.delestageFacteur = () => facteur;
+      avancer(60000);
+      const avant = releves().length;
+      // Vingt gestes de 400 ms et un dernier bref. Franchir une frontière
+      // de minute civile ne doit pas rendre le budget disponible deux fois.
+      avancer(55000);
+      for (let i = 0; i < 20; i++) {
+        geste(20, 21);
+        for (let k = 0; k < 7; k++) avancer(20);
+      }
+      geste(20, 6);
+      Object.defineProperty(document, "hidden", { configurable: true, value: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+      Object.defineProperty(document, "hidden", { configurable: true, value: false });
+      PassioPerf.snapshot("plafond");
+      const stat = tel._queue().filter(e => e.action === "ios_stat_scroll_fps").pop();
+      lots.push([releves().length - avant, PassioPerf.stats("scroll_fps").n, stat.meta.n]);
+    }
+    // Après expiration, même le premier geste bref sous délestage est admis.
+    avancer(60000);
+    geste(25, 6);
+    window.dispatchEvent(new Event("pagehide"));
+    return { lots, lignes: releves().length, fin: releves().pop().meta.dur_ms };
+  });
+  expect(r).toEqual({ lots: [[12, 21, 21], [6, 42, 42], [3, 63, 63]], lignes: 22, fin: 125 });
+});
+
+test("la photo de sortie survit à une erreur de fermeture du défilement", async ({ page }) => {
+  await bancDefilement(page);
+  const erreurs = [];
+  page.on("pageerror", e => erreurs.push(e.message));
+  const phase = await page.evaluate(() => {
+    PassioPerf.record("test_sortie", 42);
+    window.cancelAnimationFrame = () => { throw new Error("annulation impossible"); };
+    geste(20, 6);
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    Object.defineProperty(document, "hidden", { value: false });
+    geste(20, 6);
+    window.dispatchEvent(new Event("pagehide"));
+    return tel._queue().find(e => e.action === "ios_stat_test_sortie")?.meta.phase;
+  });
+  expect(phase).toBe("exit");
+  expect(erreurs).toEqual([]);
+});
+
 // Intercepte les lots de télémétrie AVANT la base : il n'existe qu'une seule
 // base Supabase, et `?telemetry=1` y déposerait sinon des lignes de test.
 // Répondre 201 plutôt qu'échouer (un refus relancerait la file de reprise).
