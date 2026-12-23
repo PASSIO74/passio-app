@@ -149,12 +149,25 @@ const passioParticipation = (() => {
       return sorties;
     }
 
-    function noterAcces(ev, numero) {
-      const avant = acces.get(ev);
-      if (!actuelle() || numero <= lecturesDepassees.get(ev.id) ||
-          (avant && (avant.identite !== identite || avant.numero > numero))) return false;
-      acces.set(ev, { identite, numero });
-      return true;
+    function cibleAcces(id, numero) {
+      if (!actuelle() || numero <= lecturesDepassees.get(id)) return {};
+      const liste = etat.seed?.events;
+      const index = liste?.findIndex(ev => ev && ev.id === id && ev.fromSupabase) ?? -1;
+      if (index < 0) return {};
+      let cible = liste[index];
+      const avant = acces.get(cible);
+      if (avant && avant.identite !== identite) {
+        // Une reconnexion peut conserver le même état. Détacher la ligne ET
+        // le tableau : l'ancienne réponse ne reçoit ni les nouveaux droits ni
+        // la marque qui lui permettrait de fusionner dans cette session.
+        cible = { ...cible };
+        etat.seed.events = liste.slice();
+        etat.seed.events[index] = cible;
+      } else if (avant && avant.numero > numero) {
+        return { accordPlusRecent: cible._accesPrive === true };
+      }
+      acces.set(cible, { identite, numero });
+      return { cible };
     }
 
     // Une liste plus ancienne peut encore actualiser le titre, le statut,
@@ -174,7 +187,7 @@ const passioParticipation = (() => {
     // Une liste partie avant le refus peut encore présenter l'activité comme
     // ouverte. Une nouvelle lecture pourra la rétablir si elle a été rouverte.
     const session = { actuelle, fermer, executer, lire, fusionner, enregistrer, retirer,
-      noterListe, noterAcces, fusionnerAcces,
+      noterListe, cibleAcces, fusionnerAcces,
       invaliderSortie: (id, numero) => lecturesDepassees.set(id, numero),
       sortieDepassee: ev => ev._lectureSortie <= lecturesDepassees.get(ev.id),
       lectureRecente: () => Date.now() - derniereLecture < 30000 };

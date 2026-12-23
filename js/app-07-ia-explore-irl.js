@@ -4948,9 +4948,8 @@ async function _majAdresseActivite(ev) {
   const { adresses, lu, parRpc } = await supaLireAdresses([id]);
   // La liste peut avoir remplacé l'objet pendant la lecture. Ne jamais
   // ressusciter une activité retirée ni écrire dans la copie locale d'édition.
-  if (!session.actuelle()) return;
-  const cible = (state.seed.events || []).find(e => e.id === id && e.fromSupabase);
-  if (!cible || !session.noterAcces(cible, lecture)) return;
+  const { cible } = session.cibleAcces(id, lecture);
+  if (!cible) return;
   const a = (lu && adresses[id]) || {};
   const avant = cible._accesPrive;
   cible.address = a.address || "";
@@ -5772,13 +5771,14 @@ async function _relireRefusFiche(id) {
     // L'absence de refus, elle, n'accorde aucun accès.
     let lieuRetire = false;
     if (data) {
-      const ev = state.seed.events.find(e => e.id === id && e.fromSupabase);
-      if (ev && session.noterAcces(ev, lectureAcces)) {
-        lieuRetire = !!(ev.address || ev.contact || ev._accesPrive);
-        ev.address = ev.contact = "";
-        ev._accesPrive = false;
-        ev._adresseInconnue = true;
-      } else if (ev?._accesPrive === true) return; // Un accord plus récent prévaut aussi sans geste local.
+      const { cible, accordPlusRecent } = session.cibleAcces(id, lectureAcces);
+      if (accordPlusRecent) return;
+      if (cible) {
+        lieuRetire = !!(cible.address || cible.contact || cible._accesPrive);
+        cible.address = cible.contact = "";
+        cible._accesPrive = false;
+        cible._adresseInconnue = true;
+      }
     }
     const redemandeChange = redemande !== undefined && JSON.stringify(vue.redemande || null) !== JSON.stringify(redemande || null);
     if (redemande !== undefined) vue.redemande = redemande;

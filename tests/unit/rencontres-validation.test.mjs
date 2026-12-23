@@ -141,7 +141,7 @@ test('le refus efface la présence périmée, mais une lecture dépassée ne tou
   const lecture=c._relireRefusFiche('e');
   if(cas==='réinscription'){c._suspendreLectureRefus('e','moi');rsvp='going';}
   if(cas==='accord plus récent'){
-   vm.runInContext('passioParticipation().noterAcces(state.seed.events[0], ++_numeroLectureSorties)',c);
+   vm.runInContext("passioParticipation().cibleAcces('e', ++_numeroLectureSorties)",c);
    rsvp='going';
   }
   if(cas==='session remplacée')vm.runInContext("MY_UID='autre'; passioParticipation(); MY_UID='moi'; passioParticipation();",c);

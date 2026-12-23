@@ -11909,6 +11909,12 @@ function fusionnerEvenementsServeur(evs) {
   const sessionRsvp = passioParticipation();
   const arr = state.seed.events || (state.seed.events = []);
   const avant = _evenementsSig(arr);
+  // La décision d'accès peut rester la même alors que le lieu a changé.
+  // Comparer les valeurs de la fiche ouverte avant toute mutation en place,
+  // sans faire entrer l'adresse ni le contact dans la signature de la liste.
+  const idFiche = window._openEventDetailId;
+  const fiche = () => idFiche && arr.find(ev => ev && ev.id === idFiche);
+  const { address, contact } = fiche() || {};
   evs.forEach(function (ev) {
     const i = arr.findIndex(function (e) { return e && e.id === ev.id; });
     const precedente = arr[i];
@@ -11937,7 +11943,8 @@ function fusionnerEvenementsServeur(evs) {
       if (locale && Array.isArray(locale.coOrganizers) && locale.coOrganizers.length) locale.coOrganizers = [];
     }
   });
-  const change = _evenementsSig(arr) !== avant;
+  const apres = fiche();
+  const change = _evenementsSig(arr) !== avant || !!(apres && (apres.address !== address || apres.contact !== contact));
   // ⚠️ LA FICHE OUVERTE SE REPEINT EN ENTIER (2026-11-27, sujet 205). Le seul
   // rafraîchissement d'UI-4B ne touchait que la ligne des places : une activité
   // annulée pendant qu'on la regarde gardait « Je participe », « Discussion des

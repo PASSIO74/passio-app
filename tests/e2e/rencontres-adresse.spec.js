@@ -231,31 +231,84 @@ test.describe("Le lieu d'une activité", () => {
     expect(r).toEqual({ avant: "Lieu réservé", vide: true, preserve: true });
   });
 
-  test("⑨ deux listes se croisent : la dernière lecture des droits peut venir de la première liste", async ({ page }) => {
-    await banc(page, { compte: true, rpc: { data: [], error: null } });
-    const r = await page.evaluate(async () => {
-      const id = "ev_lieu";
-      const from = supa.from, rpc = supa.rpc;
-      let reprendre;
-      const attente = new Promise((resolve) => { reprendre = resolve; });
-      supa.from = (table) => {
-        const q = from(table), lire = q.then;
-        q.then = (ok, ko) => attente.then(() => lire(ok, ko));
-        return q;
-      };
-      const lente = supaLoadEvents(null, id);
-      supa.from = from;
-      supa.rpc = async () => ({ data: [{ event_id: id, address: "Lieu réservé" }], error: null });
-      const rapide = await supaLoadEvents(null, id);
-      rapide[0].title = "Le dernier titre";
-      fusionnerEvenementsServeur(rapide);
-      const avant = _findCanonicalEvent(id).address;
-      supa.rpc = rpc;
-      reprendre();
-      fusionnerEvenementsServeur(await lente);
-      const ev = _findCanonicalEvent(id);
-      return [avant, ev.title, ev.address, ev._accesPrive];
+  for (const lieu of ["", "Nouveau lieu"]) {
+    test("⑨ deux listes se croisent : la fiche ouverte reflète " + (lieu || "le retrait du lieu"), async ({ page }) => {
+      const data = lieu ? [{ event_id: "ev_lieu", address: lieu }] : [];
+      await banc(page, { compte: true, rpc: { data, error: null } });
+      const r = await page.evaluate(async () => {
+        const id = "ev_lieu";
+        const from = supa.from, rpc = supa.rpc;
+        let reprendre;
+        const attente = new Promise((resolve) => { reprendre = resolve; });
+        supa.from = (table) => {
+          const q = from(table), lire = q.then;
+          q.then = (ok, ko) => attente.then(() => lire(ok, ko));
+          return q;
+        };
+        const lente = supaLoadEvents(null, id);
+        supa.from = from;
+        supa.rpc = async () => ({ data: [{ event_id: id, address: "Lieu réservé" }], error: null });
+        const rapide = await supaLoadEvents(null, id);
+        rapide[0].title = "Le dernier titre";
+        fusionnerEvenementsServeur(rapide);
+        openEventDetails(id);
+        const fiche = () => document.getElementById("eventDetailContent").textContent;
+        const avant = fiche().includes("Lieu réservé");
+        supa.rpc = rpc;
+        reprendre();
+        fusionnerEvenementsServeur(await lente);
+        const ev = _findCanonicalEvent(id);
+        return [avant, ev.title, ev.address, ev._accesPrive, fiche().includes("Lieu réservé"), fiche().includes("Nouveau lieu")];
+      });
+      expect(r).toEqual([true, "Le dernier titre", lieu, !!lieu, false, !!lieu]);
     });
-    expect(r).toEqual(["Lieu réservé", "Le dernier titre", "", false]);
-  });
+  }
+
+  for (const motif of ["retrait", "refus de l'organisation", "panne", "nouvel accord"]) {
+    test("⑩ même état après reconnexion : " + motif, async ({ page }) => {
+      await banc(page, { compte: true, rpc: { data: [
+        { event_id: "ev_lieu", address: "Ancien lieu", contact: "Ancien contact" },
+      ], error: null } });
+      const r = await page.evaluate(async (motif) => {
+        const id = "ev_lieu", compte = MY_UID;
+        const liste = await supaLoadEvents(null, id);
+        state.seed.events = liste;
+        const initiale = liste[0];
+        _setMyRsvpLocal(id, "going");
+        openEventDetails(id);
+        const texte = () => document.getElementById("eventDetailContent").textContent;
+        const avant = initiale._accesPrive && texte().includes("Ancien lieu");
+        MY_UID = "visiteur"; passioParticipation();
+        MY_UID = compte; passioParticipation();
+        const rpc = supa.rpc;
+        supa.rpc = async (nom, args) => {
+          if (nom === "mon_refus_demande_sortie") return { data: motif === "refus de l'organisation" };
+          if (nom !== "adresses_activites") return rpc(nom, args);
+          if (motif === "panne") return { error: { code: "57014" } };
+          return { data: motif === "nouvel accord" ? [
+            { event_id: id, address: "Nouveau lieu", contact: "Contact actuel" },
+          ] : [] };
+        };
+        if (motif === "refus de l'organisation") await _relireRefusFiche(id);
+        else await _majAdresseActivite(initiale);
+        // L'ancienne liste reste détenue ailleurs. Sa réutilisation ne
+        // doit ni recevoir les nouveaux droits ni remplacer la sortie.
+        initiale.title = "Périmée";
+        fusionnerEvenementsServeur(liste);
+        const ev = _findCanonicalEvent(id);
+        return { avant, distincte: ev !== initiale && liste[0] === initiale && ev.title !== "Périmée",
+          fuite: initiale.address === "Nouveau lieu" || initiale.contact === "Contact actuel",
+          acces: [ev._accesPrive, ev.address, ev.contact], ancien: texte().includes("Ancien lieu"),
+          nouveau: texte().includes("Nouveau lieu"), reponse: myRsvp(id) };
+      }, motif);
+      const autorise = motif === "nouvel accord";
+      expect(r.avant).toBe(true);
+      expect(r.acces).toEqual(autorise ? [true, "Nouveau lieu", "Contact actuel"] : [motif === "panne" ? undefined : false, "", ""]);
+      expect(r.ancien).toBe(false);
+      expect(r.nouveau).toBe(autorise);
+      expect(r.reponse).toBe(motif === "refus de l'organisation" ? null : "going");
+      expect(r.distincte).toBe(true);
+      expect(r.fuite).toBe(false);
+    });
+  }
 });
