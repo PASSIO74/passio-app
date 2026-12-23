@@ -497,6 +497,29 @@ test.describe("le robot visiteur", () => {
     expect(Date.now() - debut).toBeLessThan(25000);
   });
 
+  test("㉗ la base ne RÉPOND plus à la question du robot (« un visiteur lit-il une publication ? ») : il n'attend pas sans fin — « fil » échoue sur la lecture, et le parcours continue", async ({ page, baseURL }) => {
+    test.setTimeout(60000);
+    await sansDonneesDistantes(page);
+    // La lecture d'UN identifiant, celle que fait le robot, ne reçoit jamais de réponse ; le fil, lui, se charge (vide).
+    const muettes = [];
+    await page.route(/\/rest\/v1\/posts\?/, (route) => {
+      const url = new URL(route.request().url());
+      if (route.request().method() !== "GET" || url.searchParams.get("select") !== "id") return route.fallback();
+      muettes.push(url.search);
+      return new Promise(() => {});
+    });
+    const debut = Date.now();
+    // `page` : la patience du robot pour un chargement ET pour sa propre lecture de la base — trois secondes ici.
+    const r = await jouer(page, baseURL, { delais: { ...COURTS, page: 3000 } });
+    expect(muettes.length).toBeGreaterThan(0);
+    expect(causes(r)).toEqual(["fil"]);
+    expect(r.parId.fil.motif).toBe("lecture");
+    expect(r.parId.fil.detail).toBe("un visiteur ne peut pas lire les publications : aucune réponse de la base dans le délai");
+    // Ce n'est pas une page figée : les étapes suivantes sont jouées, sur les exemples.
+    expect(autresOk(r, ["fil"])).toEqual([]);
+    expect(Date.now() - debut).toBeLessThan(45000);
+  });
+
   // ── Où toucher : ce qui RECOUVRE le fil un instant n'est pas une absence ──────────────────────
   test("㉑ après un rechargement, le fil est peint SOUS l'écran de lancement pendant deux secondes : le robot attend qu'il se lève au lieu de conclure qu'il n'y a rien à toucher", async ({ page, baseURL }) => {
     await sansDonneesDistantes(page);

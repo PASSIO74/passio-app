@@ -15,7 +15,7 @@
 // qu'aucun banc Node ne sait produire. Chaque branche a son balisage, écrit pour
 // elle : c'est le seul moyen de les éprouver une à une, de façon déterministe.
 // L'application réelle, elle, est éprouvée par tests/e2e/robot-visiteur.spec.js
-// (24 cas, dont ⑱ : les contenus pièges d'un membre, dans le vrai fil). D'où
+// (26 cas, dont ⑱ : les contenus pièges d'un membre, dans le vrai fil). D'où
 // l'inscription de cette suite dans `scripts/audit-tests-creux.js`, avec cette raison.
 const { test, expect } = require("@playwright/test");
 

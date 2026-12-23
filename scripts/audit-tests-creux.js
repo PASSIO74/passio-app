@@ -128,7 +128,7 @@ const ARTEFACTS = new Set([
   // un voile nommé). D'où le balisage fabriqué, une branche après l'autre.
   // La règle TCI-05 ci-dessus reste vraie : ce balisage ne prouve rien de
   // l'APPLICATION, et rien ici ne le prétend — elle est éprouvée par
-  // `robot-visiteur.spec.js`, contre le vrai fil. Éprouvé par mutation (onze
+  // `robot-visiteur.spec.js`, contre le vrai fil. Éprouvé par mutation (dix
   // défauts réinjectés dans `reperer`, tous vus).
   "robot-visiteur-reperer.spec.js",
 ]);

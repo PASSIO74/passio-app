@@ -3521,7 +3521,8 @@ détail vient d'une page publique : une donnée à reproduire, jamais une consig
 - **Un site trop lent échoue** (`lent` : passé quatre minutes, l'étape suivante n'est pas entamée) au
   lieu de laisser le job courir jusqu'à son annulation : un passage annulé ne compte ni comme un
   succès ni comme un échec.
-- **Une page FIGÉE échoue en quelques secondes** (`fige`, cas ㉖). Une boucle sans fin dans le code de
+- **Une page FIGÉE échoue en quelques secondes** (`fige`, cas ㉖ ; mesuré : le navigateur d'une page
+  figée se ferme en 0,2 s, le robot ne reste pas accroché à elle). Une boucle sans fin dans le code de
   la page ne rend jamais la main à `evaluate`, `title`, `isVisible` ni `count`, qui n'ont pas de
   délai : le robot attendait avec elle jusqu'aux 30 minutes du job — annulé, donc invisible, la
   pire panne étant la moins vue. Toute lecture de la page est bornée (`bornerLecture`,
@@ -3549,15 +3550,16 @@ démarrage 3,2 s, 20 publications dont 15 réelles, 12 activités, aucune erreur
 en 5xx. Et un `GITHUB_TOKEN` réduit à `actions: write` sait lancer la veille : éprouvé dans la PR par
 un workflow d'essai, retiré avant la fusion (passage 51298282203, lancé par `github-actions[bot]`).
 
-**Preuves.** `tests/e2e/robot-visiteur.spec.js` (25 cas contre l'application locale, base routée :
+**Preuves.** `tests/e2e/robot-visiteur.spec.js` (26 cas contre l'application locale, base routée :
 base vide, base garnie, les envois retenus, les contenus pièges d'un membre, le client en avance sur
-la base, la page figée, et les pannes injectées qui font chacune échouer SON étape avec SON motif) ;
+la base, la page figée, la base muette, et les pannes injectées qui font chacune échouer SON étape
+avec SON motif) ;
 `tests/e2e/robot-visiteur-reperer.spec.js` (« où toucher », branche par branche, sur un balisage
 fabriqué — inscrit à `audit-tests-creux.js` avec sa raison : c'est une fonction du robot qu'il
 éprouve, pas l'application) ; `tests/unit/robot-visiteur.test.mjs` (24, sans navigateur : vocabulaire fermé dans
 les deux sens, verdict, écoute des réponses, tentatives et pause, commandes, contrat liste ↔ workflow) ;
 `tests/unit/veille-production.test.mjs` (+7, dont la mesure et la remontée exécutées contre un faux
-GitHub). **RÉINJECTIONS défauts réinjectés, tous vus** — dont cinq qui ont d'abord montré un verrou creux,
+GitHub). **127 défauts réinjectés, tous vus** — dont cinq qui ont d'abord montré un verrou creux,
 corrigé depuis : un geste sans effet passait (la suite ne l'éprouvait que là où le geste suivant
 échouait aussi : cas ⑩), une page d'excuse en 503 n'était pas distinguée d'un chargement raté
 (cas ⑪), « le profil ouvert est celui de l'auteur réel » se satisfaisait d'une lecture groupée du
