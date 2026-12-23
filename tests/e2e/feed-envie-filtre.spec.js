@@ -183,6 +183,18 @@ test("② ter — je la suis mais « Suivis » est décoché : rien n'entre", as
   expect(await filTexte(page)).not.toContain("LEANE_MUSCU");
 });
 
+test("un identifiant isolé dans un état incomplet ne doit pas faire réapparaître un auteur bloqué", async ({ page }) => {
+  await poser(page, { suivis: true, suit: true, passions: [] });
+  const resultat = await page.evaluate(() => {
+    state.user.following = "u_leane";
+    renderFeed();
+    const suivie = !!document.querySelector('#feedList .post[data-postid="p_muscu"]');
+    state.user.blocked = "u_leane";
+    return { suivie, bloquee: !allFeedPosts().some(post => post.id === "p_muscu") };
+  });
+  expect(resultat).toEqual({ suivie: true, bloquee: true });
+});
+
 test("les suivis et les blocages sont relus à chaque rendu, sans reparcourir les listes par publication", async ({ page }) => {
   await poser(page, { suivis: true, suit: true, passions: [] });
   const horsFil = 512;

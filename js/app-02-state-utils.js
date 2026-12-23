@@ -10651,8 +10651,12 @@ function allFeedPosts() {
   // porte dérobée où une seconde copie ferait réapparaître un contenu masqué.
   const idsBloques = new Set();
   if (blocked.length) {
-    const auteursBloques = new Set(blocked);
-    allPosts.forEach(p => { if (p && auteursBloques.has(p.authorId)) idsBloques.add(p.id); });
+    // Un état incomplet peut encore contenir une chaîne. Un Set la
+    // découperait en caractères et laisserait réapparaître l'auteur bloqué.
+    const auteursBloques = Array.isArray(blocked) ? new Set(blocked) : null;
+    allPosts.forEach(p => {
+      if (p && (auteursBloques ? auteursBloques.has(p.authorId) : blocked.includes(p.authorId))) idsBloques.add(p.id);
+    });
   }
   const seenIds = new Set();
   const deduplicated = allPosts.filter(p => {
@@ -12744,8 +12748,10 @@ function renderFeed() {
     }
     if (suivisOn && suitQuelquun) {
       // L'abonnement peut changer sur place entre deux rendus.
-      const comptesSuivis = new Set(followingIds);
-      combinedPosts = combinedPosts.concat(allPosts.filter(function(p) { return comptesSuivis.has(p.authorId); }));
+      const comptesSuivis = Array.isArray(followingIds) ? new Set(followingIds) : null;
+      combinedPosts = combinedPosts.concat(allPosts.filter(function(p) {
+        return comptesSuivis ? comptesSuivis.has(p.authorId) : followingIds.includes(p.authorId);
+      }));
     }
     // ⚠️ AUCUNE TROISIÈME CONCATÉNATION ICI, ET C'EST LE CORRECTIF DU 2026-09-09.
     // Les envies s'appliquent PLUS BAS, sur l'union déjà constituée (`_envieRetient`).
