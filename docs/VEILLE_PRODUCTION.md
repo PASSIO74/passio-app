@@ -126,3 +126,22 @@ La veille Supabase (pg_cron, 5 min) écrit à la fin de chaque passage utile un 
 - **Jamais `alert`, jamais dans une `[VEILLE]`** : « Régler » en confierait le corps à un agent, et la structure d'une base ne se change que depuis le poste (ADR-012). Même traitement que le scan de sécurité (`HORS_ISSUE`).
 - **Sur le téléphone** : « La copie de test a pris du retard », avec le geste (double-cliquer `Remettre-copie-de-test` sur le PC) et un lien vers la note. La ligne ne colore pas le voyant et vient après le filet : elle ne prive pas un voyant orange de son bouton.
 - **Le geste** : `docs/STAGING.md`, « La tenir au niveau de la production ».
+
+## Quatorzième signal : le robot visiteur (2026-12-23)
+
+`visiteur` lit les passages de `.github/workflows/robot-visiteur.yml` (planifiés et lancés à la main, sur `main`) : le parcours d'un visiteur **sans compte**, rejoué dans un vrai navigateur contre le site servi par `scripts/robot-visiteur.mjs` — le fil, une publication, un profil, la porte du compte et son formulaire, Rencontrer, la barre du bas, chaque geste deux fois. Lecture seule : ni compte, ni saisie, ni écriture (les envois de télémétrie et de remontée d'erreurs de la page sont retenus dans la page).
+
+| État | Quand | Ce qui se passe |
+|---|---|---|
+| `ok` | dernier passage réussi il y a moins de 9 h | rien |
+| `alert` | une étape du **parcours** a échoué au dernier passage (dès le premier : le robot rejoue déjà deux fois, à trois minutes d'écart) — ou à un passage plus ancien de la même série d'échecs, si les suivants ont cassé avant de jouer | `[VEILLE]` qui NOMME l'étape — deux au plus, dans l'ordre du parcours —, « Régler » |
+| `warn` → `alert` | le robot casse **avant** le parcours (installation, navigateur) : attention, alerte au 3ᵉ passage de suite | `[VEILLE]` avec le geste du robot, pas celui du site |
+| `alert` | un passage a échoué et ses étapes sont **illisibles** (GitHub n'a pas répondu) : on ne sait pas ce qui a cassé, donc ce n'est pas calme | `[VEILLE]` « étapes illisibles » — sans cela, une `[VEILLE]` ouverte se refermait sur un 502 |
+| `warn` → `alert` | aucun passage réussi depuis 9 h, puis 24 h ; workflow désactivé : alerte | idem |
+| `unknown` | passages illisibles, ou aucun passage terminé | rien ne s'ouvre ; comme pour tout signal de cette veille, une `[VEILLE]` ouverte se referme si plus rien d'autre n'est en alerte |
+
+- **Ce qui entre dans l'issue est un libellé de la liste fermée** (`scripts/lib/robot-visiteur-etapes.mjs`). Le workflow porte une étape GitHub par étape du parcours ; la veille lit le NOM des étapes en échec du dernier passage cassé (`GET …/runs/{id}/jobs`, seulement dans ce cas) et ne garde que ceux de la liste. Si ce passage a cassé AVANT de jouer (installation, navigateur), elle remonte la série d'échecs — trois lectures au plus — jusqu'au passage qui nomme une étape, et l'écrit (« étapes relevées au passage du … ») : une panne du runner ne dit pas que le site est réparé. Une de ces lectures échoue : alerte « étapes illisibles ». Le détail (message d'erreur, chemin d'une lecture) reste dans le journal du passage, assaini : il vient d'une page publique.
+- **Le robot prévient lui-même** : quand le parcours casse, son second job lance un passage de cette veille (`workflow_dispatch` avec le jeton du run, `actions: write` seul) — l'alerte n'attend pas le prochain cron.
+- **Effacer l'alerte** : corrigé et en ligne, « Run workflow » sur `main` ; un passage réussi (planifié ou manuel) remet le signal à `ok` — c'est la SEULE chose qui l'efface.
+- **Ce qui fait échouer une étape** : une erreur de code dans la page, une lecture en 5xx ou REFUSÉE par la base (401 ou 403 sur `/rest/v1/` ; 400 et 404 — une fonction ou une colonne que la base n'a pas encore — ne sont qu'une note : le client part en ligne avant la migration), un geste sans effet, un élément absent, un fil sans une seule vraie publication (`--exiger-publications`), une page figée, une tentative qui dépasse quatre minutes avant sa dernière étape. Seules les demandes du CODE de l'application sont écoutées (`fetch`, `xhr`) : l'adresse d'une image vient d'un membre.
+- **Reproduire** : `node scripts/robot-visiteur.mjs --url https://passio-app.netlify.app --sortie /tmp/robot.json --exiger-publications`, ou contre `npm run serve` (sans `--exiger-publications` : la base locale est vide). Fiche : `docs/journal/telemetrie-pilotage-sentinelle.md`, « 🤖 LE ROBOT VISITEUR ».
