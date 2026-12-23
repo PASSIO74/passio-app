@@ -207,11 +207,13 @@ test("une trame non annulable ne redémarre jamais une deuxième boucle au retou
       // Reprendre avant que le navigateur n'ait exécuté l'ancien rappel.
       Object.defineProperty(document, "hidden", { configurable: true, value: false });
       defiler();
-      compte.push(avancer(20), avancer(20), avancer(100));
+      // Après les 100 ms sans trame, laisser passer la vérification d'un
+      // éventuel mouvement tardif. Aucun rappel ne doit subsister ensuite.
+      compte.push(avancer(20), avancer(20), avancer(100), avancer(16));
     }
     return compte;
   });
-  expect(boucles).toEqual([1, 1, 0, 1, 1, 0]);
+  expect(boucles).toEqual([1, 1, 1, 0, 1, 1, 1, 0]);
 });
 
 test("la photo de sortie survit à une erreur de fermeture du défilement", async ({ page }) => {
