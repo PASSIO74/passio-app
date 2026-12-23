@@ -190,6 +190,29 @@ test("photo protégée lente : attendre le portrait au lieu de dévoiler le pixe
   expect(await page.locator("#ecranLancement.el-fin.el-direct").count()).toBe(1);
 });
 
+test("photo protégée lente : la pagination remonte la même photo pendant la lecture", async ({ page }) => {
+  await filSurPixelNeutre(page, 1000);
+  await page.evaluate(async () => {
+    const carte = document.querySelector(".post");
+    const copie = carte.cloneNode(true);
+    state.supabasePosts = state.supabasePosts.concat({ id: "page_2" });
+    window._feedPagination = { ...window._feedPagination, advanced: true };
+    carte.replaceWith(copie);
+    await copie.querySelector("img").decode();
+  });
+  await page.clock.runFor(64);
+  expect(await page.locator("#ecranLancement:not(.el-fin)").count()).toBe(1);
+  await page.evaluate(async () => {
+    const photo = document.getElementById("photo");
+    photo.src = document.getElementById("logoTopbar").src;
+    await photo.decode();
+  });
+  await page.clock.runFor(64);
+  // La pagination a changé. La sortie normale reste possible, mais pas
+  // la sortie directe réservée à la tête du fil confirmée par le serveur.
+  await expect(page.locator("#ecranLancement")).toHaveClass("el-fin");
+});
+
 for (const cas of ["carte retirée", "média indisponible"]) {
   test("photo protégée lente : lever le logo dès la fin de l'attente, " + cas, async ({ page }) => {
     await filSurPixelNeutre(page, 1000);

@@ -146,13 +146,19 @@
     requestAnimationFrame(function () {
       if (leve || quitte || document.hidden || !photo || !photo.complete || photo.naturalWidth <= 1) return;
       if (image !== photo || photo.currentSrc !== src) return;
-      if (!window.PassioFirstRun || photoDuFil() !== photo) return;
-      if (lecteur ? window.PassioFirstRun.estVisiteur() :
-          !window.PassioFirstRun.estVisiteur() || !document.getElementById("frWelcome")) return;
-      if (!document.documentElement.classList.contains("passio-ui-v2") ||
-          document.querySelector("#landing.active, #feedSkeleton")) return;
+      // Si la pagination a avancé pendant le délai supplémentaire, la
+      // photo est prête mais la sortie directe n'est plus justifiée.
+      if (!window.PassioFirstRun || photoDuFil() !== photo ||
+          (lecteur ? window.PassioFirstRun.estVisiteur() :
+            !window.PassioFirstRun.estVisiteur() || !document.getElementById("frWelcome")) ||
+          !document.documentElement.classList.contains("passio-ui-v2") ||
+          document.querySelector("#landing.active, #feedSkeleton")) {
+        if (suiviPhoto) lever();
+        return;
+      }
       var logo = document.getElementById("logoTopbar");
       if (logo && logo.complete && logo.naturalWidth) lever(!!lecteur);
+      else if (suiviPhoto) lever();
       else if (logo && logo !== logoAttendu) {
         if (logoAttendu) logoAttendu.removeEventListener("load", verifierAuRendu);
         logoAttendu = logo;
@@ -160,10 +166,9 @@
       }
     });
   }
-  function verifierFil() {
-    if (!attendu || (!publications && !filRecu) || leve || quitte) return;
-    cesserEcoute();
-    photo = photoDuFil();
+  function suivreImage(image) {
+    if (photo) photo.removeEventListener("load", verifierAuRendu);
+    photo = image;
     if (!photo) return;
     // Seule la tête du fil confirmée par le serveur est prioritaire. Laisser
     // le chargeur des médias protégés fournir lui-même la source autorisée.
@@ -174,18 +179,34 @@
     photo.addEventListener("load", verifierAuRendu);
     if (photo.complete) verifierAuRendu();
   }
+  function verifierFil() {
+    if (!attendu || (!publications && !filRecu) || leve || quitte) return;
+    cesserEcoute();
+    suivreImage(photoDuFil());
+  }
 
   // Le courtier peut n'avoir encore livré que le pixel transparent carré.
   // Réserver le reste du budget du fil à cette seule photo confirmée.
   function attendrePhoto() {
     var reste = limitePhoto - performance.now();
-    if (reste <= 0 || !photo || !photo.dataset.pmpSrc || photo !== photoDuFil() ||
-        photo.getAttribute("aria-label") === "Média indisponible" ||
-        (photo.complete && photo.hasAttribute("src") && photo.naturalWidth !== 1)) return false;
-    // Un complément du fil peut retirer la carte pendant la lecture. Ne
-    // jamais attendre un événement load sur une image qui a disparu.
+    if (reste <= 0 || !photo || !photo.dataset.pmpSrc) return false;
+    var id = photo.closest(".post").dataset.postid, source = photo.dataset.pmpSrc;
+    // Un complément du fil peut recréer la carte pendant la lecture.
+    // Suivre uniquement la même photo du même post, sans réarmer le délai.
+    function courante() {
+      var carte = premiereCarte();
+      var img = carte && carte.dataset.postid === id && carte.querySelector(".post-media img");
+      if (!img || img.dataset.pmpSrc !== source || img.getAttribute("aria-label") === "Média indisponible" ||
+          (lecteur && lecteur !== compteCourant())) return null;
+      return img;
+    }
+    var img = courante();
+    if (!img || (img.complete && img.hasAttribute("src") && img.naturalWidth !== 1)) return false;
+    if (img !== photo) suivreImage(img);
     suiviPhoto = new MutationObserver(function () {
-      if (!photo || !photo.isConnected || photo.getAttribute("aria-label") === "Média indisponible") lever();
+      var nouvelle = courante();
+      if (!nouvelle) lever();
+      else if (nouvelle !== photo) suivreImage(nouvelle);
     });
     suiviPhoto.observe(document.getElementById("feedList"), {
       childList: true, subtree: true, attributes: true, attributeFilter: ["aria-label"]
