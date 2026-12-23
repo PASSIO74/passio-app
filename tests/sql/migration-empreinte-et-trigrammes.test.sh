@@ -40,11 +40,13 @@ create index passions_normalized_trgm on public.passions using gin(normalized_la
 create table public.profiles(username text, bio text);
 create index profiles_username_trgm on public.profiles using gin(username gin_trgm_ops);
 create index profiles_bio_trgm on public.profiles using gin(bio gin_trgm_ops);
+insert into public.profiles(username,bio) values
+  ('marche_nordique','Balades en ville'), ('cime','Amateur de marche'), ('mer','Kayak');
 insert into public.passions(id,label,sort_order,status,normalized_label,aliases,recherche) values
   ('p1','Randonnée',1,'active','randonnee','{Marche}','randonnee marche'),
   ('p2','Course',2,'active','course','{Jogging}','course jogging'),
   ('p3','Randonnée',3,'inactive','randonnee','{}','randonnee');
-grant select on public.passions to anon, authenticated, service_role;
+grant select on public.passions, public.profiles to anon, authenticated, service_role;
 SQL
 
 # Isoler les trois définitions réelles sans exécuter les autres opérations historiques.
@@ -87,13 +89,18 @@ verifier() {
   [[ "$1" == "$2" ]] || { echo "Échec du contrôle $3" >&2; exit 1; }
 }
 comportement() {
-  local role resultats empreinte
+  local role resultats empreinte profils
   for role in anon authenticated service_role; do
     resultats="$(sql -c "set role $role; set search_path=pg_catalog;
       select q.mot, p.id, p.score
       from (values (1,'Randonnée'), (2,'randonnee'), (3,'randonee'), (4,'jogging')) q(n,mot)
       left join lateral public.rechercher_passions(q.mot,10) p on true order by q.n, p.id;")"
     verifier "$resultats" $'Randonnée|p1|0\nrandonnee|p1|0\nrandonee|p1|60\njogging|p2|20' "recherches $role"
+    # La messagerie recherche les profils par ILIKE sur le pseudonyme ou la biographie.
+    profils="$(sql -c "set role $role; set search_path=pg_catalog; set enable_seqscan=off;
+      select username from public.profiles
+       where username ilike '%MARCHE%' or bio ilike '%MARCHE%' order by username;")"
+    verifier "$profils" $'cime\nmarche_nordique' "profils par pseudonyme et biographie $role"
   done
   empreinte="$(sql -c "set role service_role; set search_path=pg_catalog;
     select public.commercial_empreinte('  PASSIO-test  ') = encode(extensions.digest('passio-test','sha256'),'hex')
