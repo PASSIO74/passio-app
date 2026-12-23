@@ -104,6 +104,7 @@
     #ecranLancement svg { width: 96px; height: 96px; display: block; }
     #ecranLancement.el-fin { opacity: 0; pointer-events: none; transition: opacity 180ms ease-out; }
     .screen-feed-active #ecranLancement.el-fin { transition-duration: 80ms; }
+    .screen-feed-active #ecranLancement.el-fin.el-direct { transition: none; }
     @media (prefers-reduced-motion: reduce) {
       body #ecranLancement.el-fin, body.screen-feed-active #ecranLancement.el-fin { transition: none; }
     }
