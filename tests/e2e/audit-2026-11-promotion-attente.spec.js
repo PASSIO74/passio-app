@@ -86,6 +86,13 @@ test.describe("Audit 2026-11 — promotion depuis la liste d'attente (B-02 / E-0
   for (const instantane of ["ancien", "déjà compté", "compteurs anciens", "déjà validé"]) {
     test("la file reste juste pendant une synchronisation : " + instantane, async ({ page }) => {
       const srv = new FauxServeur();
+      // Le test lit `ev.counts` des deux copies. Sans `participants_compte`
+      // (PGRST202 par défaut), toute relecture de fond (`rafraichirEvenements`,
+      // numéro de lecture plus récent) remplaçait la copie de `state.seed.events`
+      // par une version `counts: null` → TypeError dans le poll, selon le
+      // calendrier (déploiement du 2026-12-23, run 51325887352). Le compteur
+      // serveur rend la relecture honnête : après promotion, 2 venants, 1 en file.
+      srv.rpcParticipants = true;
       const id = "evt_file_synchro";
       peupler(srv, id);
       const o = await ouvrirCompte(page.context(), srv, ORGA, { nom: "orga_attente" });
