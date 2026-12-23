@@ -24,6 +24,53 @@ function contenuVersionne(url, res) {
   return url.pathname.endsWith(".css") ? /text\/css/i.test(type) : /javascript|ecmascript/i.test(type);
 }
 
+// Le SDK est attendu par boot(). Son adresse porte la version du fournisseur,
+// sans l'empreinte ?v= des scripts app/. Le chargeur et son préchargement
+// restent seuls à déclencher le premier transfert, après le verrou d'accès.
+// À chaque changement du SDK, aligner ces deux valeurs sur js/supabase-loader.js
+// et les octets livrés. tests/unit/sdk-cache.test.mjs contrôle les deux.
+const SDK_CHEMIN = "/js/vendor/supabase-js-2.116.0.js";
+const SDK_SHA256 = "84ee9bf45695c1dd3ba1595b6bcfb0f09672434631351ffc8ebe9140545d5ff6";
+
+// L'ancien worker rangeait tout 200, même une page HTML. Vérifier également
+// les copies locales et celles héritées du worker précédent.
+async function sdkVerifie(reponse) {
+  try {
+    if (!reponse || reponse.status !== 200 || reponse.redirected || reponse.type !== "basic" ||
+        reponse.url !== self.location.origin + SDK_CHEMIN ||
+        !/^(?:text|application)\/(?:java|ecma)script(?:\s*;|$)/i.test(reponse.headers.get("Content-Type") || "")) return null;
+    const somme = await crypto.subtle.digest("SHA-256", await reponse.clone().arrayBuffer());
+    const empreinte = Array.from(new Uint8Array(somme), n => n.toString(16).padStart(2, "0")).join("");
+    return empreinte === SDK_SHA256 ? reponse : null;
+  } catch { return null; }
+}
+
+async function servirSdk(e) {
+  const requete = e.request;
+  const copie = await caches.match(requete).then(sdkVerifie).catch(() => null);
+  if (copie && requete.cache !== "reload") return copie;
+  // Saisir le cache AVANT le réseau. Si un déploiement l'efface pendant le
+  // transfert, le retour de cet ancien worker ne le rouvrira pas à son nom.
+  const cible = caches.open(CACHE).catch(() => null);
+  try {
+    // Un 200 périmé peut rester dans le cache HTTP, distinct de Cache Storage.
+    // Contourner ce cache une seule fois. Une demande déjà forcée se suffit.
+    let res;
+    for (let essai = requete.cache === "reload" ? 1 : 0; essai <= 1; essai++) {
+      const recu = essai ? await fetch(requete, { cache: "reload" }) : await fetch(requete);
+      if (!recu.ok) return copie && recu.status >= 500 ? copie : recu;
+      res = await sdkVerifie(recu);
+      if (res) break;
+    }
+    if (!res) return copie || new Response("", { status: 502 });
+    // Garder le worker vivant pour l'écriture sans faire attendre boot().
+    // Un refus de stockage ne prive pas la page des octets vérifiés.
+    const aGarder = res.clone();
+    e.waitUntil(cible.then(c => c && c.put(requete, aGarder)).catch(() => {}));
+    return res;
+  } catch { return copie || new Response("", { status: 503 }); }
+}
+
 // Répond au message SKIP_WAITING
 self.addEventListener("message", e => {
   if (e.data && e.data.type === "SKIP_WAITING") e.waitUntil(self.skipWaiting());
@@ -56,6 +103,9 @@ self.addEventListener("install", e => {
         // (`contenuVersionne`) : un worker d'avant ce lot rangeait `styles.css?v=`
         // sur un simple `ok`. Verrou :
         // tests/e2e/app-scripts-par-fichier.spec.js ④ (Chromium et WebKit).
+        // Transférer uniquement une copie existante. Aucune requête au SDK
+        // à l'installation, même sur une page verrouillée.
+        caches.match(SDK_CHEMIN).then(sdkVerifie).then(r => r && c.put(SDK_CHEMIN, r)),
         ...FICHIERS_VERSION.map(adresse => {
           const u = new URL(adresse, self.location.href);
           return caches.match(adresse)
@@ -547,6 +597,12 @@ self.addEventListener("fetch", e => {
             .catch(() => new Response("", { status: 503 }))
         )
     );
+    return;
+  }
+
+  // GET uniquement (filtré en tête du gestionnaire), sans lecture partielle.
+  if (url.origin === self.location.origin && url.pathname === SDK_CHEMIN && !url.search) {
+    if (!e.request.headers.has("Range")) e.respondWith(servirSdk(e));
     return;
   }
 

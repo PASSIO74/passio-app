@@ -138,6 +138,45 @@ test("URL normale : cinq entrées libellées, chacune menant à sa route existan
   expect(errors.console, "console.error dans la V2").toEqual([]);
 });
 
+// Le budget porte sur le travail synchrone et le calcul de la mise en page.
+// En diagnostic, conserver chaque passage (y compris le premier), le temps
+// à vide et le délai jusqu'au tour de boucle qui suit la prochaine trame.
+test("coût des quatre onglets et budget médian de 100 ms en CI Chromium", async ({ page, browserName }) => {
+  await boot(page);
+  const valeurs = await page.evaluate(async () => {
+    const delais = { meet: [], messages: [], profile: [], discover: [] };
+    const apresTrame = () => new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
+    for (let tour = 0; tour < 7; tour++) {
+      for (const [cle, ecran] of [["meet", "irl"], ["messages", "messages"], ["profile", "profiles"], ["discover", "feed"]]) {
+        const bouton = document.querySelector('#appNavV2 [data-v2-key="' + cle + '"]');
+        const repos = performance.now();
+        await apresTrame();
+        const debut = performance.now();
+        bouton.click();
+        const cible = document.querySelector("#screen-" + ecran + ".active");
+        if (!cible || !cible.getBoundingClientRect().width) throw new Error("Écran absent " + ecran);
+        const synchrone = performance.now() - debut;
+        await apresTrame();
+        const total = performance.now() - debut;
+        if (!cible.matches(".active") || !cible.getBoundingClientRect().width) throw new Error("Écran perdu " + ecran);
+        delais[cle].push({ synchrone, total, repos: debut - repos });
+      }
+    }
+    return delais;
+  });
+  // Le projet local de chaque PR utilise Chromium. Le coût du rendu logiciel
+  // WebKit varie fortement sur Windows. Y garder les mesures et les exigences
+  // d'affichage immédiat sans assimiler le temps du simulateur à un iPhone.
+  await test.info().attach("navigation-ms", { body: JSON.stringify(valeurs), contentType: "application/json" });
+  for (const [cle, temps] of Object.entries(valeurs)) {
+    expect(temps).toHaveLength(7);
+    if (browserName === "chromium") {
+      const couts = temps.map(({ synchrone }) => synchrone);
+      expect(couts.sort((a, b) => a - b)[3], cle + " en ms " + couts.join(", ")).toBeLessThan(100);
+    }
+  }
+});
+
 // Une attente sur toBeVisible() accepterait une page entièrement transparente,
 // et un bouton qui glisse encore sous le doigt. Relever les cibles au clic.
 test("les quatre écrans, Créer et la fenêtre commune sont utilisables dès l'ouverture", async ({ page }) => {
@@ -371,7 +410,29 @@ test("aperçu : aucun réglage durable écrit, profil actif inchangé", async ({
     await screenIsActive(page, entry.screen);
   }
   await page.click('#appNavV2 [data-v2-action="create"]');
+  await expect(page.locator("#v2CreateSheet")).toBeVisible();
+  // Demander une autre destination au moment précis du retour natif,
+  // avant le popstate. L'onglet doit changer sans attendre l'historique.
+  await page.evaluate(() => {
+    const retour = history.back.bind(history);
+    window.__apresRetour = new Promise(resolve => {
+      window.addEventListener("popstate", () => requestAnimationFrame(() => resolve({
+        hash: location.hash, overlay: !!history.state?.passioOverlay,
+        messages: !!document.querySelector("#screen-messages.active")
+      })), { once: true });
+    });
+    history.back = function () {
+      history.back = retour;
+      retour();
+      document.querySelector('#appNavV2 [data-v2-key="messages"]').click();
+      window.__messagesAuRetour = !!document.querySelector("#screen-messages.active");
+    };
+  });
   await page.keyboard.press("Escape");
+  await expect(page.locator("#v2CreateSheet")).toBeHidden();
+  await expect.poll(() => page.evaluate(() => window.__messagesAuRetour)).toBe(true);
+  expect(await page.evaluate(() => window.__apresRetour)).toEqual({ hash: "#messages", overlay: false, messages: true });
+  await expect(page.locator("#screen-messages.active")).toBeVisible();
 
   // Rien n'a été écrit : ni drapeau d'aperçu, ni navOrder, ni profil actif.
   expect(await page.evaluate(() => localStorage.getItem("passio_ui_v2"))).toBeNull();

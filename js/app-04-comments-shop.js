@@ -4020,6 +4020,11 @@ const SEED_CONVERSATIONS = [
 let conversationsState = null;
 let _saveConvTimer = null;          // debounce localStorage
 const _profileCache = new Map();    // cache profils → évite requêtes répétées
+const _lecturesProfil = new Map();  // seulement le temps de la lecture réseau
+const _DELAI_LECTURE_PROFIL_MS = 10000;
+const _profilsAbsents = new Map();  // absence confirmée, jamais une erreur ni un profil de repli
+const _PROFIL_ABSENT_MS = 30000;
+const _PROFILS_ABSENTS_MAX = 128;
 let _profileCacheGeneration = 0;
 // Vidé à la déconnexion par purgeAccountScopedData (app-02). Le rechargement qui
 // suit emporterait ce cache de toute façon, mais il peut échouer ou tarder : les
@@ -4031,6 +4036,8 @@ function _clearProfileCache() {
   // avec les écritures du compte sortant.
   _ecritureSuiviEnCours = Object.create(null);
   _ecritureSuiviFinA = Object.create(null);
+  _lecturesProfil.clear();
+  _profilsAbsents.clear();
   if (typeof _feedCartesBrutes !== "undefined") _feedCartesBrutes = null;
   // La déconnexion peut tomber entre la lecture des interactions et la
   // résolution de leurs auteurs. Ces index appartiennent au lecteur sortant.
@@ -4048,30 +4055,82 @@ function _primeProfileCache(convs) {
   (convs || []).forEach(function(c) {
     // Jamais par-dessus une entrée déjà résolue : le nom gardé dans une
     // conversation est une COPIE, figée au moment où elle a été créée.
-    if (c.userId && c.userName && !_profileCache.has(c.userId)) {
+    // Sans profil joint, le fil stocke « Passionné ». Seul le serveur peut
+    // confirmer que c'est vraiment le nom de la personne.
+    if (c.userId && c.userName && c.userName !== "Passionné" && !_profileCache.has(c.userId)) {
       _profileCache.set(c.userId, { username: c.userName, emoji: c.userEmoji || "✨", color: c.userColor || "#8b5cf6" });
     }
   });
 }
 
-// Récupère un profil avec cache — zéro requête Supabase si déjà connu
+function _profilAnonyme() {
+  return { username: "Passionné", emoji: "✨", color: "#8b5cf6", photoUrl: null };
+}
+
+// Les messages d'un même expéditeur peuvent arriver ensemble avant que son
+// nom soit connu. Ils partagent la requête, jamais entre deux lecteurs.
 async function _fetchProfile(userId) {
   if (_profileCache.has(userId)) return _profileCache.get(userId);
+  const absence = _profilsAbsents.get(userId);
+  if (absence) {
+    if (absence.valide() && Date.now() < absence.expire) return _profilAnonyme();
+    _profilsAbsents.delete(userId);
+  }
+  let lecture = _lecturesProfil.get(userId);
+  if (!lecture || !lecture.valide()) {
+    lecture = { valide: _ciGardeLecture() };
+    _lecturesProfil.set(userId, lecture);
+    lecture.promesse = _lireProfilDistant(userId, lecture);
+  }
+  const profil = await lecture.promesse;
+  // La purge peut intervenir entre le retour réseau et la reprise de l'appelant.
+  return profil && lecture.valide() ? profil : _profilAnonyme();
+}
+
+async function _lireProfilDistant(userId, lecture) {
+  let minuteur;
   try {
-    const { data, error } = await supa.from("profiles").select("username,emoji,color,avatar_url").eq("id", userId).maybeSingle();
-    const repli = { username: "Passionné", emoji: "✨", color: "#8b5cf6", photoUrl: null };
+    let requete = supa.from("profiles").select("username,emoji,color,avatar_url").eq("id", userId);
+    const arret = typeof AbortController === "function" && typeof requete.abortSignal === "function" ? new AbortController() : null;
+    if (arret) requete = requete.abortSignal(arret.signal);
+    // Un transport bloqué ne doit retenir ni ce message ni tous les suivants.
+    // La limite s'applique aussi si le SDK n'honore pas l'annulation réseau.
+    const reponse = await Promise.race([
+      requete.maybeSingle(),
+      new Promise(resolve => {
+        minuteur = setTimeout(() => {
+          resolve(null);
+          if (arret) arret.abort();
+        }, _DELAI_LECTURE_PROFIL_MS);
+      }),
+    ]);
+    if (!reponse || !lecture.valide() || _lecturesProfil.get(userId) !== lecture) return null;
+    const { data, error } = reponse;
     // ⚠️ `error` n'était pas lu : une coupure réseau ou un refus RLS momentané
     // donnait `data` vide, et le repli anonyme était MIS EN CACHE. Toute la session
     // affichait alors « Passionné ✨ » sans photo pour cette personne, jusqu'au
     // rechargement — un incident d'une seconde empoisonnait l'affichage durablement.
     // On ne met en cache que ce qu'on a réellement obtenu.
-    if (error) { console.warn("profil " + userId + " :", error.message); return repli; }
-    const prof = data ? { username: data.username || "Passionné", emoji: data.emoji || "✨", color: data.color || "#8b5cf6", photoUrl: data.avatar_url || null } : repli;
+    if (error) { console.warn("profil " + userId + " :", error.message); return null; }
+    // Un profil supprimé ou masqué ne justifie pas une requête par message.
+    // Ne jamais inscrire « Passionné » comme identité : la visibilité peut changer.
+    if (data === null) {
+      if (_profilsAbsents.size >= _PROFILS_ABSENTS_MAX) _profilsAbsents.delete(_profilsAbsents.keys().next().value);
+      _profilsAbsents.set(userId, { valide: lecture.valide, expire: Date.now() + _PROFIL_ABSENT_MS });
+      return null;
+    }
+    if (!data) return null;
+    const prof = { username: data.username || "Passionné", emoji: data.emoji || "✨", color: data.color || "#8b5cf6", photoUrl: data.avatar_url || null };
     _profileCache.set(userId, prof);
     // Propage la photo partout (fil, profils, autres conversations).
-    try { if (data && typeof cacheRemoteProfile === "function") cacheRemoteProfile({ id: userId, username: data.username, emoji: data.emoji, color: data.color, avatar_url: data.avatar_url }); } catch(e) {}
+    try { if (typeof cacheRemoteProfile === "function") cacheRemoteProfile({ id: userId, username: data.username, emoji: data.emoji, color: data.color, avatar_url: data.avatar_url }); } catch(e) {}
     return prof;
-  } catch(e) { return { username: "Passionné", emoji: "✨", color: "#8b5cf6", photoUrl: null }; }
+  } catch(e) { return null; }
+  finally {
+    clearTimeout(minuteur);
+    // Une ancienne réponse ne doit pas enlever le travail du nouveau compte.
+    if (_lecturesProfil.get(userId) === lecture) _lecturesProfil.delete(userId);
+  }
 }
 
 function deduplicateConversations(convs) {

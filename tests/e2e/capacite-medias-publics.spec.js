@@ -57,6 +57,154 @@ test("Bobines : seule la vidéo courante reçoit une source, fermeture libère l
   expect(await page.locator("#reelsList video[src]").count()).toBe(0);
 });
 
+async function preparerAffiches(page) {
+  const demandes = new Set();
+  await page.route("**/__affiche__/*.gif", route => {
+    demandes.add(path.basename(new URL(route.request().url()).pathname));
+    return route.fulfill({ contentType: "image/gif", body: Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64") });
+  });
+  await preparer(page, { autoplay: true, dataEco: false });
+  await page.evaluate(() => {
+    // Les vidéos du banc sont des adresses témoins sans fichier derrière.
+    window._reelVideoError = () => {};
+    state.userPosts.forEach((p, i) => { p.poster = location.origin + "/__affiche__/" + i + ".gif"; });
+  });
+  return demandes;
+}
+
+for (const geste of ["défilement animé", "balayage rapide"]) {
+  test("Bobines sobres : seules les affiches courante et suivante sont demandées après " + geste, async ({ page }) => {
+    const demandes = await preparerAffiches(page);
+    await page.evaluate(() => openReels());
+    await expect.poll(() => [...demandes].sort()).toEqual(["0.gif", "1.gif"]);
+    await expect(page.locator("#reelsList video[poster]")).toHaveCount(2);
+    await page.evaluate(async geste => {
+      const cartes = document.querySelectorAll("#reelsList .reel-item");
+      if (geste === "défilement animé") cartes[18].scrollIntoView({ behavior: "smooth" });
+      else {
+        // Une carte par image. Au milieu, la position se répète une fois,
+        // comme lors d'une saccade, sans que le geste soit terminé.
+        for (let i = 1; i <= 18; i++) {
+          await new Promise(resolve => requestAnimationFrame(resolve));
+          cartes[i].scrollIntoView({ behavior: "instant" });
+          if (i === 9) await new Promise(resolve => requestAnimationFrame(resolve));
+        }
+      }
+    }, geste);
+    await expect(page.locator("#reelsList video[src]")).toHaveAttribute("src", /\/18\.webm$/);
+    await expect.poll(() => [...demandes].sort()).toEqual(["0.gif", "1.gif", "18.gif", "19.gif"]);
+    await expect(page.locator("#reelsList video[poster]")).toHaveCount(4);
+    expect(await page.evaluate(() => __lecturesPubliques.map(src => src.split("/").pop()))).toEqual(["0.webm", "18.webm"]);
+    await page.evaluate(() => closeReels());
+    await expect(page.locator("#reelsList .reel-item")).toHaveCount(0);
+  });
+}
+
+test("Bobines sobres : un accès direct lance la cible et prépare uniquement celle qui suit", async ({ page }) => {
+  const demandes = await preparerAffiches(page);
+  expect(await page.evaluate(() => openReelById("media_capacite_18"))).toBe(true);
+  await expect(page.locator("#reelsList video[src]")).toHaveAttribute("src", /\/18\.webm$/);
+  // buildReels épingle la cible en tête. L'ancienne première devient la suivante.
+  await expect.poll(() => [...demandes].sort()).toEqual(["0.gif", "18.gif"]);
+  await expect(page.locator("#reelsList video[poster]")).toHaveCount(2);
+  expect(await page.evaluate(() => __lecturesPubliques.map(src => src.split("/").pop()))).toEqual(["18.webm"]);
+});
+
+test("Bobines sobres : la prochaine carte annonce le bon choix sonore avant sa lecture", async ({ page }) => {
+  await preparer(page, { autoplay: true, dataEco: false });
+  const etats = await page.evaluate(() => {
+    openReels();
+    const suivante = document.querySelector('#reelsList [data-reel-idx="1"]');
+    const bouton = suivante.querySelector(".reel-sound-btn");
+    const lire = () => [bouton.textContent, bouton.getAttribute("aria-label"), suivante.querySelector("video").hasAttribute("src")];
+    toggleReelsSound();
+    const sansSon = lire();
+    toggleReelsSound();
+    return [sansSon, lire()];
+  });
+  expect(etats).toEqual([["🔇", "Activer le son", false], ["🔊", "Couper le son", false]]);
+});
+
+test("Bobines sobres : aucun travail de pause sur les vidéos inactives ni relance tardive", async ({ page }) => {
+  await preparer(page, { autoplay: true, dataEco: false });
+  const bilan = await page.evaluate(() => {
+    const pauses = [];
+    const pause = HTMLMediaElement.prototype.pause;
+    HTMLMediaElement.prototype.pause = function () {
+      if (this.closest("#reelsList")) pauses.push(this.getAttribute("src"));
+      return pause.call(this);
+    };
+    openReels();
+    const premiere = document.querySelector("#reelsList video");
+    const auDepart = pauses.length;
+    reelsState.current = 1; playReelAt(1);
+    const apresGeste = pauses.length;
+    reelVideoFallback(premiere, "/secours.webm");
+    const seconde = document.querySelectorAll("#reelsList video")[1];
+    closeReels();
+    reelVideoFallback(seconde, "/secours.webm");
+    return { auDepart, apresGeste, fermeture: pauses.length, lectures: __lecturesPubliques.length };
+  });
+  expect(bilan).toEqual({ auDepart: 0, apresGeste: 1, fermeture: 2, lectures: 2 });
+});
+
+test("Bobines sobres : photos à la demande en économie et en délestage, sans détour pour le privé", async ({ page }) => {
+  await preparer(page, { autoplay: true, dataEco: true });
+  const etapes = await page.evaluate(() => {
+    state.userPosts.forEach((p, i) => {
+      p.type = "photo"; delete p.video;
+      p.image = location.origin + "/__affiche__/" + i + ".gif";
+    });
+    const privee = "https://media.passio.invalid/private-media/posts/source/00000000-0000-4000-8000-000000000001/original";
+    state.userPosts[28].image = privee;
+    Object.assign(state.userPosts[29], { type: "video", poster: privee, video: privee, image: null });
+    openReels();
+    const images = () => [...document.querySelectorAll("#reelsList img.reel-media[src]")].map(img => img.getAttribute("src").split("/").pop());
+    const ouverture = images();
+    reelsState.current = 8; playReelAt(8);
+    const economie = images();
+    saveConfig({ content: { dataEco: false } });
+    window.__delestageNiveau = () => 1;
+    reelsState.current = 12; playReelAt(12);
+    const surcharge = images();
+    window.__delestageNiveau = () => 0;
+    reelsState.current = 22; playReelAt(22);
+    const normal = images();
+    Object.defineProperty(navigator, "connection", { configurable: true, value: { effectiveType: "2g" } });
+    reelsState.current = 24; playReelAt(24);
+    const lent = images();
+    Object.defineProperty(navigator, "connection", { value: { saveData: true } });
+    reelsState.current = 26; playReelAt(26);
+    const limite = images();
+    const image = document.querySelector("#reelsList img[data-pmp-src]");
+    const video = document.querySelector("#reelsList video[data-pmp-poster]");
+    return { ouverture, economie, surcharge, normal, lent, limite, prive: !!image && !!video && !image.hasAttribute("src") && !video.hasAttribute("poster") };
+  });
+  expect(etapes.ouverture).toEqual(["0.gif"]);
+  expect(etapes.economie).toEqual(["0.gif", "8.gif"]);
+  expect(etapes.surcharge).toEqual(["0.gif", "8.gif", "12.gif"]);
+  expect(etapes.normal).toEqual(["0.gif", "8.gif", "12.gif", "22.gif", "23.gif"]);
+  expect(etapes.lent).toEqual([...etapes.normal, "24.gif"]);
+  expect(etapes.limite).toEqual([...etapes.lent, "26.gif"]);
+  expect(etapes.prive).toBe(true);
+});
+
+test("Bobines sobres : la fin du lecteur coupe la vidéo et le retour reprend la carte", async ({ page }) => {
+  await preparer(page, { autoplay: true, dataEco: false });
+  await page.evaluate(() => {
+    window._reelVideoError = () => {};
+    state.userPosts.length = 1;
+    openReels();
+  });
+  const video = page.locator("#reelsList video");
+  await expect(video).toHaveAttribute("src", /\/0\.webm$/);
+  await page.evaluate(() => document.querySelector("#reelsList .reels-fin").scrollIntoView());
+  await expect(page.locator("#reelsList video[src]")).toHaveCount(0);
+  await page.evaluate(() => document.querySelector("#reelsList .reel-item").scrollIntoView());
+  await expect(video).toHaveAttribute("src", /\/0\.webm$/);
+  expect(await page.evaluate(() => reelsState.viewedSinceOpen)).toBe(0);
+});
+
 test("Fil et détail : lire reste un geste explicite, même avec autoplay activé", async ({ page }) => {
   await preparer(page, { autoplay: true, dataEco: false });
   await page.evaluate(() => {
