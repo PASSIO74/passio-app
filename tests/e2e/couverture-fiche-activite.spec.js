@@ -17,10 +17,25 @@ async function poserActivites(page, activites) {
     }));
     state.seed.events = events;
     state.userEvents = [];
+    // ⚠️ LA CARTE EST PEINTE PAR LE FIL, PLUS ÉCRITE À LA MAIN DANS `#feedList` (2026-12-23).
+    // Ce test posait `#feedList.innerHTML` lui-même, après avoir remplacé `state.seed.events`.
+    // Or les exemples du fil portent un `eventId` (e1, e2, e3…) : leurs sorties venaient de
+    // disparaître, `_sortieFilEnAttente` les mettait en attente, et `_lireSortiesFil` — une
+    // lecture par sortie, puis `_feedDomSig = null; renderFeed()` — REPEIGNAIT tout le fil
+    // environ 400 ms plus tard. La carte posée à la main n'appartenait à personne : elle
+    // partait avec ce repeint, pour de bon. Le clic gagnait cette course d'une centaine de
+    // millisecondes sur une machine au repos, et la perdait sur un runner chargé (« element
+    // was detached from the DOM », trois passages de CI sur huit le 23/12, dont une tranche
+    // rouge aux trois essais). Mesuré : le clic retardé de 300 ms échoue à tous les coups.
+    // Le test possède maintenant TOUT ce que le fil montre — aucune publication d'exemple,
+    // donc aucune sortie orpheline à relire — et ses cartes viennent de la fabrique de
+    // l'application (`_postActiviteAuFil`, celle du partage d'une activité) : un repeint
+    // les rend, il ne les emporte plus.
+    state.seed.posts = [];
+    state.supabasePosts = [];
+    state.userPosts = events.map(ev => _postActiviteAuFil(ev, "Audit QA", "post_1227_" + ev.id));
+    window._feedDomSig = null;
     goTo("feed");
-    document.getElementById("feedList").innerHTML = events.map(ev =>
-      carteActiviteFilHTML({ sharedReelData: { kind: "event", id: ev.id } })
-    ).join("");
   }, activites);
 }
 
@@ -60,6 +75,12 @@ for (const [width, height] of dimensions) {
         body: `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="100%" height="100%" fill="#667085"/><rect y="25%" width="100%" height="50%" fill="#dc2626"/></svg>` }));
       await poserActivites(page, [{ id, coverUrl }]);
       const carte = page.locator("#feedList .post-activite");
+      await expect(carte.locator("img.post-activite-photo")).toHaveJSProperty("naturalWidth", w);
+      // Le fil se repeint quand il veut (lecture de sorties, filets, tranche de cinq minutes) :
+      // on le provoque ICI, au lieu d'espérer qu'il n'arrive pas avant le clic. Une carte qui
+      // n'appartiendrait pas au fil disparaît à cette ligne, à tous les coups — plus une fois sur
+      // huit selon la charge du runner.
+      await page.evaluate(() => { window._feedDomSig = null; renderFeed(); });
       await expect(carte.locator("img.post-activite-photo")).toHaveJSProperty("naturalWidth", w);
       await carte.click();
       await expect(page.locator("#eventDetailPage")).toBeVisible();
