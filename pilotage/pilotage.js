@@ -19,7 +19,7 @@
   // et l'écran montrerait sinon un vieux vert comme s'il était d'aujourd'hui.
   const PERIME_MS = 3 * 60e3;
   // Les seules adresses qu'un bouton « Régler » peut ouvrir (PAGES_REGLAGE, _shared/pilotage.js).
-  const LIENS_SURS = /^https:\/\/(github\.com|supabase\.com\/dashboard|app\.netlify\.com|app\.brevo\.com|passio-app\.netlify\.app)\//;
+  const LIENS_SURS = /^https:\/\/(github\.com|supabase\.com\/dashboard|app\.netlify\.com|app\.brevo\.com|dashboard\.stripe\.com|passio-app\.netlify\.app)\//;
   let derniere = 0, enCours = false, compte = null, gestesGithub = false, erreursLecture = {};
 
   // ─── Nœuds ────────────────────────────────────────────────────────────────

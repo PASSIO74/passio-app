@@ -222,13 +222,15 @@ export function compterParGenre(...listes) {
 /**
  * Une migration qui ne touche qu'à des LIGNES (une purge, un message, un lot de passions) ne laisse aucun écart
  * de structure. Ses tables TEMPORAIRES non plus : une réparation s'en sert, elles meurent avec la transaction. PUR.
+ * ⚠️ Un `execute` construit son ordre à l'exécution : on ne sait pas ce qu'il écrit, donc il compte (23/12 : une
+ * fonction réécrite par `execute replace(pg_get_functiondef(…))` est partie en production sans passer par la copie).
  */
 export function porteStructure(sql) {
   const TEMPORAIRE = /\bcreate\s+(?:(?:global|local)\s+)?temp(?:orary)?\s+table\s+(?:if\s+not\s+exists\s+)?(?:pg_temp\.)?"?(\w+)"?/gi;
   let s = String(sql).replace(/\/\*[\s\S]*?\*\//g, " ").replace(/--[^\n]*/g, " ").replace(/\bon\s+commit\s+(?:drop|delete\s+rows|preserve\s+rows)\b/gi, " ");
   for (const [, nom] of [...s.matchAll(TEMPORAIRE)]) s = s.replace(new RegExp(`\\bdrop\\s+table\\s+(?:if\\s+exists\\s+)?(?:pg_temp\\.)?"?${nom}"?(?!\\w)(?!\\s*,)`, "gi"), " ");
   s = s.replace(TEMPORAIRE, " ");
-  return /\b(create|alter|drop|grant|revoke|comment\s+on|cron\.\w+|storage\.buckets|access_policies)\b/i.test(s);
+  return /\b(create|alter|drop|grant|revoke|comment\s+on|execute|cron\.\w+|storage\.buckets|access_policies)\b/i.test(s);
 }
 /** Chaque migration d'une liste → `structure` : `false` si son fichier ne touche que des lignes, `null` si on ne sait pas. */
 export async function annoter(liste, lireMigration) {

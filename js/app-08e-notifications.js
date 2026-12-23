@@ -747,6 +747,8 @@ function clickNotif(id, ligne) {
 //  message                       → la conversation
 function openNotifTarget(n) {
   if (!n) return;
+  // Un remboursement attend un geste de l'organisateur : ses paiements, même si l'activité n'existe plus.
+  if (/^n_pi_pay[ao]_/.test(String(n.id || "")) && window.PassioPaiements) { PassioPaiements.ouvrirRecettes(n.refId); return; }
   // Un j'aime / une réaction / un commentaire sur une ACTIVITÉ ouvre sa fiche (sujet 133).
   if (_notifViseActivite(n)) {
     if (!_ouvrirLienActivite(n.refId, null, { relire: !!window._supaReal, fermerModale: true })) {

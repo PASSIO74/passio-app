@@ -41,6 +41,7 @@ import * as M_POLITIQUE from "../../supabase/functions/_shared/politique-autonom
 import * as M_BATTEMENT from "../../supabase/functions/_shared/battement.js";
 import * as M_RECEPTION from "../../supabase/functions/_shared/reception.js";
 import * as M_APPELS from "../../supabase/functions/_shared/appels.js";
+import * as M_STRIPE from "../../supabase/functions/_shared/stripe.js";
 
 const SOURCE = fs.readFileSync("supabase/functions/pilotage/index.ts", "utf8");
 const { COMMENTAIRE_CONFIER, PREFIXE_REPARATION, TITRE_PAUSE, REPARATIONS_MAX, EVT_GESTE } = M_PILOTAGE;
@@ -96,7 +97,7 @@ const MODULES = {
   "../_shared/confirmations.js": M_CONFIRMATIONS,
   "../_shared/reglages.js": M_REGLAGES, "../_shared/autonomie.js": M_AUTONOMIE, "../_shared/parcours.js": M_PARCOURS,
   "../_shared/politique-autonomie.js": M_POLITIQUE, "../_shared/battement.js": M_BATTEMENT, "../_shared/reception.js": M_RECEPTION,
-  "../_shared/appels.js": M_APPELS,
+  "../_shared/appels.js": M_APPELS, "../_shared/stripe.js": M_STRIPE,
 };
 
 // ─── Le réseau : GitHub, Netlify, release.json — rien d'autre ne répond ─────
@@ -2468,3 +2469,182 @@ test("T3-q les réécritures « pour les seuls codes » sont marquées et écart
   assert.deepEqual(e2.corps.historique.map((x) => x.dispo), [true, false, true]);
 });
 
+
+// ═══ L'ARGENT DÛ — une activité qui n'aura pas lieu (2026-12-23) ════════════
+
+/** Stripe, en plus du réseau du banc : note chaque remboursement demandé, répond ce que l'exercice a prévu. */
+function avecStripe(repondre) {
+  const reseau = globalThis.fetch, demandes = [];
+  globalThis.fetch = async (entree, init = {}) => {
+    const url = new URL(typeof entree === "string" ? entree : entree.url);
+    if (url.hostname !== "api.stripe.com") return reseau(entree, init);
+    assert.equal(url.pathname, "/v1/refunds", "la veille ne demande à Stripe que des remboursements");
+    // Refusé : elle relit ce que Stripe a rendu de ce paiement. Rien.
+    if (init.method === "GET") return rep({ object: "list", data: [] });
+    const p = Object.fromEntries(new URLSearchParams(init.body));
+    demandes.push({ intention: p.payment_intent, compte: init.headers["Stripe-Account"], commission: p.refund_application_fee, cle: init.headers.Authorization });
+    const refus = repondre(p.payment_intent);
+    return refus ? rep({ error: { code: refus } }, 400) : rep({ id: "re_1", status: "succeeded" });
+  };
+  return { demandes, fermer: () => { globalThis.fetch = reseau; } };
+}
+const placeDue = (n, extra = {}) => ({ id: "pay_" + n, event_id: "ev", user_id: "u" + n, statut: "paye", montant_centimes: 1500, stripe_payment_intent: "pi_" + n, stripe_account_id: "acct_o",
+  a_rendre_le: ilYa(10 * 60e3), maj: ilYa((60 - n) * 60e3), rembourse_le: null, ...extra });
+const places = () => banc.base.table("event_paiements").map((l) => l.id.slice(4) + ":" + l.statut).join(" ");
+const STRIPE = { STRIPE_SECRET_KEY: "sk_test_banc" };
+
+test("P-a la veille rend l'argent dû, en entier, sur le compte de l'organisateur — et rien d'autre ; un second passage ne rend rien deux fois", async () => {
+  await monter({ env: STRIPE, battement: false });
+  banc.base.semer("event_paiements", [placeDue(1), placeDue(2, { a_rendre_le: null }), placeDue(3, { statut: "en_cours" }), placeDue(4, { statut: "rembourse" }), placeDue(5, { stripe_account_id: "acct_autre" })]);
+  const s = avecStripe(() => null);
+  try {
+    assert.equal((await veille()).status, 200);
+    assert.deepEqual(s.demandes, [{ intention: "pi_1", compte: "acct_o", commission: "true", cle: "Bearer sk_test_banc" }, { intention: "pi_5", compte: "acct_autre", commission: "true", cle: "Bearer sk_test_banc" }]);
+    assert.equal(places(), "1:rembourse 2:paye 3:en_cours 4:rembourse 5:rembourse");
+    assert.ok(banc.base.table("event_paiements")[0].rembourse_le);
+    const [b] = evenements(BATTEMENT);
+    assert.equal(b.properties.gestes.remboursements, "fait");
+    await passageSuivant(); await veille();
+    assert.equal(s.demandes.length, 2, "rendu une fois");
+    // Réactivée pendant que la veille règle la place d'avant : elle ne doit plus rien, rien ne part.
+    banc.base.semer("event_paiements", [placeDue(6), placeDue(7)]);
+    s.fermer();
+    const s2 = avecStripe((pi) => { if (pi === "pi_6") banc.base.table("event_paiements").find((l) => l.id === "pay_7").a_rendre_le = null; return null; });
+    try {
+      await passageSuivant(); await veille();
+      assert.deepEqual(s2.demandes.map((d) => d.intention), ["pi_6"]);
+      assert.match(places(), /6:rembourse 7:paye$/);
+      // Dix places payées qui ne doivent rien, plus anciennes que la nôtre, ne prennent pas son tour.
+      banc.base.semer("event_paiements", [...Array.from({ length: 10 }, (_, i) => placeDue(i + 20, { a_rendre_le: null, maj: ilYa(9 * 864e5) })), placeDue(8)]);
+      await passageSuivant(); await veille();
+      assert.equal(s2.demandes.at(-1).intention, "pi_8");
+      // Le temps imparti dépassé, le reste attend le passage suivant : la veille a d'autres choses à surveiller.
+      banc.base.semer("event_paiements", [placeDue(9)]);
+      const avant = s2.demandes.length;
+      assert.deepEqual(await M_STRIPE.rendreLesPlaces(banc.base.client(ENV.SUPABASE_URL, ENV.SUPABASE_SERVICE_ROLE_KEY), STRIPE.STRIPE_SECRET_KEY, { budgetMs: -1 }), { dues: 1, rendues: 0, refusees: 0 });
+      assert.equal(s2.demandes.length, avant);
+    } finally { s2.fermer(); }
+  } finally { s.fermer(); }
+});
+
+test("P-b Stripe refuse : la place reste due, elle passe en fin de file, les autres sont rendues ; au bout d'une heure, une ligne « à faire » mène à Stripe", async () => {
+  await monter({ env: STRIPE, battement: false });
+  banc.base.semer("event_paiements", [placeDue(1), ...Array.from({ length: 11 }, (_, i) => placeDue(i + 2))]);
+  const s = avecStripe((pi) => (pi === "pi_1" ? "insufficient_funds" : null));
+  try {
+    await veille();
+    assert.equal(s.demandes.length, M_POLITIQUE.POLITIQUE.runbooks.rembourser_places.limites.parTour, "un lot borné par la politique");
+    assert.equal(s.demandes[0].intention, "pi_1", "la plus ancienne d'abord");
+    assert.equal(banc.base.table("event_paiements").filter((l) => l.statut === "paye").length, 3);
+    await passageSuivant(); await veille();
+    assert.equal(s.demandes.at(-1).intention, "pi_1", "refusée, elle est repassée derrière les autres");
+    assert.equal(banc.base.table("event_paiements").filter((l) => l.statut === "paye").map((l) => l.id).join(), "pay_1");
+    let e = await appeler({ action: "etat" });
+    assert.equal(ligneAFaire(e, "paiements:rendre"), null, "dix minutes : la veille s'en occupe encore");
+    assert.equal(e.corps.verdict.couleur, "vert");
+    banc.base.table("event_paiements")[0].a_rendre_le = ilYa(2 * 3600e3);
+    e = await appeler({ action: "etat" });
+    const l = ligneAFaire(e, "paiements:rendre");
+    assert.equal(l.titre, "Un remboursement n'aboutit pas");
+    assert.deepEqual(l.gestes, [{ libelle: "Régler", principal: true, ouvrir: M_PILOTAGE.PAGES_REGLAGE.stripe }]);
+    assert.equal(e.corps.verdict.couleur, "orange");
+    assert.ok(e.corps.verdict.raisons.includes("un remboursement n'aboutit pas"));
+    assert.doesNotMatch(JSON.stringify(e.corps), /pay_1|pi_1|acct_o/, "ni place, ni paiement, ni compte à l'écran");
+    // La banque d'un participant a rejeté son remboursement : l'organisation a trois jours pour le rendre autrement et
+    // le noter ; un mois après, c'est entre eux.
+    banc.base.semer("event_paiements", [[2, 1], [4, 2], [29, 3], [31, 4]].map(([jours, n]) => placeDue(n + 90, { a_rendre_le: null, remboursement: "echoue", remboursement_le: ilYa(jours * 864e5) })));
+    // Celui qui attend le solde de l'organisateur n'appelle personne : il partira, ou il échouera.
+    banc.base.semer("event_paiements", [placeDue(99, { a_rendre_le: null, statut: "rembourse", remboursement: "attend", remboursement_le: ilYa(9 * 864e5) })]);
+    assert.equal(ligneAFaire(await appeler({ action: "etat" }), "paiements:rendre").titre, "3 remboursements n'aboutissent pas");
+    // L'orange ne sonne pas : personne ne règle cela en pleine nuit.
+    await passageSuivant(); await veille();
+    assert.equal(banc.pushes.length, 0);
+    assert.equal(etats().at(-1).properties.couleur, "orange");
+  } finally { s.fermer(); }
+});
+
+test("P-b bis un remboursement qui attend un solde se relit chez Stripe une fois par jour, même si son message s'est perdu", async () => {
+  await monter({ env: STRIPE, battement: false });
+  const attend = (n, jours) => placeDue(n, { statut: "rembourse", rembourse_le: ilYa(9 * 864e5), a_rendre_le: null, remboursement: "attend", remboursement_le: ilYa(9 * 864e5), maj: ilYa(jours * 864e5) });
+  banc.base.semer("event_paiements", [attend(1, 2), attend(2, 3), attend(3, 0.5), attend(4, 4), placeDue(5, { statut: "rembourse", a_rendre_le: null, maj: ilYa(9 * 864e5) })]);
+  const lignes = () => banc.base.table("event_paiements").map((l) => [l.statut, l.remboursement ?? null].join(" ").trim());
+  // Chez Stripe : le 1 est parti, le 2 a été annulé, le 4 attend toujours.
+  const chez = { pi_1: { status: "succeeded" }, pi_2: { status: "canceled" }, pi_3: { status: "succeeded" }, pi_4: { status: "pending", pending_reason: "insufficient_funds" } };
+  const reseau = globalThis.fetch, lues = [];
+  let panne = true;
+  globalThis.fetch = async (entree, init = {}) => {
+    const url = new URL(typeof entree === "string" ? entree : entree.url);
+    if (url.hostname !== "api.stripe.com") return reseau(entree, init);
+    assert.deepEqual([init.method, url.pathname, init.headers["Stripe-Account"]], ["GET", "/v1/refunds", "acct_o"], "relire, jamais redemander");
+    const pi = url.searchParams.get("payment_intent");
+    lues.push(pi);
+    return panne ? rep({ error: { code: "api_error" } }, 500) : rep({ object: "list", data: [{ amount: 1500, ...chez[pi] }] });
+  };
+  try {
+    await veille();
+    assert.deepEqual(lues, ["pi_4", "pi_2", "pi_1"], "celles d'hier, la plus ancienne d'abord");
+    assert.deepEqual(lignes(), ["rembourse attend", "rembourse attend", "rembourse attend", "rembourse attend", "rembourse"], "Stripe en panne : rien ne change");
+    // Leur tour ne revient que demain.
+    await passageSuivant(); await veille();
+    assert.equal(lues.length, 3);
+    for (const l of banc.base.table("event_paiements")) l.maj = ilYa(864e5 + 60e3);
+    panne = false;
+    await passageSuivant(); await veille();
+    assert.deepEqual(lignes(), ["rembourse", "paye echoue", "rembourse", "rembourse attend", "rembourse"]);
+    // Rien d'autre à faire de la journée ; et un tour qui a dépensé son temps n'en prend pas davantage.
+    const n = lues.length;
+    await passageSuivant(); await veille();
+    assert.equal(lues.length, n);
+    banc.base.table("event_paiements")[3].maj = ilYa(2 * 864e5);
+    await M_STRIPE.rendreLesPlaces(banc.base.client(ENV.SUPABASE_URL, ENV.SUPABASE_SERVICE_ROLE_KEY), STRIPE.STRIPE_SECRET_KEY, { budgetMs: -1 });
+    assert.equal(lues.length, n);
+    // Plus d'un lot : les dernières passent au tour suivant, pas demain.
+    banc.base.semer("event_paiements", Array.from({ length: 10 }, (_, i) => attend(i + 10, 1.5)));
+    for (let i = 10; i < 20; i++) chez["pi_" + i] = chez.pi_4;
+    await passageSuivant(); await veille();
+    assert.equal(lues.length, n + 10);
+    await passageSuivant(); await veille();
+    assert.equal(lues.length, n + 11);
+  } finally { globalThis.fetch = reseau; }
+});
+
+test("P-c sans clé Stripe, sans la migration, ou Stripe en panne : rien n'est rendu, rien ne casse, l'alerte part quand même", async () => {
+  await monter();
+  banc.base.semer("event_paiements", [placeDue(1)]);
+  let s = avecStripe(() => { throw new Error("Stripe ne devait pas être appelé"); });
+  try { await veille(); assert.equal(s.demandes.length, 0); assert.equal(places(), "1:paye"); } finally { s.fermer(); }
+  // La politique coupée (observation) : la dette attend, et le battement dit pourquoi.
+  await monter({ env: STRIPE, battement: false });
+  banc.base.semer("event_paiements", [placeDue(1)]);
+  const observation = { ...M_POLITIQUE, POLITIQUE: { ...M_POLITIQUE.POLITIQUE, mode: "observation" } };
+  banc.gestionnaire = await chargerFonction(SOURCE, { modules: { ...MODULES, "../_shared/politique-autonomie.js": observation }, env: (n) => banc.env[n] });
+  s = avecStripe(() => { throw new Error("Stripe ne devait pas être appelé"); });
+  try {
+    await veille();
+    assert.deepEqual([s.demandes.length, places(), evenements(BATTEMENT)[0].properties.gestes.remboursements], [0, "1:paye", "politique:observation"]);
+  } finally { s.fermer(); }
+  await monter({ env: STRIPE, battement: false });
+  banc.base.panne = (q) => (q.table === "event_paiements" ? { code: "42703", message: "column event_paiements.a_rendre_le does not exist" } : null);
+  s = avecStripe(() => null);
+  try {
+    await veille();
+    const [b] = evenements(BATTEMENT);
+    assert.equal(b.properties.gestes.remboursements, "migration absente");
+    const e = await appeler({ action: "etat" });
+    assert.deepEqual(e.corps.nonLus, []);
+    assert.equal(e.corps.verdict.couleur, "vert");
+  } finally { s.fermer(); }
+  // La base refuse cette lecture : le geste le dit au battement, et un problème sonne comme d'habitude.
+  await monter({ env: STRIPE, battement: false });
+  banc.base.panne = (q) => (q.table === "event_paiements" ? { code: "57014", message: "timeout" } : null);
+  banc.gh.runs["deploy.yml"] = [run({ conclusion: "failure", id: 95, le: ilYa(60e3) })];
+  s = avecStripe(() => null);
+  try {
+    await veille();
+    const [b] = evenements(BATTEMENT);
+    assert.match(b.properties.gestes.remboursements, /^erreur:/);
+    assert.equal(banc.pushes.length, 2);
+    const e = await appeler({ action: "etat" });
+    assert.ok(e.corps.nonLus.includes("placesDues"));
+  } finally { s.fermer(); }
+});

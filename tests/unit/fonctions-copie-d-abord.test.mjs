@@ -177,7 +177,7 @@ function jouerScript({ scenario = {}, sansFonctions = false, passages = 1 }) {
     const git = (...a) => { const r = spawnSync("git", ["-c", "user.name=banc", "-c", "user.email=banc@passio.invalid", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=", ...a], { cwd: depot, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
     git("init", "-q", "-b", "main"); git("add", "-A"); git("commit", "-q", "-m", "A");
     const A = git("rev-parse", "HEAD");
-    fs.appendFileSync(path.join(depot, "supabase/functions/_shared/paiements.js"), "\n// banc\n");
+    fs.appendFileSync(path.join(depot, "supabase/functions/paiements/index.ts"), "\n// banc\n");
     fs.appendFileSync(path.join(depot, "supabase/functions/_shared/medias-proteges.js"), "\n// banc\n");
     git("add", "-A"); git("commit", "-q", "-m", "B");
     const B = git("rev-parse", "HEAD");

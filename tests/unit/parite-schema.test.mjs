@@ -116,6 +116,8 @@ test("une migration de données seules ne date pas un écart : une purge vieille
   }
   for (const f of ["migration_vrais_noms_2026-12-16.sql", "migration_purge_historique_taches_2026-12-21.sql"]) assert.equal(porteStructure(lire(f)), true, f);
   assert.equal(porteStructure("insert into storage.buckets values ('x')"), true, "un seau est comparé comme une structure");
+  // Un ordre construit à l'exécution peut tout écrire : il passe par la copie d'abord (23/12, l'export des paiements).
+  assert.equal(porteStructure("do $$ begin execute replace(pg_get_functiondef('f()'::regprocedure), 'a', 'b'); end $$;"), true);
 });
 
 test("la ligne : un verdict et des comptages, aucun nom d'élément", () => {

@@ -327,6 +327,9 @@ export function suiviRelance(demandeLe, run, maintenant = Date.now()) {
 const fmtHeureMinute = new Intl.DateTimeFormat("fr-FR", { timeZone: "Europe/Paris", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 /** « 08:54 », heure de Paris ; « ? » pour une date illisible. */
 export const heureMinute = (v) => { const t = dateUtc(v); return Number.isFinite(t) ? fmtHeureMinute.format(new Date(t)) : "?"; };
+/** De l'argent dû à des participants, qui n'arrive pas (`lirePlacesDues`, pilotage/index.ts). */
+export const titrePlacesDues = (n) => (Number(n) > 1 ? Number(n) + " remboursements n'aboutissent pas" : "Un remboursement n'aboutit pas");
+
 /**
  * Le verdict en une phrase et une couleur. Seuils volontairement simples :
  * ils se lisent, se contestent et se changent ici, pas dans l'écran.
@@ -425,6 +428,8 @@ export function verdict(e) {
   if (veille) orange.push("la veille signale un problème");
   const signal = Number(e && e.signalements && e.signalements.ouverts) || 0;
   if (signal) orange.push(`${signal} signalement(s) à traiter`);
+  // L'argent qu'on doit depuis plus d'une heure (2026-12-23) : la veille l'essaie toutes les 5 min, Stripe refuse.
+  if (Number(e && e.placesDues) > 0) orange.push(minuscule(titrePlacesDues(e.placesDues)));
   // Pas pendant la PAUSE du pilote (contre-revue de #1007) : `aFaire` taisait déjà la ligne, et le
   // filet recréait un « Régler » qui relançait un passage aussitôt arrêté par la pause.
   if (!gh.pause && runs.sentinelle && runs.sentinelle.le && Date.now() - Date.parse(runs.sentinelle.le) > SENTINELLE_MUETTE_MS) orange.push(TITRE_SENTINELLE_MUETTE.charAt(0).toLowerCase() + TITRE_SENTINELLE_MUETTE.slice(1));
@@ -580,6 +585,7 @@ export const PAGES_REGLAGE = Object.freeze({
   calcul: "https://supabase.com/dashboard/project/njkiyoklssvefstljemx/settings/compute-and-disk",
   netlify: "https://app.netlify.com/",
   brevo: "https://app.brevo.com/",
+  stripe: "https://dashboard.stripe.com/connect/accounts/overview",
   cron: "https://supabase.com/dashboard/project/njkiyoklssvefstljemx/integrations/cron/jobs",
   logsPilotage: "https://supabase.com/dashboard/project/njkiyoklssvefstljemx/functions/pilotage/logs",
   // Les mises en ligne (deploy.yml n'a pas de `workflow_dispatch` : une exécution annulée se rejoue sur GitHub).
@@ -1125,6 +1131,14 @@ export function aFaire(d, maintenant = Date.now()) {
     if (encours) ajoute({ ...base, prio: 1, enCours: true, quoi: enVol(srV) ? quoiVol(srV, "La surveillance") : "La surveillance vérifie." });
     else if (verifiee) ajoute({ ...base, prio: 2, quoi: "La surveillance vient de vérifier." });
     else ajoute({ ...base, prio: pannes >= 5 ? 0 : 1, quoi: quoiRate(srV, "La surveillance vérifie tout."), gestes: relancer("veille") });
+  }
+  // De l'argent dû à des participants : ni la machine ni le pilote ne peuvent le prendre sur le compte de
+  // l'organisateur. Le bouton mène là où ça se voit (son compte est vide, bloqué ou fermé).
+  const dues = Number(d && d.placesDues) || 0;
+  if (dues > 0) {
+    ajoute({ id: "paiements:rendre", prio: 1, etiquette: "Argent", titre: titrePlacesDues(dues), quoi: "Ouvre Stripe : l'argent dû à un participant n'arrive pas.",
+      reference: "Soit Stripe refuse depuis plus d'une heure (la veille réessaie toutes les 5 minutes) : le compte de l'organisateur dit pourquoi, solde insuffisant, compte limité ou fermé. Soit un remboursement accepté a échoué ensuite, il y a plus de trois jours (carte fermée, solde resté vide, annulé dans Stripe) : l'organisateur doit rendre l'argent autrement, puis le noter dans « Paiements ».",
+      gestes: [{ libelle: REGLER, principal: true, ouvrir: PAGES_REGLAGE.stripe }] });
   }
   // La Sentinelle muette (les crons de GitHub ne sont pas une garantie). Pas si le pilote l'a mise en pause.
   const rs0 = runs.sentinelle;

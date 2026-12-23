@@ -479,7 +479,7 @@ test("㉑ cadence, câblage : après le réveil, sous la politique, un plafond E
   const r = position(v, "const reveil = await etape(() => reveillerSentinelle(", "réveil");
   const c = position(v, "const cadence = await etape(() => cadencerSentinelle(admin, e.github as GhEtat | null, reveil));", "cadence");
   assert.ok(r < c, "la cadence lit ce que le réveil vient de faire");
-  assert.match(v, /gestes: \{ delestage, reveil, cadence, retour, canari, essai \}/, "le battement dit ce que la cadence a fait");
+  assert.match(v, /gestes: \{ delestage, reveil, cadence, retour, canari, essai, remboursements \}/, "le battement dit ce que la cadence a fait");
 });
 
 // La cadence rend le dernier passage toujours récent (< ~65 min) : à 45 min de garde, le réveil ne

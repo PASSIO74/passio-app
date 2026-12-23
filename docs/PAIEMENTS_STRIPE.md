@@ -47,7 +47,8 @@ Stripe → Développeurs → Webhooks → Ajouter une destination :
 - Écouter les événements des **comptes connectés** (« Connected accounts ») — pas ceux du compte PASSIO : avec
   le paiement direct, tout se passe sur le compte de l'organisateur.
 - Événements : `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
-  `checkout.session.async_payment_failed`, `checkout.session.expired`, `charge.refunded`, `account.updated`.
+  `checkout.session.async_payment_failed`, `checkout.session.expired`, `charge.refunded`, `refund.created`,
+  `refund.updated`, `refund.failed`, `account.updated`.
 - Copier le secret de signature (`whsec_…`) dans `STRIPE_WEBHOOK_SECRET` (étape 3).
 
 En mode test et en mode réel, Stripe a deux webhooks et deux secrets distincts.
@@ -63,13 +64,24 @@ En mode test et en mode réel, Stripe a deux webhooks et deux secrets distincts.
 4. « Annuler et être remboursé » : la place repasse non payée, la commission repart.
 5. Côté organisateur : « Gérer l'activité » → « Paiements » ; puis annuler l'activité avec une place payée →
    « Les places payées sont remboursées ».
+6. L'argent dû sans que personne ne le demande : l'organisateur retire un participant qui a payé (« Gérer
+   l'activité »). La fiche de celui-ci dit « Remboursement en cours » ; en moins de dix minutes, la veille du pilotage
+   a remboursé (Stripe, compte de l'organisateur → Paiements) et sa cloche le lui dit.
+7. La banque qui rejette un remboursement : payer avec la carte de test `4000 0000 0000 5126` (le remboursement passe,
+   puis échoue quelques minutes après), et se faire rembourser. La place redevient payée, les deux personnes reçoivent un
+   avis, et « Paiements » propose « Je l'ai remboursé ».
+8. À l'inverse, `4000 0000 0000 7726` : le remboursement est d'abord en attente, puis passe. Rien d'anormal ne s'affiche.
+
+À savoir : un remboursement se prend sur le solde **disponible** de l'organisateur, pas sur ses encaissements des
+derniers jours, que Stripe garde encore. S'il ne suffit pas, Stripe attend qu'il suffise (45 jours au plus), et l'app le
+dit aux deux personnes. L'organisateur accélère en ajoutant de l'argent sur son compte Stripe.
 
 Quand tout est juste : remplacer les deux secrets par ceux du mode réel.
 
 ## Éteindre
 
 Retirer `STRIPE_SECRET_KEY` : plus aucun bouton de paiement dans l'app, immédiatement. Les remboursements se
-font alors depuis Stripe. Coupure côté appareil : `localStorage.passio_paiements = "0"`.
+font alors depuis Stripe, ceux que la veille faisait seule compris. Coupure côté appareil : `localStorage.passio_paiements = "0"`.
 
 ## Avant d'allumer en réel
 

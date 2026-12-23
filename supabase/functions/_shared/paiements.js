@@ -10,7 +10,10 @@
 //   · PASSIO prélève 10 % du prix (`application_fee_amount`) ;
 //   · les frais bancaires de Stripe restent à l'organisateur ;
 //   · le participant est remboursé en entier s'il annule au moins 24 h avant,
-//     et toujours si l'organisation annule l'activité.
+//     et toujours si l'organisation annule l'activité, la supprime, le retire,
+//     ou change la date après qu'il a payé. LA BASE tient cette règle
+//     (`recours_jusqu_au`, migration_paiements_a_rendre_2026-12-23) : la
+//     fonction la lit, elle ne la recalcule pas.
 // Aucune monnaie interne, aucun solde gardé par PASSIO (ADR-009) : l'argent ne
 // transite jamais par le compte de PASSIO, seule la commission y arrive.
 //
@@ -23,8 +26,6 @@ export const TAUX_COMMISSION = 0.10;
 /** En dessous, les frais fixes de Stripe mangent la place ; au-dessus, ce n'est plus une sortie entre passionnés. */
 export const PRIX_MIN_CENTIMES = 100;
 export const PRIX_MAX_CENTIMES = 100000;
-/** Un participant se rembourse lui-même jusqu'à 24 h avant le début. */
-export const DELAI_REMBOURSEMENT_MS = 24 * 3600 * 1000;
 export const DEVISE = "eur";
 /** Tolérance d'horloge d'un événement Stripe signé (valeur des bibliothèques Stripe). */
 export const TOLERANCE_SIGNATURE_S = 300;
@@ -86,17 +87,22 @@ export function paiementOuvert(activite, maintenant = Date.now()) {
 }
 
 /**
- * Le participant peut-il se faire rembourser LUI-MÊME ? Toujours si l'activité
- * est annulée ; sinon jusqu'à 24 h avant le début. Passé ce délai, seul
- * l'organisateur rembourse (depuis l'app ou son espace Stripe).
- * @param {{ status?: string, date_at?: string }} activite
- * @param {number} [maintenant]
+ * Ce que la fiche dit d'une place PAYÉE. La base a déjà décidé (`paiement_contexte`) ; ici, on choisit les mots.
+ *   aRendreDepuis    l'argent est en route : la veille du pilotage le rend, personne n'a rien à demander
+ *   nonAbouti        accepté par Stripe, puis en échec (carte fermée…) : à voir avec l'organisation
+ *   jusqua           jusqu'à quand elle peut se faire rembourser seule ; `deplacee` : la date a changé depuis
+ * @param {{ status?: string, paiement: { a_rendre_le?: string | null, remboursement?: string | null,
+ *   remboursable?: boolean, recours_jusqu_au?: string | null, deplacee?: boolean } }} ctx
+ * @returns {{ maPlace: "paye", remboursable: boolean, aRendreDepuis?: string, nonAbouti?: true, jusqua?: string, deplacee?: true }}
  */
-export function remboursableParParticipant(activite, maintenant = Date.now()) {
-  if (!activite) return false;
-  if (activite.status === "cancelled") return true;
-  const debut = debutActivite(activite.date_at);
-  return Number.isFinite(debut) && debut - maintenant >= DELAI_REMBOURSEMENT_MS;
+export function placePayee(ctx) {
+  const p = ctx.paiement;
+  // `remboursable` reste vrai : une app d'avant ce jour ne connaît que lui, et son bouton marche.
+  if (p.a_rendre_le) return { maPlace: "paye", remboursable: true, aRendreDepuis: p.a_rendre_le };
+  if (p.remboursement === "echoue") return { maPlace: "paye", remboursable: false, nonAbouti: true };
+  if (p.remboursable !== true) return { maPlace: "paye", remboursable: false };
+  if (ctx.status === "cancelled" || !p.recours_jusqu_au) return { maPlace: "paye", remboursable: true };
+  return { maPlace: "paye", remboursable: true, jusqua: p.recours_jusqu_au, ...(p.deplacee === true ? { deplacee: true } : {}) };
 }
 
 /**
@@ -197,14 +203,43 @@ export async function verifierSignatureStripe(corps, entete, secret, maintenantS
 }
 
 /**
+ * Où en est un remboursement chez Stripe (docs.stripe.com/refunds). Accepté, il vit encore après nous :
+ *   attend  le solde DISPONIBLE de l'organisateur ne le couvre pas (ses encaissements récents n'y sont pas encore) :
+ *           Stripe le garde, et l'envoie dès qu'il le couvre — 45 jours au plus, après quoi il échoue
+ *   passe   il est parti, ou en chemin vers la banque
+ *   echoue  carte fermée, 45 jours passés, ou annulé par l'organisateur depuis son espace Stripe
+ * @param {{ status?: unknown, pending_reason?: unknown }} o
+ * @returns {"attend" | "passe" | "echoue" | null} `null` : un état qu'on ne connaît pas
+ */
+export function issueRemboursement(o) {
+  if (o.status === "failed" || o.status === "canceled") return "echoue";
+  if (o.status === "pending") return o.pending_reason === "insufficient_funds" ? "attend" : "passe";
+  return o.status === "succeeded" ? "passe" : null;
+}
+
+/**
+ * Où en est l'argent d'une place, d'après TOUS ses remboursements chez Stripe : `rendu` ou `attend` si, ensemble, ils
+ * couvrent son prix ; `echoue` s'ils l'auraient couvert sans leurs échecs ; `null` : rien, ou un geste partiel.
+ * @param {{ amount?: number, status?: unknown, pending_reason?: unknown }[]} remboursements
+ * @param {number} centimes
+ * @returns {"rendu" | "attend" | "echoue" | null}
+ */
+export function bilanRemboursements(remboursements, centimes) {
+  if (!(centimes > 0)) return null;   // sans prix, zéro euro rendu passerait pour « tout »
+  const somme = (issues) => remboursements.reduce((s, o) => s + (issues.includes(issueRemboursement(o)) ? Number(o.amount) || 0 : 0), 0);
+  if (somme(["passe", "attend"]) >= centimes) return somme(["attend"]) ? "attend" : "rendu";
+  return somme(["passe", "attend", "echoue"]) >= centimes ? "echoue" : null;
+}
+
+/**
  * Ce qu'un événement Stripe (déjà authentifié par sa signature) demande
  * d'écrire. Tout ce qui n'est pas dans cette liste fermée est ignoré (`null`) :
  * Stripe envoie bien plus d'événements que ceux auxquels on s'abonne.
  * @param {any} evt
  * @returns {null
- *   | { genre: "paye", paiementId: string, session: string, intention: string | null, compte: string | null, centimes: number | null }
+ *   | { genre: "paye", paiementId: string, session: string, intention: string | null, compte: string | null, centimes: number | null, le: number }
  *   | { genre: "abandonne", paiementId: string, session: string }
- *   | { genre: "rembourse", paiementId: string | null, intention: string, compte: string | null }
+ *   | { genre: "remboursement", paiementId: string | null, intention: string, compte: string | null }
  *   | { genre: "compte", compte: string, pret: boolean, dossier: boolean }}
  */
 export function lireEvenementStripe(evt) {
@@ -216,18 +251,19 @@ export function lireEvenementStripe(evt) {
   if (evt.type === "checkout.session.completed" || evt.type === "checkout.session.async_payment_succeeded") {
     const paiementId = texte(o.metadata && o.metadata.paiement_id);
     if (!paiementId || !texte(o.id) || o.payment_status !== "paid") return null;
-    return { genre: "paye", paiementId, session: o.id, intention: texte(o.payment_intent), compte, centimes: Number.isInteger(o.amount_total) ? o.amount_total : null };
+    // `le` : l'heure du PAIEMENT, la même à chaque livraison du message.
+    return { genre: "paye", paiementId, session: o.id, intention: texte(o.payment_intent), compte, centimes: Number.isInteger(o.amount_total) ? o.amount_total : null, le: Number(evt.created) * 1000 || 0 };
   }
   if (evt.type === "checkout.session.expired" || evt.type === "checkout.session.async_payment_failed") {
     const paiementId = texte(o.metadata && o.metadata.paiement_id);
     if (!paiementId || !texte(o.id)) return null;
     return { genre: "abandonne", paiementId, session: o.id };
   }
-  if (evt.type === "charge.refunded") {
-    // Remboursement PARTIEL (fait à la main dans Stripe) : la place reste payée.
-    if (!texte(o.payment_intent) || o.refunded !== true) return null;
+  // ⚠️ Le CONTENU de ces messages n'est pas cru : ils arrivent deux fois, ou dans le désordre. « En échec » puis un
+  // « remboursé » en retard disait rendu un argent qui ne l'était pas. Ils disent seulement quel paiement relire.
+  if (["charge.refunded", "refund.created", "refund.updated", "refund.failed"].includes(evt.type)) {
     // La référence de la place voyage de la session au paiement, puis au débit (`payment_intent_data.metadata`).
-    return { genre: "rembourse", paiementId: texte(o.metadata && o.metadata.paiement_id), intention: o.payment_intent, compte };
+    return texte(o.payment_intent) ? { genre: "remboursement", paiementId: texte(o.metadata && o.metadata.paiement_id), intention: o.payment_intent, compte } : null;
   }
   if (evt.type === "account.updated") {
     if (!texte(o.id)) return null;

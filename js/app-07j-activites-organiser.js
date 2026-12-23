@@ -643,13 +643,18 @@ async function promoteWaitlisted(id, userId, bouton) {
   return true;
 }
 
+// Annuler ou supprimer rembourse les places payées : dit avant, pas après (js/paiements.js).
+function _evAvertirPaiements(id, suppression) {
+  try { return window.PassioPaiements ? PassioPaiements.avertissement(id, suppression) : ""; } catch (e) { return ""; }
+}
+
 // Annule TOUTES les dates à venir d'une série récurrente d'un coup.
 async function cancelEventSeries(id) {
   const ref = _findCanonicalEvent(id);
   if (!ref || !ref.seriesId) return;
   if (!_canManageEvent(ref)) { toast("Seul l'organisateur peut gérer cette activité"); return; }
   const all = allEvents().filter(e => e.seriesId === ref.seriesId && !_eventIsOver(e));
-  if (!(await confirmerAction({ titre: "Annuler les " + all.length + " dates à venir ?", texte: "Toute la série est annulée. Les inscrits seront prévenus.", libelle: "Annuler la série", annuler: "Garder la série", danger: true }))) return;
+  if (!(await confirmerAction({ titre: "Annuler les " + all.length + " dates à venir ?", texte: "Toute la série est annulée. Les inscrits seront prévenus." + _evAvertirPaiements(id), libelle: "Annuler la série", annuler: "Garder la série", danger: true }))) return;
   closeModal();
   // ⚠️ IRL-13 (contre-revue Astra, 2026-09-15) : « Série annulée » était
   // annoncé même quand TOUS les appels serveur échouaient — chaque refus
@@ -696,7 +701,7 @@ async function toggleCancelEvent(id) {
   const cancel = !_eventIsCancelled(ev);
   // LOT-19 (IRL-C60) : la confirmation dit COMBIEN de personnes seront prévenues.
   const _nbPrevenus = (typeof _destinatairesActivite === "function") ? _destinatairesActivite(ev).length : 0;
-  if (cancel && !(await confirmerAction({ titre: "Annuler cette activité ?", texte: (_nbPrevenus ? _nbPrevenus + " personne" + (_nbPrevenus > 1 ? "s seront prévenues" : " sera prévenue") : "Personne n'est encore inscrit") + ". Tu pourras la réactiver.", libelle: "Annuler l'activité", annuler: "Garder l'activité", danger: true }))) return;
+  if (cancel && !(await confirmerAction({ titre: "Annuler cette activité ?", texte: (_nbPrevenus ? _nbPrevenus + " personne" + (_nbPrevenus > 1 ? "s seront prévenues" : " sera prévenue") : "Personne n'est encore inscrit") + ". Tu pourras la réactiver." + _evAvertirPaiements(id), libelle: "Annuler l'activité", annuler: "Garder l'activité", danger: true }))) return;
   // Le serveur d'abord : « annulé » n'est ni affiché ni notifié sur un refus
   // (même famille que ROB-02 / IRL-06 ; l'annulation optimiste restait barrée
   // à l'écran après « Changement non synchronisé »).
@@ -759,7 +764,7 @@ async function deleteEventConfirm(id) {
   // LOT-19 (IRL-C60) : le nombre de personnes touchées, et l'annulation
   // recommandée quand il y a des inscrits (elle se réactive, la suppression non).
   const _nbTouches = (typeof _destinatairesActivite === "function") ? _destinatairesActivite(ev).length : 0;
-  if (!(await confirmerAction({ titre: "Supprimer « " + (ev.title || "cette activité") + " » ?", texte: "Elle disparaît pour tout le monde" + (_nbTouches ? ", et " + _nbTouches + " personne" + (_nbTouches > 1 ? "s seront prévenues" : " sera prévenue") + ". Pour garder une trace, préfère « Annuler l'activité »" : "") + ". Cette action est définitive.", libelle: "Supprimer définitivement", danger: true }))) return;
+  if (!(await confirmerAction({ titre: "Supprimer « " + (ev.title || "cette activité") + " » ?", texte: "Elle disparaît pour tout le monde" + (_nbTouches ? ", et " + _nbTouches + " personne" + (_nbTouches > 1 ? "s seront prévenues" : " sera prévenue") + ". Pour garder une trace, préfère « Annuler l'activité »" : "") + ". Cette action est définitive." + _evAvertirPaiements(id, true), libelle: "Supprimer définitivement", danger: true }))) return;
   // ⚠️ LE VERDICT DU SERVEUR EST LU, ET LES INSCRITS SONT PRÉVENUS (IRL-06,
   // 2026-09-14). « Événement supprimé » était affiché quel que soit le retour de
   // `supaDeleteEvent` (qui rendait déjà false sur refus ou zéro ligne) : un
@@ -1080,7 +1085,7 @@ async function _evAttendrePassionCanonique(passion) {
 // derrière lui : l'activité créée est retirée de l'appareil, la modification est
 // défaite. Les autres (réseau, session, plafond, panne) gardent l'activité ici,
 // marquée `_nonPubliee`, avec un geste pour la renvoyer (`republierActivite`).
-const _EV_REFUS_DEFINITIFS = { passion: 1, droit: 1, identifiant: 1, contenu: 1, coorganisation: 1, introuvable: 1, compte: 1 };
+const _EV_REFUS_DEFINITIFS = { passion: 1, droit: 1, identifiant: 1, contenu: 1, coorganisation: 1, payee: 1, introuvable: 1, compte: 1 };
 function _evMotifRefus(evId) {
   const r = window._evDernierRefus;
   return (r && r.id === evId && r.motif) || "inconnu";
@@ -1096,6 +1101,7 @@ function _evMessageRefus(motif, edition) {
     case "passion": return edition ? "Modification refusée : cette passion n'est pas au catalogue des activités"
       : "Activité non publiée : cette passion n'est pas au catalogue des activités. Choisis-en une autre";
     case "coorganisation": return "Modification refusée : la coorganisation est suspendue";
+    case "payee": return "Des places ont été payées pour cette sortie : crée une nouvelle activité pour la refaire";
     case "droit": return edition ? "Modification refusée : tu n'as pas, ou plus, le droit de modifier cette activité"
       : "Activité non publiée : ton compte n'est pas autorisé à en créer pour l'instant";
     case "introuvable": return "Modification non enregistrée : cette activité n'existe plus, ou tu n'en es plus l'organisateur";

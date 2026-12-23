@@ -38,10 +38,12 @@ class BanqueSimulee {
     this.comptes = new Map();        // acct_… → { id, charges_enabled, details_submitted }
     this.pages = new Map();          // cs_…   → la page de paiement
     this.debits = new Map();         // pi_…   → { centimes, commission, compte, rembourse }
+    this.rendus = [];                // re_…   → les remboursements, relus tels qu'ils sont devenus
     this.dejaDemande = new Map();    // Idempotency-Key → réponse
     this.appels = [];                // tout ce que la fonction a demandé
     this.file = [];                  // les messages à livrer
     this.enPanne = false;
+    this.soldeVide = false;          // le solde disponible de l'organisateur ne couvre plus un remboursement
     this._retard = null;
   }
 
@@ -66,7 +68,7 @@ class BanqueSimulee {
     if (h.Authorization !== "Bearer " + this.cle) return refus("api_key_invalid", null, 401);
     const v2 = url.pathname.startsWith("/v2/");
     if (v2 && h["Stripe-Version"] !== VERSION_V2) return refus("version_required", "Stripe-Version");
-    const corps = init.method === "GET" ? {} : v2 ? JSON.parse(init.body || "{}") : lireFormulaire(init.body);
+    const corps = init.method === "GET" ? Object.fromEntries(url.searchParams) : v2 ? JSON.parse(init.body || "{}") : lireFormulaire(init.body);
     appel.corps = corps;
     const cle = h["Idempotency-Key"];
     if (cle && this.dejaDemande.has(cle)) { const [d, s] = this.dejaDemande.get(cle); return reponse(d, s); }
@@ -128,12 +130,12 @@ class BanqueSimulee {
       }
       return reponse(page);
     }
+    if (chemin === "/v1/refunds" && methode === "GET") return reponse({ object: "list", data: this.rendus.filter((r) => r.payment_intent === corps.payment_intent && this.debits.get(r.payment_intent).compte === compte) });
     if (chemin === "/v1/refunds") {
       const d = this.debits.get(corps.payment_intent);
       if (!d || d.compte !== compte) return refus("resource_missing", "payment_intent", 404);
       if (d.rembourse) return refus("charge_already_refunded", null);
-      this.rembourser(corps.payment_intent, corps.refund_application_fee === "true");
-      return reponse({ id: code("re_"), object: "refund", status: "succeeded", amount: d.centimes });
+      return reponse(this.rembourser(corps.payment_intent, corps.refund_application_fee === "true"));
     }
     return refus("resource_missing", null, 404);
   }
@@ -166,8 +168,27 @@ class BanqueSimulee {
     const d = this.debits.get(intention);
     d.rembourse = true;
     d.commissionRendue = avecCommission;
+    const r = { id: code("re_"), object: "refund", payment_intent: intention, amount: d.centimes, status: this.soldeVide ? "pending" : "succeeded", pending_reason: this.soldeVide ? "insufficient_funds" : null };
+    this.rendus.push(r);
+    this._prevenir("refund.created", r, d.compte);
     // Les métadonnées passent du paiement au débit (docs.stripe.com/metadata) : la référence de la place y voyage.
     this._prevenir("charge.refunded", { id: code("ch_"), object: "charge", payment_intent: intention, refunded: true, amount_refunded: d.centimes, metadata: d.metadata }, d.compte);
+    return r;
+  }
+  /** Le solde de l'organisateur couvre de nouveau ce qu'il doit : les remboursements gardés partent. */
+  approvisionner() {
+    this.soldeVide = false;
+    for (const r of this.rendus.filter((x) => x.pending_reason === "insufficient_funds")) {
+      Object.assign(r, { status: "succeeded", pending_reason: null });
+      this._prevenir("refund.updated", r, this.debits.get(r.payment_intent).compte);
+    }
+  }
+  /** La banque du participant renvoie l'argent, des jours après : il retourne sur le solde de l'organisateur. */
+  rejeter(intention) {
+    const r = this.rendus.findLast((x) => x.payment_intent === intention), d = this.debits.get(intention);
+    Object.assign(r, { status: "failed", failure_reason: "lost_or_stolen_card" });
+    d.rembourse = false;
+    this._prevenir("refund.failed", r, d.compte);
   }
 
   /** Un message signé, prêt à être envoyé à la fonction. `secret` et `quand` : pour en forger un faux. */

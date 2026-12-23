@@ -1519,7 +1519,7 @@ test("㉿⑪ l'essai des alertes : un geste du catalogue, lu sur la DERNIÈRE no
   const v = fn.slice(fn.indexOf("async function veille"), fn.indexOf("/** Rappels d'activité"));
   assert.ok(v.indexOf("const canari = await etape(") < v.indexOf("const essai = await etape(() => essayerAlertes(admin));"), "après les gestes de la veille");
   assert.ok(v.indexOf("const essai = await etape(") < v.indexOf("const battement = await etape("), "avant le battement, qui le dit");
-  assert.match(v, /gestes: \{ delestage, reveil, cadence, retour, canari, essai \}/);
+  assert.match(v, /gestes: \{ delestage, reveil, cadence, retour, canari, essai, remboursements \}/);
 });
 
 // ─── Le rouge exige des comptes serveur (2026-11-07) ─────────────────────────
@@ -2620,7 +2620,7 @@ test("T2-g câblage et page : la mémoire du canari se note APRÈS l'alerte, les
   assert.ok(alerte > 0 && alerte < emission && emission < note && note < battement, "decideAlerte, puis emettreCanari, puis noterCanari, puis battre");
   assert.ok(v.indexOf("sonnerPilote(admin, d.titre") < note, "la sonnerie n'attend pas la marque");
   // Le résultat de la note n'entre pas dans `gestes` du battement (le canari y est déjà), et les lectures y sont dites.
-  assert.match(v, /gestes: \{ delestage, reveil, cadence, retour, canari, essai \}/);
+  assert.match(v, /gestes: \{ delestage, reveil, cadence, retour, canari, essai, remboursements \}/);
   assert.match(v, /memoire: \{ status: memoire\.illisible \? "rejected" : "fulfilled" \}, remplissage: rempl, canari: can \},/);
   // La marque : clé de service, auteur système, `{ error }` lu ; aux journaux le code, jamais le motif.
   const n = fn.slice(fn.indexOf("async function noterCanari"), fn.indexOf("const REMPLISSAGE_DELAI_MS"));
