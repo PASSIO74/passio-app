@@ -4928,8 +4928,9 @@ async function startDirectMessage(userId, userName, userEmoji, userAvatar, userP
         conversationsState = convsB;
         saveConversations();
       }
-      var idB = brouillon.id;
-      setTimeout(function() { renderMessages(); openConversation(idB); }, 120);
+      // goTo a déjà activé Messages. Le fil local peut entrer dès que son
+      // identifiant est connu, sans repeindre la liste derrière le panneau.
+      openConversation(brouillon.id);
       return;
     }
 
@@ -4964,7 +4965,7 @@ async function startDirectMessage(userId, userName, userEmoji, userAvatar, userP
       }
       conversationsState = convs;
       saveConversations();
-      setTimeout(function() { renderMessages(); openConversation(supaConvId); }, 120);
+      openConversation(supaConvId);
       return;
     }
   }
@@ -4974,7 +4975,7 @@ async function startDirectMessage(userId, userName, userEmoji, userAvatar, userP
   var existing = convs.find(function(c) { return !c.isGroup && c.userId === userId; });
   if (existing) {
     goTo("messages");
-    setTimeout(function() { openConversation(existing.id); }, 120);
+    openConversation(existing.id);
     return;
   }
   // LOT-28 (audit UX/UI du 2026-11-10, MSG-C23) : pour un COMPTE qui écrit à un
@@ -4990,7 +4991,7 @@ async function startDirectMessage(userId, userName, userEmoji, userAvatar, userP
   conversationsState = convs;
   saveConversations();
   goTo("messages");
-  setTimeout(function() { renderMessages(); openConversation(newConv.id); }, 120);
+  openConversation(newConv.id);
 }
 
 // Vrai si un blocage existe entre ce compte et moi ET que ce n'est pas MOI qui
@@ -6538,8 +6539,7 @@ function renderMessages() {
   list.innerHTML = visible.map(c => {
     const seedUsersArr = state.seed.users || [];
     const u = seedUsersArr.find(x => x.id === c.userId) || { name: "Inconnu", avatar: "#7c3aed", profileEmoji: "🙂" };
-    const _visibles = (c.messages || []).filter(_msgVisiblePourMoi);
-    const lastMsg = _visibles.length ? _visibles[_visibles.length - 1] : null;
+    const lastMsg = _derniersMessagesVisibles(c.messages, 1)[0] || null;
     // MSG-C12 : une seule autorité (le TYPE d'abord), jamais l'étiquette technique.
     const _previewContent = lastMsg ? (_msgPreviewText(lastMsg) || "") : "";
     const previewText = (c.draft && c.id !== window._openedConvId)
@@ -6933,14 +6933,18 @@ async function openConversation(convId) {
     irlProposalMountConversationAction(convId, c.userId);
   }
 
-  // Souscrire aux nouveaux messages en temps réel
-  _supaConvSpecificChannel(convId, displayName);
+  // Avant le premier envoi, le brouillon vide n'a ni accusés ni historique
+  // en base. Les canaux sont ouverts par _materialiserConv dès la création.
+  const brouillonVide = _brouillonDirectVide(convId);
+  // Couper également la saisie du fil précédent si le nouveau est un brouillon.
   _subscribeTyping(convId);
-  // Accusés de lecture réels : je marque comme lu + je charge l'état de l'autre.
-  try { if (typeof supaMarkRead === "function") supaMarkRead(convId); } catch(e) {}
-  // Ses notifications de message sont lues avec elle (cloche, 2026-12-21).
-  try { if (typeof marquerNotifsMessageLues === "function") marquerNotifsMessageLues(convId); } catch(e) {}
-  try { if (typeof supaLoadOtherRead === "function") supaLoadOtherRead(convId); } catch(e) {}
+  if (!brouillonVide) {
+    _supaConvSpecificChannel(convId, displayName);
+    try { if (typeof supaMarkRead === "function") supaMarkRead(convId); } catch(e) {}
+    // Ses notifications de message sont lues avec elle (cloche, 2026-12-21).
+    try { if (typeof marquerNotifsMessageLues === "function") marquerNotifsMessageLues(convId); } catch(e) {}
+    try { if (typeof supaLoadOtherRead === "function") supaLoadOtherRead(convId); } catch(e) {}
+  }
 
   // ⚠️ NE PAS DONNER LE FOCUS AU CHAMP SUR UN APPAREIL TACTILE.
   // Défaut vécu, mesuré le 2026-09-02 : `inp.focus()` s'exécutait DANS le geste
@@ -6964,8 +6968,7 @@ async function openConversation(convId) {
   if (inp && _pointeurFin()) inp.focus();
   try { renderMessages(); } catch(e) {}
 
-  // Charger TOUS les messages depuis Supabase (pas de limite, tous les anciens inclus)
-  await _fusionnerMessagesServeur(convId, displayName, thread);
+  if (!brouillonVide) await _fusionnerMessagesServeur(convId, displayName, thread);
 }
 
 // La lecture serveur d'une conversation OUVERTE, fusionnée sans perdre l'état
@@ -7040,7 +7043,7 @@ async function _fusionnerMessagesServeur(convId, displayName, thread) {
 // dans le DOM : aucune référence gardée à travers un repos).
 async function _rattraperConversationOuverte() {
   var convId = window._openedConvId;
-  if (!convId) return;
+  if (!convId || _brouillonDirectVide(convId)) return;
   var fp = document.getElementById("conv-fullpage");
   var nom = fp ? (fp.getAttribute("data-display-name") || "") : "";
   var avant = (getConversations().find(function (x) { return x.id === convId; }) || {}).messages;
@@ -7071,16 +7074,15 @@ function renderConvFpThread(c, displayName) {
   // montraient tout ce que la personne bloquée avait écrit dans un groupe
   // partagé — elle y reste membre (c'est l'organisateur qui l'exclut), mais
   // ce qu'elle écrit ne doit pas atteindre celui qui l'a bloquée.
-  var allMsgs = (c.messages || []).filter(_msgVisiblePourMoi);
-
   // Scroll infini : on n'affiche que les N derniers messages, on en charge plus en
   // remontant. _convPage = nombre de pages affichées (réinitialisé à l'ouverture).
   var CONV_PAGE = 40;
   if (typeof c._convPage !== "number") c._convPage = 1;
-  var _shownCount = Math.min(allMsgs.length, c._convPage * CONV_PAGE);
-  var _startIdx = Math.max(0, allMsgs.length - _shownCount);
-  var _hasMoreOlder = _startIdx > 0;
-  var msgs = allMsgs.slice(_startIdx);
+  // Un message visible de plus suffit à savoir si une page précédente existe.
+  var limite = c._convPage * CONV_PAGE;
+  var msgs = _derniersMessagesVisibles(c.messages, limite + 1);
+  var _hasMoreOlder = msgs.length > limite;
+  if (_hasMoreOlder) msgs.shift();
   _wireConvScroll(thread, c.id);
 
   if (msgs.length === 0) {
@@ -7712,6 +7714,15 @@ function _sansEmojiEnveloppe(t) {
 function _msgVisiblePourMoi(m) {
   if (!m || m.from === "me" || !m.from) return true;
   return !(typeof isBlocked === "function" && isBlocked(m.from));
+}
+// L'aperçu et le fil partent de la fin de l'historique. Le filtre est réévalué
+// à chaque rendu, y compris si un membre vient d'être bloqué ou débloqué.
+function _derniersMessagesVisibles(messages, limite) {
+  const visibles = [];
+  for (let i = (messages || []).length - 1; i >= 0 && visibles.length < limite; i--) {
+    if (_msgVisiblePourMoi(messages[i])) visibles.push(messages[i]);
+  }
+  return visibles.reverse();
 }
 // LOT-20 (audit UX/UI du 2026-11-10, MSG-C12 / C66) : le libellé d'un message
 // se décide par son TYPE, avant de regarder son texte. Le texte d'une pièce
@@ -9037,6 +9048,10 @@ function _convBrouillon(convId) {
     return (c && c._brouillon && !c.isGroup && c.userId) ? c : null;
   } catch (e) { try { diagLog("conv_brouillon_lecture " + (e && e.message)); } catch (_) {} return null; }
 }
+function _brouillonDirectVide(convId) {
+  const c = _convBrouillon(convId);
+  return !!c && !(c.messages || []).length;
+}
 var _materialisationsEnCours = {};
 function _materialiserConv(convId) {
   var c = _convBrouillon(convId);
@@ -9049,9 +9064,12 @@ function _materialiserConv(convId) {
       if (id !== convId) { try { diagLog("conv_brouillon_refus " + String(convId)); } catch (e) {} return false; }
       var cc = _convBrouillon(convId);
       if (cc) { delete cc._brouillon; saveConversations(); }
-      // Le canal « en train d'écrire » d'un brouillon a replié sur le public
-      // (`is_conv_member` ne le connaissait pas) : on le rouvre, privé.
-      try { if (window._openedConvId === convId && typeof _subscribeTyping === "function") _subscribeTyping(convId); } catch (e) {}
+      // La discussion existe désormais en base. Ne jamais remplacer la saisie
+      // d'un autre fil si la personne a changé d'écran pendant le premier envoi.
+      if (window._openedConvId === convId) {
+        try { _supaConvSpecificChannel(convId); } catch (e) {}
+        try { _subscribeTyping(convId); } catch (e) {}
+      }
       return true;
     })
     .catch(function (e) {
@@ -9600,6 +9618,7 @@ function _subscribeTyping(convId) {
   // `connexionTempsReelAutorisee` (app-02).
   if (typeof connexionTempsReelAutorisee === "function" && !connexionTempsReelAutorisee()) return;
   if (_typingChannel) { try { supa.removeChannel(_typingChannel); } catch(e) {} _typingChannel = null; }
+  if (_brouillonDirectVide(convId)) return;
   // ⚠️ PRIVÉ depuis le 2026-09-11 (policy `passio_rt_recevoir` : membres de la
   // conversation seulement). `window._rtPriveIndisponible` est posé par la
   // sonnerie d'appel (app-05) quand la souscription privée est REFUSÉE — migration

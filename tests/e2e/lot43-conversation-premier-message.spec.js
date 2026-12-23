@@ -20,11 +20,12 @@ async function banc(page, refuserConv, opts) {
   opts = opts || {};
   await bootOnboarded(page);
   await page.evaluate(({ moi, refuser, o }) => {
-    window.__ecritures = []; window.__suppressions = [];
+    window.__ecritures = []; window.__suppressions = []; window.__lectures = [];
     const vide = o.panneLecture ? { data: null, error: { code: "PGRST000", message: "panne" }, status: 503 } : { data: [], error: null };
     const chaine = (table) => {
       const b = {
-        select() { return b; }, eq() { return b; }, in() { return b; }, limit() { return b; },
+        select() { window.__lectures.push(table); return b; }, eq() { return b; }, in() { return b; }, limit() { return b; },
+        neq() { return b; }, range() { return b; },
         order() { return b; }, maybeSingle() { return b; }, single() { return b; },
         insert(row) {
           window.__ecritures.push({ table, row });
@@ -40,7 +41,11 @@ async function banc(page, refuserConv, opts) {
       };
       return b;
     };
-    supa = { from: chaine, rpc: async () => ({ data: null, error: null }), channel: () => ({ on() { return this; }, subscribe() { return this; }, send() {} }), removeChannel() {} };
+    window.__canaux = [];
+    supa = { from: chaine, rpc: async () => ({ data: null, error: null }), channel: (nom) => {
+      window.__canaux.push(nom);
+      return { on() { return this; }, subscribe() { return this; }, send() {} };
+    }, removeChannel() {} };
     window._supaReal = true;
     MY_UID = moi;
     window._compteAuthReel = () => true;
@@ -50,6 +55,52 @@ async function banc(page, refuserConv, opts) {
     saveConversationsNow();
   }, { moi: MOI, refuser: !!refuserConv, o: opts });
 }
+
+test("un brouillon vide ne lit ni historique ni accusés, contrairement au fil existant", async ({ page }) => {
+  await banc(page, false);
+  const r = await page.evaluate(async (lea) => {
+    const lecturesFil = () => window.__lectures.filter((table) => ["conv_reads", "conv_messages"].includes(table));
+    const fp = document.getElementById("conv-fullpage");
+    // Tester aussi le mode historique qui ouvre un canal par conversation.
+    window.PASSIO_REALTIME_V2 = true;
+    window.PASSIO_REALTIME_V3 = false;
+    const canauxFil = (id) => window.__canaux.filter((nom) => nom === "typing:" + id || nom === "conv:" + id);
+    const versLea = async () => {
+      openNewMessage();
+      const liste = document.getElementById("_nmResults");
+      liste.innerHTML = _nmUserRow(lea, "Léa", "🎵", "#7c3aed");
+      const demarrer = window.startDirectMessage;
+      let attente;
+      window.startDirectMessage = (...args) => { attente = demarrer(...args); return attente; };
+      liste.querySelector("._nm-row").click();
+      window.startDirectMessage = demarrer;
+      await attente;
+      const id = fp.getAttribute("data-conv-id");
+      const immediat = fp.classList.contains("active") && !!id;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      const actif = fp.classList.contains("active") && window._openedConvId === id;
+      const peint = !!document.getElementById("convFpThread").textContent.trim();
+      return { immediat, actif, peint };
+    };
+    const debut = await versLea();
+    const id = fp.getAttribute("data-conv-id");
+    await _rattraperConversationOuverte();
+    const brouillon = { lectures: lecturesFil(), canaux: canauxFil(id), ecritures: window.__ecritures.length };
+    await _materialiserConv(id);
+    const canaux = canauxFil(id);
+    closeConversation();
+    window.__lectures = [];
+    // Le même interlocuteur a désormais un vrai fil. Sa synchronisation doit repartir.
+    window._chercherConvDirecte = async () => ({ id, absenceProuvee: false });
+    const retour = await versLea();
+    return { debut, brouillon, canaux, id, retour, fil: lecturesFil() };
+  }, LEA);
+  expect(r.brouillon).toEqual({ lectures: [], canaux: [], ecritures: 0 });
+  expect(r.canaux.sort()).toEqual(["conv:" + r.id, "typing:" + r.id]);
+  expect(r.debut).toEqual({ immediat: true, actif: true, peint: true });
+  expect(r.retour).toEqual(r.debut);
+  expect(r.fil.sort()).toEqual(["conv_messages", "conv_reads"]);
+});
 
 test("① ② rien en base à l'ouverture ; le premier envoi crée puis écrit", async ({ page }) => {
   await banc(page, false);
