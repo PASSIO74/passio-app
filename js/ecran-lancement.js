@@ -89,7 +89,7 @@
     commencerMesure();
     // Au retour sur un compte, la première carte a déjà été validée et
     // sa photo décodée dans la frame courante. L'afficher dès cette frame.
-    if (photoComptePrete === true && enCours && enCours.compte && enCours.carte) ecran.classList.add("el-direct");
+    if (photoComptePrete === true && lecteur) ecran.classList.add("el-direct");
     photo = publications = null;
     lecteur = filInitial = filRecu = teteRecue = null;
     ecran.classList.add("el-fin");

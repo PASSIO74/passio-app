@@ -169,6 +169,36 @@ test("le décodage de l'ancienne source ne suffit pas après remplacement sur la
   expect(await page.locator("#ecranLancement.el-fin").count()).toBe(1);
 });
 
+for (const interruption of [false, true]) {
+  test("réouverture sur photo prête, style de production sans fondu, interruption " + interruption, async ({ page }) => {
+    await filCompte(page);
+    const source = readFileSync(require.resolve("../../index.html"), "utf8");
+    const style = [...source.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)].find(m => m[1].includes("#ecranLancement.el-fin"));
+    expect(style).toBeTruthy();
+    await page.addStyleTag({ content: style[1] });
+    await page.evaluate(interruption => {
+      document.body.classList.add("screen-feed-active");
+      if (interruption) {
+        Object.defineProperty(document, "hidden", { configurable: true, value: true });
+        document.dispatchEvent(new Event("visibilitychange"));
+        delete document.hidden;
+        document.dispatchEvent(new Event("visibilitychange"));
+      }
+      state.supabasePosts = [{ id: "reelle_1" }];
+      window._feedTeteDerniereServie++;
+      PassioLancement.contenu();
+    }, interruption);
+    await page.clock.runFor(64);
+    const resultat = await page.evaluate(() => {
+      const style = getComputedStyle(document.getElementById("ecranLancement"));
+      return { opacity: style.opacity, duree: style.transitionDuration, mesure: PassioLancement.mesure() };
+    });
+    expect(resultat).toMatchObject({ opacity: "0", duree: "0s" });
+    if (interruption) expect(resultat.mesure).toBeNull();
+    else expect(resultat.mesure).toMatchObject({ fin_src: "immediat", compte: true, fil_pret: true });
+  });
+}
+
 test("mesure de réouverture au seul terme de l'opacité de l'écran", async ({ page }) => {
   await filCompte(page);
   await page.evaluate(() => {
