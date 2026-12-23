@@ -3463,5 +3463,47 @@
       "fournisseur": "github",
       "auto_revue_mainteneur_unique": true
     }
+  },
+  {
+    "fichier": "migrations/migration_paiements_a_rendre_2026-12-23.sql",
+    "empreinte": "49117191356b95cbafb529c91585afe08d9f9e38bf9036bd741ff40c6a6fe824",
+    "cibles": [
+      "njkiyoklssvefstljemx"
+    ],
+    "pr": "#1416",
+    "commit": "78091e802d887006cd7d61c87237dafea86d6d46",
+    "revue_id": 6481036099,
+    "relecteur": "PASSIO74",
+    "revue_le": "2026-12-23",
+    "consigne_le": "2026-12-23",
+    "source": "https://github.com/PASSIO74/passio-app/pull/1416#pullrequestreview-6481036099",
+    "revue": {
+      "etat": "COMMENTED",
+      "soumise_le": "2026-12-23T14:26:20Z",
+      "auteur_pr": "PASSIO74",
+      "fournisseur": "github",
+      "auto_revue_mainteneur_unique": true
+    }
+  },
+  {
+    "fichier": "migrations/migration_export_paiements_2026-12-23.sql",
+    "empreinte": "f09ab9b8382e74853f88902eb98ff8cd7548a5e1a54c9ecbe2c71ce15fbac10e",
+    "cibles": [
+      "njkiyoklssvefstljemx"
+    ],
+    "pr": "#1416",
+    "commit": "78091e802d887006cd7d61c87237dafea86d6d46",
+    "revue_id": 6481036099,
+    "relecteur": "PASSIO74",
+    "revue_le": "2026-12-23",
+    "consigne_le": "2026-12-23",
+    "source": "https://github.com/PASSIO74/passio-app/pull/1416#pullrequestreview-6481036099",
+    "revue": {
+      "etat": "COMMENTED",
+      "soumise_le": "2026-12-23T14:26:20Z",
+      "auteur_pr": "PASSIO74",
+      "fournisseur": "github",
+      "auto_revue_mainteneur_unique": true
+    }
   }
 ]
