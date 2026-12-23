@@ -125,7 +125,8 @@ test("les événements Stripe : une liste fermée ; « payé » exige payment_st
   assert.equal(lireEvenementStripe({ type: "checkout.session.completed", data: { object: { ...session, metadata: {} } } }), null);
   assert.deepEqual(lireEvenementStripe({ type: "checkout.session.expired", data: { object: session } }), { genre: "abandonne", paiementId: "pay_1", session: "cs_1" });
   assert.deepEqual(lireEvenementStripe({ type: "charge.refunded", account: "acct_1", data: { object: { payment_intent: "pi_1", refunded: true } } }),
-    { genre: "rembourse", intention: "pi_1", compte: "acct_1" });
+    { genre: "rembourse", paiementId: null, intention: "pi_1", compte: "acct_1" });
+  assert.equal(lireEvenementStripe({ type: "charge.refunded", data: { object: { payment_intent: "pi_1", refunded: true, metadata: { paiement_id: "pay_1" } } } }).paiementId, "pay_1", "la référence de la place, quand Stripe la porte");
   assert.equal(lireEvenementStripe({ type: "charge.refunded", data: { object: { payment_intent: "pi_1", refunded: false } } }), null, "remboursement partiel : la place reste payée");
   assert.deepEqual(lireEvenementStripe({ type: "account.updated", data: { object: { id: "acct_1", charges_enabled: true, details_submitted: true } } }),
     { genre: "compte", compte: "acct_1", pret: true, dossier: true });

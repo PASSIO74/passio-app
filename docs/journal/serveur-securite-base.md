@@ -2695,6 +2695,7 @@ aucune clé Stripe). Mise en service, pas à pas : `docs/PAIEMENTS_STRIPE.md`.
 | `tests/unit/paiements.test.mjs`, `paiements-chemins.test.mjs` | la logique et le gestionnaire EXÉCUTÉ (faux Stripe, fausse base) |
 | `tests/sql/migration-paiements-stripe.test.sh` | la migration sur un PostgreSQL réel : droits, contexte, unicité, pièce comptable |
 | `tests/e2e/paiements.spec.js` | le client, la fonction étant une doublure |
+| `tests/e2e/paiements-reel.spec.js` | **tout est vrai sauf la banque** : l'app, la fonction de la branche (`fonction-reelle.js`), la base de la copie de test, deux comptes. La banque : `banque-simulee.js` |
 
 ### Ce qu'on ne rouvre pas sans relire
 
@@ -2719,6 +2720,23 @@ aucune clé Stripe). Mise en service, pas à pas : `docs/PAIEMENTS_STRIPE.md`.
   AVANT de supprimer** une activité (`deleteEventConfirm` attend `apresAnnulation`, et s'arrête sur un échec).
 - `event_paiements` est une **pièce comptable** : pas de suppression, pas de cascade, elle survit au compte et à
   l'activité (`scripts/audit-tables-compte.js`, EXCEPTIONS). `paiement_comptes` part avec le profil.
+- **Une seule page de paiement reste payable, et c'est celle que la base connaît** (2026-12-23). Deux « Payer »
+  qui se croisent pendant que Stripe répond laissaient deux pages ouvertes, dont une sur une ligne abandonnée :
+  payée, elle prenait l'argent sans que la place le sache. Désormais une ligne ne s'abandonne que telle qu'on l'a
+  LUE, et le premier « Payer », s'il a été doublé, ferme sa page et répond `confirmation_en_cours`.
+- **On paie le prix qu'on lit** (2026-12-23) : une page ouverte ne se rouvre qu'au même prix. L'organisation
+  baissait son prix, la fiche disait 12 €, la page rouverte en prenait 15.
+- **La banque a raison** : un « payé » signé qui correspond à la ligne s'écrit même si la base l'avait abandonnée.
+- **Personne ne paie une sortie annulée** (2026-12-23, trouvé par la contre-revue). L'annulation peut passer EN ENTIER
+  pendant qu'un « Payer » attend Stripe : elle ne voit aucune page à fermer, et « Payer » en ouvre une. Deux filets,
+  qui se recouvrent : « Payer » RELIT la sortie après avoir écrit sa page, et la referme si elle est annulée, si le prix
+  a changé ou si la participation n'y est plus ; et un « payé » qui arrive sur une sortie annulée ou supprimée est
+  **remboursé d'office** par le webhook (Stripe refuse → 500, il renvoie, on réessaie).
+- **Stripe ne promet pas l'ordre de ses messages** : « remboursé » avant « payé » laissait la place payée pour toujours.
+  La référence (`metadata.paiement_id`, que Stripe recopie du paiement au débit) désigne la place ; ⚠️ **elle ne prouve
+  rien** : l'organisateur la lit dans son tableau de bord, et un débit d'un euro qui la porte, puis remboursé, faisait
+  passer pour rendue une place dont il gardait l'argent (trouvé par la contre-revue). Une place payée ne se rembourse
+  que par SON paiement ; pas encore payée, c'est Stripe qui dit si ce paiement est celui de notre page.
 - Le client n'écrit un prix que par `fmtEventPrice` ; il ne quitte l'app que vers `checkout|connect|dashboard.stripe.com`.
 - **Fonction pas encore déployée (404)** : le client s'éteint douze heures sur l'appareil (`passio_paiements_absente`).
   Ordre de mise en ligne recommandé pour ne jamais passer par là : migration, puis fusion.
@@ -2734,8 +2752,9 @@ aucune clé Stripe). Mise en service, pas à pas : `docs/PAIEMENTS_STRIPE.md`.
 3. **Export du compte** (RGPD) : les lignes `event_paiements` de la personne n'y figurent pas encore.
 4. **Pilotage** : aucun compteur (places payées, commission du mois, webhooks en échec). Stripe l'affiche déjà.
 5. **Notification à l'organisateur** quand une place est payée : non (il le lit dans « Paiements »).
-6. **Jamais essayé contre le vrai Stripe** : il n'y a pas de compte. Le premier essai se fait en mode test
-   (`sk_test_…`, carte 4242 4242 4242 4242), étape 5 de `docs/PAIEMENTS_STRIPE.md`.
+6. **Jamais payé contre le vrai Stripe** : le 21/12, l'essai s'est arrêté à l'inscription de l'organisateur
+   (point 9). Le premier paiement se fait en mode test (`sk_test_…`, carte 4242 4242 4242 4242), étape 5 de
+   `docs/PAIEMENTS_STRIPE.md`. Tout le reste du parcours est éprouvé sur la copie depuis le 23/12.
 7. **Se désinscrire par le bouton ordinaire, ou être retiré par l'organisation, ne rembourse pas tout seul** :
    la fiche garde « ✓ Place payée » et son bouton de remboursement (délai de 24 h), l'organisation rembourse
    depuis « Paiements ». À décider : rembourser d'office au retrait.
@@ -2761,6 +2780,22 @@ aucune clé Stripe). Mise en service, pas à pas : `docs/PAIEMENTS_STRIPE.md`.
    `stripe_refus` (code et champ, sans donnée personnelle).
 10. **iPhone** : la page de paiement s'ouvre par une navigation ordinaire ; à vérifier dans l'app des stores
    (retour dans l'app par le lien `https://passio-app.netlify.app/?paiement=ok`).
+11. **Éprouvés sur la vraie base le 23/12** (`paiements-reel.spec.js`, à chaque PR). Jusque-là chaque moitié était
+   verte contre l'idée qu'elle se faisait de l'autre. Ce que le parcours entier a montré, et que rien ne voyait :
+   le prix changé, les deux « Payer » croisés, et un refus « trop de gestes » que l'app ne savait pas traduire
+   (la fonction rendait une phrase, l'app attend le motif `plafond` : elle disait « réessaie » à qui devait
+   attendre). ⚠️ Le compteur de gestes vit en base et les comptes de test resservent : la suite le remet à zéro,
+   sinon un second passage dans la minute est refusé — un rouge une fois sur deux, mesuré.
+   29 défauts réinjectés : les tests rapides les voient tous ; le parcours en voit 19 sur les 24 premiers (les autres
+   sont des entrelacements qu'il ne provoque pas).
+12. **Côté app, quand elle pourra bouger** :
+   - une place payée puis remboursée d'office (sortie annulée pendant le paiement) : au retour de Stripe, l'app attend
+     « payé », puis dit « ta place s'affichera payée dans un instant » — faux. `etat` doit dire `rembourse`, et la fiche
+     l'afficher ;
+   - `prix_change` (« Le prix vient de changer — vérifie-le ») tombe sur « Paiement indisponible — réessaie » ;
+   - `plafond` dit « dans un instant » même quand c'est le plafond de l'HEURE (`retry_after_s` le dit).
+13. **Un remboursement accepté par Stripe, puis refusé des jours plus tard** (carte fermée) reste « remboursé » ici :
+   l'événement `refund.failed` n'est pas écouté. À brancher avec le premier vrai paiement.
 
 ## 🧹 L'HISTORIQUE DES TÂCHES pg_cron N'ÉTAIT JAMAIS PURGÉ — 75 Mo sur 189, purge planifiée à 7 jours (2026-12-21)
 

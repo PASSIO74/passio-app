@@ -29,7 +29,7 @@
 // ═══════════════════════════════════════════════════════════════════════════
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.118.0";
 import { prixEnCentimes, commissionCentimes, repartition, paiementOuvert, remboursableParParticipant, parametresSession, encoderFormulaire, verifierSignatureStripe, lireEvenementStripe, TAUX_COMMISSION } from "../_shared/paiements.js";
-import { verifierPlafondEnBase, reponsePlafond } from "../_shared/plafond.js";
+import { verifierPlafondEnBase } from "../_shared/plafond.js";
 import { REVISION } from "../_shared/revision.js";
 
 const corsHeaders = {
@@ -47,8 +47,8 @@ const VERSION_STRIPE_V2 = "2026-12-16.endive";
 // Un remboursement groupé traite au plus ce nombre de places par appel : l'app rappelle tant qu'il en reste.
 const LOT_REMBOURSEMENT = 25;
 
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+function json(body: unknown, status = 200, entetes: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json", ...entetes } });
 }
 const refus = (code: string, status: number) => json({ error: code }, status);
 const idValide = (x: unknown) => typeof x === "string" && x.length > 0 && x.length <= 80 && /^[A-Za-z0-9_.:-]+$/.test(x);
@@ -76,6 +76,29 @@ async function stripe(cle: string, methode: string, chemin: string, params: Reco
   }
 }
 
+/**
+ * Rembourse UNE place payée, en entier, commission de PASSIO comprise. Rejouable. Commun aux deux portes :
+ * les gestes de l'app, et le webhook quand l'activité n'existe plus au moment où l'argent arrive.
+ */
+async function rembourserPlace(base: any, cleStripe: string, p: any, motif: string): Promise<boolean> {
+  if (!p.stripe_payment_intent) return false;
+  // ⚠️ PAS de clé d'idempotence ici (contre-revue du 21/12) : Stripe garde 24 h la réponse d'une clé, ÉCHECS
+  // compris — un remboursement refusé une fois (solde insuffisant) serait resté refusé pour tout le monde.
+  // Le double remboursement est fermé par Stripe lui-même (`charge_already_refunded`) et par l'état « paye ».
+  const r = await stripe(cleStripe, "POST", "/v1/refunds",
+    { payment_intent: p.stripe_payment_intent, refund_application_fee: true, reason: "requested_by_customer", metadata: { paiement_id: p.id, motif } },
+    { compte: p.stripe_account_id });
+  // Déjà remboursée chez Stripe (geste rejoué, ou fait à la main dans Stripe) : l'état local suit.
+  const deja = !r.ok && r.data && r.data.error && r.data.error.code === "charge_already_refunded";
+  if (!r.ok && !deja) return false;
+  // Stripe accepte la demande et dit tout de suite qu'elle a échoué : l'argent n'est pas rendu.
+  if (r.ok && (r.data.status === "failed" || r.data.status === "canceled")) return false;
+  const maintenant = new Date().toISOString();
+  const { error } = await base.from("event_paiements").update({ statut: "rembourse", rembourse_le: maintenant, maj: maintenant })
+    .eq("id", p.id).eq("statut", "paye");
+  return !error;
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return refus("methode_refusee", 405);
@@ -97,14 +120,29 @@ Deno.serve(async (req) => {
     let ecriture: any;
     if (geste.genre === "paye") {
       const { data: ligne, error } = await base.from("event_paiements")
-        .select("id, statut, stripe_session_id, stripe_account_id, montant_centimes").eq("id", geste.paiementId).maybeSingle();
+        .select("id, event_id, user_id, stripe_session_id, stripe_account_id, montant_centimes").eq("id", geste.paiementId).maybeSingle();
       if (error) return refus("base_indisponible", 500);
       // Une session qui ne correspond pas à la ligne (autre session, autre compte, autre montant) n'écrit rien.
       if (!ligne || ligne.stripe_session_id !== geste.session || (geste.compte && ligne.stripe_account_id !== geste.compte)
         || (geste.centimes !== null && ligne.montant_centimes !== geste.centimes)) return json({ recu: true, ignore: true });
+      // « abandonne » compris : si la banque a encaissé cette session-là, la place EST payée, quoi qu'on en ait
+      // cru. L'ignorer prendrait l'argent sans que personne le voie. Une autre place vivante → 23505 → 500 :
+      // Stripe insiste, et l'échec se lit chez lui.
       ecriture = await base.from("event_paiements")
         .update({ statut: "paye", paye_le: maintenant, stripe_payment_intent: geste.intention, maj: maintenant })
-        .eq("id", geste.paiementId).eq("statut", "en_cours");
+        .eq("id", geste.paiementId).in("statut", ["en_cours", "abandonne"]);
+      if (ecriture.error) return refus("base_indisponible", 500);
+      // ⚠️ L'ACTIVITÉ A ÉTÉ ANNULÉE OU SUPPRIMÉE PENDANT QU'ON PAYAIT (contre-revue du 23/12) : l'argent est rendu
+      // d'office, sans attendre que quelqu'un le remarque. Un refus de Stripe rend 500 : il renvoie l'événement,
+      // et on réessaie. Une place déjà remboursée ne l'est pas deux fois (l'état « paye » est exigé).
+      const { data: ctx, error: errCtx } = await base.rpc("paiement_contexte", { p_event_id: ligne.event_id, p_user_id: ligne.user_id });
+      if (errCtx || !ctx) return refus("base_indisponible", 500);
+      if (cleStripe && (!ctx.existe || ctx.status === "cancelled")) {
+        const { data: due, error: errDue } = await base.from("event_paiements")
+          .select("id, stripe_payment_intent, stripe_account_id").eq("id", geste.paiementId).eq("statut", "paye").maybeSingle();
+        if (errDue) return refus("base_indisponible", 500);
+        if (due && !(await rembourserPlace(base, cleStripe, due, ctx.existe ? "activite_annulee" : "activite_supprimee"))) return refus("stripe_indisponible", 500);
+      }
     } else if (geste.genre === "abandonne") {
       ecriture = await base.from("event_paiements").update({ statut: "abandonne", maj: maintenant })
         .eq("id", geste.paiementId).eq("stripe_session_id", geste.session).eq("statut", "en_cours");
@@ -112,7 +150,25 @@ Deno.serve(async (req) => {
       let q = base.from("event_paiements").update({ statut: "rembourse", rembourse_le: maintenant, maj: maintenant })
         .eq("stripe_payment_intent", geste.intention).eq("statut", "paye");
       if (geste.compte) q = q.eq("stripe_account_id", geste.compte);
-      ecriture = await q;
+      ecriture = await q.select("id");
+      // Stripe ne promet pas l'ordre : remboursée avant que « payé » n'arrive, la place ne connaît pas encore son
+      // paiement — et le « payé » en retard la dirait payée pour toujours. La référence que porte le débit la désigne.
+      // ⚠️ ELLE NE PROUVE RIEN À ELLE SEULE (contre-revue du 23/12) : l'organisateur la lit dans son tableau de bord ;
+      // un débit d'un euro qui la porte, puis remboursé, faisait passer pour rendue une place dont il gardait l'argent.
+      // C'est Stripe qui dit si ce paiement est bien celui de NOTRE page.
+      if (!ecriture.error && !ecriture.data.length && geste.paiementId && cleStripe) {
+        const { data: ligne, error } = await base.from("event_paiements").select("id, stripe_session_id, stripe_account_id")
+          .eq("id", geste.paiementId).is("stripe_payment_intent", null).in("statut", ["en_cours", "abandonne"]).maybeSingle();
+        if (error) return refus("base_indisponible", 500);
+        if (ligne && ligne.stripe_session_id && ligne.stripe_account_id === geste.compte) {
+          const page = await stripe(cleStripe, "GET", "/v1/checkout/sessions/" + encodeURIComponent(ligne.stripe_session_id), null, { compte: ligne.stripe_account_id });
+          if (!page.ok) return refus("stripe_indisponible", 500);
+          if (page.data.payment_intent === geste.intention) {
+            ecriture = await base.from("event_paiements").update({ statut: "rembourse", rembourse_le: maintenant, stripe_payment_intent: geste.intention, maj: maintenant })
+              .eq("id", ligne.id).in("statut", ["en_cours", "abandonne"]);
+          }
+        }
+      }
     } else {
       ecriture = await base.from("paiement_comptes").update({ pret: geste.pret, dossier_envoye: geste.dossier, maj: maintenant })
         .eq("stripe_account_id", geste.compte);
@@ -151,22 +207,7 @@ Deno.serve(async (req) => {
     if (error || !data) throw new Error("base");
     return data;
   };
-  /** Rembourse UNE place payée, en entier, commission de PASSIO comprise. Rejouable. */
-  const rembourser = async (p: any, motif: string) => {
-    if (!p.stripe_payment_intent) return false;
-    // ⚠️ PAS de clé d'idempotence ici (contre-revue du 21/12) : Stripe garde 24 h la réponse d'une clé, ÉCHECS
-    // compris — un remboursement refusé une fois (solde insuffisant) serait resté refusé pour tout le monde.
-    // Le double remboursement est fermé par Stripe lui-même (`charge_already_refunded`) et par l'état « paye ».
-    const r = await stripe(cleStripe, "POST", "/v1/refunds",
-      { payment_intent: p.stripe_payment_intent, refund_application_fee: true, reason: "requested_by_customer", metadata: { paiement_id: p.id, motif } },
-      { compte: p.stripe_account_id });
-    // Déjà remboursée chez Stripe (geste rejoué, ou fait à la main dans Stripe) : l'état local suit.
-    const deja = !r.ok && r.data && r.data.error && r.data.error.code === "charge_already_refunded";
-    if (!r.ok && !deja) return false;
-    const { error } = await base.from("event_paiements").update({ statut: "rembourse", rembourse_le: maintenant(), maj: maintenant() })
-      .eq("id", p.id).eq("statut", "paye");
-    return !error;
-  };
+  const rembourser = (p: any, motif: string) => rembourserPlace(base, cleStripe, p, motif);
 
   try {
     // ── etat : lecture seule, sans appel à Stripe ──
@@ -212,7 +253,9 @@ Deno.serve(async (req) => {
     const ECRITURES = ["compte", "compte_lien", "payer", "rembourser", "rembourser_place", "rembourser_tous", "recettes"];
     if (!ECRITURES.includes(action)) return refus("action_inconnue", 400);
     const verdict = await verifierPlafondEnBase(base, uid, "paiements", { parMinute: 12, parHeure: 120 });
-    if (!verdict.ok) return reponsePlafond(verdict, corsHeaders);
+    // Un motif FERMÉ, comme les autres refus : l'app le traduit (« réessaie dans un instant »). La phrase de
+    // `reponsePlafond` n'y était pas un code connu, et l'écran invitait à réessayer tout de suite.
+    if (!verdict.ok) return json({ error: "plafond", retry_after_s: verdict.retryAfterS }, 429, { "Retry-After": String(verdict.retryAfterS) });
 
     // ── compte : mon compte d'organisateur, relu chez Stripe ──
     if (action === "compte") {
@@ -284,8 +327,10 @@ Deno.serve(async (req) => {
       if (enCours) {
         // Une session encore valable se rouvre ; sinon on la ferme chez Stripe AVANT d'en ouvrir une
         // autre — une session qu'on ne peut pas fermer est peut-être en train d'être payée.
+        // ⚠️ AU MÊME PRIX SEULEMENT (2026-12-23, paiements-reel ③) : l'organisation change son prix, la fiche
+        // affiche le nouveau, et la page rouverte faisait payer l'ancien — plus cher que ce que la personne a lu.
         const reste = Date.parse(enCours.session_expire_le || "") - Date.now();
-        if (enCours.stripe_session_url && reste > 120000 && enCours.stripe_account_id === compte) return json({ url: enCours.stripe_session_url });
+        if (enCours.stripe_session_url && reste > 120000 && enCours.stripe_account_id === compte && enCours.montant_centimes === centimes) return json({ url: enCours.stripe_session_url });
         if (enCours.stripe_session_id) {
           const ferme = await stripe(cleStripe, "POST", "/v1/checkout/sessions/" + encodeURIComponent(enCours.stripe_session_id) + "/expire", {}, { compte: enCours.stripe_account_id });
           if (!ferme.ok) {
@@ -295,8 +340,12 @@ Deno.serve(async (req) => {
             if (etat.data.status !== "expired") return refus("stripe_indisponible", 502);
           }
         }
-        const { error } = await base.from("event_paiements").update({ statut: "abandonne", maj: maintenant() }).eq("id", enCours.id).eq("statut", "en_cours");
+        // Abandonnée telle qu'on l'a LUE. Un autre « Payer » a pu avancer entre-temps (sa page vient de s'ouvrir) :
+        // l'abandonner alors laisserait sa page payable sur une ligne que le webhook ne reconnaîtrait plus.
+        const abandon = base.from("event_paiements").update({ statut: "abandonne", maj: maintenant() }).eq("id", enCours.id).eq("statut", "en_cours");
+        const { data: laissee, error } = await (enCours.stripe_session_id ? abandon.eq("stripe_session_id", enCours.stripe_session_id) : abandon.is("stripe_session_id", null)).select("id");
         if (error) return refus("base_indisponible", 500);
+        if (!laissee.length && (await contexte(uid)).paiement) return refus("confirmation_en_cours", 409);
       }
       const paiementId = "pay_" + crypto.randomUUID().replace(/-/g, "");
       const { error: errIns } = await base.from("event_paiements").insert({
@@ -311,15 +360,29 @@ Deno.serve(async (req) => {
         await base.from("event_paiements").update({ statut: "abandonne", maj: maintenant() }).eq("id", paiementId).eq("statut", "en_cours");
         return refus("stripe_indisponible", 502);
       }
-      const { error: errMaj } = await base.from("event_paiements").update({
+      const { data: ouverte, error: errMaj } = await base.from("event_paiements").update({
         stripe_session_id: session.data.id, stripe_session_url: session.data.url,
         session_expire_le: new Date(Number(session.data.expires_at || params.expires_at) * 1000).toISOString(), maj: maintenant(),
-      }).eq("id", paiementId);
+      }).eq("id", paiementId).eq("statut", "en_cours").select("id");
       // Sans l'identifiant de session en base, le webhook ne reconnaîtrait pas ce paiement : on ne rend pas la page.
-      if (errMaj) {
+      // Zéro ligne : pendant que Stripe répondait, un autre « Payer » ou l'annulation de l'activité a pris le relais.
+      if (errMaj || !ouverte.length) {
         await stripe(cleStripe, "POST", "/v1/checkout/sessions/" + encodeURIComponent(session.data.id) + "/expire", {}, { compte });
+        if (!errMaj) return refus("confirmation_en_cours", 409);
         await base.from("event_paiements").update({ statut: "abandonne", maj: maintenant() }).eq("id", paiementId).eq("statut", "en_cours");
         return refus("base_indisponible", 500);
+      }
+      // ⚠️ RELIRE APRÈS AVOIR ÉCRIT (contre-revue du 23/12). Depuis la lecture du début, Stripe a été appelé, parfois
+      // plusieurs secondes : l'activité a pu être annulée, le prix changé, la participation retirée. Annulée avant
+      // cette relecture, c'est ici qu'on referme la page ; annulée après, `rembourser_tous` voit la page et la ferme.
+      const apres = await contexte(uid);
+      const motif = !apres.existe || !paiementOuvert(apres) ? "activite_fermee" : !apres.inscrit || !apres.valide ? "participation_requise"
+        : prixEnCentimes(apres.prix) !== centimes ? "prix_change" : null;
+      if (motif) {
+        const ferme = await stripe(cleStripe, "POST", "/v1/checkout/sessions/" + encodeURIComponent(session.data.id) + "/expire", {}, { compte });
+        // Page qu'on n'a pas pu fermer : personne n'en a l'adresse. La ligne reste « en cours » jusqu'à sa fin (30 min).
+        if (ferme.ok) await base.from("event_paiements").update({ statut: "abandonne", maj: maintenant() }).eq("id", paiementId).eq("statut", "en_cours");
+        return refus(motif, 409);
       }
       return json({ url: session.data.url });
     }
@@ -360,8 +423,8 @@ Deno.serve(async (req) => {
 
     if (action === "rembourser_tous") {
       // Une page de paiement encore ouverte (30 minutes) pourrait être payée APRÈS l'annulation : on la ferme
-      // chez Stripe d'abord. Celle qu'on ne peut plus fermer vient d'être payée — son webhook suit, et la place
-      // reste remboursable par la personne (activité annulée) ou par un nouvel appel.
+      // chez Stripe d'abord. Celle qu'on n'a pas fermée (elle vient d'être payée, Stripe ne répond pas, ou il y en
+      // a plus que le lot) ne coûte rien à personne : payée, le webhook voit l'activité annulée et rend l'argent.
       const { data: ouvertes } = await base.from("event_paiements")
         .select("id, stripe_session_id, stripe_account_id").eq("event_id", eventId).eq("statut", "en_cours").limit(LOT_REMBOURSEMENT);
       for (const o of ouvertes || []) {
@@ -369,7 +432,10 @@ Deno.serve(async (req) => {
           const ferme = await stripe(cleStripe, "POST", "/v1/checkout/sessions/" + encodeURIComponent(o.stripe_session_id) + "/expire", {}, { compte: o.stripe_account_id });
           if (!ferme.ok) continue;
         }
-        await base.from("event_paiements").update({ statut: "abandonne", maj: maintenant() }).eq("id", o.id).eq("statut", "en_cours");
+        // Sans page connue, l'abandonner arrête le « Payer » qui attend encore Stripe : il fermera sa page. Si elle
+        // vient de s'ouvrir, on n'y touche pas : ce « Payer » relit l'activité, la voit annulée, et referme lui-même.
+        const abandon = base.from("event_paiements").update({ statut: "abandonne", maj: maintenant() }).eq("id", o.id).eq("statut", "en_cours");
+        await (o.stripe_session_id ? abandon : abandon.is("stripe_session_id", null));
       }
       const { data: places, error } = await base.from("event_paiements")
         .select("id, stripe_payment_intent, stripe_account_id").eq("event_id", eventId).eq("statut", "paye").order("paye_le").limit(LOT_REMBOURSEMENT + 1);

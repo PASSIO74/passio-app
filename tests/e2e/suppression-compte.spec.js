@@ -21,8 +21,9 @@
 // ═══════════════════════════════════════════════════════════════════════════
 const { test, expect } = require("@playwright/test");
 const { GATE_TOKEN, GATE_KEY } = require("./gate-helper");
-const { viserCibleSupabase } = require("./cible-supabase");
-const { creerCompteE2E, MDP_E2E } = require("./compte-e2e");   // SUP-04 : PASSIO_SUPABASE_URL/ANON → staging
+const { cibleSupabase, viserCibleSupabase } = require("./cible-supabase");
+const { creerCompteE2E, configAdmin, MDP_E2E } = require("./compte-e2e");   // SUP-04 : PASSIO_SUPABASE_URL/ANON → staging
+const { chargerFonctionReelle, brancherFonction } = require("./fonction-reelle");
 
 const PNG_MINIMAL = "iVBORw0KGgo=";   // en-tête PNG, suffisant comme témoin
 
@@ -49,6 +50,13 @@ test.describe("Suppression de compte", () => {
     // « reste » que la purge relit (409 relançable, mesuré une fois sur deux
     // contre le staging) — on la laisse finir avant de demander l'effacement.
     await page.waitForTimeout(4000);
+
+    // LE CODE DE CETTE BRANCHE (2026-12-23), exécuté ici contre la vraie base et le vrai stockage de la copie.
+    // La version que la copie SERVAIT avait cinq semaines de retard sans que cette suite le voie ; et même à
+    // jour, c'est celle de `main` : une PR qui casse la suppression restait verte. Sans cible, rien n'est
+    // branché : c'est la fonction déployée qui répond, comme avant.
+    const cible = cibleSupabase();
+    if (cible) await brancherFonction(page.context(), "delete-account", await chargerFonctionReelle("delete-account", { cfg: configAdmin(), cible }));
 
     // Tout se joue dans la page : c'est le MÊME chemin réseau que l'application,
     // avec la clé anon publique — pas un raccourci serveur qui prouverait autre chose.
