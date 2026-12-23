@@ -138,6 +138,38 @@ test("URL normale : cinq entrées libellées, chacune menant à sa route existan
   expect(errors.console, "console.error dans la V2").toEqual([]);
 });
 
+// Budget d'exécution de la navigation locale. Mesurer dans la page évite
+// d'inclure le trajet jusqu'au pilote. Les temps de réseau et de présentation
+// des pixels ne sont pas déduits de ce contrôle.
+test("coût des quatre onglets et budget médian de 100 ms en CI Chromium", async ({ page, browserName }) => {
+  await boot(page);
+  const valeurs = await page.evaluate(async () => {
+    const delais = { meet: [], messages: [], profile: [], discover: [] };
+    for (let tour = 0; tour < 5; tour++) {
+      for (const [cle, ecran] of [["meet", "irl"], ["messages", "messages"], ["profile", "profiles"], ["discover", "feed"]]) {
+        await new Promise(requestAnimationFrame);
+        const bouton = document.querySelector('#appNavV2 [data-v2-key="' + cle + '"]');
+        const debut = performance.now();
+        bouton.click();
+        const cible = document.querySelector("#screen-" + ecran + ".active");
+        if (!cible || !cible.getBoundingClientRect().width) throw new Error("Écran absent " + ecran);
+        delais[cle].push(performance.now() - debut);
+      }
+    }
+    return delais;
+  });
+  // Le projet local de chaque PR utilise Chromium. Le coût du rendu logiciel
+  // WebKit varie fortement sur Windows. Y garder les mesures et les exigences
+  // d'affichage immédiat sans assimiler le temps du simulateur à un iPhone.
+  await test.info().attach("navigation-ms", { body: JSON.stringify(valeurs), contentType: "application/json" });
+  for (const [cle, temps] of Object.entries(valeurs)) {
+    expect(temps.length).toBe(5);
+    if (browserName === "chromium") {
+      expect(temps.slice().sort((a, b) => a - b)[2], cle + " en ms " + temps.join(", ")).toBeLessThan(100);
+    }
+  }
+});
+
 // Une attente sur toBeVisible() accepterait une page entièrement transparente,
 // et un bouton qui glisse encore sous le doigt. Relever les cibles au clic.
 test("les quatre écrans, Créer et la fenêtre commune sont utilisables dès l'ouverture", async ({ page }) => {
@@ -388,6 +420,10 @@ test("aperçu : aucun réglage durable écrit, profil actif inchangé", async ({
   })).toBe(false);
 
   // Le kill switch persistant restaure l'interface historique au rechargement.
+  // Échap a fermé la feuille avant que l'historique ne soit revenu au
+  // profil. Une navigation forcée en plein history.back() peut être annulée.
+  await page.waitForFunction(() => location.hash === "#profiles" && !history.state?.passioOverlay &&
+    document.querySelector("#screen-profiles.active") && document.getElementById("v2CreateSheet")?.hidden);
   await page.evaluate(() => localStorage.setItem("passio_ui_v2", "0"));
   await sansDonneesDistantes(page);
   await page.goto("/index.html");

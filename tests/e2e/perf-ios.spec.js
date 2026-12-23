@@ -19,6 +19,53 @@
 const { test, expect } = require("@playwright/test");
 const { GATE_TOKEN, GATE_KEY, poserGateSansPremiereVisite } = require("./gate-helper");
 const { projetSupabaseVide } = require("./app-helper");
+const { readFileSync } = require("node:fs");
+
+test("défilement mesuré sans les trames immobiles ni le temps passé en arrière-plan", async ({ page }) => {
+  await page.setContent("<main>Fil</main>");
+  await page.evaluate(() => {
+    let ms = 0, numero = 0;
+    const file = new Map();
+    Object.defineProperty(performance, "now", { value: () => ms });
+    window.requestAnimationFrame = (f) => { file.set(++numero, f); return numero; };
+    window.cancelAnimationFrame = (id) => file.delete(id);
+    window.avancer = (pas) => {
+      ms += pas;
+      const callbacks = Array.from(file.values());
+      file.clear();
+      callbacks.forEach(f => f(ms));
+      return file.size;
+    };
+    window.releves = [];
+    window.tel = { perf(action, fps, m) {
+      if (action === "ios_scroll_fps") releves.push([fps, m.dur_ms, m.jank_geste, m.jank_n, m.mesure]);
+    } };
+  });
+  await page.addScriptTag({ content: readFileSync(require.resolve("../../js/perf-ios.js"), "utf8") });
+  const r = await page.evaluate(() => {
+    function geste(pas) {
+      for (let i = 0; i < 10; i++) {
+        document.dispatchEvent(new Event("scroll"));
+        document.dispatchEvent(new Event("scroll"));
+        avancer(pas);
+      }
+    }
+    geste(60);
+    avancer(60);
+    const repos = avancer(70);
+    geste(45);
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    document.dispatchEvent(new Event("scroll"));
+    const cache = avancer(30000);
+    Object.defineProperty(document, "hidden", { value: false });
+    geste(50);
+    window.dispatchEvent(new Event("pagehide"));
+    return { repos, cache, fin: avancer(150), releves, lente: PassioPerf.stats("frame_ms").mx };
+  });
+  expect(r).toEqual({ repos: 0, cache: 0, fin: 0,
+    releves: [[17, 600, 10, 10, 2], [22, 450, 0, 10, 2], [20, 500, 0, 10, 2]], lente: 60 });
+});
 
 // Intercepte les lots de télémétrie AVANT la base : il n'existe qu'une seule
 // base Supabase, et `?telemetry=1` y déposerait sinon des lignes de test.

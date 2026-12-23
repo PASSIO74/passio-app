@@ -215,33 +215,50 @@
   // ─── FPS approximatif PENDANT le scroll (jamais en continu) ────────────────
   // Une boucle rAF permanente coûterait de la batterie et fausserait ce qu'elle
   // mesure. On n'échantillonne que tant que l'utilisateur fait défiler, et on
-  // s'arrête 900 ms après le dernier événement de scroll.
+  // laisse une courte marge entre deux événements. La période immobile en fin
+  // de geste ne doit ni gonfler les FPS ni entretenir une boucle de rendu.
   var scrolling = false, frames = 0, tScroll = 0, tLastFrame = 0, tLastScrollEvt = 0;
+  var rafScroll = null, deplace = false, finGeste = 0, imagesGeste = 0, saccadesGeste = 0;
+  function terminerGeste() {
+    if (!scrolling) return;
+    scrolling = false;
+    if (rafScroll !== null && W.cancelAnimationFrame) W.cancelAnimationFrame(rafScroll);
+    rafScroll = null;
+    var dur = finGeste - tScroll;
+    if (dur > 400 && imagesGeste > 5) {
+      var fps = Math.round((imagesGeste / dur) * 1000);
+      record("scroll_fps", fps);
+      // V2 exclut les trames immobiles. Garder jank_n cumulatif pour les
+      // lecteurs existants et distinguer le compteur de ce geste.
+      emit("ios_scroll_fps", fps, { mesure: 2, frames: imagesGeste, dur_ms: Math.round(dur),
+        jank_n: counters.jank_n || 0, jank_geste: saccadesGeste });
+    }
+  }
   function frameTick() {
+    rafScroll = null;
     if (!scrolling) return;
     var t = now();
+    if (document.hidden || (!deplace && t - tLastScrollEvt > 120)) { terminerGeste(); return; }
     var delta = t - tLastFrame;
-    tLastFrame = t;
     frames++;
-    if (delta > 50) bump("jank_n");          // frame > 50 ms = saccade visible
-    if (delta > 16.7) record("frame_ms", delta);
-    if (t - tLastScrollEvt > 900) {
-      scrolling = false;
-      var dur = t - tScroll;
-      if (dur > 400 && frames > 5) {
-        var fps = Math.round((frames / dur) * 1000);
-        record("scroll_fps", fps);
-        emit("ios_scroll_fps", fps, { frames: frames, dur_ms: Math.round(dur), jank_n: counters.jank_n || 0 });
-      }
-      return;
+    if (deplace) {
+      deplace = false;
+      finGeste = t;
+      imagesGeste = frames;
+      if (delta > 50) { bump("jank_n"); saccadesGeste++; }
+      if (delta > 16.7) record("frame_ms", delta);
     }
-    requestAnimationFrame(frameTick);
+    tLastFrame = t;
+    rafScroll = W.requestAnimationFrame(frameTick);
   }
   function onScroll() {
+    if (document.hidden || !W.requestAnimationFrame) return;
     tLastScrollEvt = now();
-    if (scrolling || !W.requestAnimationFrame) return;
+    deplace = true;
+    if (scrolling) return;
+    finGeste = imagesGeste = saccadesGeste = 0;
     scrolling = true; frames = 0; tScroll = tLastScrollEvt; tLastFrame = tLastScrollEvt;
-    requestAnimationFrame(frameTick);
+    rafScroll = W.requestAnimationFrame(frameTick);
   }
   (function attachScroll() {
     var opts = false;
@@ -255,6 +272,8 @@
     // capture:true — les événements `scroll` des conteneurs internes ne bouillonnent
     // pas ; seule la phase de capture sur `document` les voit tous.
     document.addEventListener("scroll", onScroll, opts || true);
+    document.addEventListener("visibilitychange", function () { if (document.hidden) terminerGeste(); });
+    W.addEventListener("pagehide", terminerGeste);
   })();
 
   // ─── Contexte : volume DOM, mémoire, connexion ─────────────────────────────
