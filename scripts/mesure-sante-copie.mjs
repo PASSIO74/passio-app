@@ -3,6 +3,17 @@
 const REF = "fcksxofaelcdmmifnwjo", J = process.env.SUPABASE_ACCESS_TOKEN;
 const api = (chemin, init = {}) => fetch("https://api.supabase.com/v1/projects/" + REF + chemin, { ...init, headers: { Authorization: "Bearer " + J, "Content-Type": "application/json" }, signal: AbortSignal.timeout(60000) });
 const lire = async (query) => { const t0 = Date.now(), r = await api("/database/query", { method: "POST", body: JSON.stringify({ query, read_only: true }) }); const t = await r.text(); if (!r.ok) throw new Error("HTTP " + r.status + " après " + (Date.now() - t0) + " ms"); return [JSON.parse(t), Date.now() - t0]; };
+// La taille de machine choisie, copie et production : le nom de la formule, rien d'autre. Lecture seule.
+console.log("\n== taille des machines");
+for (const [nom, ref] of [["copie", REF], ["production", "njkiyoklssvefstljemx"]]) {
+  try {
+    const r = await fetch("https://api.supabase.com/v1/projects/" + ref + "/billing/addons", { headers: { Authorization: "Bearer " + J }, signal: AbortSignal.timeout(30000) });
+    const j = await r.json(), dit = (v) => v && [v.id, v.name, v.price && (v.price.description || v.price.amount), v.meta && (v.meta.memory_gb ?? v.meta.memory)].filter((x) => x !== undefined && x !== null).join(" | ");
+    const choisis = (j.selected_addons || []).filter((x) => x.type === "compute_instance").map((x) => dit(x.variant));
+    console.log(`  ${nom} : HTTP ${r.status} · choisie : ${choisis.join(", ") || "aucune option (la machine d'origine)"}`);
+    if (nom === "copie") for (const d of (j.available_addons || []).filter((x) => x.type === "compute_instance")) for (const v of (d.variants || []).slice(0, 4)) console.log("    proposée : " + dit(v));
+  } catch (e) { console.log(`  ${nom} : illisible (${e.name})`); }
+}
 console.log("\n== santé dite par Supabase"); try { const h = await api("/health?services=db&services=auth&services=rest&services=realtime"); for (const s of await h.json()) console.log(`  ${s.name} : ${s.status}`); } catch (e) { console.log("  illisible " + e.name); }
 const Q = {
   "serveur": "select to_char(pg_postmaster_start_time() at time zone 'UTC', 'MM-DD HH24:MI') as demarre, to_char(now() at time zone 'UTC', 'MM-DD HH24:MI') as maintenant, current_setting('shared_buffers') as tampons, pg_size_pretty(pg_database_size(current_database())) as base, (select count(*) from pg_stat_activity) as sessions",
