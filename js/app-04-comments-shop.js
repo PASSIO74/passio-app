@@ -4003,6 +4003,9 @@ let conversationsState = null;
 let _saveConvTimer = null;          // debounce localStorage
 const _profileCache = new Map();    // cache profils → évite requêtes répétées
 const _lecturesProfil = new Map();  // seulement le temps de la lecture réseau
+const _profilsAbsents = new Map();  // absence confirmée, jamais une erreur ni un profil de repli
+const _PROFIL_ABSENT_MS = 30000;
+const _PROFILS_ABSENTS_MAX = 128;
 let _profileCacheGeneration = 0;
 // Vidé à la déconnexion par purgeAccountScopedData (app-02). Le rechargement qui
 // suit emporterait ce cache de toute façon, mais il peut échouer ou tarder : les
@@ -4011,6 +4014,7 @@ function _clearProfileCache() {
   _profileCacheGeneration++;
   _profileCache.clear();
   _lecturesProfil.clear();
+  _profilsAbsents.clear();
   if (typeof _feedCartesBrutes !== "undefined") _feedCartesBrutes = null;
   // La déconnexion peut tomber entre la lecture des interactions et la
   // résolution de leurs auteurs. Ces index appartiennent au lecteur sortant.
@@ -4034,10 +4038,19 @@ function _primeProfileCache(convs) {
   });
 }
 
+function _profilAnonyme() {
+  return { username: "Passionné", emoji: "✨", color: "#8b5cf6", photoUrl: null };
+}
+
 // Les messages d'un même expéditeur peuvent arriver ensemble avant que son
 // nom soit connu. Ils partagent la requête, jamais entre deux lecteurs.
 async function _fetchProfile(userId) {
   if (_profileCache.has(userId)) return _profileCache.get(userId);
+  const absence = _profilsAbsents.get(userId);
+  if (absence) {
+    if (absence.valide() && Date.now() < absence.expire) return _profilAnonyme();
+    _profilsAbsents.delete(userId);
+  }
   let lecture = _lecturesProfil.get(userId);
   if (!lecture || !lecture.valide()) {
     lecture = { valide: _ciGardeLecture() };
@@ -4046,7 +4059,7 @@ async function _fetchProfile(userId) {
   }
   const profil = await lecture.promesse;
   // La purge peut intervenir entre le retour réseau et la reprise de l'appelant.
-  return profil && lecture.valide() ? profil : { username: "Passionné", emoji: "✨", color: "#8b5cf6", photoUrl: null };
+  return profil && lecture.valide() ? profil : _profilAnonyme();
 }
 
 async function _lireProfilDistant(userId, lecture) {
@@ -4059,6 +4072,13 @@ async function _lireProfilDistant(userId, lecture) {
     // rechargement — un incident d'une seconde empoisonnait l'affichage durablement.
     // On ne met en cache que ce qu'on a réellement obtenu.
     if (error) { console.warn("profil " + userId + " :", error.message); return null; }
+    // Un profil supprimé ou masqué ne justifie pas une requête par message.
+    // Ne jamais inscrire « Passionné » comme identité : la visibilité peut changer.
+    if (data === null) {
+      if (_profilsAbsents.size >= _PROFILS_ABSENTS_MAX) _profilsAbsents.delete(_profilsAbsents.keys().next().value);
+      _profilsAbsents.set(userId, { valide: lecture.valide, expire: Date.now() + _PROFIL_ABSENT_MS });
+      return null;
+    }
     if (!data) return null;
     const prof = { username: data.username || "Passionné", emoji: data.emoji || "✨", color: data.color || "#8b5cf6", photoUrl: data.avatar_url || null };
     _profileCache.set(userId, prof);

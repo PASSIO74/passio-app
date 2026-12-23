@@ -10,6 +10,16 @@ test.beforeEach(async ({ page }) => {
     _clearProfileCache();
     window.__lecturesProfils = [];
     window.__auteur = "11111111-1111-4111-8111-111111111111";
+    window.__groupeLocal = () => {
+      const conv = { id: "groupe_local", isGroup: true, groupName: "Local", userIds: [__auteur],
+        messages: [], unread: 0, lastAt: Date.now(), _muted: true };
+      getConversations().push(conv);
+      return conv;
+    };
+    window.__recevoirMessage = (conv, i) => _handleIncomingConvMessage({
+      id: "groupe_message_" + i, conv_id: conv.id, from_id: __auteur, content: "Bonjour " + i,
+      created_at: new Date().toISOString(),
+    });
     const initial = supa.from.bind(supa);
     supa.from = function (table) {
       if (table !== "profiles") return initial(table);
@@ -26,16 +36,12 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-test("vingt messages simultanés du même expéditeur partagent sa lecture sans perdre de message", async ({ page }) => {
+test("vingt messages simultanés partagent une lecture qui survit à la synchronisation du compte", async ({ page }) => {
   const resultat = await page.evaluate(async () => {
-    const conv = { id: "groupe_local", isGroup: true, groupName: "Local", userIds: [__auteur],
-      messages: [], unread: 0, lastAt: Date.now(), _muted: true };
-    getConversations().push(conv);
-    const traitements = Array.from({ length: 20 }, (_, i) => _handleIncomingConvMessage({
-      id: "groupe_message_" + i, conv_id: conv.id, from_id: __auteur, content: "Bonjour " + i,
-      created_at: new Date().toISOString(),
-    }));
+    const conv = __groupeLocal();
+    const traitements = Array.from({ length: 20 }, (_, i) => __recevoirMessage(conv, i));
     await Promise.resolve();
+    _applyUserState({ deletedPostIds: [] });
     const lectures = __lecturesProfils.map(l => l.id);
     for (const l of __lecturesProfils) l.resolve({ data: { username: "Léa", emoji: "🌿" } });
     await Promise.all(traitements);
@@ -92,16 +98,64 @@ for (const cas of ["purge", "compte", "état remplacé"]) {
   });
 }
 
-test("refus, ligne absente, exception et panne synchrone laissent repartir la lecture suivante", async ({ page }) => {
+test("vingt messages espacés sans profil visible ne paient qu'une lecture puis le profil est réessayé", async ({ page }) => {
+  const resultat = await page.evaluate(async () => {
+    const conv = __groupeLocal();
+    const maintenant = Date.now;
+    let instant = maintenant();
+    Date.now = () => instant;
+    try {
+      for (let i = 0; i < 20; i++) {
+        const message = __recevoirMessage(conv, i);
+        await Promise.resolve();
+        __lecturesProfils.at(-1)?.resolve({ data: null, error: null });
+        await message;
+        instant += 1000;
+      }
+      const lectures = __lecturesProfils.length;
+      const inscrit = _profileCache.has(__auteur) || !!userById(__auteur);
+      instant += 11000;
+      const message = __recevoirMessage(conv, 20);
+      await Promise.resolve();
+      __lecturesProfils.at(-1)?.resolve({ data: { username: "Léa" } });
+      await message;
+      return { lectures, inscrit, total: __lecturesProfils.length, noms: conv.messages.map(m => m.fromName) };
+    } finally { Date.now = maintenant; }
+  });
+  expect(resultat.lectures).toBe(1);
+  expect(resultat.inscrit).toBe(false);
+  expect(resultat.total).toBe(2);
+  expect(resultat.noms).toEqual([...Array(20).fill("Passionné"), "Léa"]);
+});
+
+test("une absence n'est pas partagée après une purge, un changement de compte ou d'état", async ({ page }) => {
   const resultat = await page.evaluate(async () => {
     const noms = [];
-    for (const panne of ["refus", "absent", "exception"]) {
+    for (const cas of ["début", "purge", "compte", "état"]) {
+      if (cas === "purge") _clearProfileCache();
+      if (cas === "compte") MY_UID = "33333333-3333-4333-8333-333333333333";
+      if (cas === "état") state = { ...state };
+      const lecture = _fetchProfile(__auteur);
+      await Promise.resolve();
+      __lecturesProfils.at(-1)?.resolve({ data: cas === "état" ? { username: "Léa" } : null });
+      noms.push((await lecture).username);
+    }
+    return { noms, total: __lecturesProfils.length };
+  });
+  expect(resultat.total).toBe(4);
+  expect(resultat.noms).toEqual(["Passionné", "Passionné", "Passionné", "Léa"]);
+});
+
+test("refus, réponse invalide, exception et panne synchrone laissent repartir la lecture suivante", async ({ page }) => {
+  const resultat = await page.evaluate(async () => {
+    const noms = [];
+    for (const panne of ["refus", "invalide", "exception"]) {
       const debut = __lecturesProfils.length;
       const p = _fetchProfile(__auteur);
       await Promise.resolve();
       for (const l of __lecturesProfils.slice(debut)) {
         if (panne === "exception") l.reject(new Error("réseau"));
-        else l.resolve({ data: null, error: panne === "refus" ? { message: "refus" } : null });
+        else l.resolve(panne === "refus" ? { data: null, error: { message: "refus" } } : {});
       }
       noms.push((await p).username);
     }
