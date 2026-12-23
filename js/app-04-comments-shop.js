@@ -705,7 +705,7 @@ function _cmtRelevance(c) {
 // ⚠️ Préfixe _cmtOb* OBLIGATOIRE : `_outboxLoad`/`_outboxSave` existent déjà pour
 // la file d'attente des MESSAGES (OUTBOX_KEY, plus bas) → collision de noms.
 var _CMT_OUTBOX_KEY = "passio_cmt_outbox_v1";
-var _cmtObTimer = null, _cmtObFlushing = false;
+var _cmtObTimer = null, _cmtObFlushing = null;
 function _cmtObLoad() { try { return JSON.parse(localStorage.getItem(_CMT_OUTBOX_KEY) || "[]"); } catch (e) { return []; } }
 function _cmtObSave(arr) { try { localStorage.setItem(_CMT_OUTBOX_KEY, JSON.stringify(arr)); } catch (e) {} }
 function _cmtObStartTimer() { if (!_cmtObTimer) _cmtObTimer = setInterval(function () { if (!document.hidden) _cmtObFlush(); }, 15000); }
@@ -776,18 +776,33 @@ function _cmtObSetStatus(threadId, nodeId, ok) {
   if (found.thread && typeof found.thread.save === "function") { try { found.thread.save(); } catch (e) {} }
   if (typeof _refreshCommentThreadUI === "function") _refreshCommentThreadUI(threadId);
 }
+// Une écriture appartient à un compte et à une génération de sa file
+// (purgeAccountScopedData). Remplacer state sans changer de compte ne doit
+// ni rejouer un commentaire accepté, ni perdre un refus d'abonnement.
+function _gardeGesteCompte() {
+  const contexte = { auteur: MY_UID, generation: _outboxGenerationActuelle() };
+  return () => !_outboxContextePerime(contexte);
+}
+function _cmtObDisponible() {
+  return window._supaReal && !(typeof sessionExpiree === "function" && sessionExpiree())
+    && !(typeof navigator !== "undefined" && navigator.onLine === false);
+}
 async function _cmtObFlush() {
-  if (_cmtObFlushing) return;
+  if (_cmtObFlushing && _cmtObFlushing()) return;
   var arr = _cmtObLoad();
   if (!arr.length) { _cmtObStopTimer(); return; }
-  if (typeof sessionExpiree === "function" && sessionExpiree()) return; // UXO-02 : gardée, rejouée à la reconnexion
-  if (typeof navigator !== "undefined" && navigator.onLine === false) return; // hors-ligne : attendre `online`
-  if (!window._supaReal) return; // backend pas encore prêt (boot) : réessai plus tard
-  _cmtObFlushing = true;
+  // Un nouveau lecteur peut repartir sans attendre la réponse du précédent.
+  const courante = _gardeGesteCompte();
+  _cmtObFlushing = courante;
   try {
     var moi = _fileProprietaire();
-    for (var i = 0; i < arr.length; i++) {
-      var op = arr[i];
+    // Relire la file au verdict inclut les commentaires ajoutés pendant
+    // l'envoi. Un refus ne se rejoue pas en boucle dans le même passage.
+    const essayes = new Set();
+    while (arr.length && _cmtObDisponible()) {
+      var op = arr.find(function (o) { return !essayes.has(o.opId); });
+      if (!op) break;
+      essayes.add(op.opId);
       // Le compte d'ABORD (AUTH-06) : une entrée d'un autre compte est jetée
       // — un brouillon ne se publie pas sous une identité qui n'est pas la
       // sienne. Une entrée d'AVANT ce correctif (sans `uid`) est adoptée si son
@@ -802,10 +817,13 @@ async function _cmtObFlush() {
       if ((op.tries || 0) >= 8) continue; // auto-stop : le clic « Réessayer » remet tries à 0
       var ok = false;
       try { ok = await _cmtObRun(op); } catch (e) { ok = false; }
-      if (ok) { _cmtObSave(_cmtObLoad().filter(function (o) { return o.opId !== op.opId; })); _cmtObSetStatus(op.threadId, op.nodeId, true); _cmtObNotifier(op); }
-      else { op.tries = (op.tries || 0) + 1; _cmtObSave(_cmtObLoad().map(function (o) { return o.opId === op.opId ? op : o; })); _cmtObSetStatus(op.threadId, op.nodeId, false); }
+      if (_cmtObFlushing !== courante || !courante()) return;
+      arr = _cmtObLoad();
+      if (!arr.some(function (o) { return o.opId === op.opId; })) continue;
+      if (ok) { _cmtObSave(arr.filter(function (o) { return o.opId !== op.opId; })); _cmtObSetStatus(op.threadId, op.nodeId, true); _cmtObNotifier(op); }
+      else { op.tries = (op.tries || 0) + 1; _cmtObSave(arr.map(function (o) { return o.opId === op.opId ? op : o; })); _cmtObSetStatus(op.threadId, op.nodeId, false); }
     }
-  } finally { _cmtObFlushing = false; }
+  } finally { if (_cmtObFlushing === courante) _cmtObFlushing = null; }
   var pend = _cmtObLoad().filter(function (o) { return (o.tries || 0) < 8; });
   if (pend.length) _cmtObStartTimer(); else _cmtObStopTimer();
 }
@@ -4009,6 +4027,10 @@ let _profileCacheGeneration = 0;
 function _clearProfileCache() {
   _profileCacheGeneration++;
   _profileCache.clear();
+  // Les lectures de suivi du compte suivant ne sont plus en concurrence
+  // avec les écritures du compte sortant.
+  _ecritureSuiviEnCours = Object.create(null);
+  _ecritureSuiviFinA = Object.create(null);
   if (typeof _feedCartesBrutes !== "undefined") _feedCartesBrutes = null;
   // La déconnexion peut tomber entre la lecture des interactions et la
   // résolution de leurs auteurs. Ces index appartiennent au lecteur sortant.
@@ -4928,8 +4950,9 @@ async function startDirectMessage(userId, userName, userEmoji, userAvatar, userP
         conversationsState = convsB;
         saveConversations();
       }
-      var idB = brouillon.id;
-      setTimeout(function() { renderMessages(); openConversation(idB); }, 120);
+      // goTo a déjà activé Messages. Le fil local peut entrer dès que son
+      // identifiant est connu, sans repeindre la liste derrière le panneau.
+      openConversation(brouillon.id);
       return;
     }
 
@@ -4964,7 +4987,7 @@ async function startDirectMessage(userId, userName, userEmoji, userAvatar, userP
       }
       conversationsState = convs;
       saveConversations();
-      setTimeout(function() { renderMessages(); openConversation(supaConvId); }, 120);
+      openConversation(supaConvId);
       return;
     }
   }
@@ -4974,7 +4997,7 @@ async function startDirectMessage(userId, userName, userEmoji, userAvatar, userP
   var existing = convs.find(function(c) { return !c.isGroup && c.userId === userId; });
   if (existing) {
     goTo("messages");
-    setTimeout(function() { openConversation(existing.id); }, 120);
+    openConversation(existing.id);
     return;
   }
   // LOT-28 (audit UX/UI du 2026-11-10, MSG-C23) : pour un COMPTE qui écrit à un
@@ -4990,7 +5013,7 @@ async function startDirectMessage(userId, userName, userEmoji, userAvatar, userP
   conversationsState = convs;
   saveConversations();
   goTo("messages");
-  setTimeout(function() { renderMessages(); openConversation(newConv.id); }, 120);
+  openConversation(newConv.id);
 }
 
 // Vrai si un blocage existe entre ce compte et moi ET que ce n'est pas MOI qui
@@ -5791,16 +5814,31 @@ function _boutonsSuivi(userId) {
 // taps sur « Bloquer » → deux INSERT blocks, deux toasts. Le verrou est levé
 // quand la réponse du serveur est arrivée — jamais avant, jamais sur un
 // minuteur. Même famille que `_likePending` et `_publishInProgress`.
-var _ecritureSuiviEnCours = {};
+var _ecritureSuiviEnCours = Object.create(null);
 var _ecritureBlocageEnCours = {};
 // Heure de fin de la DERNIÈRE écriture de suivi par compte (2026-11-27). Une lecture
 // de la liste partie AVANT cette heure est périmée pour ce compte : `supaLoadFollowing`
 // (app-08) garde alors l'état local, qui porte déjà le verdict du serveur.
-var _ecritureSuiviFinA = {};
+var _ecritureSuiviFinA = Object.create(null);
 function _verrouEcriture(table, id, promesse) {
   table[id] = true;
   var finir = function () { delete table[id]; if (table === _ecritureSuiviEnCours) _ecritureSuiviFinA[id] = Date.now(); };
   return Promise.resolve(promesse).then(function (r) { finir(); return r; }, function (e) { finir(); throw e; });
+}
+// Un verdict retardé de A ne peut ni annuler le geste de B, ni le déverrouiller.
+function _verrouSuivi(id, promesse, appliquer) {
+  const courante = _gardeGesteCompte();
+  _ecritureSuiviEnCours[id] = courante;
+  function finir(r) {
+    if (_ecritureSuiviEnCours[id] !== courante) return;
+    delete _ecritureSuiviEnCours[id];
+    if (!courante()) return;
+    _ecritureSuiviFinA[id] = Date.now();
+    appliquer(r);
+  }
+  // Suivre n'a pas de file de rejeu. Les deux fonctions de persistance
+  // rendent déjà { ok: false } en cas de panne. Un rejet suit la même voie.
+  return Promise.resolve(promesse).then(finir, function () { finir({ ok: false }); });
 }
 
 // ⚠️ SUR UN COMPTE PRIVÉ, L'OPTIMISTE PROMETTAIT UN SUIVI QUI N'AURAIT PAS LIEU.
@@ -5859,7 +5897,8 @@ function toggleFollowUser(userId, userName) {
   // l'action après coup. Rend `true` — donc inerte — hors mode invité.
   if (window.requireAuthentication && !requireAuthentication("suivre")) return;
   if (!_boutonsSuivi(userId).length) return;
-  if (_ecritureSuiviEnCours[userId]) return; // écriture en cours : le tap est ignoré
+  const enCours = _ecritureSuiviEnCours[userId];
+  if (enCours && (typeof enCours !== "function" || enCours())) return;
   // Un geste MANUEL sur la personne qui m'a invité clôt l'invitation (app-06) :
   // aucun démarrage suivant ne doit défaire ce que je viens de décider.
   if (typeof invitationGesteManuel === "function") invitationGesteManuel(userId);
@@ -5886,7 +5925,7 @@ function toggleFollowUser(userId, userName) {
     // ⚠️ ON LIT LE VERDICT DE LA SUPPRESSION. Un DELETE refusé laissait la
     // demande vivante côté serveur pendant que l'écran la disait annulée — le
     // défaut rapporté, dans l'autre sens.
-    _verrouEcriture(_ecritureSuiviEnCours, userId, supaUnfollowUser(userId)).then(function (r) {
+    _verrouSuivi(userId, supaUnfollowUser(userId), function (r) {
       if (!r || r.ok !== false) return;
       if (state.user.followingPending.indexOf(userId) < 0) state.user.followingPending.push(userId);
       _peindreBoutonsSuivi(userId, "attente");
@@ -5909,7 +5948,7 @@ function toggleFollowUser(userId, userName) {
       _peindreBoutonsSuivi(userId, "suivi");
       toast("Tu suis " + nom + " !");
     }
-    _verrouEcriture(_ecritureSuiviEnCours, userId, supaFollowUser(userId)).then(function (r) {
+    _verrouSuivi(userId, supaFollowUser(userId), function (r) {
       // ⚠️ ÉCHEC RÉEL = ANNULER L'OPTIMISTE (invariant CLAUDE.md). Le lot ajoute
       // deux refus possibles sur `follows` (blocage, débit) : sans cette branche,
       // l'identifiant refusé restait dans `following`, était persisté, puis
@@ -5958,7 +5997,7 @@ function toggleFollowUser(userId, userName) {
   // ⚠️ LE VERDICT EST LU (ETAT-08, audit du 2026-11-10). Seul un `.catch` était
   // attaché : un DELETE refusé laissait l'abonnement vivant en base pendant que
   // l'écran disait « Tu ne suis plus » — et la lecture suivante le remettait.
-  _verrouEcriture(_ecritureSuiviEnCours, userId, supaUnfollowUser(userId)).then(function (r) {
+  _verrouSuivi(userId, supaUnfollowUser(userId), function (r) {
     if (!r || r.ok !== false) return;
     if ((state.user.following || []).indexOf(userId) < 0) state.user.following.push(userId);
     _peindreBoutonsSuivi(userId, "suivi");
@@ -6538,8 +6577,7 @@ function renderMessages() {
   list.innerHTML = visible.map(c => {
     const seedUsersArr = state.seed.users || [];
     const u = seedUsersArr.find(x => x.id === c.userId) || { name: "Inconnu", avatar: "#7c3aed", profileEmoji: "🙂" };
-    const _visibles = (c.messages || []).filter(_msgVisiblePourMoi);
-    const lastMsg = _visibles.length ? _visibles[_visibles.length - 1] : null;
+    const lastMsg = _derniersMessagesVisibles(c.messages, 1)[0] || null;
     // MSG-C12 : une seule autorité (le TYPE d'abord), jamais l'étiquette technique.
     const _previewContent = lastMsg ? (_msgPreviewText(lastMsg) || "") : "";
     const previewText = (c.draft && c.id !== window._openedConvId)
@@ -6933,14 +6971,18 @@ async function openConversation(convId) {
     irlProposalMountConversationAction(convId, c.userId);
   }
 
-  // Souscrire aux nouveaux messages en temps réel
-  _supaConvSpecificChannel(convId, displayName);
+  // Avant le premier envoi, le brouillon vide n'a ni accusés ni historique
+  // en base. Les canaux sont ouverts par _materialiserConv dès la création.
+  const brouillonVide = _brouillonDirectVide(convId);
+  // Couper également la saisie du fil précédent si le nouveau est un brouillon.
   _subscribeTyping(convId);
-  // Accusés de lecture réels : je marque comme lu + je charge l'état de l'autre.
-  try { if (typeof supaMarkRead === "function") supaMarkRead(convId); } catch(e) {}
-  // Ses notifications de message sont lues avec elle (cloche, 2026-12-21).
-  try { if (typeof marquerNotifsMessageLues === "function") marquerNotifsMessageLues(convId); } catch(e) {}
-  try { if (typeof supaLoadOtherRead === "function") supaLoadOtherRead(convId); } catch(e) {}
+  if (!brouillonVide) {
+    _supaConvSpecificChannel(convId, displayName);
+    try { if (typeof supaMarkRead === "function") supaMarkRead(convId); } catch(e) {}
+    // Ses notifications de message sont lues avec elle (cloche, 2026-12-21).
+    try { if (typeof marquerNotifsMessageLues === "function") marquerNotifsMessageLues(convId); } catch(e) {}
+    try { if (typeof supaLoadOtherRead === "function") supaLoadOtherRead(convId); } catch(e) {}
+  }
 
   // ⚠️ NE PAS DONNER LE FOCUS AU CHAMP SUR UN APPAREIL TACTILE.
   // Défaut vécu, mesuré le 2026-09-02 : `inp.focus()` s'exécutait DANS le geste
@@ -6964,8 +7006,7 @@ async function openConversation(convId) {
   if (inp && _pointeurFin()) inp.focus();
   try { renderMessages(); } catch(e) {}
 
-  // Charger TOUS les messages depuis Supabase (pas de limite, tous les anciens inclus)
-  await _fusionnerMessagesServeur(convId, displayName, thread);
+  if (!brouillonVide) await _fusionnerMessagesServeur(convId, displayName, thread);
 }
 
 // La lecture serveur d'une conversation OUVERTE, fusionnée sans perdre l'état
@@ -7040,7 +7081,7 @@ async function _fusionnerMessagesServeur(convId, displayName, thread) {
 // dans le DOM : aucune référence gardée à travers un repos).
 async function _rattraperConversationOuverte() {
   var convId = window._openedConvId;
-  if (!convId) return;
+  if (!convId || _brouillonDirectVide(convId)) return;
   var fp = document.getElementById("conv-fullpage");
   var nom = fp ? (fp.getAttribute("data-display-name") || "") : "";
   var avant = (getConversations().find(function (x) { return x.id === convId; }) || {}).messages;
@@ -7071,16 +7112,15 @@ function renderConvFpThread(c, displayName) {
   // montraient tout ce que la personne bloquée avait écrit dans un groupe
   // partagé — elle y reste membre (c'est l'organisateur qui l'exclut), mais
   // ce qu'elle écrit ne doit pas atteindre celui qui l'a bloquée.
-  var allMsgs = (c.messages || []).filter(_msgVisiblePourMoi);
-
   // Scroll infini : on n'affiche que les N derniers messages, on en charge plus en
   // remontant. _convPage = nombre de pages affichées (réinitialisé à l'ouverture).
   var CONV_PAGE = 40;
   if (typeof c._convPage !== "number") c._convPage = 1;
-  var _shownCount = Math.min(allMsgs.length, c._convPage * CONV_PAGE);
-  var _startIdx = Math.max(0, allMsgs.length - _shownCount);
-  var _hasMoreOlder = _startIdx > 0;
-  var msgs = allMsgs.slice(_startIdx);
+  // Un message visible de plus suffit à savoir si une page précédente existe.
+  var limite = c._convPage * CONV_PAGE;
+  var msgs = _derniersMessagesVisibles(c.messages, limite + 1);
+  var _hasMoreOlder = msgs.length > limite;
+  if (_hasMoreOlder) msgs.shift();
   _wireConvScroll(thread, c.id);
 
   if (msgs.length === 0) {
@@ -7712,6 +7752,15 @@ function _sansEmojiEnveloppe(t) {
 function _msgVisiblePourMoi(m) {
   if (!m || m.from === "me" || !m.from) return true;
   return !(typeof isBlocked === "function" && isBlocked(m.from));
+}
+// L'aperçu et le fil partent de la fin de l'historique. Le filtre est réévalué
+// à chaque rendu, y compris si un membre vient d'être bloqué ou débloqué.
+function _derniersMessagesVisibles(messages, limite) {
+  const visibles = [];
+  for (let i = (messages || []).length - 1; i >= 0 && visibles.length < limite; i--) {
+    if (_msgVisiblePourMoi(messages[i])) visibles.push(messages[i]);
+  }
+  return visibles.reverse();
 }
 // LOT-20 (audit UX/UI du 2026-11-10, MSG-C12 / C66) : le libellé d'un message
 // se décide par son TYPE, avant de regarder son texte. Le texte d'une pièce
@@ -9037,6 +9086,10 @@ function _convBrouillon(convId) {
     return (c && c._brouillon && !c.isGroup && c.userId) ? c : null;
   } catch (e) { try { diagLog("conv_brouillon_lecture " + (e && e.message)); } catch (_) {} return null; }
 }
+function _brouillonDirectVide(convId) {
+  const c = _convBrouillon(convId);
+  return !!c && !(c.messages || []).length;
+}
 var _materialisationsEnCours = {};
 function _materialiserConv(convId) {
   var c = _convBrouillon(convId);
@@ -9049,9 +9102,12 @@ function _materialiserConv(convId) {
       if (id !== convId) { try { diagLog("conv_brouillon_refus " + String(convId)); } catch (e) {} return false; }
       var cc = _convBrouillon(convId);
       if (cc) { delete cc._brouillon; saveConversations(); }
-      // Le canal « en train d'écrire » d'un brouillon a replié sur le public
-      // (`is_conv_member` ne le connaissait pas) : on le rouvre, privé.
-      try { if (window._openedConvId === convId && typeof _subscribeTyping === "function") _subscribeTyping(convId); } catch (e) {}
+      // La discussion existe désormais en base. Ne jamais remplacer la saisie
+      // d'un autre fil si la personne a changé d'écran pendant le premier envoi.
+      if (window._openedConvId === convId) {
+        try { _supaConvSpecificChannel(convId); } catch (e) {}
+        try { _subscribeTyping(convId); } catch (e) {}
+      }
       return true;
     })
     .catch(function (e) {
@@ -9600,6 +9656,7 @@ function _subscribeTyping(convId) {
   // `connexionTempsReelAutorisee` (app-02).
   if (typeof connexionTempsReelAutorisee === "function" && !connexionTempsReelAutorisee()) return;
   if (_typingChannel) { try { supa.removeChannel(_typingChannel); } catch(e) {} _typingChannel = null; }
+  if (_brouillonDirectVide(convId)) return;
   // ⚠️ PRIVÉ depuis le 2026-09-11 (policy `passio_rt_recevoir` : membres de la
   // conversation seulement). `window._rtPriveIndisponible` est posé par la
   // sonnerie d'appel (app-05) quand la souscription privée est REFUSÉE — migration
