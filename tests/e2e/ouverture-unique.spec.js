@@ -4,8 +4,8 @@ const { test, expect } = require("@playwright/test");
 const { FauxServeur, ouvrirCompte } = require("./audit-2026-11-parcours-faux-serveur");
 const A = "aaaaaaaa-0000-4000-8000-000000000042";
 
-for (const [ancre, lent] of [["", false], ["#messages", false], ["", true]]) {
-  test("réouverture du compte sans double initialisation " + (lent ? "restauration lente" : ancre || "du fil"), async ({ browser }) => {
+for (const [ancre, lent] of [["", false], ["#messages", false], ["", true], ["#messages", true]]) {
+  test("réouverture du compte sans double initialisation " + (lent ? "restauration lente " : "") + (ancre || "du fil"), async ({ browser }) => {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
     try {
       const serveur = new FauxServeur();

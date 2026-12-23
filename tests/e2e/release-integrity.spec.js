@@ -48,7 +48,8 @@ test.describe("RELEASE-INTEGRITY — contrat de release et transition d'identit�
     expect(sw).toContain(`const SDK_CHEMIN = "${chemin}"`);
     const fichier = await request.get(chemin, { maxRedirects: 0 });
     expect(fichier.status()).toBe(200);
-    expect(fichier.headers()["content-type"]).toMatch(/javascript|ecmascript/i);
+    // Même contrat que sdkVerifie() pour ne pas approuver un type refusé par le worker.
+    expect(fichier.headers()["content-type"]).toMatch(/^(?:text|application)\/(?:java|ecma)script(?:\s*;|$)/i);
     const empreinte = createHash("sha256").update(await fichier.body()).digest("hex");
     expect(sw, "le SDK servi dans dist correspond à l'empreinte du worker livré").toContain(`const SDK_SHA256 = "${empreinte}"`);
   });
