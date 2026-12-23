@@ -195,11 +195,16 @@ test("⑥ aucun autre lecteur (une HEURISTIQUE, dite comme telle : elle attrape 
   for (const mention of cronSecret.matchAll(/\bedge_[a-z_]+/g)) assert.equal(mention[0], "edge_disponible");
   // Même garde pour la veille : sa seule mention est le nom de la source de journaux, entre apostrophes dans du SQL ClickHouse.
   const veille = lignesCode("scripts/veille-production.mjs").join("\n");
-  // Chaque occurrence de `edge_`, quelle que soit sa forme (`'edge_'`, `edge\_%`, `starts_with(event, 'edge_')`…),
-  // doit être exactement le nom de la source, entre apostrophes : rien d'autre ne passe.
-  const suites = veille.split("edge_").slice(1);
-  assert.ok(suites.length >= 1, "la veille ne nomme plus `edge_logs` : retirer son inscription de ce verrou");
-  for (const suite of suites) assert.ok(suite.startsWith("logs'"), "la veille nomme `edge_" + suite.slice(0, 24).replace(/\s+/g, " ") + "…` : seule la source `'edge_logs'` est permise");
+  // Chaque occurrence de `edge` suivie d'un tiret bas — même échappé (`edge\_%`) — ou d'un joker (`edge%`) doit être
+  // exactement le nom de la source, entre apostrophes : `'edge_'`, `like 'edge\_%'`, `starts_with(event, 'edge_')`
+  // ne passent pas. (La première garde coupait sur `edge_` et ne voyait pas l'antislash : relevé en relecture.)
+  const garde = (code) => code.split(/edge(?=\\*_|%)/).slice(1).filter((suite) => !suite.startsWith("_logs'"));
+  assert.ok(veille.split(/edge(?=\\*_|%)/).length >= 2, "la veille ne nomme plus `edge_logs` : retirer son inscription de ce verrou");
+  assert.deepEqual(garde(veille).map((x) => "edge" + x.slice(0, 24).replace(/\s+/g, " ")), [], "seule la source `'edge_logs'` est permise dans la veille");
+  // La garde elle-même est éprouvée : chacune de ces formes d'une lecture des événements `edge_*` la fait rougir.
+  for (const lecture of ["event like 'edge\\_%'", "event like 'edge_%'", "event like 'edge%'", "starts_with(event, 'edge_')", "event = 'edge_plafond'", "event ilike 'EDGE\\_%'".toLowerCase()]) {
+    assert.equal(garde(veille + "\n" + lecture).length, 1, lecture + " devrait être refusée");
+  }
   assert.match(veille, /from logs\s+where source = 'edge_logs'/, "`edge_logs` reste un nom de source dans la requête des journaux");
   assert.ok(nommentNote.includes("supabase/functions/pilotage/index.ts"));
 

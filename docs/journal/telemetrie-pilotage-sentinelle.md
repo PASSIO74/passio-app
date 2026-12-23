@@ -3685,8 +3685,8 @@ la foi de cette alerte, écrit ce que le dépôt permet d'établir, et s'arrête
 3. **Une durée absente vaut 0 ms.** Si l'attribut `response.origin_time` était renommé, ou rendu
    dans un format que `toFloat64OrZero` ne lit pas (« 1234ms »), il vaudrait 0 partout : aucune
    minute lente, pour toujours, avec un journal bien vivant. La requête compte les lignes dont la
-   durée est LUE, un nombre au-dessus de zéro (93 % le 23/12, le reste étant de vraies réponses à
-   0 ms) ; sous la moitié, illisible. Trouvé par la relecture, pas par les sept premiers tests.
+   durée est LUE, un nombre au-dessus de zéro (93 % le 23/12 ; les 7 % restants sont journalisés à
+   « 0 » exactement, aucune ligne vide ni illisible) ; sous la moitié, illisible. Trouvé par la relecture, pas par les sept premiers tests.
    Ce que cette garde ne voit pas : un changement d'UNITÉ.
 4. **L'époque Unix.** Sans minute lente, `maxIf(minute, …)` rend `1970-01-01 00:00:00`. La date n'est
    lue que s'il y a des minutes lentes, et elle est toujours REFAITE à partir de l'instant relu
@@ -3730,6 +3730,8 @@ n'est recopié ; les dates lues en UTC dans trois fuseaux ; la requête (SELECT 
 agrégats, pas d'alias cyclique) ; la lecture exécutée contre une fausse API (porte, jeton, fenêtre,
 nombres en chaînes, 200 avec `error`, corps non JSON, refus HTTP) ; les refus de `lireJournaux` avant
 tout appel ; l'alerte lue sur l'issue, même journal en panne ; le câblage dans `mesurer()`.
-Réinjection : 51 défauts remis dans le code, 51 attrapés. Deux relectures `audit-passio` : la
+Réinjection : 51 défauts remis dans le code, 51 attrapés. Trois relectures `audit-passio` : la
 première a rendu quatre corrections (durées absentes, geste adressé à l'agent, alerte tenue, texte de
-l'API par un message d'erreur), la seconde aucune de code.
+l'API par un message d'erreur) ; la seconde, la garde des durées (une durée LUE, pas seulement
+présente), la fin d'alerte dite juste dans le geste, le verrou de la purge et la documentation ; la
+troisième, le motif de ce verrou, qui ne voyait pas `edge\_%`.
