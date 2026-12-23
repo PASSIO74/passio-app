@@ -1,0 +1,29 @@
+# TEMPORAIRE — cette seule branche, jamais fusionnée : pourquoi la copie de test a cessé
+# de répondre dans la nuit du 22 au 23/12. Lecture seule, copie seule, des comptes et des durées.
+name: Mesure de la santé de la copie
+
+on:
+  push:
+    branches: ["mesure/sante-copie-test"]
+
+permissions:
+  contents: read
+
+jobs:
+  mesurer:
+    name: Lire la copie de test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: '22' }
+      - name: Lire (lecture seule)
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: node scripts/mesure-sante-copie.mjs
