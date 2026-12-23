@@ -76,6 +76,8 @@ declare
     ['step_interactions', 'user_id'],
     ['video_lives', 'author_id'],
     ['page_membres', 'user_id'],
+    ['event_paiements', 'user_id'],
+    ['paiement_comptes', 'user_id'],
     ['cdv_lives', 'author_id'],
     ['cdv_live_steps', 'author_id'],
     ['cdv_live_comments', 'author_id'],

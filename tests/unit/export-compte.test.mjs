@@ -1,16 +1,20 @@
 // EXP-08 — l'export d'un compte : ce qu'il prend, ce qu'il laisse, ce qu'il dit.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { tablesExport, exporterCompte, EXCLUS_EXPORT, PLAFOND_PAR_TABLE, PAGE, RPC_EXPORT } from "../../supabase/functions/_shared/export-compte.js";
+import { tablesExport, exporterCompte, EXCLUS_EXPORT, EN_PLUS_DE_LA_PURGE, PLAFOND_PAR_TABLE, PAGE, RPC_EXPORT } from "../../supabase/functions/_shared/export-compte.js";
 import { TABLES_COMPTE } from "../../supabase/functions/_shared/purge-compte.js";
 
-test("① les données d'autrui et les traces techniques ne partent pas ; le reste suit la liste de purge", () => {
+test("① les données d'autrui et les traces techniques ne partent pas ; le reste suit la liste de purge, plus ce que la purge laisse", () => {
   const cles = tablesExport().map(([t, c]) => t + "." + c);
   for (const x of EXCLUS_EXPORT) assert.ok(!cles.includes(x), x + " doit être écarté");
   assert.ok(cles.includes("posts.author_id")); assert.ok(cles.includes("conv_messages.from_id")); assert.ok(cles.includes("profiles.id"));
   assert.ok(cles.includes("follows.follower_id") && !cles.includes("follows.following_id"));
   assert.ok(cles.includes("blocks.blocker_id") && !cles.includes("blocks.blocked_id"));
-  assert.equal(cles.length, TABLES_COMPTE.length - EXCLUS_EXPORT.size);
+  // Une place payée survit au compte (pièce comptable) : elle ne se purge pas, mais elle me concerne.
+  const enPlus = EN_PLUS_DE_LA_PURGE.map(([t, c]) => t + "." + c);
+  assert.deepEqual(enPlus, ["event_paiements.user_id", "paiement_comptes.user_id"]);
+  for (const x of enPlus) assert.ok(cles.includes(x) && !TABLES_COMPTE.some(([t, c]) => t + "." + c === x), x);
+  assert.equal(cles.length, TABLES_COMPTE.length - EXCLUS_EXPORT.size + enPlus.length);
 });
 
 // Faux client admin : chaque table rend ce qu'on lui a préparé, paginé.
