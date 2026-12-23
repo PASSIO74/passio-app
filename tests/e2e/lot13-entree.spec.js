@@ -90,12 +90,78 @@ test("④ ENT-C10 : changer d'onglet rend sa place dans le fil", async ({ page }
     return m.scrollTop;
   });
   expect(avant, "le fil défile").toBeGreaterThan(400);
-  await page.evaluate(() => goTo("irl"));
+  const debut = await page.evaluate(() => {
+    goTo("irl");
+    return document.getElementById("appMain").scrollTop;
+  });
+  expect(debut, "Rencontrer s'ouvre en haut").toBe(0);
   await page.waitForTimeout(300);
-  await page.evaluate(() => goTo("feed"));
+  const retour = await page.evaluate(async () => {
+    const m = document.getElementById("appMain");
+    goTo("feed");
+    const immediat = m.scrollTop;
+    await new Promise(requestAnimationFrame);
+    return { immediat, premiereImage: m.scrollTop };
+  });
+  expect(Math.abs(retour.immediat - avant), "position rendue dès la navigation").toBeLessThan(80);
+  expect(Math.abs(retour.premiereImage - avant), "aucun éclair en haut du fil").toBeLessThan(80);
   await page.waitForTimeout(900);
   const apres = await page.evaluate(() => document.getElementById("appMain").scrollTop);
   expect(Math.abs(apres - avant), `rendu à ${apres}, quitté à ${avant}`).toBeLessThan(80);
+});
+
+test("④ bis ENT-C10 : le premier défilement et un second toucher sur Découvrir restent prioritaires", async ({ page }) => {
+  await bootOnboarded(page);
+  for (const geste of ["défilement", "second toucher"]) {
+    const retour = await page.evaluate(async (geste) => {
+      const m = document.getElementById("appMain");
+      m.scrollTop = 900;
+      const avant = m.scrollTop;
+      goTo("irl");
+      goTo("feed");
+      if (geste === "défilement") m.scrollTop = 350;
+      else goTo("feed");
+      // L'ancienne restauration programmée à 60 ms écrasait ces deux gestes.
+      await new Promise(r => setTimeout(r, 150));
+      return { avant, apres: m.scrollTop };
+    }, geste);
+    expect(retour.avant, "le fil défile").toBeGreaterThan(500);
+    expect(Math.abs(retour.apres - (geste === "défilement" ? 350 : 0)), geste).toBeLessThan(5);
+  }
+});
+
+test("④ ter ENT-C10 : une liste reconstruite retrouve sa profondeur dès que le contenu arrive, sauf après un geste", async ({ page }) => {
+  await bootOnboarded(page);
+  for (const toucher of [false, true]) {
+    const r = await page.evaluate(async (toucher) => {
+      const m = document.getElementById("appMain");
+      const liste = document.getElementById("feedList");
+      // Reproduire un premier lot trop court, sans dépendre des dimensions
+      // réelles des photos ni du moment où le navigateur lance le complément.
+      liste.style.minHeight = "10000px";
+      m.scrollTop = 7000;
+      const avant = m.scrollTop;
+      goTo("irl");
+      // Après le toucher, le navigateur reprend son ancrage natif. Le couper
+      // pour isoler un éventuel déplacement imposé par l'application.
+      if (toucher) m.style.overflowAnchor = "none";
+      window._feedDomSig = null;
+      liste.style.minHeight = "";
+      liste.style.maxHeight = "1800px";
+      liste.style.overflow = "hidden";
+      goTo("feed");
+      const borne = m.scrollTop;
+      if (toucher) window.dispatchEvent(new Event("touchstart"));
+      liste.style.maxHeight = "";
+      liste.style.minHeight = "10000px";
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+      return { avant, borne, apres: m.scrollTop };
+    }, toucher);
+    expect(r.avant).toBe(7000);
+    expect(r.borne).toBeLessThan(3000);
+    expect(Math.abs(r.apres - (toucher ? r.borne : r.avant))).toBeLessThan(5);
+  }
 });
 
 test("⑤ ENT-C11 / C19 : onglets, sorties et champs du compte", async ({ page }) => {
