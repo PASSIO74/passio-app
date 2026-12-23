@@ -705,7 +705,7 @@ function _cmtRelevance(c) {
 // ⚠️ Préfixe _cmtOb* OBLIGATOIRE : `_outboxLoad`/`_outboxSave` existent déjà pour
 // la file d'attente des MESSAGES (OUTBOX_KEY, plus bas) → collision de noms.
 var _CMT_OUTBOX_KEY = "passio_cmt_outbox_v1";
-var _cmtObTimer = null, _cmtObFlushing = false;
+var _cmtObTimer = null, _cmtObFlushing = null;
 function _cmtObLoad() { try { return JSON.parse(localStorage.getItem(_CMT_OUTBOX_KEY) || "[]"); } catch (e) { return []; } }
 function _cmtObSave(arr) { try { localStorage.setItem(_CMT_OUTBOX_KEY, JSON.stringify(arr)); } catch (e) {} }
 function _cmtObStartTimer() { if (!_cmtObTimer) _cmtObTimer = setInterval(function () { if (!document.hidden) _cmtObFlush(); }, 15000); }
@@ -776,18 +776,33 @@ function _cmtObSetStatus(threadId, nodeId, ok) {
   if (found.thread && typeof found.thread.save === "function") { try { found.thread.save(); } catch (e) {} }
   if (typeof _refreshCommentThreadUI === "function") _refreshCommentThreadUI(threadId);
 }
+// Une écriture appartient à un compte et à une génération de sa file
+// (purgeAccountScopedData). Remplacer state sans changer de compte ne doit
+// ni rejouer un commentaire accepté, ni perdre un refus d'abonnement.
+function _gardeGesteCompte() {
+  const contexte = { auteur: MY_UID, generation: _outboxGenerationActuelle() };
+  return () => !_outboxContextePerime(contexte);
+}
+function _cmtObDisponible() {
+  return window._supaReal && !(typeof sessionExpiree === "function" && sessionExpiree())
+    && !(typeof navigator !== "undefined" && navigator.onLine === false);
+}
 async function _cmtObFlush() {
-  if (_cmtObFlushing) return;
+  if (_cmtObFlushing && _cmtObFlushing()) return;
   var arr = _cmtObLoad();
   if (!arr.length) { _cmtObStopTimer(); return; }
-  if (typeof sessionExpiree === "function" && sessionExpiree()) return; // UXO-02 : gardée, rejouée à la reconnexion
-  if (typeof navigator !== "undefined" && navigator.onLine === false) return; // hors-ligne : attendre `online`
-  if (!window._supaReal) return; // backend pas encore prêt (boot) : réessai plus tard
-  _cmtObFlushing = true;
+  // Un nouveau lecteur peut repartir sans attendre la réponse du précédent.
+  const courante = _gardeGesteCompte();
+  _cmtObFlushing = courante;
   try {
     var moi = _fileProprietaire();
-    for (var i = 0; i < arr.length; i++) {
-      var op = arr[i];
+    // Relire la file au verdict inclut les commentaires ajoutés pendant
+    // l'envoi. Un refus ne se rejoue pas en boucle dans le même passage.
+    const essayes = new Set();
+    while (arr.length && _cmtObDisponible()) {
+      var op = arr.find(function (o) { return !essayes.has(o.opId); });
+      if (!op) break;
+      essayes.add(op.opId);
       // Le compte d'ABORD (AUTH-06) : une entrée d'un autre compte est jetée
       // — un brouillon ne se publie pas sous une identité qui n'est pas la
       // sienne. Une entrée d'AVANT ce correctif (sans `uid`) est adoptée si son
@@ -802,10 +817,13 @@ async function _cmtObFlush() {
       if ((op.tries || 0) >= 8) continue; // auto-stop : le clic « Réessayer » remet tries à 0
       var ok = false;
       try { ok = await _cmtObRun(op); } catch (e) { ok = false; }
-      if (ok) { _cmtObSave(_cmtObLoad().filter(function (o) { return o.opId !== op.opId; })); _cmtObSetStatus(op.threadId, op.nodeId, true); _cmtObNotifier(op); }
-      else { op.tries = (op.tries || 0) + 1; _cmtObSave(_cmtObLoad().map(function (o) { return o.opId === op.opId ? op : o; })); _cmtObSetStatus(op.threadId, op.nodeId, false); }
+      if (_cmtObFlushing !== courante || !courante()) return;
+      arr = _cmtObLoad();
+      if (!arr.some(function (o) { return o.opId === op.opId; })) continue;
+      if (ok) { _cmtObSave(arr.filter(function (o) { return o.opId !== op.opId; })); _cmtObSetStatus(op.threadId, op.nodeId, true); _cmtObNotifier(op); }
+      else { op.tries = (op.tries || 0) + 1; _cmtObSave(arr.map(function (o) { return o.opId === op.opId ? op : o; })); _cmtObSetStatus(op.threadId, op.nodeId, false); }
     }
-  } finally { _cmtObFlushing = false; }
+  } finally { if (_cmtObFlushing === courante) _cmtObFlushing = null; }
   var pend = _cmtObLoad().filter(function (o) { return (o.tries || 0) < 8; });
   if (pend.length) _cmtObStartTimer(); else _cmtObStopTimer();
 }
@@ -4009,6 +4027,10 @@ let _profileCacheGeneration = 0;
 function _clearProfileCache() {
   _profileCacheGeneration++;
   _profileCache.clear();
+  // Les lectures de suivi du compte suivant ne sont plus en concurrence
+  // avec les écritures du compte sortant.
+  _ecritureSuiviEnCours = Object.create(null);
+  _ecritureSuiviFinA = Object.create(null);
   if (typeof _feedCartesBrutes !== "undefined") _feedCartesBrutes = null;
   // La déconnexion peut tomber entre la lecture des interactions et la
   // résolution de leurs auteurs. Ces index appartiennent au lecteur sortant.
@@ -5792,16 +5814,31 @@ function _boutonsSuivi(userId) {
 // taps sur « Bloquer » → deux INSERT blocks, deux toasts. Le verrou est levé
 // quand la réponse du serveur est arrivée — jamais avant, jamais sur un
 // minuteur. Même famille que `_likePending` et `_publishInProgress`.
-var _ecritureSuiviEnCours = {};
+var _ecritureSuiviEnCours = Object.create(null);
 var _ecritureBlocageEnCours = {};
 // Heure de fin de la DERNIÈRE écriture de suivi par compte (2026-11-27). Une lecture
 // de la liste partie AVANT cette heure est périmée pour ce compte : `supaLoadFollowing`
 // (app-08) garde alors l'état local, qui porte déjà le verdict du serveur.
-var _ecritureSuiviFinA = {};
+var _ecritureSuiviFinA = Object.create(null);
 function _verrouEcriture(table, id, promesse) {
   table[id] = true;
   var finir = function () { delete table[id]; if (table === _ecritureSuiviEnCours) _ecritureSuiviFinA[id] = Date.now(); };
   return Promise.resolve(promesse).then(function (r) { finir(); return r; }, function (e) { finir(); throw e; });
+}
+// Un verdict retardé de A ne peut ni annuler le geste de B, ni le déverrouiller.
+function _verrouSuivi(id, promesse, appliquer) {
+  const courante = _gardeGesteCompte();
+  _ecritureSuiviEnCours[id] = courante;
+  function finir(r) {
+    if (_ecritureSuiviEnCours[id] !== courante) return;
+    delete _ecritureSuiviEnCours[id];
+    if (!courante()) return;
+    _ecritureSuiviFinA[id] = Date.now();
+    appliquer(r);
+  }
+  // Suivre n'a pas de file de rejeu. Les deux fonctions de persistance
+  // rendent déjà { ok: false } en cas de panne. Un rejet suit la même voie.
+  return Promise.resolve(promesse).then(finir, function () { finir({ ok: false }); });
 }
 
 // ⚠️ SUR UN COMPTE PRIVÉ, L'OPTIMISTE PROMETTAIT UN SUIVI QUI N'AURAIT PAS LIEU.
@@ -5860,7 +5897,8 @@ function toggleFollowUser(userId, userName) {
   // l'action après coup. Rend `true` — donc inerte — hors mode invité.
   if (window.requireAuthentication && !requireAuthentication("suivre")) return;
   if (!_boutonsSuivi(userId).length) return;
-  if (_ecritureSuiviEnCours[userId]) return; // écriture en cours : le tap est ignoré
+  const enCours = _ecritureSuiviEnCours[userId];
+  if (enCours && (typeof enCours !== "function" || enCours())) return;
   // Un geste MANUEL sur la personne qui m'a invité clôt l'invitation (app-06) :
   // aucun démarrage suivant ne doit défaire ce que je viens de décider.
   if (typeof invitationGesteManuel === "function") invitationGesteManuel(userId);
@@ -5887,7 +5925,7 @@ function toggleFollowUser(userId, userName) {
     // ⚠️ ON LIT LE VERDICT DE LA SUPPRESSION. Un DELETE refusé laissait la
     // demande vivante côté serveur pendant que l'écran la disait annulée — le
     // défaut rapporté, dans l'autre sens.
-    _verrouEcriture(_ecritureSuiviEnCours, userId, supaUnfollowUser(userId)).then(function (r) {
+    _verrouSuivi(userId, supaUnfollowUser(userId), function (r) {
       if (!r || r.ok !== false) return;
       if (state.user.followingPending.indexOf(userId) < 0) state.user.followingPending.push(userId);
       _peindreBoutonsSuivi(userId, "attente");
@@ -5910,7 +5948,7 @@ function toggleFollowUser(userId, userName) {
       _peindreBoutonsSuivi(userId, "suivi");
       toast("Tu suis " + nom + " !");
     }
-    _verrouEcriture(_ecritureSuiviEnCours, userId, supaFollowUser(userId)).then(function (r) {
+    _verrouSuivi(userId, supaFollowUser(userId), function (r) {
       // ⚠️ ÉCHEC RÉEL = ANNULER L'OPTIMISTE (invariant CLAUDE.md). Le lot ajoute
       // deux refus possibles sur `follows` (blocage, débit) : sans cette branche,
       // l'identifiant refusé restait dans `following`, était persisté, puis
@@ -5959,7 +5997,7 @@ function toggleFollowUser(userId, userName) {
   // ⚠️ LE VERDICT EST LU (ETAT-08, audit du 2026-11-10). Seul un `.catch` était
   // attaché : un DELETE refusé laissait l'abonnement vivant en base pendant que
   // l'écran disait « Tu ne suis plus » — et la lecture suivante le remettait.
-  _verrouEcriture(_ecritureSuiviEnCours, userId, supaUnfollowUser(userId)).then(function (r) {
+  _verrouSuivi(userId, supaUnfollowUser(userId), function (r) {
     if (!r || r.ok !== false) return;
     if ((state.user.following || []).indexOf(userId) < 0) state.user.following.push(userId);
     _peindreBoutonsSuivi(userId, "suivi");

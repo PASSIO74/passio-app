@@ -970,12 +970,14 @@ function likePost(id, skipRender = false, el = null) {
     toast("Ce contenu n'est plus disponible.");
     return;
   }
-  if (_likePending.has(id)) {
+  // Le délai anti-double-clic appartient au lecteur, comme le verdict de l'écriture.
+  const pendingKey = _postLikeIdentity() + ":" + id;
+  if (_likePending.has(pendingKey)) {
     try { window.tel && tel.action("like_ignored", { postId: id, reason: "anti_double_clic" }); } catch (e) {}
     return;
   }
-  _likePending.add(id);
-  setTimeout(() => _likePending.delete(id), 800);
+  _likePending.add(pendingKey);
+  setTimeout(() => _likePending.delete(pendingKey), 800);
 
   // FIL-C03 : l'état VU à l'écran (une copie serveur « aimé » compte), sinon un
   // toucher sur un cœur rouge renvoyait un second j'aime.
