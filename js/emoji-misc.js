@@ -854,8 +854,22 @@ setTimeout(function() {
   }
 
   // boot() doit s'être exécutée pour charger l'app, donc attendre 500ms
-  setTimeout(function() {
+  setTimeout(async function() {
     console.log("📱 MY_UID=" + window.MY_UID);
+    // Un retour avec une restauration encore en vol ne doit pas déclencher
+    // une autre restauration. Ne retenir que ce rappel secondaire, jamais
+    // boot(), et conserver sa voie de secours si le réseau ne répond plus.
+    if (typeof _demarragePassio !== "undefined" && !window._finDeSessionEcoutee &&
+        window._supaReal && typeof state !== "undefined" && state && state.onboarded && state.tourSeen &&
+        typeof _compteAuthReel === "function" && _compteAuthReel()) {
+      const lecteur = MY_UID;
+      const etat = state;
+      let borne;
+      try {
+        await Promise.race([_demarragePassio, new Promise(resolve => { borne = setTimeout(resolve, 2500); })]);
+      } catch (e) {} finally { clearTimeout(borne); }
+      if (MY_UID !== lecteur || state !== etat || (typeof _accountPurged !== "undefined" && _accountPurged)) return;
+    }
     // ⚠️ FIX CRITIQUE 2026-06-12 : initApp() SEULEMENT si l'onboarding est déjà fait.
     // Sinon, pour un NOUVEL utilisateur, initApp → launchTourSafe retirait de force
     // la landing et l'onboarding en plein parcours d'inscription (écran âge/prénom
@@ -869,6 +883,7 @@ setTimeout(function() {
       // L'ancre reste à appliquer (ex. #messages). Ne pas repeindre
       // le fil ni remplacer les lectures et abonnements en cours.
       try { ouvrirEcranDeLAncre(); } catch (e) {}
+      try { performance.mark("passio:compte-repris"); } catch (e) {}
     } else if (typeof initApp === "function") {
       console.log("📱 Appel initApp()");
       try {
