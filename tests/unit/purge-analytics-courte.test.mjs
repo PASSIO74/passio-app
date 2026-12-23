@@ -168,6 +168,9 @@ test("⑥ aucun autre lecteur (une HEURISTIQUE, dite comme telle : elle attrape 
     // PR #753 (ouverte le 07/11) : le plafond passe en SQL, `plafond_consommer` — sa fenêtre est vérifiée ci-dessous.
     "migrations/migration_securite_lot1_2026-11-06.sql": "plafond_consommer : relit la dernière heure",
     "migrations/migration_pilotage_veille_secret_2026-11-16.sql": "edge_disponible est une configuration Vault ; aucune lecture des événements analytics edge_*",
+    // Signal `lenteur` (23/12) : `edge_logs` est le NOM D'UNE SOURCE des journaux de la passerelle (ClickHouse, lue par
+    // l'API de gestion), pas une ligne `edge_*` d'analytics_events — la purge de 2 h ne la concerne pas.
+    "scripts/veille-production.mjs": "edge_logs est la source des journaux de la passerelle ; aucune lecture des événements analytics edge_*",
   };
   const NOTE = {
     "supabase/functions/_shared/reception.js": "la définition de EVT_ENVOI",
@@ -190,6 +193,13 @@ test("⑥ aucun autre lecteur (une HEURISTIQUE, dite comme telle : elle attrape 
   const cronSecret = lignesCode("migrations/migration_pilotage_veille_secret_2026-11-16.sql").join("\n");
   assert.doesNotMatch(cronSecret, /\banalytics_events\b/i);
   for (const mention of cronSecret.matchAll(/\bedge_[a-z_]+/g)) assert.equal(mention[0], "edge_disponible");
+  // Même garde pour la veille : sa seule mention est le nom de la source de journaux, entre apostrophes dans du SQL ClickHouse.
+  const veille = lignesCode("scripts/veille-production.mjs").join("\n");
+  const mentionsVeille = [...veille.matchAll(/\bedge_[a-z_]+/g)].map((m) => m[0]);
+  assert.ok(mentionsVeille.length >= 1, "la veille ne nomme plus `edge_logs` : retirer son inscription de ce verrou");
+  for (const mention of mentionsVeille) assert.equal(mention, "edge_logs");
+  assert.match(veille, /from logs\s+where source = 'edge_logs'/, "`edge_logs` reste un nom de source dans la requête des journaux");
+  assert.doesNotMatch(veille, /event (?:like|ilike) 'edge_/i, "aucune lecture des événements analytics edge_* dans la veille");
   assert.ok(nommentNote.includes("supabase/functions/pilotage/index.ts"));
 
   // Les écrivains n'écrivent que : chaque mention est l'import, ou `event: EVT_ENVOI` dans un `.insert(`.
