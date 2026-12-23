@@ -6206,6 +6206,9 @@ function openEventDetails(id, remplaceModale = false) {
   }
 
   const page = document.getElementById("eventDetailPage");
+  // Une aide déjà ancrée sur le fil flotterait par-dessus la fiche et ses
+  // rappels. La retirer sans déclencher l'aide suivante du fil.
+  if (!_isRerender && _estAideDuFil(document.querySelector(".passio-hint")?.getAttribute("data-hint"))) fermerHint(false);
   page.style.display = "flex";
   if (_memoRerendu) _ficheRestaurerApresRerendu(_memoRerendu);
   else page.scrollTop = 0;

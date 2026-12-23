@@ -11990,6 +11990,10 @@ function hintVisible() {
   return !!document.querySelector(".passio-hint");
 }
 
+function _estAideDuFil(id) {
+  return id === "feed_auteur" || id === "bulles_appui_long";
+}
+
 // Retire l'aide à l'écran, s'il y en a une. Appelé aussi à chaque navigation :
 // une bulle ancrée sur un élément d'un autre écran n'a plus de sens.
 function fermerHint(compris) {
@@ -12026,6 +12030,12 @@ function montrerHint(id, cible) {
         && PassioFirstRun.aidesHistoriquesEnPause()) return false;
     var texte = HINTS[id];
     if (!texte || hintDejaVu(id) || hintVisible()) return false;
+    // Le fil reste actif derrière la fiche. Un minuteur du fil peut donc
+    // arriver après son ouverture. Garder l'aide pour une prochaine visite.
+    if (_estAideDuFil(id)) {
+      const fiche = document.getElementById("eventDetailPage");
+      if (fiche && fiche.style.display && fiche.style.display !== "none") return false;
+    }
     var el = (typeof cible === "string") ? document.querySelector(cible) : cible;
     if (!el || !el.offsetParent) return false;
 
