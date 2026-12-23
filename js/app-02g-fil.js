@@ -1648,8 +1648,12 @@ function feedWindowEnabled() {
 // Signature d'une carte : ce qui, dans le modèle, change son HTML rendu.
 // Sert au repeint incrémental — jamais à décider d'un affichage.
 function _feedWindowCardSig(p) {
+  // Un changement de photo ne touche pas forcément les compteurs. Ne pas
+  // recopier les données d'une photo locale en base64 dans la signature.
+  const image = typeof p.image === "string" && !p.image.startsWith("data:") ? p.image : "";
   return p.id + ":" + (p.likes || 0) + ":" + nbCommentairesPost(p)
        + ":" + (Array.isArray(p.reactions) ? p.reactions.length : 0)
+       + ":" + JSON.stringify([p.type, p.cover, image])
        + (p.eventId ? ":event:" + p.eventId : "") + signaturePublicationCitee(p);
 }
 

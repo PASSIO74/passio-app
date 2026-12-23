@@ -25,8 +25,8 @@
 
   var ecran = document.getElementById("ecranLancement");
   var leve = false, quitte = false, minuteur = null;
-  var attendu = false, arrive = false, demarre = false;
-  var publications = null, photo = null, logoAttendu = null;
+  var attendu = false, arrive = false, demarre = false, limitePhoto = 0;
+  var publications = null, photo = null, logoAttendu = null, suiviPhoto = null;
   var lecteur = null, filInitial = null, filRecu = null, teteInitiale = 0, teteRecue = null;
 
   // Temps depuis le début de la navigation. Une ouverture interrompue ne
@@ -75,6 +75,8 @@
   }
 
   function cesserEcoute() {
+    if (suiviPhoto) suiviPhoto.disconnect();
+    suiviPhoto = null;
     if (photo) photo.removeEventListener("load", verifierAuRendu);
     if (logoAttendu) logoAttendu.removeEventListener("load", verifierAuRendu);
     logoAttendu = null;
@@ -173,11 +175,31 @@
     if (photo.complete) verifierAuRendu();
   }
 
+  // Le courtier peut n'avoir encore livré que le pixel transparent carré.
+  // Réserver le reste du budget du fil à cette seule photo confirmée.
+  function attendrePhoto() {
+    var reste = limitePhoto - performance.now();
+    if (reste <= 0 || !photo || !photo.dataset.pmpSrc || photo !== photoDuFil() ||
+        photo.getAttribute("aria-label") === "Média indisponible" ||
+        (photo.complete && photo.hasAttribute("src") && photo.naturalWidth !== 1)) return false;
+    // Un complément du fil peut retirer la carte pendant la lecture. Ne
+    // jamais attendre un événement load sur une image qui a disparu.
+    suiviPhoto = new MutationObserver(function () {
+      if (!photo || !photo.isConnected || photo.getAttribute("aria-label") === "Média indisponible") lever();
+    });
+    suiviPhoto.observe(document.getElementById("feedList"), {
+      childList: true, subtree: true, attributes: true, attributeFilter: ["aria-label"]
+    });
+    minuteur = setTimeout(lever, reste);
+    return true;
+  }
+
   // Sur une page encore en cours de lecture, la barre peut attendre
   // DOMContentLoaded. Laisser ses gestionnaires finir avant le fondu,
   // sans dépasser la borne de secours si un fichier manque.
   function apresPose() {
     if (leve || quitte || !ecran) return;
+    try { if (attendrePhoto()) return; } catch (e) {}
     if (document.readyState !== "loading" || performance.now() >= MAX_MS) { lever(); return; }
     var secours = minuteur = setTimeout(lever, MAX_MS - performance.now());
     document.addEventListener("DOMContentLoaded", function () {
@@ -191,7 +213,9 @@
     if (leve || !ecran || demarre) return;
     demarre = true;
     clearTimeout(minuteur);
-    var reste = Math.max(POSE_MS, MAX_MS - performance.now());
+    var maintenant = performance.now();
+    limitePhoto = Math.min(MAX_MS, maintenant + CONTENU_MS);
+    var reste = Math.max(POSE_MS, MAX_MS - maintenant);
     minuteur = setTimeout(apresPose, attendu && !arrive ? Math.min(CONTENU_MS, reste) : POSE_MS);
     verifierFil();
   }

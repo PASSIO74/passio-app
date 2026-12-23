@@ -80,11 +80,18 @@ for (const ordre of ["lecture puis boot", "boot puis lecture"]) {
   });
 }
 
-async function filCompte(page) {
+async function filCompte(page, debutBoot) {
   // Origine locale pour disposer du stockage de session dans la page synthétique.
   await page.route("**/test-compte", route => route.fulfill({ contentType: "text/html", body: "<html></html>" }));
   await page.goto("/test-compte");
   await filInvite(page);
+  // filInvite arrête l'horloge une minute après son installation. Recaler
+  // l'origine avant pret() pour tester la borne depuis la navigation.
+  if (debutBoot != null) await page.evaluate(ms => {
+    const origine = performance.now.bind(performance);
+    const debut = origine();
+    performance.now = () => ms + origine() - debut;
+  }, debutBoot);
   await page.evaluate((uid) => {
     window.MY_UID = window._uidProprietaireEtat = uid;
     localStorage.setItem("passio_uid", uid);
@@ -149,6 +156,61 @@ for (const logoTardif of [false, true]) {
     }
     expect(await page.locator("#ecranLancement.el-fin").count()).toBe(1);
     expect(await page.locator("#ecranLancement.el-direct").count()).toBe(1);
+  });
+}
+
+async function filSurPixelNeutre(page, debutBoot) {
+  await filCompte(page, debutBoot);
+  await page.clock.runFor(200); // délai entre pret() et la réponse du fil
+  await page.evaluate(async () => {
+    document.body.classList.add("screen-feed-active");
+    const photo = document.getElementById("photo");
+    photo.dataset.pmpSrc = location.origin + "/private-media/posts/reelle_1/" + MY_UID + "/original";
+    photo.src = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+    await photo.decode();
+    state.supabasePosts = [{ id: "reelle_1" }];
+    window._feedTeteDerniereServie++;
+    PassioLancement.contenu();
+  });
+  await page.clock.runFor(700);
+  expect(await page.locator("#photo").evaluate(img => img.naturalWidth)).toBe(1);
+  expect(await page.locator("#ecranLancement:not(.el-fin)").count()).toBe(1);
+}
+
+test("photo protégée lente : attendre le portrait au lieu de dévoiler le pixel carré", async ({ page }) => {
+  await filSurPixelNeutre(page, 1000);
+  await page.evaluate(async () => {
+    const photo = document.getElementById("photo");
+    const portrait = document.createElement("canvas");
+    portrait.width = 300; portrait.height = 400;
+    photo.src = URL.createObjectURL(await new Promise(resolve => portrait.toBlob(resolve)));
+    await photo.decode();
+  });
+  await page.clock.runFor(64);
+  expect(await page.locator("#ecranLancement.el-fin.el-direct").count()).toBe(1);
+});
+
+for (const cas of ["carte retirée", "média indisponible"]) {
+  test("photo protégée lente : lever le logo dès la fin de l'attente, " + cas, async ({ page }) => {
+    await filSurPixelNeutre(page, 1000);
+    await page.evaluate(cas => {
+      const photo = document.getElementById("photo");
+      if (cas === "carte retirée") photo.closest(".post").remove();
+      else photo.setAttribute("aria-label", "Média indisponible");
+    }, cas);
+    await page.clock.runFor(64);
+    expect(await page.locator("#ecranLancement.el-fin").count()).toBe(1);
+  });
+}
+
+for (const debutBoot of [1000, 4800]) {
+  test("photo protégée lente : sortie bornée même sans réponse, boot à " + debutBoot + " ms", async ({ page }) => {
+    await filSurPixelNeutre(page, debutBoot);
+    const borne = Math.min(2500, 6000 - debutBoot);
+    await page.clock.runFor(borne - 200 - 700);
+    expect(await page.locator("#ecranLancement:not(.el-fin)").count()).toBe(0);
+    await page.clock.runFor(240);
+    expect(await page.locator("#ecranLancement").count()).toBe(0);
   });
 }
 
