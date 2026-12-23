@@ -24,11 +24,22 @@ test.use({ serviceWorkers: "allow" });
 
 const TOAST_MAJ = "✨ Mise à jour disponible — recharge pour l'appliquer";
 
-// `cachePreexistant` : un cache déjà là quand le worker s'installera. L'ouverture
-// part en tête de document, bien avant `load` — le moment où pwa-detect enregistre
-// le worker.
+// Déposer un vrai fichier AVANT de lancer la page qui installe le worker.
+// Le document de préparation, vide et de même origine, ne lance aucun script.
+const FICHIER_TEMOIN = "/temoin-ancienne-version.css";
 async function poserSonde(page, cachePreexistant) {
-  await page.addInitScript((cache) => {
+  if (cachePreexistant) {
+    await page.route("**/__preparation-pwa", (route) =>
+      route.fulfill({ contentType: "text/html", body: "<!doctype html>" }), { times: 1 });
+    await page.goto("/__preparation-pwa");
+    const present = await page.evaluate(async ({ nom, fichier }) => {
+      const cache = await caches.open(nom);
+      await cache.put(fichier, new Response("/* ancienne version */"));
+      return !!(await caches.match(fichier, { cacheName: nom }));
+    }, { nom: cachePreexistant, fichier: FICHIER_TEMOIN });
+    expect(present, "prémisse : le fichier de la version précédente est en cache").toBe(true);
+  }
+  await page.addInitScript(() => {
     const sonde = {
       controleurAuDepart: !!navigator.serviceWorker.controller,
       messages: [],
@@ -45,8 +56,7 @@ async function poserSonde(page, cachePreexistant) {
         }
       }
     }).observe(document, { childList: true, subtree: true });
-    if (cache) caches.open(cache);
-  }, cachePreexistant || null);
+  });
 }
 
 // Rend les caches une fois le worker aux commandes. Prémisse VÉRIFIÉE : sans
@@ -92,7 +102,16 @@ test.describe("PWA — première installation et mise à jour", () => {
 
     await expect.poll(() => page.evaluate(() => window.__sondeSw.messages), { timeout: 5000 }).toContain("SW_UPDATED");
     await expect.poll(() => page.evaluate(() => window.__sondeSw.toasts), { timeout: 5000 }).toContain(TOAST_MAJ);
-    expect(cles).not.toContain("passio-vANCIENNE");
+    // purgerCaches peut rouvrir l'ancien nom entre keys() et open() si
+    // l'activation vient de le supprimer (app-scripts-par-fichier, ④).
+    // Exiger le nouveau cache, aucune ancienne entrée et aucune copie du témoin.
+    expect(cles.some((k) => k.startsWith("passio-v") && k !== "passio-vANCIENNE")).toBe(true);
+    const restes = await page.evaluate(async (fichier) => {
+      const nom = "passio-vANCIENNE";
+      const entrees = (await caches.has(nom)) ? await (await caches.open(nom)).keys() : [];
+      return { temoin: !!(await caches.match(fichier)), urls: entrees.map((r) => r.url) };
+    }, FICHIER_TEMOIN);
+    expect(restes).toEqual({ temoin: false, urls: [] });
 
     // Page ouverte sans contrôleur : elle ne recharge pas d'elle-même, d'où le toast.
     const navigation = await page.evaluate(() => performance.getEntriesByType("navigation")[0].type);
