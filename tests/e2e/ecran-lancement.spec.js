@@ -94,6 +94,8 @@ async function filCompte(page) {
     window.PassioFirstRun.estVisiteur = () => false;
     document.getElementById("frWelcome").remove();
     window.state = { supabasePosts: [{ id: "reelle_1" }] };
+    window._feedTeteDerniereServie = 1;
+    window._feedPagination = { owner: uid, head: "reelle_1" };
     PassioLancement.attendre();
     PassioLancement.pret();
   }, A);
@@ -105,17 +107,42 @@ test("compte de retour, photo prête et stories reçues, le logo se lève au ren
   expect(await page.locator("#ecranLancement.el-fin").count()).toBe(0);
   await page.evaluate(() => {
     state.supabasePosts = [{ id: "reelle_1" }];
+    window._feedTeteDerniereServie++;
     PassioLancement.contenu();
   });
   await page.clock.runFor(64);
   expect(await page.locator("#ecranLancement.el-fin").count()).toBe(1);
 });
 
-for (const cas of ["ancien fil", "compte changé", "restauration en attente", "exemple", "purge"]) {
+test("seconde réponse du compte, vérifier la nouvelle photo avant le fondu", async ({ page }) => {
+  await filCompte(page);
+  await page.evaluate(() => {
+    const carte = document.querySelector(".post");
+    const photo = document.getElementById("photo");
+    const vide = document.createElement("img");
+    photo.replaceWith(vide);
+    state.supabasePosts = [{ id: "reelle_1" }];
+    window._feedTeteDerniereServie++;
+    PassioLancement.contenu();
+    carte.dataset.postid = "reelle_2";
+    vide.replaceWith(photo);
+    state.supabasePosts = [{ id: "reelle_2" }];
+    window._feedPagination = { owner: MY_UID, head: "reelle_2" };
+    window._feedTeteDerniereServie++;
+    PassioLancement.contenu();
+  });
+  await page.clock.runFor(64);
+  expect(await page.locator("#ecranLancement.el-fin").count()).toBe(1);
+});
+
+for (const cas of ["ancien fil", "copie locale", "autre tête", "autre propriétaire", "compte changé", "restauration en attente", "exemple", "purge"]) {
   test("réouverture prudente du compte, " + cas, async ({ page }) => {
     await filCompte(page);
     await page.evaluate((cas) => {
       if (cas === "restauration en attente") window._peutPousserEtat = () => false;
+      if (cas !== "copie locale") window._feedTeteDerniereServie++;
+      if (cas === "autre tête") window._feedPagination.head = "reelle_2";
+      if (cas === "autre propriétaire") window._feedPagination.owner = "autre";
       if (cas !== "ancien fil") state.supabasePosts = [{ id: "reelle_1", _source: cas === "exemple" ? "seed" : "supabase" }];
       PassioLancement.contenu();
       if (cas === "compte changé") localStorage.setItem("passio_uid", "autre");
@@ -128,21 +155,32 @@ for (const cas of ["ancien fil", "compte changé", "restauration en attente", "e
   });
 }
 
-test("page encore en lecture, les commandes ont le temps de se poser avant le fondu", async ({ page }) => {
+for (const tardif of [false, true]) test("page encore en lecture, attendre les commandes, réponse tardive " + tardif, async ({ page }) => {
   await filInvite(page);
-  await page.evaluate(() => {
+  await page.evaluate((tardif) => {
+    // L'horloge de filInvite est en pause une minute après son installation.
+    // Ici on reproduit les premières secondes de la navigation.
+    const origine = performance.now.bind(performance);
+    const debut = origine();
+    performance.now = () => origine() - debut;
     Object.defineProperty(document, "readyState", { configurable: true, value: "loading" });
     document.documentElement.classList.remove("passio-ui-v2");
+    if (tardif) PassioLancement.attendre();
     PassioLancement.pret();
-  });
-  await page.clock.runFor(500);
+  }, tardif);
+  await page.clock.runFor(tardif ? 2600 : 500);
   expect(await page.locator("#ecranLancement.el-fin").count()).toBe(0);
-  await page.evaluate(() => {
+  await page.evaluate((tardif) => {
+    if (tardif) PassioLancement.contenu();
     delete document.readyState;
     document.addEventListener("DOMContentLoaded", () => document.documentElement.classList.add("passio-ui-v2"), { once: true });
     document.dispatchEvent(new Event("DOMContentLoaded"));
-  });
+  }, tardif);
   await page.clock.runFor(64);
+  if (tardif) {
+    expect(await page.locator("#ecranLancement.el-fin").count()).toBe(0);
+    await page.clock.runFor(280);
+  }
   expect(await page.locator(".passio-ui-v2 #ecranLancement.el-fin").count()).toBe(1);
 });
 

@@ -27,7 +27,7 @@
   var leve = false, quitte = false, minuteur = null;
   var attendu = false, arrive = false, demarre = false;
   var publications = null, photo = null;
-  var lecteur = null, filInitial = null, filRecu = null;
+  var lecteur = null, filInitial = null, filRecu = null, teteInitiale = 0, teteRecue = null;
 
   function retirer() {
     if (ecran && ecran.parentNode) ecran.parentNode.removeChild(ecran);
@@ -40,7 +40,7 @@
     clearTimeout(minuteur);
     if (photo) photo.removeEventListener("load", verifierAuRendu);
     photo = publications = null;
-    lecteur = filInitial = filRecu = null;
+    lecteur = filInitial = filRecu = teteRecue = null;
     // Couleurs choisies dans « Affichage » : posées avant de montrer l'application.
     try { if (localStorage.getItem("passio_config") && typeof applyConfig === "function") applyConfig(); } catch (e) {}
     ecran.classList.add("el-fin");
@@ -61,7 +61,7 @@
   function comptePret() {
     return lecteur && lecteur === compteCourant() && window._etatCompteCharge &&
       typeof _peutPousserEtat === "function" && _peutPousserEtat() &&
-      filRecu && filRecu === state.supabasePosts;
+      filRecu && filRecu === state.supabasePosts && teteRecue && teteRecue === _feedPagination;
   }
   function photoDuFil() {
     var carte = document.querySelector("#screen-feed.active #feedList:not(.feed-intro) .post");
@@ -69,7 +69,7 @@
     var id = carte.dataset.postid;
     if (!id) return null;
     if (lecteur) {
-      if (!comptePret() || !filRecu.some(function (p) {
+      if (!comptePret() || teteRecue.head.split("|").indexOf(id) < 0 || !filRecu.some(function (p) {
         return p && p.id === id && p._source !== "seed";
       })) return null;
     } else if (!publications || !publications.has(id)) return null;
@@ -98,6 +98,7 @@
   }
   function verifierFil() {
     if (!attendu || (!publications && !filRecu) || leve || quitte) return;
+    if (photo) photo.removeEventListener("load", verifierAuRendu);
     photo = photoDuFil();
     if (!photo) return;
     if (photo.complete) verifierAuRendu();
@@ -110,9 +111,10 @@
   function apresPose() {
     if (leve || quitte || !ecran) return;
     if (document.readyState !== "loading" || performance.now() >= MAX_MS) { lever(); return; }
-    minuteur = setTimeout(lever, MAX_MS - performance.now());
+    var secours = minuteur = setTimeout(lever, MAX_MS - performance.now());
     document.addEventListener("DOMContentLoaded", function () {
-      requestAnimationFrame(lever);
+      // Si le fil a répondu depuis, respecter sa nouvelle pose.
+      requestAnimationFrame(function () { if (minuteur === secours) lever(); });
     }, { once: true });
   }
 
@@ -131,19 +133,30 @@
     if (demarre || attendu || leve || !ecran) return;
     attendu = true;
     lecteur = compteCourant();
-    if (lecteur) filInitial = state.supabasePosts;
+    if (lecteur) {
+      filInitial = state.supabasePosts;
+      if (typeof _feedTeteDerniereServie === "number") teteInitiale = _feedTeteDerniereServie;
+    }
   }
   // Elle est rentrée (ou a échoué) et elle est peinte.
   function contenu(idsPublics) {
-    if (arrive || leve || !ecran) return;
-    arrive = true;
-    publications = idsPublics;
+    if (leve || !ecran) return;
     // supaInit signale ici le retour des stories ET des publications.
     // La liste en mémoire au départ ne suffit jamais à lever le logo.
     if (lecteur && !idsPublics && lecteur === compteCourant() &&
-        Array.isArray(state.supabasePosts) && state.supabasePosts !== filInitial) {
+        typeof _feedTeteDerniereServie === "number" && _feedTeteDerniereServie > teteInitiale &&
+        typeof _feedPagination !== "undefined" && _feedPagination && _feedPagination.owner === lecteur &&
+        !_feedPagination.advanced && typeof _feedPagination.head === "string" &&
+        Array.isArray(state.supabasePosts) && state.supabasePosts !== filInitial && filRecu !== state.supabasePosts) {
       filRecu = state.supabasePosts;
+      teteRecue = _feedPagination;
+      // Une reconnexion peut remplacer la carte avant le décodage.
+      // Reprendre la photo courante sans repousser le délai de secours.
+      if (arrive && demarre) verifierFil();
     }
+    if (arrive) return;
+    arrive = true;
+    publications = idsPublics;
     if (!demarre) return;
     clearTimeout(minuteur);
     minuteur = setTimeout(apresPose, POSE_MS);
