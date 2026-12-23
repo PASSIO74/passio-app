@@ -26,13 +26,12 @@
 // réseau, et `window.supa.from` est MUTÉ (jamais remplacé : `supa` est un `let`
 // de portée script) par un client factice qui note chaque opération.
 // ═══════════════════════════════════════════════════════════════════════════
-const fs = require("fs");
-const path = require("path");
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 
-const SOURCE_APP02 = path.join(__dirname, "..", "..", "js", "app-02-state-utils.js");
-const SOURCE_APP08 = path.join(__dirname, "..", "..", "js", "app-08-ui-modals-tour.js");
+const SOURCE_APP02 = "js/app-02-state-utils.js";
+const SOURCE_APP08 = "js/app-08-ui-modals-tour.js";
 const UID_COMPTE = "3f2a9c64-5b71-4e2d-8a10-9c7b6d5e4f31";
 
 // Les lectures « de moi » : table → colonne qui porte l'identifiant du lecteur.
@@ -144,8 +143,8 @@ test("③ visiteur — chaque lecteur rend sa valeur vide habituelle, sans requ�
 });
 
 test("④ source — la garde vit DANS chaque lecteur, avec l'autorité de compte", async () => {
-  const app02 = fs.readFileSync(SOURCE_APP02, "utf8");
-  const app08 = fs.readFileSync(SOURCE_APP08, "utf8");
+  const app02 = lireSource(SOURCE_APP02);
+  const app08 = lireSource(SOURCE_APP08);
   const etat = corpsDeFonction(app02, "supaLoadUserState");
   expect(etat, "supaLoadUserState existe toujours").not.toBe("");
   const iGarde = etat.indexOf("if (!_uidEstUnCompte()) return false;");

@@ -19,6 +19,7 @@
 // ═══════════════════════════════════════════════════════════════════════════
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 
 // Installe un faux canal Supabase qui rend le statut demandé, et enregistre
 // tous les appels RPC pour qu'on puisse prouver ce qui a été demandé — et ce
@@ -434,7 +435,7 @@ test.describe("Admission 18+ — la porte côté client", () => {
     // serveur. Sans cet avertissement, quelqu'un « durcira » la porte en la
     // rendant fail-closed, et coupera l'IRL à tout le monde le jour d'une panne.
     const fs = require("fs"), path = require("path");
-    const src = fs.readFileSync(path.join(__dirname, "..", "..", "js", "app-07-ia-explore-irl.js"), "utf8");
+    const src = lireSource("js/app-07-ia-explore-irl.js");
     expect(src).toContain("IL ÉCHOUE DONC OUVERT");
     expect(src).toContain("migration_admission_18_plus.sql");
   });

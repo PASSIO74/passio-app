@@ -15,6 +15,7 @@ import fs from "node:fs";
 import { CONTRATS, VERSION_CONTRATS, validerContrats, contratDe, contratsCritiques, PARCOURS_NON_INSTRUMENTES, codeFerme } from "../../supabase/functions/_shared/contrats-actions.js";
 import { regrouperFlux, issueFlux, bilanParcours, etatParcours, raisonsVerdict, parcoursARegler, couverture, centile, SEUILS, confirmerPannes, comptesDesPannes, comptesAVerifier, melanger } from "../../supabase/functions/_shared/parcours.js";
 import { COUPURES_AUTORISEES } from "../../supabase/functions/_shared/reglages.js";
+import { lireSource } from "../../scripts/lib/sources-app.cjs";
 
 const T0 = Date.parse("2026-11-06T12:00:00Z");
 const iso = (ms) => new Date(ms).toISOString();
@@ -219,7 +220,7 @@ test("⑬ centile au rang le plus proche ; états en mots", () => {
 test("⑭ chaque émetteur déclaré porte bien le flux de son contrat (même règle que la garde)", () => {
   for (const c of Object.values(CONTRATS)) {
     for (const f of c.emetteurs) {
-      const src = fs.readFileSync(f, "utf8");
+      const src = lireSource(f);
       assert.ok(src.includes(`"${c.id}"`), `${f} ne nomme pas ${c.id}`);
     }
     for (const v of c.verrous) assert.ok(fs.existsSync(v), `verrou absent : ${v}`);

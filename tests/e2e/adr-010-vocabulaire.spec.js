@@ -10,12 +10,11 @@
 // légitimement l'histoire du défaut corrigé. Les lignes commençant par `//` ou
 // `*`, et les blocs `/* … */`, sont donc retirés avant l'analyse.
 const { test, expect } = require("@playwright/test");
+const { fichiersApp, lireSource } = require("../../scripts/lib/sources-app.cjs");
 
 const FICHIERS = [
   "/index.html",
-  "/js/app-01-diag-seed.js", "/js/app-02-state-utils.js", "/js/app-03-posts-vlogs.js",
-  "/js/app-04-comments-shop.js", "/js/app-05-config-profil.js", "/js/app-06-reels-partage.js",
-  "/js/app-07-ia-explore-irl.js", "/js/app-08-ui-modals-tour.js", "/js/app-09-boot-pwa.js",
+  ...fichiersApp().map((f) => "/" + f),
   "/js/ui-v6-composer.js", "/js/ui-v6b-profil.js", "/js/ui-v7-lot.js",
 ];
 
@@ -74,8 +73,8 @@ test("aucune formulation contraire à ADR-010 n'est servie au navigateur", async
   expect(trouves, "formulations interdites par ADR-010 :\n" + trouves.join("\n")).toEqual([]);
 });
 
-test("le tour d'accueil enseigne le bon modèle", async ({ page }) => {
-  const src = await (await page.request.get("/js/app-08-ui-modals-tour.js")).text();
+test("le tour d'accueil enseigne le bon modèle", () => {
+  const src = lireSource("js/app-08-ui-modals-tour.js");
   const propre = sansCommentaires(src, false);
   // La diapositive qui présente le concept. Elle disait « Plusieurs profils,
   // plusieurs passions » / « chaque passion son profil » / « Pas besoin de tout

@@ -19,9 +19,8 @@
 // « sculpture sur glace » est entrée au référentiel à la vague 3.
 // ══════════════════════════════════════════════════════════════════════════
 const { test, expect } = require("@playwright/test");
-const fs = require("fs");
-const path = require("path");
 const { bootOnboarded } = require("./app-helper");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 
 // ⚠️ Constantes côté NODE : chaque `page.evaluate` doit les recevoir en
 // ARGUMENT, sinon `ReferenceError` dans la page.
@@ -29,7 +28,7 @@ const ID_HORS_SOCLE = "glisse-ski-alpin";
 const MOT_HORS_SOCLE = "Ski alpin";
 const PHOTO = "https://njkiyoklssvefstljemx.supabase.co/storage/v1/object/public/content/a/avatar.jpg";
 
-const lire = (f) => fs.readFileSync(path.join(__dirname, "..", "..", "js", f), "utf8");
+const lire = (f) => lireSource("js/" + f);
 
 // ⚠️ `bootOnboarded` attend un OBJET à trois bacs, pas un tableau : lui passer
 // `[]` fait lever « Cannot read properties of undefined (reading 'push') » DANS

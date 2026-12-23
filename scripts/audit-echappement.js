@@ -31,6 +31,7 @@
 
 const fs = require("fs");
 const path = require("path");
+const { lotDe } = require("./lib/sources-app.cjs");
 
 const RACINE = path.resolve(__dirname, "..");
 const CHEMIN_SOCLE = path.join(__dirname, "echappement-socle.json");
@@ -245,11 +246,12 @@ function analyser(fichier) {
 }
 
 /**
- * Clé d'un signalement pour le socle : fichier + contexte + expression, JAMAIS le
+ * Clé d'un signalement pour le socle : LOT + contexte + expression, JAMAIS le
  * numéro de ligne (une insertion plus haut invaliderait tout le socle et le rendrait
- * ingérable, donc ignoré).
+ * ingérable, donc ignoré). Le lot, pas le morceau : une fonction qui passe de
+ * app-08a à app-08b garde sa justification.
  */
-const cle = (r) => `${r.fichier} | ${r.ctx} | ${r.expr}`;
+const cle = (r) => `js/${lotDe(r.fichier)} | ${r.ctx} | ${r.expr}`;
 
 function tousLesSignalements() {
   const fichiers = fs.readdirSync(path.join(RACINE, "js"))

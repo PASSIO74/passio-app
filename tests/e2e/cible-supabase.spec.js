@@ -14,6 +14,7 @@ const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
 const fs = require("fs");
 const path = require("path");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 
 const PROD = "https://njkiyoklssvefstljemx.supabase.co";
 const CIBLE = { url: "https://fcksxofaelcdmmifnwjo.supabase.co", anon: "cle-anon-de-banc" };
@@ -79,7 +80,7 @@ test.describe("cible Supabase — un autre projet que la production, sur demande
   });
 
   test("⑤ le jeton du SDK se purge par MOTIF, pas par le nom du projet de production", () => {
-    const src = fs.readFileSync(path.join(__dirname, "..", "..", "js", "app-02-state-utils.js"), "utf8");
+    const src = lireSource("js/app-02-state-utils.js");
     expect(src).not.toMatch(/sb-njkiyoklssvefstljemx-auth-token/);
   });
 });

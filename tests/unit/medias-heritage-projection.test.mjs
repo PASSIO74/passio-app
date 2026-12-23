@@ -1,5 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import vm from 'node:vm';import {webcrypto,createHash} from 'node:crypto';
-const source=fs.readFileSync(new URL('../../js/app-02-state-utils.js',import.meta.url),'utf8');
+import { lireSource } from "../../scripts/lib/sources-app.cjs";
+const source=lireSource("js/app-02-state-utils.js");
 const extrait=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b));
 const namespace=extrait('// PRIVATE MEDIA CLIENT v1','// END PRIVATE MEDIA CLIENT v1');
 const projection=extrait('// HERITAGE MEDIA READ v1','// END HERITAGE MEDIA READ v1');

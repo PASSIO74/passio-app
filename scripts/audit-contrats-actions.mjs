@@ -33,6 +33,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CONTRATS, PARCOURS_NON_INSTRUMENTES, validerContrats } from "../supabase/functions/_shared/contrats-actions.js";
 import { COUPURES_AUTORISEES } from "../supabase/functions/_shared/reglages.js";
+import { lotDe } from "./lib/sources-app.cjs";
 
 const RACINE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -68,7 +69,8 @@ function premierArgument(src, debut) {
 
 /**
  * Analyse PURE : { fichier → source } et le registre → { fautes, emetteurs }.
- * `emetteurs` : action → fichiers qui l'émettent.
+ * `emetteurs` : action → fichiers qui l'émettent. Un contrat déclare le LOT (`js/app-08-ui-modals-tour.js`) :
+ * une fonction qui change de morceau ne le fait pas mentir ; les fautes, elles, nomment le fichier et la ligne.
  */
 export function analyser(sources, contrats = CONTRATS) {
   const fautes = [];
@@ -91,7 +93,8 @@ export function analyser(sources, contrats = CONTRATS) {
       if (!litteraux.length) { fautes.push(`${ou} : action non littérale (« ${arg.trim().slice(0, 60)} ») — le contrat ne peut pas être vérifié`); continue; }
       for (const a of litteraux) {
         if (!Object.hasOwn(contrats, a)) fautes.push(`${ou} : action « ${a} » sans contrat dans supabase/functions/_shared/contrats-actions.js`);
-        (emetteurs[a] = emetteurs[a] || []).includes(fichier) || emetteurs[a].push(fichier);
+        const lot = "js/" + lotDe(fichier);
+        (emetteurs[a] = emetteurs[a] || []).includes(lot) || emetteurs[a].push(lot);
       }
     }
   }

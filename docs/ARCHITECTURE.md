@@ -13,14 +13,32 @@
 
 ## Build de production
 
-`node scripts/build.js dist/index.html` ré-assemble le tout en UN SEUL fichier
-monolithique (les 9 fichiers app redeviennent un seul <script>, le hoisting
-est donc identique à l'ancien format). La CI fait ce build puis minifie.
+`node scripts/build.js dist/index.html` sort neuf scripts (`dist/app/app-01-….js`
+à `app-09-….js`), chacun sous l'empreinte de son contenu, et la page qui les
+charge dans l'ordre. La CI fait ce build puis minifie.
 
-⚠️ Les 9 fichiers app partagent la même portée globale et se chargent dans
-l'ordre. Ne pas réordonner les balises <script> entre les marqueurs
-BUILD:APP-START/END, et ne pas ajouter d'appel de fonction top-level qui
-référence un fichier ultérieur.
+⚠️ Ces neuf LOTS partagent la même portée globale et se chargent dans l'ordre.
+Ne pas réordonner les balises <script> entre les marqueurs BUILD:APP-START/END,
+et ne pas ajouter d'appel de fonction top-level qui référence un fichier
+ultérieur.
+
+## Un lot peut tenir en plusieurs morceaux (2026-12-23)
+
+Un lot est un fichier (`app-03-posts-vlogs.js`), ou des morceaux consécutifs
+(`app-08a-….js`, `app-08b-….js`) : mêmes deux chiffres, une lettre pour l'ordre,
+une balise chacun dans `index.html`. Le build les recolle tels quels, sous le nom
+du lot : **couper un fichier ne change pas un octet de ce que les gens reçoivent**
+(`tests/unit/lots-app.test.mjs`).
+
+- Un test ou un outil qui lit le code nomme le LOT, jamais un morceau :
+  `lireSource("js/app-08-ui-modals-tour.js")` (`scripts/lib/sources-app.cjs`). La
+  fonction qu'il cherche peut changer de morceau sans qu'il ait à changer.
+- Un inventaire tenu par fichier (socle d'échappement, émetteurs des contrats
+  d'action) se tient par lot : `lotDe(fichier)`.
+- Chaque morceau finit par un retour à la ligne : le build refuse sinon.
+- En développement, les morceaux sont des scripts séparés. Un morceau qui se sert
+  AU CHARGEMENT d'une fonction déclarée dans le suivant lève donc en
+  développement, et pas en production ; dans le corps d'une fonction, aucun souci.
 
 ## Vérification après modification
 

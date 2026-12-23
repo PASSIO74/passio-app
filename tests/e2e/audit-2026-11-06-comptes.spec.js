@@ -11,6 +11,7 @@
 // Aucune requête ne part : tout Supabase est mué (voir suppression-compte-verdict).
 // ═════════════════════════════════════════════════
 const { test, expect } = require("@playwright/test");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 const { bootOnboarded } = require("./app-helper");
 
 const UID_MOI = "3f2a9c64-5b71-4e2d-8a10-9c7b6d5e4f31";
@@ -162,9 +163,7 @@ test.describe("Audit 2026-11-06 — ce que l'appareil garde d'un compte qui s'en
       appelant.abort();
       await enCours;
       window.fetch = avant;
-      const source = await (await fetch("/js/app-08-ui-modals-tour.js")).text();
       return { leve: !!e, nom: e && e.name, reseau: estEchecReseau(e), annule: !!annule,
-        branche: source.includes("createClient(SUPABASE_URL, SUPABASE_KEY, { global: { fetch: _fetchBorne } })"),
         court: _delaiFetch("https://x.supabase.co/rest/v1/posts", {}), fonction: _delaiFetch("https://x.supabase.co/functions/v1/delete-account", { body: "{}" }),
         depot: _delaiFetch("https://x.supabase.co/storage/v1/object/x", { body: new Blob(["x"]) }) };
     });
@@ -172,7 +171,7 @@ test.describe("Audit 2026-11-06 — ce que l'appareil garde d'un compte qui s'en
     expect(r.nom, "le SDK ne rejoue pas une AbortError").toBe("AbortError");
     expect(r.reseau).toBe(true);
     expect(r.annule).toBe(true);
-    expect(r.branche, "le client réel passe par cette fonction").toBe(true);
+    expect(lireSource("js/app-08-ui-modals-tour.js"), "le client réel passe par cette fonction").toContain("createClient(SUPABASE_URL, SUPABASE_KEY, { global: { fetch: _fetchBorne } })");
     expect(r.court).toBe(30000);
     expect(r.fonction).toBe(120000);
     expect(r.depot, "un dépôt garde ses 15 minutes").toBe(900000);

@@ -29,10 +29,9 @@
 // pas la fonction, qui a manqué dans les défauts passés du projet.
 // ═══════════════════════════════════════════════════════════════════════════
 const { test, expect } = require("@playwright/test");
-const fs = require("fs");
-const path = require("path");
 const { GATE_KEY, GATE_TOKEN, poserGateSansPremiereVisite } = require("./gate-helper");
 const { sansDonneesDistantes, bootOnboarded } = require("./app-helper");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 
 // Ouvre l'écran d'auth réel (landing → « Créer un compte ») et remplace
 // `supa.auth` par des doubles qui ENREGISTRENT leurs appels sans rien envoyer.
@@ -569,8 +568,7 @@ test("⑭ bis un accord DÉJÀ posé sur le compte n'est jamais réécrit", asyn
 // d'un CDN).
 // ═══════════════════════════════════════════════════════════════════════════
 test("⑮ boot() pose le consentement sur LES DEUX chemins de retour OAuth", () => {
-  const src = fs.readFileSync(
-    path.join(__dirname, "..", "..", "js", "app-08-ui-modals-tour.js"), "utf8");
+  const src = lireSource("js/app-08-ui-modals-tour.js");
 
   // ① La branche « session retrouvée » — celle que Google emprunte réellement.
   const iConsomme = src.indexOf('if (localStorage.getItem("passio_oauth_pending")) localStorage.removeItem("passio_oauth_pending");');

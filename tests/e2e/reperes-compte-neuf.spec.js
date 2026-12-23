@@ -22,9 +22,10 @@ const path = require("path");
 const { test, expect } = require("@playwright/test");
 const { onboardedState, bootOnboarded } = require("./app-helper");
 const { bootVisiteur } = require("./first-run-helper");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 
 const SRC_FR = fs.readFileSync(path.join(__dirname, "..", "..", "js", "first-run.js"), "utf8");
-const SRC_APP02 = fs.readFileSync(path.join(__dirname, "..", "..", "js", "app-02-state-utils.js"), "utf8");
+const SRC_APP02 = lireSource("js/app-02-state-utils.js");
 
 // L'état exact d'un compte qui vient de confirmer son e-mail : `tourSeen` purgé
 // par `adopterCompteConnecte`, aucune aide vue, et le profil de REMPLISSAGE que

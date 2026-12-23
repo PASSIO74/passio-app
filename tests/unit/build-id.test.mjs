@@ -36,10 +36,11 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
+import { lotsApp } from "../../scripts/lib/sources-app.cjs";
 
 const RACINE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SCRIPT_BUILD = path.join(RACINE, "scripts", "build.js");
-const require = createRequire(import.meta.url);
+const require = createRequire(SCRIPT_BUILD); // les modules que build.js demande se cherchent depuis LUI
 
 const executerBuild = vm.compileFunction(
   fs.readFileSync(SCRIPT_BUILD, "utf8"),
@@ -216,7 +217,7 @@ test("⑥ témoin du banc : un vrai build, sur le disque, rend le même buildId 
 test("⑦ modifier UN fichier du bloc app ne change que l'empreinte de SON script", () => {
   const avant = new Map(temoin.scripts.map((s) => [s.nom, s.v]));
   const cas = [
-    ...temoin.scripts.map((s) => ["js/" + s.nom, s.nom]),
+    ...lotsApp().flatMap((l) => l.fichiers.map((f) => [f, l.nom])),
     ["js/emoji-misc.js", "app-09-boot-pwa.js"],
     ["js/passion-context.js", "app-09-boot-pwa.js"],
   ];

@@ -23,6 +23,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { lireSource } from "../../scripts/lib/sources-app.cjs";
 
 const require = createRequire(import.meta.url);
 const RACINE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -229,7 +230,7 @@ test("⑤ aucune purge par motif ni nettoyage de suite ne touche un compte du je
 });
 
 test("⑥ jamais en production, jamais sans cible explicite, opt-out respecté", () => {
-  const src = fs.readFileSync(path.join(RACINE, "js/app-08-ui-modals-tour.js"), "utf8");
+  const src = lireSource("js/app-08-ui-modals-tour.js");
   const prod = /const\s+SUPABASE_URL\s*=[^;\n]*?"(https:\/\/[a-z]{20}\.supabase\.co)"/.exec(src)[1];
   const cible = (url) => ({ PASSIO_SUPABASE_URL: url, PASSIO_SUPABASE_ANON: "a" });
   assert.equal(jeu.jeuActif(CFG, cible(STAGING)), true, "staging explicite : actif");

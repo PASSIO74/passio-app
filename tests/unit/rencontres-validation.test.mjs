@@ -2,7 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-const client=readFileSync(new URL('../../js/app-07-ia-explore-irl.js',import.meta.url),'utf8');
+import { lireSource } from "../../scripts/lib/sources-app.cjs";
+const client=lireSource("js/app-07-ia-explore-irl.js");
 const sql=readFileSync(new URL('../../migrations/migration_rencontres_validation_2026-11-16.sql',import.meta.url),'utf8');
 // Le parseur Node distingue accolades de code, chaînes, regex et templates.
 // Chaque candidat doit être une expression de fonction COMPLÈTE et valide.
@@ -109,7 +110,7 @@ test('la bascule de compte défait le geste en vol sans transférer de réponse 
 test('la participation automatique en échec ne masque pas une lecture et une file périmée rend false', async () => {
   const c = vm.createContext({ MY_UID: 'a', state: { user: {} }, supaSetEventRsvp: async () => false });
   const session = vm.runInContext(readFileSync(new URL('../../js/participation.js', import.meta.url), 'utf8') + '\npassioParticipation', c);
-  vm.runInContext(extraireFonction(readFileSync(new URL('../../js/app-08-ui-modals-tour.js', import.meta.url), 'utf8'), 'supaJoinEvent'), c);
+  vm.runInContext(extraireFonction(lireSource("js/app-08-ui-modals-tour.js"), 'supaJoinEvent'), c);
   const s = session();
   const client = { from: () => client, select: () => client, eq: () => ({ data: [{ event_id: 'e', rsvp: 'maybe' }] }) };
   const lecture = await s.lire(client);
@@ -216,7 +217,7 @@ test('le nettoyage rejoué conserve les appartenances déjà approuvées',()=>{
  assert.match(nettoyage,/rencontres_prive.accords v using/);assert.match(nettoyage,/a.rsvp = 'going'/);
 });
 
-const clientSupa=readFileSync(new URL('../../js/app-08-ui-modals-tour.js',import.meta.url),'utf8');
+const clientSupa=lireSource("js/app-08-ui-modals-tour.js");
 function fonctionSupa(name){return extraireFonction(clientSupa,name);}
 function creation(reponses={}){
  const appels=[];let miroir=0,sauve=0;const ev={id:'e',title:'Sortie'};

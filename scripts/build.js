@@ -1,4 +1,6 @@
 // Build PASSIO : ré-assemble index.html (dev, fichiers séparés) pour la production.
+// Depuis le 2026-12-23, un des 9 scripts peut être écrit en plusieurs morceaux (app-08a, app-08b…) : ils se
+// recollent ici tels quels, sous le nom d'avant (scripts/lib/sources-app.cjs). Couper ne change pas un octet servi.
 // Depuis le 2026-07-03, le bloc app (9 fichiers + emoji-misc, ~1,1 Mo) n'est PLUS
 // inline : il sort de la page, injecté par un petit chargeur UNE FOIS le gate
 // franchi (window.__gateReady). La page verrouillée — celle que voient les nouveaux
@@ -15,6 +17,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const { execFileSync } = require("child_process");
+const { lotsApp, coller } = require("./lib/sources-app.cjs");
 
 const root = path.join(__dirname, "..");
 const outPath = process.argv[2] || path.join(root, "dist", "index.html");
@@ -106,15 +109,12 @@ const sri = (octets) => "sha384-" + crypto.createHash("sha384").update(octets).d
 const startMark = html.indexOf("<!-- BUILD:APP-START");
 const endMark = html.indexOf("<!-- BUILD:APP-END -->");
 if (startMark === -1 || endMark === -1) throw new Error("Marqueurs BUILD:APP introuvables");
-const appBlock = html.slice(startMark, endMark + "<!-- BUILD:APP-END -->".length);
-const appFiles = [...appBlock.matchAll(/<script src="(js\/app-[^"]+)"><\/script>/g)].map(m => m[1]);
-if (appFiles.length !== 9) throw new Error(`9 fichiers app attendus, trouvé ${appFiles.length}`);
+const lots = lotsApp(root, html);   // neuf, dans l'ordre, ou il lève
 const EMOJI_TAG = '<script src="js/emoji-misc.js"></script>';
 if (!html.includes(EMOJI_TAG)) throw new Error("Tag emoji-misc.js introuvable (attendu après le bloc app)");
-const appScripts = appFiles.map((f, i) => {
-  const contenu = read(f) + (i === appFiles.length - 1
+const appScripts = lots.map(({ nom, fichiers }, i) => {
+  const contenu = coller(fichiers, read) + (i === lots.length - 1
     ? "\n" + read("js/emoji-misc.js") + "\n" + read("js/passion-context.js") : "");
-  const nom = path.basename(f);
   // `integrite` : celle des octets écrits ici ; l'étape 1 bis la remplace par celle
   // des octets minifiés quand elle minifie.
   return { nom, contenu, ref: "app/" + nom + "?v=" + hash10(contenu), integrite: sri(contenu) };

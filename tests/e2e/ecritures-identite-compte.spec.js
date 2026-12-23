@@ -66,8 +66,9 @@ const fs = require("fs");
 const path = require("path");
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 
-const SOURCE_APP08 = path.join(__dirname, "..", "..", "js", "app-08-ui-modals-tour.js");
+const SOURCE_APP08 = "js/app-08-ui-modals-tour.js";
 const SOURCE_APP05 = path.join(__dirname, "..", "..", "js", "app-05-config-profil.js");
 
 const UID_COMPTE = "3f2a9c64-5b71-4e2d-8a10-9c7b6d5e4f31";
@@ -187,7 +188,7 @@ async function poserFauxPush(page) {
 
 test.describe("écritures Supabase : l'identité écrite est celle de la session", () => {
   test("⓪ source — une seule lecture du jeton, et quatre points d'écriture gardés", () => {
-    const app08 = fs.readFileSync(SOURCE_APP08, "utf8");
+    const app08 = lireSource(SOURCE_APP08);
     const app05 = fs.readFileSync(SOURCE_APP05, "utf8");
 
     // Une SEULE lecture du jeton de session dans tout le fichier : deux copies

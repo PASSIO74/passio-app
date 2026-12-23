@@ -17,9 +17,8 @@
 // reconnecter » ouvre le formulaire SANS purger l'état local ; ⑦ un jeton qui
 // se rafraîchit rétablit la session ; ⑧ le câblage, à la source.
 const { test, expect } = require("@playwright/test");
-const fs = require("fs");
-const path = require("path");
 const { bootOnboarded } = require("./app-helper");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 
 const UID = "3f2a9c64-5b71-4e2d-8a10-9c7b6d5e4f31";
 const REF = "njkiyoklssvefstljemx";
@@ -220,7 +219,7 @@ test.describe("UXO-02 — session expirée : le fil local, en lecture", () => {
   });
 
   test("⑧ le câblage, à la source : boot() entre dans le mode avant la landing, et la session revenue recharge", async () => {
-    const app08 = fs.readFileSync(path.join(__dirname, "..", "..", "js", "app-08-ui-modals-tour.js"), "utf8");
+    const app08 = lireSource("js/app-08-ui-modals-tour.js");
     const iEntree = app08.indexOf("if (entrerEnSessionExpiree()) return;");
     expect(iEntree, "boot() appelle entrerEnSessionExpiree").toBeGreaterThan(0);
     // Entre les deux, depuis le 2026-10-13, la seule sortie d'un compte connu SANS état local
@@ -230,7 +229,7 @@ test.describe("UXO-02 — session expirée : le fil local, en lecture", () => {
     expect(app08).toMatch(/session\?\.user && window\._sessionExpiree === true/);
     // Une session retrouvée au démarrage efface la marque d'une session perdue.
     expect(app08).toMatch(/if \(session\?\.user && \(!_authIntent \|\| _recuperationEnCours\)\) \{\r?\n[^\r\n]*\r?\n\s*try \{ if \(typeof _oublierMarqueSessionExpiree === "function"\) _oublierMarqueSessionExpiree\(\); \}/);
-    const app02 = fs.readFileSync(path.join(__dirname, "..", "..", "js", "app-02-state-utils.js"), "utf8");
+    const app02 = lireSource("js/app-02-state-utils.js");
     expect(app02).toMatch(/function _peutPousserEtat\(\) \{\s*\/\/[^\r\n]*\r?\n\s*if \(sessionExpiree\(\)\) return false;/);
   });
 });

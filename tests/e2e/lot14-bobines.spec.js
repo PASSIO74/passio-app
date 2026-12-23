@@ -12,10 +12,9 @@
 //      une image de la vidéo en vignette, l'heure des stories du serveur.
 // Compte de démonstration local (`bootOnboarded`) : aucune écriture réseau.
 // ═══════════════════════════════════════════════════════════════════════════
-const fs = require("fs");
-const path = require("path");
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 
 test("① BOB-C14 / C19 / C06 : la ligne de passion porte l'envie, la pause au toucher, rien d'automatique sous « réduire les animations »", async ({ page }) => {
   await bootOnboarded(page);
@@ -159,7 +158,7 @@ test("⑥ BOB-C13 / C18 / C05 / C08 : « Fermer » à 44 px, réactions locales 
   expect(r.rangee).toBe(false);
   expect(r.fonctions).toEqual([]);
   expect(r.vignette).toMatch(/^<video[^>]+src="https:\/\/exemple\.org\/v\.mp4#t=0\.5"[^>]+preload="metadata"/);
-  const src = fs.readFileSync(path.join(__dirname, "..", "..", "js", "app-08-ui-modals-tour.js"), "utf8");
+  const src = lireSource("js/app-08-ui-modals-tour.js");
   const ligne = src.split("\n").find((l) => l.includes('media: r.media_url'));
   expect(ligne, "supaLoadStories rend l'heure de la story").toContain("createdAt: supaTs(r.created_at)");
 });

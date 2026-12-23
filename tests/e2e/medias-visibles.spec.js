@@ -3,6 +3,7 @@ const path=require('node:path');
 const {test,expect}=require('@playwright/test');
 const {localMediaServer}=require('./medias-proteges-local.cjs');
 const {projetSupabaseVide}=require('./app-helper');
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 // LOT 1 « médias visibles » (2026-12-22) — UNE lecture réseau par vidéo demandée.
 //
 // Tant qu'une vidéo protégée du fil se télécharge, « ▶ Lire » reste affiché. Sur un
@@ -26,7 +27,7 @@ test.describe('medias visibles · une lecture reseau par video demandee',()=>{
   function retenir(){porte=new Promise(r=>{ouvrir=r;});}
   function relacher(){if(ouvrir)ouvrir();porte=null;ouvrir=null;}
   function blocVideosPubliques(){
-    const brut=fs.readFileSync(path.resolve(__dirname,'../../js/app-02-state-utils.js'),'utf8');
+    const brut=lireSource("js/app-02-state-utils.js");
     const debut=brut.indexOf('function preferencesVideoPublique()'),fin=brut.indexOf('function miniatureVideoPubliqueHTML(');
     expect(debut).toBeGreaterThan(-1);expect(fin).toBeGreaterThan(debut);
     // `safeUrlAttr` : seule dépendance hors bloc ; l'adresse de la fixture est sans guillemet.

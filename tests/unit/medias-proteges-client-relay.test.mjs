@@ -2,10 +2,10 @@
 // Aucun réseau, clé réelle, Storage ou utilisateur distant.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import {pathToFileURL,fileURLToPath} from 'node:url';
 import vm from 'node:vm';
 import {createPrivateMediaHandler} from '../../supabase/functions/_shared/medias-proteges.js';
+import { lireSource } from "../../scripts/lib/sources-app.cjs";
 const relayFile=process.env.PASSIO_MEDIA_RELAY_MODULE||fileURLToPath(new URL('../../netlify/lib/private-media-relay.js',import.meta.url));
 const {createPrivateMediaRelay}=await import(pathToFileURL(relayFile).href);
 const A='00000000-0000-4000-8000-000000000001',B='00000000-0000-4000-8000-000000000002';
@@ -25,7 +25,7 @@ function fixture(){
     document:{querySelectorAll:()=>[]},navigator:{},supa:{auth:{getSession:async()=>({data:{session:{user:{id:sandbox.MY_UID},access_token:sandbox.MY_UID===A?'s.A.synthetic':'s.B.synthetic'}}})}},
     fetch:async(input,init)=>{assert.equal(new URL(input).origin,'https://app.synthetic.invalid');calls.push({layer:'app',method:init.method,marker:init.headers['X-Passio-Media-Read'],body:init.body});return relay(new Request(input,init));}};
   sandbox.window=sandbox;
-  const raw=readFileSync(new URL('../../js/app-02-state-utils.js',import.meta.url),'utf8');
+  const raw=lireSource("js/app-02-state-utils.js");
   let namespace=raw.slice(raw.indexOf('// PRIVATE MEDIA CLIENT v1'),raw.indexOf('// END PRIVATE MEDIA CLIENT v1'));
   if(process.env.PASSIO_MEDIA_POST_CANDIDATE==='1')namespace=namespace.replace('headers: auth.mode === "user" ? { Authorization: "Bearer " + auth.token } : {},',
     'method:"POST",headers:Object.assign({"X-Passio-Media-Read":"1"},auth.mode === "user" ? { Authorization: "Bearer " + auth.token } : {}),')

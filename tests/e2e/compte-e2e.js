@@ -31,6 +31,7 @@
 "use strict";
 const fs = require("node:fs");
 const path = require("node:path");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 
 const MDP_E2E = "Passio-e2e-12345!";
 const DOMAINE_E2E = "passio-e2e.test";
@@ -56,7 +57,7 @@ function _urlSupabase(vals) {
   if (vals.PASSIO_SUPABASE_URL && vals.PASSIO_SUPABASE_ANON) return vals.PASSIO_SUPABASE_URL.replace(/\/+$/, "");
   if (vals.SUPABASE_URL) return vals.SUPABASE_URL.replace(/\/+$/, "");
   try {
-    const src = fs.readFileSync(path.join(RACINE, "js", "app-08-ui-modals-tour.js"), "utf8");
+    const src = lireSource("js/app-08-ui-modals-tour.js");
     // Depuis SUP-04, la constante est `(_cibleSupabase() || {}).url || "https://…"` :
     // on lit l'URL de PRODUCTION qui termine la ligne, pas la forme d'avant
     // (rouge CI du 14/09 : sans SUPABASE_URL dans l'env, le repli rendait null).

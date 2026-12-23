@@ -17,6 +17,7 @@
 const { test, expect } = require("@playwright/test");
 const { poserGateSansPremiereVisite } = require("./gate-helper");
 const { projetSupabaseVide } = require("./app-helper");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 
 const UA_BUREAU = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
 const UA_IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/141.0.0.0 Mobile/15E148 Safari/604.1";
@@ -167,7 +168,7 @@ test("⑥ un robot marqué équipe reste un robot : le fait mesuré passe avant 
 
 test("⑦ la clé d'équipe est une clé d'APPAREIL : la purge d'un compte ne l'emporte pas", async () => {
   const fs = require("fs");
-  const a2 = fs.readFileSync("js/app-02-state-utils.js", "utf8");
+  const a2 = lireSource("js/app-02-state-utils.js");
   const debut = a2.indexOf("var ACCOUNT_SCOPED_KEYS");
   const cles = a2.slice(debut, a2.indexOf("];", debut));
   expect(debut).toBeGreaterThan(0);

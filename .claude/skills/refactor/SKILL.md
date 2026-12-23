@@ -9,6 +9,7 @@ Améliorer la structure SANS changer le comportement observable. Sur un codebase
 
 ## Contraintes structurelles
 - **Ordre de chargement app-01..09 = dépendances par hoisting → NE PAS réordonner.** Déplacer une fonction entre fichiers peut casser une dépendance.
+- **Couper un gros fichier** : en morceaux consécutifs du même lot (`docs/ARCHITECTURE.md`). La preuve : le site construit avant et après est identique, octet pour octet.
 - **Globals partagés** : renommer/extraire une fonction top-level peut créer une collision. `npm run audit:globals` AVANT et APRÈS.
 - Pas de modules ES, pas de bundler (choix assumé). Rester en fonctions globales.
 - Les onclick inline référencent des noms de fonctions → renommer une fonction = mettre à jour tous ses onclick (`npm run audit:handlers`).

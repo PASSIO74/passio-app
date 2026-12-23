@@ -15,6 +15,7 @@ import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { lireSource, lotsApp } from "../../scripts/lib/sources-app.cjs";
 const require = createRequire(import.meta.url);
 const B = require("../../scripts/lib/barriere-migration.js");
 
@@ -380,10 +381,8 @@ after(() => { if (vraiBuild) rmSync(vraiBuild.dossier, { recursive: true, force:
 test("④ prérequis client : les 9 scripts se lisent dans le CHARGEUR du vrai build, dans l'ordre du bloc", () => {
   const { dossier, page } = construireVraiBuild();
   const urls = B.urlsBundlesServis(page, ORIGINE);
-  const html = readFileSync(new URL("../../index.html", import.meta.url), "utf8");
-  const bloc = html.slice(html.indexOf("<!-- BUILD:APP-START"), html.indexOf("<!-- BUILD:APP-END -->"));
-  const sources = [...bloc.matchAll(/<script src="js\/(app-[^"]+)"><\/script>/g)].map((m) => "/app/" + m[1]);
-  assert.equal(sources.length, 9, "prémisse : 9 fichiers dans le bloc BUILD:APP");
+  const sources = lotsApp().map((l) => "/app/" + l.nom);
+  assert.equal(sources.length, 9, "prémisse : 9 lots dans le bloc BUILD:APP");
   assert.deepEqual(urls.map((u) => new URL(u).pathname), sources);
   // Chaque adresse désigne un fichier de l'artefact, sous l'empreinte de SON contenu.
   for (const u of urls) {
@@ -473,7 +472,7 @@ test("④ la migration R25 déclare ses deux prérequis, et le client du dépôt
   const sql = readFileSync(new URL("../../migrations/migration_realtime_diffusion_privee_2026-11-03.sql", import.meta.url), "utf8");
   const motifs = B.prerequisClient(sql);
   assert.deepEqual(motifs, ["conv_members:INSERT", "notifications:INSERT"]);
-  const app08 = readFileSync(new URL("../../js/app-08-ui-modals-tour.js", import.meta.url), "utf8");
+  const app08 = lireSource("js/app-08-ui-modals-tour.js");
   for (const m of motifs) assert.ok(app08.includes('event: "' + m + '"'), "le client ne lie pas « " + m + " »");
 });
 test("④ la migration RV-38 (épingle) déclare son prérequis, et le client du dépôt le porte (app-04, dans le bloc app)", () => {

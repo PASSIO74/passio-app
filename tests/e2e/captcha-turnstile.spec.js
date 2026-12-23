@@ -12,13 +12,13 @@
 // script de Cloudflare n'est chargé ; les appels Supabase sont des doubles.
 // ═══════════════════════════════════════════════════════════════════════════
 const { test, expect } = require("@playwright/test");
-const fs = require("fs");
 const path = require("path");
 const { GATE_TOKEN, GATE_KEY } = require("./gate-helper");
 const { projetSupabaseVide } = require("./app-helper");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 
 const RACINE = path.resolve(__dirname, "..", "..");
-const lire = (f) => fs.readFileSync(path.join(RACINE, f), "utf8");
+const lire = lireSource;
 
 // Le projet Supabase VIDE (2026-11-09) : l'écran d'auth démarre l'application
 // entière, dont les lectures partaient jusqu'ici à la production.

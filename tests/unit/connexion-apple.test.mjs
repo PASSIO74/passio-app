@@ -16,11 +16,11 @@
 // mémoriser l'accord en connexion (③), ne pas retirer le drapeau sur refus (⑥).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import vm from "node:vm";
 import { webcrypto, createHash } from "node:crypto";
+import { lireSource } from "../../scripts/lib/sources-app.cjs";
 
-const app02 = fs.readFileSync("js/app-02-state-utils.js", "utf8");
+const app02 = lireSource("js/app-02-state-utils.js");
 const debut = app02.indexOf("function appleDisponible()");
 const fin = app02.indexOf("// L'écran de connexion peut être peint avant tout changement d'onglet.");
 assert.ok(debut > 0 && fin > debut, "le bloc « Continuer avec Apple » est introuvable dans app-02");
@@ -156,7 +156,7 @@ test("⑧ l'onglet change pendant l'attente : la case non cochée ne devient pas
   assert.equal(b.stock.has("passio_oauth_cgu"), false);
 });
 
-const app08 = fs.readFileSync("js/app-08-ui-modals-tour.js", "utf8");
+const app08 = lireSource("js/app-08-ui-modals-tour.js");
 test("⑨ retour OAuth : l'écriture d'état est fermée avant l'attente du consentement", () => {
   const i = app08.indexOf('if (event === "SIGNED_IN" && _oauthEnAttente) {');
   assert.ok(i > 0);

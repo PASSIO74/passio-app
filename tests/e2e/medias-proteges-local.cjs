@@ -4,6 +4,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {pathToFileURL}=require('node:url');
 const {Readable}=require('node:stream');
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 const ROOT=path.resolve(__dirname,'../..');
 const A='00000000-0000-4000-8000-000000000001',B='00000000-0000-4000-8000-000000000002';
 const GIF=Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7','base64');
@@ -54,7 +55,7 @@ async function localMediaServer({wrongClient=false,diagnosticSkip=false,diagnost
     if(new URL(url).origin!=='https://njkiyoklssvefstljemx.supabase.co')throw new Error('fixture_upstream_refused');
     return handler(new Request(url,options));
   }});
-  const raw=fs.readFileSync(path.join(ROOT,'js/app-02-state-utils.js'),'utf8');
+  const raw=lireSource("js/app-02-state-utils.js");
   let namespace=raw.slice(raw.indexOf('// PRIVATE MEDIA CLIENT v1'),raw.indexOf('// END PRIVATE MEDIA CLIENT v1'));
   // Candidat inerte compare AVANT changement du runtime/relais ; aucun code de droits remplace.
   if(candidatePost)namespace=namespace.replace('headers: auth.mode === "user" ? { Authorization: "Bearer " + auth.token } : {},',
@@ -186,8 +187,8 @@ function heritageFixture(events) {
 }
 
 function heritageClient(raw,rows,tokens) {
-  const source08=fs.readFileSync(path.join(ROOT,'js/app-08-ui-modals-tour.js'),'utf8');
-  const source07=fs.readFileSync(path.join(ROOT,'js/app-07-ia-explore-irl.js'),'utf8');
+  const source08=lireSource("js/app-08-ui-modals-tour.js");
+  const source07=lireSource("js/app-07-ia-explore-irl.js");
   const source03=fs.readFileSync(path.join(ROOT,'js/app-03-posts-vlogs.js'),'utf8');
   function block(source,begin,end){const a=source.indexOf(begin),b=source.indexOf(end,a);if(a<0||b<=a)throw Error('fixture_source_marker_missing');return source.slice(a,b);}
   function fn(source,entry){const a=source.indexOf(entry),b=source.indexOf('\n}',a);if(a<0||b<a)throw Error('fixture_function_missing');return source.slice(a,b+2);}

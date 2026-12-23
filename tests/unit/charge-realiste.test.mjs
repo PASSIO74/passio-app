@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { createHash } from "node:crypto";
 import { optionsBanc, emailCapacite, DOMAINE_CAPACITE, STAGING_REF, LIMITES, Budget, comptesPourPalier, abonnements,
@@ -12,6 +12,7 @@ import { optionsBanc, emailCapacite, DOMAINE_CAPACITE, STAGING_REF, LIMITES, Bud
 import { executer } from "../../scripts/charge-realiste.mjs";
 import { verdictReponse } from "../../scripts/charge-verdict.mjs";
 import PassioCartesFil from "../../js/fil-cartes.js";
+import { LOTS, lireSource } from "../../scripts/lib/sources-app.cjs";
 
 const cible = ["--projet", STAGING_REF];
 test("le sélecteur réel de purge E2E ignore les comptes du domaine capacité, même pendant la CI", async () => {
@@ -257,10 +258,9 @@ test("le contrat du banc correspond au vrai client (aucune liaison CDC) et aux c
   // `postgres_changes` : `_creerCanalDb` est partie, et aucun script de l'app ne
   // pose plus de liaison `postgres_changes`. Le profil par défaut du banc doit
   // en dire autant — sinon il mesurerait un client qui n'existe plus.
-  const app = readdirSync(new URL("../../js/", import.meta.url)).filter((f) => /^app-0\d.*\.js$/.test(f));
-  assert.ok(app.length === 9, "les neuf fichiers de l'app : " + app.join(", "));
-  for (const f of app) {
-    const source = readFileSync(new URL("../../js/" + f, import.meta.url), "utf8");
+  assert.equal(LOTS.length, 9, "les neuf lots de l'app");
+  for (const f of LOTS) {
+    const source = lireSource("js/" + f);
     assert.equal(/function _creerCanalDb\s*\(/.test(source), false, f + " : `_creerCanalDb` est revenue");
     assert.equal(/\.on\(\s*["']postgres_changes["']/.test(source), false, f + " : une liaison `postgres_changes` est revenue");
   }
@@ -704,14 +704,14 @@ test("le vrai parcours fil utilise le RPC du client courant, sans anciennes list
   assert.deepEqual([...interactions.opt.corps._comment_ids], etat.commentaires.map(c => c.id));
   assert.equal(interactions.opt.corps._kinds, null);
   assert.equal(interactions.opt.corps._limite, 1000);
-  const client = readFileSync(new URL("../../js/app-08-ui-modals-tour.js", import.meta.url), "utf8");
+  const client = lireSource("js/app-08-ui-modals-tour.js");
   assert.match(client, /supa\.rpc\("fil_compteurs", \{ _post_ids: ids \}\)/);
   assert.match(client, /_lectureGroupee\("interactions_cibles", \{ _comment_ids: uniq, _kinds: null, _limite: 1000 \}, courante\)/);
 });
 
 for (const mode of ["complete", "compacte"]) {
   test("page " + mode + " : le banc reprend les colonnes, l’en-tête et le tri du vrai chargeur UI", async () => {
-    const client = readFileSync(new URL("../../js/app-08-ui-modals-tour.js", import.meta.url), "utf8");
+    const client = lireSource("js/app-08-ui-modals-tour.js");
     const chargeur = client.indexOf("async function supaLoadPosts("), debut = client.indexOf("var COLONNES =", chargeur);
     const fin = client.indexOf("const versionner =", debut);
     assert.ok(chargeur >= 0 && debut > chargeur && fin > debut, "extraire la requête du chargeur produit, pas une copie de son ordre");

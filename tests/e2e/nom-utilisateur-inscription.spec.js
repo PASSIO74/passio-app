@@ -14,11 +14,10 @@
 //
 // Aucun compte n'est créé, aucun e-mail n'est envoyé : `supa.auth` est doublé.
 // ═══════════════════════════════════════════════════════════════════════════
-const fs = require("fs");
-const path = require("path");
 const { test, expect } = require("@playwright/test");
 const { GATE_TOKEN, GATE_KEY } = require("./gate-helper");
 const { sansDonneesDistantes } = require("./app-helper");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 
 async function ouvrirAuth(page) {
   await page.addInitScript(([k, t]) => {
@@ -233,8 +232,7 @@ test("⑥ bis une session sans métadonnée ne casse rien et ne vide rien", asyn
 // `state.user.name`.
 // ──────────────────────────────────────────────────────────────────────────
 test("⑦ boot() appelle appliquerNomCompte, entre l'hydratation et le profil de repli", () => {
-  const src = fs.readFileSync(
-    path.join(__dirname, "..", "..", "js", "app-08-ui-modals-tour.js"), "utf8");
+  const src = lireSource("js/app-08-ui-modals-tour.js");
 
   const iAppel = src.indexOf("appliquerNomCompte(session)");
   expect(iAppel).toBeGreaterThan(-1);

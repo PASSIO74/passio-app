@@ -8,8 +8,7 @@
 // capacite-fil-compteurs.)
 // ═══════════════════════════════════════════════════════════════════════════
 const { test, expect } = require("@playwright/test");
-const fs = require("fs");
-const path = require("path");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 const { bootOnboarded } = require("./app-helper");
 
 test("① la page d'une publication titre « Discussion (N) »", async ({ page }) => {
@@ -25,8 +24,7 @@ test("① la page d'une publication titre « Discussion (N) »", async ({ page }
 });
 
 test("② « Discussion (N) » est la seule forme écrite par le code", () => {
-  const racine = path.join(__dirname, "..", "..");
-  const sources = ["js/app-02-state-utils.js", "js/app-04-comments-shop.js"].map((f) => fs.readFileSync(path.join(racine, f), "utf8")).join("\n");
+  const sources = ["js/app-02-state-utils.js", "js/app-04-comments-shop.js"].map((f) => lireSource(f)).join("\n");
   expect(sources).not.toMatch(/"Discussion · "/);
   expect(sources).not.toMatch(/Commentaires \(\$\{/);
 });

@@ -13,10 +13,9 @@
 //   ③ « Signaler » appelle `reportPost` sur la bonne publication (câblage) ;
 //   ④ vue détail : même règle ;
 //   ⑤ à la SOURCE : un seul constructeur de bouton, appelé par les deux rendus.
-const fs = require("fs");
-const path = require("path");
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 
 const UID_LEA = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
@@ -89,7 +88,7 @@ test.describe("MOD-02 — signaler une publication", () => {
   });
 
   test("⑤ à la SOURCE : un seul constructeur, appelé par le fil et le détail", () => {
-    const app02 = fs.readFileSync(path.join(__dirname, "..", "..", "js", "app-02-state-utils.js"), "utf8");
+    const app02 = lireSource("js/app-02-state-utils.js");
     expect((app02.match(/_boutonOptionsPost\(/g) || []).length, "définition + 2 appels").toBeGreaterThanOrEqual(3);
     expect(app02).not.toMatch(/_estMonPost\(p\) \? `<button class="post-menu-btn"/);
   });

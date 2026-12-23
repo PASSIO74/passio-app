@@ -14,12 +14,11 @@
 // persona ne fournit qu'un décor BORNÉ — emoji court sans caractère HTML,
 // couleur hexadécimale (④ ⑤) ; et le chargement des conversations ne lit plus
 // `n`/`ph` du persona, mesuré à la SOURCE (⑥).
-const fs = require("fs");
-const path = require("path");
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 
-const APP08 = fs.readFileSync(path.join(__dirname, "..", "..", "js", "app-08-ui-modals-tour.js"), "utf8");
+const APP08 = lireSource("js/app-08-ui-modals-tour.js");
 
 // Une charge utile telle qu'un membre hostile la poserait dans `conv_messages.content`.
 function charge(sp, texte) {

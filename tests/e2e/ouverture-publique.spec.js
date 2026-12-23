@@ -35,9 +35,10 @@ const fs = require("fs");
 const path = require("path");
 const { bootOnboarded, sansDonneesDistantes } = require("./app-helper");
 const { poserGateSansPremiereVisite } = require("./gate-helper");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 
 const RACINE = path.join(__dirname, "..", "..");
-const lire = (f) => fs.readFileSync(path.join(RACINE, f), "utf8");
+const lire = lireSource;
 const PJ_SUPA = "https://njkiyoklssvefstljemx.supabase.co/storage/v1/object/public/attachments/attachments/conv_x9/1787_photo.jpg";
 const PJ_CDN = "https://passio-app.netlify.app/media/attachments/attachments/conv_x9/1787_voice.webm";
 const CONTENU = "https://njkiyoklssvefstljemx.supabase.co/storage/v1/object/public/content/photos/u1/x.jpg";

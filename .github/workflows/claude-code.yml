@@ -703,7 +703,7 @@ jobs:
             1. Lis AGENTS.md puis CLAUDE.md et respecte TOUS les invariants du
                dépôt (findPostAnywhere, supaTs, les trois helpers d'échappement,
                collisions de globals, lecture de `{ error }` sur toute écriture
-               Supabase, 9 fichiers app-*.js entre les marqueurs BUILD:APP).
+               Supabase, 9 lots app-01 à app-09 entre les marqueurs BUILD:APP).
                Préserve ton budget de tours : privilégie Read, Glob et Grep pour
                l'exploration ; n'essaie jamais une seconde fois une commande
                refusée par la permission du runner. Tu n'as aucun droit

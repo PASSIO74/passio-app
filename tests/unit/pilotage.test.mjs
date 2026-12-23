@@ -6,6 +6,7 @@ import fs from "node:fs";
 import vm from "node:vm";
 import { coutMensuel } from "../../supabase/functions/_shared/pilotage.js";
 import { bornesJours, estObjetAbsent, MAX_LIGNES_POSTGREST, autorise, COMPTE_PILOTE, RELANCES, resumerIssue, verdict, decideAlerte, plateforme, cheminPage, serieJours, detailsErreurs, jauges, estPause, estPauseDuPilote, PILOTE_GITHUB, TITRE_PAUSE, STATUTS_SIGNALEMENT, aReparer, issueReparable, titreReparation, corpsReparation, estReparation, COMMENTAIRE_CONFIER, dejaConfiee, RUNS_REPARABLES, REPARATIONS_MAX, LABELS_SUIVIS, compterAudience, traficHorsPublic, estAveugle, mesureAveugle, SATURATION_AVEUGLE, RUNS_DU_VOYANT } from "../../supabase/functions/_shared/pilotage.js";
+import { lireSource } from "../../scripts/lib/sources-app.cjs";
 
 const confirme = (email) => ({ email, email_confirmed_at: "2026-09-01T00:00:00Z" });
 
@@ -1584,7 +1585,7 @@ test("㉿⑬ des avertissements (coupures réseau, replis) d'UN compte ne colore
   assert.match(l, /compter\(prod\(\)\.eq\("type", "error"\)\.eq\("severity", "warn"\)\)/);
   assert.match(l, /comptesAvert15 = distincts\(lErreurs, \(x\) => x\.severity === "warn"\)/);
   // Le client classe bien la coupure en `warn` (la source de la mesure du 07/11).
-  const app07 = fs.readFileSync("js/app-07-ia-explore-irl.js", "utf8");
+  const app07 = lireSource("js/app-07-ia-explore-irl.js");
   assert.match(app07, /severity: reseau \? "warn" : "error",\s*meta: admissionMeta\(reseau \? "reseau" : "erreur", ou\)/);
 });
 

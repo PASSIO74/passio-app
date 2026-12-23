@@ -1,5 +1,6 @@
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 
 // ═══════════════════════════════════════════════════════════════════════════
 // SOCKET AU REPOS : UN COMPTE QUI NE REGARDE PAS NE TIENT PAS DE CONNEXION (2026-09-21)
@@ -221,7 +222,7 @@ test("un visiteur n'a aucun canal, aucun socket, rien à endormir", async ({ pag
 
 test("câblage à la source : le réveil passe par supaSubscribe et sa garde, aucun nouveau site de création de canal", async () => {
   const fs = require("fs"), path = require("path");
-  const src = fs.readFileSync(path.join(__dirname, "..", "..", "js", "app-08-ui-modals-tour.js"), "utf8");
+  const src = lireSource("js/app-08-ui-modals-tour.js");
   const endormir = src.slice(src.indexOf("function _rtEndormir("), src.indexOf("function _rtReveiller("));
   expect(endormir).toContain("window._supaSubscribed = false;");
   expect(endormir).toContain("supa.removeAllChannels()");
@@ -237,7 +238,7 @@ test("câblage à la source : le réveil passe par supaSubscribe et sa garde, au
   expect(reveiller).toContain("supaSubscribe();");
   expect(reveiller).not.toContain("supa.channel(");
   expect(src.slice(src.indexOf("function supaSubscribe()"), src.indexOf("function _rtReposEtat("))).toContain("_rtReposArmer();");
-  const app02 = fs.readFileSync(path.join(__dirname, "..", "..", "js", "app-02-state-utils.js"), "utf8");
+  const app02 = lireSource("js/app-02-state-utils.js");
   expect(app02.split("function socketTempsReelAuRepos(").length).toBe(2);
 });
 

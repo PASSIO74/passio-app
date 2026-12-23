@@ -64,12 +64,11 @@
 //      finissent par diverger, et c'est la seconde qu'on oublie ;
 //   ⑤ bis COMPORTEMENT : mémo posé, jeton frais → la liste PRIVÉE repart.
 // ═══════════════════════════════════════════════════════════════════════════
-const fs = require("fs");
-const path = require("path");
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 
-const SOURCE_APP08 = path.join(__dirname, "..", "..", "js", "app-08-ui-modals-tour.js");
+const SOURCE_APP08 = "js/app-08-ui-modals-tour.js";
 
 // Un uuid Supabase : la SEULE forme qui prouve un compte. `getMyUserId()`
 // fabrique un `u_<aléatoire>` pour tout visiteur — c'est ce que `bootOnboarded`
@@ -180,7 +179,7 @@ const lecturesEvents = (page) => page.evaluate(() =>
 
 test.describe("events : les colonnes privées ne partent qu'avec un compte", () => {
   test("⓪ source — le choix des colonnes et le repli passent par la même autorité", () => {
-    const src = fs.readFileSync(SOURCE_APP08, "utf8");
+    const src = lireSource(SOURCE_APP08);
     expect(src.includes("function _compteAuthReel("), "l'autorité existe").toBe(true);
 
     const corps = corpsDeFonction(src, "supaLoadEvents");
@@ -254,7 +253,7 @@ test.describe("events : les colonnes privées ne partent qu'avec un compte", () 
   });
 
   test("⑤ source — un jeton frais lève les DEUX mémos, par un seul point", () => {
-    const src = fs.readFileSync(SOURCE_APP08, "utf8");
+    const src = lireSource(SOURCE_APP08);
 
     const corps = corpsDeFonction(src, "_oublierRefusLecturesIRL");
     expect(corps, "la levée unique existe").not.toBe("");

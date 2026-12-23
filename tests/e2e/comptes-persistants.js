@@ -56,6 +56,7 @@ const crypto = require("node:crypto");
 const os = require("node:os");
 const fs = require("node:fs");
 const path = require("node:path");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 
 const DOMAINE_PERSISTANT = "fixe.passio-e2e.test";
 const MDP_PERSISTANT = "Passio-e2e-12345!";        // déjà public : celui des comptes jetables (compte-e2e.js)
@@ -141,7 +142,7 @@ const entetes = (cfg, extra) => Object.assign({ apikey: cfg.cle, Authorization: 
 /** L'URL de PRODUCTION, lue dans l'app elle-même (jamais recopiée ici). */
 function urlProduction() {
   try {
-    const src = fs.readFileSync(path.join(RACINE, "js", "app-08-ui-modals-tour.js"), "utf8");
+    const src = lireSource("js/app-08-ui-modals-tour.js");
     const m = /const\s+SUPABASE_URL\s*=[^;\n]*?"(https:\/\/[a-z]{20}\.supabase\.co)"/.exec(src);
     return m ? m[1] : null;
   } catch (e) { return null; }

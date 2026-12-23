@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 
+import { lireSource } from "../../scripts/lib/sources-app.cjs";
 const SRC = fs.readFileSync("js/push-ios.js", "utf8");
 const JETON = "0b".repeat(32);
 const ADRESSE = "https://api.push.apple.com/3/device/" + JETON;
@@ -70,7 +71,7 @@ test("⑤ jeton hors forme ou absent : pas d'adresse ; deux demandes simultanée
 });
 
 function extraire(fichier, nom) {
-  const s = fs.readFileSync(fichier, "utf8");
+  const s = lireSource(fichier);
   const i = s.indexOf("async function " + nom + "(");
   assert.ok(i > 0, nom);
   return s.slice(i, s.indexOf("\n}\n", i) + 2);

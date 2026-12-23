@@ -8,6 +8,7 @@ import {
   CLES_REGLAGES, FACTEURS_DELESTAGE, COUPURES_AUTORISEES, BANDEAU_MAX,
   normaliserReglage, normaliserMotif, decideDelestage, SEUILS_DELESTAGE, resumerReglages,
 } from "../../supabase/functions/_shared/reglages.js";
+import { lireSource } from "../../scripts/lib/sources-app.cjs";
 
 const CLIENT = fs.readFileSync("js/reglages-distants.js", "utf8");
 const T0 = Date.parse("2026-10-11T12:00:00Z");
@@ -138,7 +139,7 @@ test("⑩ le module est chargé AVANT la télémétrie et toute l'app (mutation 
 });
 
 test("⑪ chaque point d'armement des filets passe par delaiDeleste (mutation : en oublier un)", () => {
-  const src = (f) => fs.readFileSync("js/" + f, "utf8");
+  const src = (f) => lireSource("js/" + f);
   assert.match(src("app-08-ui-modals-tour.js"), /setTimeout\(tour, delaiDeleste\(_feedFiletPas\)\)/);
   assert.doesNotMatch(src("app-08-ui-modals-tour.js"), /setTimeout\(tour, _feedFiletPas\)/);
   assert.doesNotMatch(src("app-05-config-profil.js"), /setTimeout\(_vliveFiletTour, _vliveFiletPas\)/);

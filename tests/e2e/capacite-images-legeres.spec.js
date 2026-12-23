@@ -1,5 +1,6 @@
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 
 test.beforeEach(async ({ context }) => {
   // Toute requete distante non satisfaite par les fixtures maison est coupee.
@@ -192,7 +193,7 @@ test("avatar et photo de passion : la légère est posée et rendue ; un chemin 
 
 test("les vrais appels : categories publiques conservees, bobines et stories par reservation protegee", async () => {
   const fs = require("fs"), path = require("path");
-  const lire = (f) => fs.readFileSync(path.join(__dirname, "..", "..", "js", f), "utf8");
+  const lire = (f) => lireSource("js/" + f);
   const app06 = lire("app-06-reels-partage.js"), app07 = lire("app-07-ia-explore-irl.js");
   const app08 = lire("app-08-ui-modals-tour.js"), uiV7 = lire("ui-v7-lot.js");
   expect(app06).toContain('supaUploadMedia(key, folder, dataUrl, "photo", { legere: true })');
@@ -236,7 +237,7 @@ test("une légère est servie telle quelle : aucune transformation, la grande se
   const fs = require("fs"), path = require("path");
   const app06 = fs.readFileSync(path.join(__dirname, "..", "..", "js", "app-06-reels-partage.js"), "utf8");
   expect(app06).toContain('passioThumb(passioMediaProteges.route(p.image,{type:"posts",id:p.id}), 360)');
-  const app07 = fs.readFileSync(path.join(__dirname, "..", "..", "js", "app-07-ia-explore-irl.js"), "utf8");
+  const app07 = lireSource("js/app-07-ia-explore-irl.js");
   expect(app07).toContain('safeUrlAttr(passioThumb(passioMediaProteges.route(p.image,{type:"posts",id:p.id}), 400))');
   // La grille « Photos » d'un profil VISITÉ (app-04), oubliée par le lot : vignette, jamais la grande.
   const app04 = fs.readFileSync(path.join(__dirname, "..", "..", "js", "app-04-comments-shop.js"), "utf8");
@@ -252,14 +253,12 @@ test("suppression legacy conserve les derives ; story protegee refusee conserve 
     // Story refusée par la RLS : le retrait passe par le même dérivateur.
     window.__retires = [];
     supa.storage.from = () => ({ remove: async (paths) => { __retires.push(paths); return { error: null }; } });
-    const src = await (await fetch("js/app-08-ui-modals-tour.js")).text();
     return {
       legere: chemins(cdn + "photos/u/p.jpg.v720.webp?x=1"),
       legerePng: chemins(direct + "photos/u/p.png.v720.jpg"),
       premiereForme: chemins(cdn + "photos/u/q.v720.webp"),
       ancienne: chemins(cdn + "photos/u/r.jpg"),
       video: _cheminsMediaPost({ video: cdn + "videos/u/v.mp4", cover: cdn + "photos/u/c.jpg.v720.webp" }),
-      storyRefusee: src.includes('await supa.storage.from("content").remove(cheminsImageStorage(decodeURIComponent(_chemin)));'),
       protege:chemins('https://media.passio.invalid/private-media/posts/p/00000000-0000-4000-8000-000000000001/original'),
       helper: [cheminsImageStorage(""), cheminsImageStorage(null), cheminsImageStorage("photos/u/p.jpg.v720.webp#f")],
     };
@@ -270,6 +269,6 @@ test("suppression legacy conserve les derives ; story protegee refusee conserve 
   expect(r.premiereForme).toEqual(["photos/u/q.v720.webp", "photos/u/q.jpg", "photos/u/q.jpeg", "photos/u/q.png", "photos/u/q.webp"]);
   expect(r.ancienne).toEqual(["photos/u/r.jpg"]);
   expect(r.video).toEqual(["videos/u/v.mp4", "photos/u/c.jpg.v720.webp", "photos/u/c.jpg"]);
-  expect(r.storyRefusee).toBe(false);expect(r.protege).toEqual([]);
+  expect(lireSource("js/app-08-ui-modals-tour.js")).not.toContain('await supa.storage.from("content").remove(cheminsImageStorage(decodeURIComponent(_chemin)));');expect(r.protege).toEqual([]);
   expect(r.helper).toEqual([[], [], ["photos/u/p.jpg.v720.webp", "photos/u/p.jpg"]]);
 });

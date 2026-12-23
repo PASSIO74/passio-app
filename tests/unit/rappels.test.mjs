@@ -12,6 +12,7 @@ import {
   palierDu, rappelsDus, envoyerRappels, texteSur, jourRelatif, duree, dateUtc, cleRappel,
   MARQUE_EVENEMENT, MAX_PAR_TOUR, MAX_PAR_COMPTE, marqueUid, MARQUE_UID,
 } from "../../supabase/functions/_shared/rappels.js";
+import { lireSource } from "../../scripts/lib/sources-app.cjs";
 
 const H = 3600e3;
 const A = "11111111-1111-4111-8111-111111111111";
@@ -700,7 +701,7 @@ test("⑬ câblage : la veille lance les rappels sans pouvoir tomber avec eux ; 
   const reponse = veille.slice(debut, veille.indexOf("\n", debut));
   assert.doesNotMatch(reponse, /rap\b|rappels/, "la réponse SANS compte ne livre aucun compteur de rappels");
   assert.match(idx, /envoyerRappels\(admin,/);
-  const app07 = fs.readFileSync("js/app-07-ia-explore-irl.js", "utf8");
+  const app07 = lireSource("js/app-07-ia-explore-irl.js");
   assert.match(app07, /d\.type === "OUVRIR_ACTIVITE"\) _ouvrirActiviteDepuisNotification\(d\.id\)/);
   assert.match(app07, /kind: "event_reminder", refId: e\.id/);
   const prereq = JSON.parse(fs.readFileSync(".passio/deploiement/prerequis-fonctions.json", "utf8"));
