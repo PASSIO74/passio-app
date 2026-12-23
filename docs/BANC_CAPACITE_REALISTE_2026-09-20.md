@@ -2,6 +2,12 @@
 
 `scripts/charge-realiste.mjs` complète le stress historique `charge.mjs`. Il mesure des parcours API et des connexions Realtime avec des comptes distincts. Il ne mesure ni le rendu navigateur, ni le téléchargement de médias, ni les inscriptions par email. Ses résultats ne certifient pas la production : vérifier notamment les publications et triggers des deux projets.
 
+## D'un double-clic (2026-12-23)
+
+`scripts/Mesurer-la-charge.cmd` (aussi à la racine de `Desktop\PASSIO`) enchaîne tout : il attend que la CI libère la copie, garde l'ordinateur éveillé, joue un essai à deux comptes puis les paliers 25, 50, 100 et 200, et écrit un bilan en français à côté du rapport brut, dans `.passio/tmp/Mesures-de-charge`. Il regarde chaque minute si la CI est revenue sur la copie : un palier mesuré à ce moment-là est marqué « à refaire ». Outil : `scripts/mesurer-la-charge.mjs`.
+
+⚠️ **Dire sur l'issue #1375 quand on commence et quand on finit** : la CI et l'autre agent se servent de la même copie. Le rapport brut et le manifeste restent sur le poste ; on ne publie que le bilan.
+
 ## Avant toute exécution
 
 La seule cible autorisée est `fcksxofaelcdmmifnwjo`. Un plan ne lit aucune clé et ne fait aucun appel réseau :

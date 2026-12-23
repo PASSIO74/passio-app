@@ -261,7 +261,7 @@ test("le double-clic extrait l'outil avec TOUT ce qu'il importe, sans dossier de
 test("lancé depuis un dossier lié, l'outil s'exécute quand même, et range ses traces à côté du compte rendu", () => {
   // Mutation : comparer les chemins sans les résoudre → rien ne s'exécute, code 0 → rougit.
   const d = dossier(), lien = path.join(d, "lien");
-  fs.symlinkSync(path.resolve("scripts"), lien, "dir");
+  fs.symlinkSync(path.resolve("scripts"), lien, process.platform === "win32" ? "junction" : "dir");   // un lien ordinaire exige l'administrateur sous Windows
   const r = spawnSync(process.execPath, [path.join(lien, "recaler-copie-test.mjs"), "--rapport", path.join(d, "compte-rendu.txt"), "--inconnu"], { encoding: "utf8", env: { ...process.env, GITHUB_ACTIONS: "" } });
   assert.equal(r.status, 2, r.stdout + r.stderr);
   assert.match(fs.readFileSync(path.join(d, "compte-rendu.txt"), "utf8"), /argument inconnu : --inconnu[\s\S]*Code de sortie : 2/);
