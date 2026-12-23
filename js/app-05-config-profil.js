@@ -3307,7 +3307,8 @@ function _reelVideoError(videoEl) {
 }
 
 function reelVideoFallback(videoEl, fallbackUrl) {
-  if (!videoEl || !fallbackUrl) return;
+  // Une erreur arrivée après la fermeture ou l'arrêt ne doit pas relancer la vidéo.
+  if (!videoEl || !videoEl.isConnected || !videoEl.hasAttribute("src") || !fallbackUrl) return;
   if (videoEl.dataset.fallbackUsed === "1") return;
   videoEl.dataset.fallbackUsed = "1";
   videoEl.setAttribute("data-video-public-src", fallbackUrl);
@@ -3465,8 +3466,12 @@ function authorOfReel(post) {
   };
 }
 
-function reelMediaHTML(post) {
+function reelMediaHTML(post, differerVisuel = false) {
   post = passioMediaProteges.contextualiser(post,{type:"posts",id:post.id});
+  // preload="none" ne concerne pas l'affiche d'une vidéo. Retenir son URL
+  // comme celle d'une photo distante. Les attributs data-pmp-* restent sous
+  // le contrôle exclusif du chargeur protégé et de sa propre fenêtre.
+  const visuel = attr => differerVisuel && (attr === "src" || attr === "poster") ? "data-bobine-visuel" : attr;
   // ⚠️ Une bobine peut venir de N'IMPORTE QUEL compte : `video`, `poster` et
   // `fallback` sont des champs libres côté serveur. Trois contextes distincts,
   // trois helpers — se tromper ici, c'est exécuter le code d'un inconnu :
@@ -3475,7 +3480,7 @@ function reelMediaHTML(post) {
   //                l'intérieur d'un attribut onerror ; le HTML décode avant que JS
   //                ne parse, donc escapeHtml seul ne protège pas.
   if (post.type === "video" && post.video) {
-    const poster = post.poster ? ` ${passioMediaProteges.attributPoster(post.poster)}="${safeUrlAttr(post.poster)}"` : "";
+    const poster = post.poster ? ` ${visuel(passioMediaProteges.attributPoster(post.poster))}="${safeUrlAttr(post.poster)}"` : "";
     // Sans fallback dédié : placeholder propre si l'appareil ne sait pas décoder
     // la vidéo (ex. ancienne bobine webm lue sur iPhone) au lieu d'un cadre noir.
     const fallback = post.fallback ? ` onerror="reelVideoFallback(this, '${escapeJsArg(post.fallback)}')"` : ` onerror="_reelVideoError(this)"`;
@@ -3490,7 +3495,7 @@ function reelMediaHTML(post) {
     return `<div class="reel-media" style="background: linear-gradient(135deg, ${COLORS_PASSION_BG[post.passion] || "#4c1d95"}, #7c3aed);"></div>`;
   }
   const vignette = (typeof passioThumb === 'function') ? passioThumb(src, 720) : src;
-  return `<img class="reel-media" ${passioMediaProteges.attributImage(vignette)}="${safeUrlAttr(vignette)}" alt="" loading="lazy" onerror="this.onerror=null;this.style.visibility='hidden';"/>`;
+  return `<img class="reel-media" ${visuel(passioMediaProteges.attributImage(vignette))}="${safeUrlAttr(vignette)}" alt="" loading="lazy" decoding="async" onerror="this.onerror=null;this.style.visibility='hidden';"/>`;
 }
 
 function resolveCoverUrl(cover) {
@@ -3597,7 +3602,7 @@ function renderReelHTML(post, idx) {
   return `
     <div class="reel-item" data-reel-idx="${idx}" data-post-id="${escapeHtml(post.id)}">
       <div class="reel-media-container${filtreBobine ? " " + filtreBobine : ""}"${post.type === "video" ? ' onclick="basculerLectureBobine(this, event)"' : ""}>
-        ${reelMediaHTML(post)}
+        ${reelMediaHTML(post, idx > 0)}
         ${(Array.isArray(post.overlays) && post.overlays.length && typeof _storyOverlaysHtml === "function") ? `<div class="reel-overlays-layer">${_storyOverlaysHtml(post.overlays, { bobine: true })}</div>` : ""}
       </div>
       <div class="reel-overlay"></div>
@@ -3784,9 +3789,14 @@ function closeReels() {
   if (reelsState) reelsState.open = false;
   const pause = document.getElementById("reelsPause");
   if (pause) pause.classList.remove("show");
-  // Pause toutes les vidéos
-  document.querySelectorAll("#reelsList video").forEach(arreterVideoPublique);
   if (reelsState && reelsState.observer) { try { reelsState.observer.disconnect(); } catch(e){} reelsState.observer = null; }
+  // La liste est toujours reconstruite à l'ouverture. Libérer aussi ses photos,
+  // affiches et écouteurs de progression quand le lecteur est fermé.
+  const liste = document.getElementById("reelsList");
+  if (liste) {
+    liste.querySelectorAll("video").forEach(_arreterVideoBobine);
+    liste.replaceChildren();
+  }
   // LOT-14 (BOB-C12) : le panneau de commentaires part avec le lecteur.
   const panneauCmt = document.getElementById("reelCommentsPanel");
   if (panneauCmt && panneauCmt.classList.contains("open")) {
@@ -3901,35 +3911,62 @@ function _suivreProgresBobine(vid) {
   });
 }
 
+function _arreterVideoBobine(vid) {
+  // Une lecture protégée peut encore être en vol sans src. Inutile de
+  // réinitialiser les lecteurs natifs qui n'ont jamais reçu de vidéo.
+  if (vid.hasAttribute("src")) arreterVideoPublique(vid);
+  else passioMediaProteges.arreterLecture(vid);
+}
+
+function _afficherVisuelBobine(item) {
+  const media = item && item.querySelector(".reel-media[data-bobine-visuel]");
+  if (!media) return;
+  const url = media.getAttribute("data-bobine-visuel");
+  media.removeAttribute("data-bobine-visuel");
+  if (media.tagName === "IMG") {
+    media.loading = "eager";
+    media.setAttribute(passioMediaProteges.attributImage(url), url);
+  } else if (media.tagName === "VIDEO") {
+    media.setAttribute(passioMediaProteges.attributPoster(url), url);
+  }
+}
+
 function playReelAt(idx) {
   const items = document.querySelectorAll("#reelsList .reel-item");
+  _afficherVisuelBobine(items[idx]);
+  // Une seule image d'avance, jamais les octets de la prochaine vidéo.
+  // Les visuels déjà vus restent disponibles pour un retour immédiat.
+  const reseau = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+  if (items[idx + 1] && !document.hidden && navigator.onLine !== false &&
+      !preferencesVideoPublique().dataEco && !(reseau && (reseau.saveData || /^(slow-)?2g$/.test(reseau.effectiveType))) &&
+      !(typeof window.__delestageNiveau === "function" && window.__delestageNiveau())) {
+    _afficherVisuelBobine(items[idx + 1]);
+  }
   const soundOn = !!reelsState.soundOn;
   items.forEach((it, i) => {
     const vid = it.querySelector("video");
     if (!vid) return;
+    if (i !== idx) { _arreterVideoBobine(vid); return; }
     // muted en PROPRIÉTÉ : l'attribut posé par innerHTML n'est pas toujours
     // répercuté → la vidéo est traitée comme sonore et play() est refusé
     // (bobine figée/noire, surtout mobile). Même correctif que meSetMedia.
     // Le SON suit le choix global (bouton 🔊 par bobine, mémorisé pour la session).
     vid.muted = !soundOn; vid.defaultMuted = !soundOn;
     _suivreProgresBobine(vid);
-    if (i === idx) {
-      lancerVideoPublique(vid, false).then((ok) => {
-        // Un navigateur peut refuser la lecture SONORE hors geste (iOS en
-        // défilement, Chrome sans interaction préalable). Plutôt qu'une bobine
-        // figée, on relance sans son pour CETTE vidéo seulement : le choix
-        // global reste « son activé », et 🔇 affiché invite à toucher.
-        if (ok || vid.muted || !vid.paused || !vid.hasAttribute("src")) return;
-        if (reelsState.current !== idx || !reelsState.open) return;
-        if (typeof videoPubliqueAutoplay === "function" && !videoPubliqueAutoplay()) return;
-        vid.muted = true; vid.defaultMuted = true;
-        _syncReelSoundBtns();
-        lancerVideoPublique(vid, false);
-      });
-    }
-    else arreterVideoPublique(vid);
+    lancerVideoPublique(vid, false).then((ok) => {
+      // Un navigateur peut refuser la lecture SONORE hors geste (iOS en
+      // défilement, Chrome sans interaction préalable). Plutôt qu'une bobine
+      // figée, on relance sans son pour CETTE vidéo seulement : le choix
+      // global reste « son activé », et 🔇 affiché invite à toucher.
+      if (ok || vid.muted || !vid.paused || !vid.isConnected || !vid.hasAttribute("src")) return;
+      if (reelsState.current !== idx || !reelsState.open) return;
+      if (typeof videoPubliqueAutoplay === "function" && !videoPubliqueAutoplay()) return;
+      vid.muted = true; vid.defaultMuted = true;
+      _syncReelSoundBtns(it);
+      lancerVideoPublique(vid, false);
+    });
   });
-  _syncReelSoundBtns();
+  _syncReelSoundBtns(items[idx]);
   // 📊 Sondage : les résultats de la bobine ACTIVE (après mon vote, ou si c'est la
   // mienne). Ici et pas au rendu de la liste : une requête par bobine regardée.
   try { if (items[idx] && typeof bobineSondagePeindre === "function") bobineSondagePeindre(items[idx]); }
@@ -3953,8 +3990,9 @@ function toggleReelsSound(ev) {
   }
   _syncReelSoundBtns();
 }
-function _syncReelSoundBtns() {
-  document.querySelectorAll("#reelsList .reel-item").forEach((it) => {
+function _syncReelSoundBtns(cible) {
+  const items = cible ? [cible] : document.querySelectorAll("#reelsList .reel-item");
+  items.forEach((it) => {
     const b = it.querySelector(".reel-sound-btn");
     if (!b) return;
     const vid = it.querySelector("video");
@@ -3967,22 +4005,50 @@ function _syncReelSoundBtns() {
 function setupReelsObserver() {
   if (reelsState.observer) { try { reelsState.observer.disconnect(); } catch(e){} }
   const list = document.getElementById("reelsList");
-  reelsState.observer = new IntersectionObserver((entries) => {
+  let interrompu = false, passage = 0;
+  // En défilement rapide plusieurs cartes franchissent 60 % sans s'arrêter.
+  // Une image stable suffit pour la voisine. Sur un saut de plusieurs cartes,
+  // une position répétée pendant l'inertie ne doit pas déclencher une lecture.
+  function activerApresGeste(carte, idx, version, position, dejaStable = false) {
+    requestAnimationFrame(() => {
+      if (!reelsState.open || reelsState.observer !== observer || version !== passage) return;
+      const haut = list.scrollTop;
+      const stable = haut === position;
+      if (!stable || (!dejaStable && Math.abs(idx - reelsState.current) > 1)) {
+        activerApresGeste(carte, idx, version, haut, stable);
+        return;
+      }
+      const zone = list.getBoundingClientRect(), rect = carte.getBoundingClientRect();
+      if (!rect.height || Math.min(zone.bottom, rect.bottom) - Math.max(zone.top, rect.top) < rect.height * 0.6) return;
+      interrompu = false;
+      if (idx === reelsState.current) { playReelAt(idx); return; }
+      reelsState.current = idx;
+      reelsState.viewedSinceOpen += 1;
+      updateReelsCounter();
+      updateReelsNavState(idx);
+      playReelAt(idx);
+      maybePromptPause();
+    });
+  }
+  const observer = new IntersectionObserver((entries) => {
+    if (!reelsState.open || reelsState.observer !== observer) return;
     entries.forEach(entry => {
       if (entry.isIntersecting && entry.intersectionRatio >= 0.6) {
+        passage++;
+        const fin = entry.target.classList.contains("reels-fin");
         const idx = Number(entry.target.getAttribute("data-reel-idx") || 0);
-        if (idx !== reelsState.current) {
-          reelsState.current = idx;
-          reelsState.viewedSinceOpen += 1;
-          updateReelsCounter();
-          updateReelsNavState(idx);
-          playReelAt(idx);
-          maybePromptPause();
+        if (!fin && idx === reelsState.current && !interrompu) return;
+        if (!interrompu) {
+          const vid = list.querySelector('[data-reel-idx="' + reelsState.current + '"] video');
+          if (vid) _arreterVideoBobine(vid);
+          interrompu = true;
         }
+        if (!fin) activerApresGeste(entry.target, idx, passage, list.scrollTop);
       }
     });
   }, { root: list, threshold: [0.6] });
-  document.querySelectorAll("#reelsList .reel-item").forEach(el => reelsState.observer.observe(el));
+  reelsState.observer = observer;
+  list.querySelectorAll(".reel-item, .reels-fin").forEach(el => observer.observe(el));
 }
 
 function maybePromptPause() {

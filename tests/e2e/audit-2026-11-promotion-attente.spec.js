@@ -85,7 +85,7 @@ test.describe("Audit 2026-11 — promotion depuis la liste d'attente (B-02 / E-0
 
   for (const instantane of ["ancien", "déjà compté", "compteurs anciens", "déjà validé"]) {
     test("la file reste juste pendant une synchronisation : " + instantane, async ({ page }) => {
-      const srv = new FauxServeur();
+      const srv = new FauxServeur().migrerParticipants();
       const id = "evt_file_synchro";
       peupler(srv, id);
       const o = await ouvrirCompte(page.context(), srv, ORGA, { nom: "orga_attente" });
@@ -103,7 +103,10 @@ test.describe("Audit 2026-11 — promotion depuis la liste d'attente (B-02 / E-0
           "Access-Control-Expose-Headers": "Content-Range",
         } });
       });
+      // Isoler la course injectée ci-dessous de la première lecture différée du démarrage.
+      await vue.waitForFunction(() => lectureListeSortiesConfirmee() && !_evenementsLectureEnVol, null, { timeout: 30000 });
       await chargerActivite(vue, id);
+      expect(await vue.evaluate(id => _findCanonicalEvent(id).counts, id)).toMatchObject({ going: 1, waitlist: 2 });
       await vue.evaluate(async ({ id, cible, instantane }) => {
         const reserver = window.supaPromoteFromWaitlist;
         window.supaPromoteFromWaitlist = async (...args) => {

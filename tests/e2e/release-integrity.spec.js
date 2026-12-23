@@ -1,4 +1,5 @@
 const { test, expect } = require("@playwright/test");
+const { createHash } = require("node:crypto");
 const { bootOnboarded, sansDonneesDistantes } = require("./app-helper");
 
 // Ces tests visent l'ARTEFACT de production. En suite dev ils sont volontairement
@@ -36,6 +37,20 @@ test.describe("RELEASE-INTEGRITY — contrat de release et transition d'identit�
 
     const sw = await (await request.get("/sw.js", { headers: { "cache-control": "no-cache" } })).text();
     expect(sw, "le cache SW utilise le même buildId").toContain(`passio-v${embedded.buildId}`);
+
+    // Sur l'artefact que la CI va empreinter, après toutes les minifications.
+    // Ce que charge vraiment boot() doit être ce que le worker acceptera,
+    // même si la chaîne de livraison a modifié les octets du dépôt.
+    const sdk = page.locator('script[src*="vendor/supabase-js-"]');
+    await expect(sdk).toHaveCount(1);
+    const chemin = await sdk.evaluate(s => new URL(s.src).pathname);
+    expect(chemin).toMatch(/^\/js\/vendor\/supabase-js-\d+\.\d+\.\d+\.js$/);
+    expect(sw).toContain(`const SDK_CHEMIN = "${chemin}"`);
+    const fichier = await request.get(chemin, { maxRedirects: 0 });
+    expect(fichier.status()).toBe(200);
+    expect(fichier.headers()["content-type"]).toMatch(/javascript|ecmascript/i);
+    const empreinte = createHash("sha256").update(await fichier.body()).digest("hex");
+    expect(sw, "le SDK servi dans dist correspond à l'empreinte du worker livré").toContain(`const SDK_SHA256 = "${empreinte}"`);
   });
 
   // ⚠️ CE CAS A CHANGÉ D'OBJET, il n'a pas été supprimé. Il vérifiait que le

@@ -1,7 +1,7 @@
 // 🔒 Le boot attend le déverrouillage de l'Access Gate (code d'accès).
 // Tant que le code n'est pas validé, AUCUNE donnée n'est chargée et aucun
 // écran n'est rendu — couvre URL directes, routes internes et deep links.
-(window.__gateReady || Promise.resolve()).then(() => boot()).catch(e => console.error("Boot error:", e))
+const _demarragePassio = (window.__gateReady || Promise.resolve()).then(() => boot()).catch(e => console.error("Boot error:", e))
   // L'écran de lancement se lève ici, démarrage réussi ou non (js/ecran-lancement.js).
   .then(() => { if (window.PassioLancement) PassioLancement.pret(); });
 

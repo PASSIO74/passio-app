@@ -70,6 +70,7 @@ test.use({ proxy: PROXY_MORT });
 const RACINE = path.join(__dirname, "..", "..");
 const UID_MOI = "6d0c2b9e-41f7-4a8e-9b3d-5e2f1a7c8d90";
 const SOURCE_MODIFIEE = "app-04-comments-shop.js";
+const SDK = /s\.src\s*=\s*"(js\/vendor\/supabase-js-[\d.]+\.js)"/.exec(fs.readFileSync(path.join(RACINE, "js/supabase-loader.js"), "utf8"))[1];
 // La règle que C ajoute à la feuille de style de A (⑨ ⑩) : lue par `getComputedStyle`.
 const MARQUE_FEUILLE_C = '\n:root{--passio-version-feuille:"C"}\n';
 
@@ -165,7 +166,19 @@ function servir() {
       res.end();
       return;
     }
-    const faute = (nom && etat.fautes[nom]) || {};
+    const faute = etat.fautes[nom || rel] || {};
+    if (faute.htmlEnCache) {
+      entree.statut = 200;
+      res.writeHead(200, { "Content-Type": TYPES[".html"], "Cache-Control": "public,max-age=31536000,immutable" });
+      res.end("<html>SDK indisponible</html>");
+      return;
+    }
+    if (faute.scriptPerime) {
+      entree.statut = 200;
+      res.writeHead(200, { "Content-Type": TYPES[".js"], "Cache-Control": "no-store" });
+      res.end("window.__autreSDK = true;");
+      return;
+    }
     if (nom) etat.essais[nom] = (etat.essais[nom] || 0) + 1;
     if (faute.toujours || (faute.echecs && etat.essais[nom] <= faute.echecs)) {
       entree.statut = 503;
@@ -757,6 +770,111 @@ test.describe("sans worker : l'ordre, le parallélisme, la reprise, l'arrêt", (
 test.describe("avec le vrai worker : ce qui part sur le réseau", () => {
   const controleur = () => !!navigator.serviceWorker.controller;
   const lireBuild = (page) => page.evaluate(() => (window.PASSIO_RELEASE && window.__appPrete === true) ? window.PASSIO_RELEASE.buildId : null).catch(() => null);
+
+  test("le SDK épinglé est réutilisé après son premier chargement contrôlé, même après mise à jour et hors ligne", async ({ page, context }) => {
+    const demandes = () => etat.journal.filter((r) => r.rel === SDK);
+    const pret = () => page.waitForFunction(() => window.__appPrete && window._supaReal === true, null, { timeout: 20000 });
+    await page.goto(adresse());
+    await pret();
+    await page.waitForFunction(controleur);
+    expect(demandes(), "aucun transfert SDK de plus à l’installation").toHaveLength(1);
+    // Au premier démarrage sans worker, le SDK peut être déjà chargé quand le
+    // worker arrive. Sa première demande contrôlée suffit pour les suivantes.
+    await page.reload();
+    await pret();
+    await expect.poll(() => page.evaluate((sdk) => caches.match(sdk).then(Boolean), SDK)).toBe(true);
+    const avant = demandes().length;
+    await page.reload();
+    await pret();
+    expect(demandes().slice(avant), "réouverture avec le worker").toEqual([]);
+    etat.dossier = artefacts.b;
+    await page.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => r.update()).catch(() => {})).catch(() => {});
+    await expect.poll(() => lireBuild(page), { timeout: 30000, intervals: [100] }).toBe(artefacts.B.release.buildId);
+    await pret();
+    expect(demandes().slice(avant), "le nouveau worker garde la copie validée").toEqual([]);
+    await context.setOffline(true);
+    await page.reload();
+    await pret();
+    expect(demandes().slice(avant)).toEqual([]);
+  });
+
+  test("le worker ne charge rien du SDK avant le code et écarte toute copie périmée", async ({ page }) => {
+    const demandes = () => etat.journal.filter((r) => r.rel === SDK);
+    await page.addInitScript(() => localStorage.setItem("passio_gate_actif", "1"));
+    await page.goto(adresse());
+    await expect(page.locator("#passioGate")).toBeVisible();
+    await page.waitForFunction(controleur);
+    expect(demandes()).toHaveLength(0);
+    expect(await page.evaluate((sdk) => caches.match(sdk).then(Boolean), SDK)).toBe(false);
+    await page.locator("#pgInput").click();
+    await page.keyboard.type(GATE_CODE);
+    await page.waitForFunction(() => window.__appPrete && window._supaReal === true);
+    expect(demandes()).toHaveLength(1);
+    const lire = (cache = "default") => page.evaluate(async ({ sdk, cache }) => {
+      const r = await fetch(sdk, { cache });
+      const contenu = await r.arrayBuffer();
+      return [r.status, contenu.byteLength];
+    }, { sdk: SDK, cache });
+    const attendu = [200, fs.statSync(path.join(artefacts.a, SDK)).size];
+    const tailleEnCache = () => page.evaluate(async (sdk) => {
+      const r = await caches.match(sdk);
+      return r && (await r.arrayBuffer()).byteLength;
+    }, SDK);
+    await expect.poll(tailleEnCache).toBe(attendu[1]);
+    // Un 200 du bon type à la bonne adresse mais d'une autre version, ou
+    // une erreur HTTP, ne doit jamais chasser la bonne copie.
+    etat.fautes[SDK] = { scriptPerime: true };
+    expect(await lire("reload")).toEqual(attendu);
+    etat.fautes[SDK] = { toujours: true };
+    expect(await lire("reload")).toEqual(attendu);
+    expect(await lire()).toEqual(attendu);
+    expect(demandes()).toHaveLength(3);
+    // Un ancien worker a pu conserver un 200 sans valider le type ni les
+    // octets. Qu'il soit remplacé dès qu'une version authentique revient.
+    await page.evaluate(async ({ cache, sdk }) => {
+      const c = await caches.open(cache);
+      await c.put(sdk, new Response("<html>hors service</html>", { headers: { "Content-Type": "text/html" } }));
+    }, { cache: "passio-v" + artefacts.A.release.buildId, sdk: SDK });
+    etat.fautes[SDK] = { scriptPerime: true };
+    expect(await lire()).toEqual([502, 0]);
+    expect(demandes().slice(3).map(r => r.reload), "une seule reprise, puis refus").toEqual([false, true]);
+    etat.fautes[SDK] = {};
+    expect(await lire()).toEqual(attendu);
+    // L'écriture du cache est indépendante de la réponse à boot().
+    await expect.poll(tailleEnCache).toBe(attendu[1]);
+    expect(await lire()).toEqual(attendu);
+    expect(demandes()).toHaveLength(6);
+    // HEAD n'a pas de corps à vérifier et ne doit pas recevoir un 502.
+    expect(await page.evaluate(async (sdk) => {
+      const r = await fetch(sdk, { method: "HEAD" });
+      return [r.status, (await r.arrayBuffer()).byteLength];
+    }, SDK)).toEqual([200, 0]);
+    expect(demandes()).toHaveLength(7);
+  });
+
+  test("le worker récupère le SDK quand le cache HTTP garde une page HTML", async ({ playwright, browserName, headless, launchOptions, viewport, userAgent, deviceScaleFactor, isMobile, hasTouch, locale }) => {
+    // Profil persistant indispensable au vrai cache HTTP de WebKit (voir ⑥).
+    const { page, fermer } = await ouvrirProfil({ playwright, browserName, headless, launchOptions, viewport, userAgent, deviceScaleFactor, isMobile, hasTouch, locale }, "allow");
+    try {
+      await page.goto(adresse());
+      await page.waitForFunction(() => window._supaReal && navigator.serviceWorker.controller);
+      await page.evaluate(async (sdk) => {
+        for (const nom of await caches.keys()) await (await caches.open(nom)).delete(sdk);
+      }, SDK);
+      const lire = (cache) => page.evaluate(async ({ sdk, cache }) => {
+        const r = await fetch(sdk, { cache });
+        return [r.status, (await r.arrayBuffer()).byteLength];
+      }, { sdk: SDK, cache });
+      const avant = etat.journal.length;
+      const demandes = () => etat.journal.slice(avant).filter(r => r.rel === SDK).map(r => r.reload);
+      etat.fautes[SDK] = { htmlEnCache: true };
+      expect(await lire("reload")).toEqual([502, 0]);
+      expect(demandes(), "aucune reprise supplémentaire d'une demande déjà forcée").toEqual([true]);
+      etat.fautes[SDK] = {};
+      expect(await lire("default")).toEqual([200, fs.statSync(path.join(artefacts.a, SDK)).size]);
+      expect(demandes(), "la demande ordinaire relit le HTML, seule la reprise atteint le serveur").toEqual([true, true]);
+    } finally { await fermer(); }
+  });
 
   test("l’agenda se lance pour la première fois hors ligne après installation", async ({ page, context }) => {
     await page.goto(adresse());

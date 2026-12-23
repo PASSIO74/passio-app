@@ -19,6 +19,221 @@
 const { test, expect } = require("@playwright/test");
 const { GATE_TOKEN, GATE_KEY, poserGateSansPremiereVisite } = require("./gate-helper");
 const { projetSupabaseVide } = require("./app-helper");
+const { readFileSync } = require("node:fs");
+
+async function bancDefilement(page) {
+  // Origine locale, vrai filtre de telemetry.js, aucune configuration de base.
+  // La file après scrubMeta reste donc consultable même après pagehide.
+  await projetSupabaseVide(page);
+  await page.route("**/banc-raf.html*", route => route.fulfill({ contentType: "text/html", body: "<main>Fil</main>" }));
+  await page.goto("/banc-raf.html?telemetry=1");
+  await page.addScriptTag({ content: readFileSync(require.resolve("../../js/telemetry.js"), "utf8") });
+  await page.evaluate(() => {
+    let ms = 0, numero = 0;
+    const file = new Map();
+    Object.defineProperty(performance, "now", { value: () => ms });
+    window.requestAnimationFrame = (f) => { file.set(++numero, f); return numero; };
+    window.cancelAnimationFrame = (id) => file.delete(id);
+    window.avancer = (pas) => {
+      ms += pas;
+      const callbacks = Array.from(file.values());
+      file.clear();
+      callbacks.forEach(f => f(ms));
+      return file.size;
+    };
+    window.defiler = () => document.dispatchEvent(new Event("scroll"));
+    window.geste = (pas, n = 10) => {
+      for (let i = 0; i < n; i++) {
+        defiler();
+        defiler();
+        avancer(pas);
+      }
+    };
+    window.releves = () => tel._queue().filter(e => e.action === "ios_scroll_fps");
+  });
+  await page.addScriptTag({ content: readFileSync(require.resolve("../../js/perf-ios.js"), "utf8") });
+}
+
+test("défilement mesuré sans les trames immobiles ni le temps passé en arrière-plan", async ({ page }) => {
+  await bancDefilement(page);
+  const r = await page.evaluate(() => {
+    geste(60);
+    avancer(60);
+    const repos = avancer(70);
+    geste(45);
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    document.dispatchEvent(new Event("scroll"));
+    const cache = avancer(30000);
+    Object.defineProperty(document, "hidden", { value: false });
+    geste(50);
+    window.dispatchEvent(new Event("pagehide"));
+    return { repos, cache, fin: avancer(150), lente: PassioPerf.stats("frame_ms").mx,
+      depart: PassioPerf.stats("scroll_start_ms").mx,
+      version: tel._queue().find(e => e.action === "ios_stat_scroll_fps")?.meta.mesure,
+      mesures: releves().map(({ duration_ms, meta: m }) => [duration_ms, m.dur_ms, m.jank_geste, m.jank_n, m.mesure]) };
+  });
+  expect(r).toEqual({ repos: 0, cache: 0, fin: 0, version: 2, depart: 60,
+    mesures: [[17, 540, 9, 9, 2], [22, 405, 0, 9, 2], [20, 450, 0, 9, 2]], lente: 60 });
+});
+
+test("la saccade de 200 ms compte une fois, que le mouvement précède ou suive la trame", async ({ page }) => {
+  await bancDefilement(page);
+  const r = await page.evaluate(() => {
+    for (const avant of [true, false]) {
+      geste(20, 11);
+      if (avant) { defiler(); defiler(); }
+      avancer(200);
+      if (!avant) { defiler(); defiler(); }
+      avancer(16);
+      avancer(120);
+      avancer(16);
+    }
+    // Deux images seulement mais un intervalle complet. L'ancien minimum
+    // de six images éliminait précisément les gestes les plus lents.
+    geste(0, 1);
+    geste(600, 1);
+    window.dispatchEvent(new Event("pagehide"));
+    return releves().map(({ duration_ms, meta: m }) => [duration_ms, m.dur_ms, m.frames, m.jank_geste, m.jank_n]);
+  });
+  expect(r).toEqual([[28, 400, 12, 1, 1], [28, 400, 12, 1, 2], [2, 600, 2, 1, 3]]);
+});
+
+test("les gestes brefs sont groupés sans leurs pauses et le dernier lot part à la sortie", async ({ page }) => {
+  await bancDefilement(page);
+  const r = await page.evaluate(() => {
+    for (let i = 0; i < 4; i++) {
+      geste(20, 6);
+      avancer(200); // aucun mouvement ne vient confirmer cette trame lente
+      avancer(16);
+      avancer(1000);
+    }
+    geste(25, 6);
+    window.dispatchEvent(new Event("pagehide"));
+    return { fin: avancer(1000), mesures: releves().map(({ duration_ms, meta: m }) =>
+      [duration_ms, m.dur_ms, m.gestes, m.jank_lot ?? m.jank_geste, m.jank_n]) };
+  });
+  expect(r).toEqual({ fin: 0, mesures: [[50, 400, 4, 0, 0], [40, 125, 1, 0, 0]] });
+});
+
+test("une pause ou un changement d’écran sépare les lots et un défilement lent exclut les intervalles immobiles", async ({ page }) => {
+  await bancDefilement(page);
+  const mesures = await page.evaluate(() => {
+    geste(20, 6);
+    avancer(200);
+    avancer(16);
+    avancer(60000);
+    geste(25, 6);
+    history.replaceState(null, "", "#messages");
+    geste(20, 1);
+    for (let i = 0; i < 20; i++) {
+      avancer(20); // le contenu ne bouge qu'une trame sur deux
+      geste(20, 1);
+    }
+    window.dispatchEvent(new Event("pagehide"));
+    return releves().map(({ duration_ms, meta: m }) => [duration_ms, m.dur_ms, m.gestes]);
+  });
+  expect(mesures).toEqual([[50, 100, 1], [40, 125, 1], [50, 400, 1]]);
+});
+
+test("les derniers gestes partent en keepalive au masquage et à la fermeture même sans photo", async ({ page }) => {
+  await bancDefilement(page);
+  const durees = await page.evaluate(async () => {
+    const sorties = [];
+    window.delestageFacteur = () => 2; // la photo de sortie est suspendue
+    window.PASSIO_SUPABASE = { url: location.origin, anon: "factice" };
+    window.fetch = async (url, opts) => {
+      if (url.endsWith("/rest/v1/telemetry_events") && opts.keepalive) {
+        for (const e of JSON.parse(opts.body)) {
+          if (e.action === "ios_scroll_fps") sorties.push(e.meta.dur_ms);
+        }
+      }
+      return new Response("[]", { status: 201 });
+    };
+    geste(20, 6);
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const auMasquage = sorties.slice();
+    Object.defineProperty(document, "hidden", { value: false });
+    geste(25, 6);
+    window.dispatchEvent(new Event("pagehide"));
+    return [auMasquage, sorties];
+  });
+  expect(durees).toEqual([[100], [100, 125]]);
+});
+
+test("le plafond glissant du détail conserve les gestes isolés et toutes les mesures locales", async ({ page }) => {
+  await bancDefilement(page);
+  const r = await page.evaluate(() => {
+    const lots = [];
+    for (const facteur of [1, 2, 4]) {
+      window.delestageFacteur = () => facteur;
+      avancer(60000);
+      const avant = releves().length;
+      // Vingt gestes de 400 ms et un dernier bref. Franchir une frontière
+      // de minute civile ne doit pas rendre le budget disponible deux fois.
+      avancer(55000);
+      for (let i = 0; i < 20; i++) {
+        geste(20, 21);
+        for (let k = 0; k < 7; k++) avancer(20);
+      }
+      geste(20, 6);
+      Object.defineProperty(document, "hidden", { configurable: true, value: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+      Object.defineProperty(document, "hidden", { configurable: true, value: false });
+      PassioPerf.snapshot("plafond");
+      const stat = tel._queue().filter(e => e.action === "ios_stat_scroll_fps").pop();
+      lots.push([releves().length - avant, PassioPerf.stats("scroll_fps").n, stat.meta.n]);
+    }
+    // Après expiration, même le premier geste bref sous délestage est admis.
+    avancer(60000);
+    geste(25, 6);
+    window.dispatchEvent(new Event("pagehide"));
+    return { lots, lignes: releves().length, fin: releves().pop().meta.dur_ms };
+  });
+  expect(r).toEqual({ lots: [[12, 21, 21], [6, 42, 42], [3, 63, 63]], lignes: 22, fin: 125 });
+});
+
+test("une trame non annulable ne redémarre jamais une deuxième boucle au retour", async ({ page }) => {
+  await bancDefilement(page);
+  const boucles = await page.evaluate(() => {
+    const compte = [];
+    for (const annuler of [undefined, () => { throw new Error("annulation impossible"); }]) {
+      window.cancelAnimationFrame = annuler;
+      geste(20, 6);
+      Object.defineProperty(document, "hidden", { configurable: true, value: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+      // Reprendre avant que le navigateur n'ait exécuté l'ancien rappel.
+      Object.defineProperty(document, "hidden", { configurable: true, value: false });
+      defiler();
+      // Après les 100 ms sans trame, laisser passer la vérification d'un
+      // éventuel mouvement tardif. Aucun rappel ne doit subsister ensuite.
+      compte.push(avancer(20), avancer(20), avancer(100), avancer(16));
+    }
+    return compte;
+  });
+  expect(boucles).toEqual([1, 1, 1, 0, 1, 1, 1, 0]);
+});
+
+test("la photo de sortie survit à une erreur de fermeture du défilement", async ({ page }) => {
+  await bancDefilement(page);
+  const erreurs = [];
+  page.on("pageerror", e => erreurs.push(e.message));
+  const phase = await page.evaluate(() => {
+    PassioPerf.record("test_sortie", 42);
+    window.cancelAnimationFrame = () => { throw new Error("annulation impossible"); };
+    geste(20, 6);
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    Object.defineProperty(document, "hidden", { value: false });
+    geste(20, 6);
+    window.dispatchEvent(new Event("pagehide"));
+    return tel._queue().find(e => e.action === "ios_stat_test_sortie")?.meta.phase;
+  });
+  expect(phase).toBe("exit");
+  expect(erreurs).toEqual([]);
+});
 
 // Intercepte les lots de télémétrie AVANT la base : il n'existe qu'une seule
 // base Supabase, et `?telemetry=1` y déposerait sinon des lignes de test.

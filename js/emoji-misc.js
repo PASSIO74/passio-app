@@ -827,6 +827,19 @@ function addEmojiToComment(postId, commentId, emoji) {
   return false;
 }
 
+// À la réouverture d'un compte, boot() a déjà rendu les écrans et lancé
+// supaInit() dans le même tour de boucle que _ecouterFinDeSession().
+// Ce dernier est propre au chemin « session retrouvée ». Un uid local
+// seul ne suffit pas. Dans le doute, conserver l'initialisation habituelle.
+function compteDejaOuvertAuDemarrage() {
+  try {
+    return !!(window._finDeSessionEcoutee && window._supaReal && window._etatCompteCharge &&
+      state && state.onboarded && state.tourSeen && !_accountPurged && _compteAuthReel() &&
+      _uidProprietaireEtat === MY_UID && localStorage.getItem("passio_uid") === MY_UID &&
+      _peutPousserEtat() && document.body.classList.contains("screen-feed-active"));
+  } catch (e) { return false; }
+}
+
 // ⚡ INITIALISATION PRINCIPALE - Attendre boot() puis lancer initApp()
 console.log("🚀 Démarrage PASSIO...");
 setTimeout(function() {
@@ -841,8 +854,24 @@ setTimeout(function() {
   }
 
   // boot() doit s'être exécutée pour charger l'app, donc attendre 500ms
-  setTimeout(function() {
+  setTimeout(async function() {
     console.log("📱 MY_UID=" + window.MY_UID);
+    // Un retour avec une restauration encore en vol ne doit pas déclencher
+    // une autre restauration. Ne retenir que ce rappel secondaire, jamais
+    // boot(), et conserver sa voie de secours si le réseau ne répond plus.
+    let rappelPerime = false;
+    if (typeof _demarragePassio !== "undefined" && !window._finDeSessionEcoutee &&
+        window._supaReal && typeof state !== "undefined" && state && state.onboarded && state.tourSeen &&
+        typeof _compteAuthReel === "function" && _compteAuthReel()) {
+      const lecteur = MY_UID;
+      const etat = state;
+      let borne;
+      try { performance.mark("passio:restauration-en-cours"); } catch (e) {}
+      try {
+        await Promise.race([_demarragePassio, new Promise(resolve => { borne = setTimeout(resolve, 2500); })]);
+      } catch (e) {} finally { clearTimeout(borne); }
+      rappelPerime = MY_UID !== lecteur || state !== etat || (typeof _accountPurged !== "undefined" && _accountPurged);
+    }
     // ⚠️ FIX CRITIQUE 2026-06-12 : initApp() SEULEMENT si l'onboarding est déjà fait.
     // Sinon, pour un NOUVEL utilisateur, initApp → launchTourSafe retirait de force
     // la landing et l'onboarding en plein parcours d'inscription (écran âge/prénom
@@ -850,8 +879,13 @@ setTimeout(function() {
     // géré par boot() (landing) puis onbFinish() (renderEverything + tour + supaInit).
     var _onboarded = false;
     try { _onboarded = !!(state && state.onboarded); } catch (e) {}
-    if (!_onboarded) {
+    if (rappelPerime || !_onboarded) {
       console.log("⏭ initApp() ignoré : onboarding en cours (géré par boot/onbFinish)");
+    } else if (compteDejaOuvertAuDemarrage()) {
+      // L'ancre reste à appliquer (ex. #messages). Ne pas repeindre
+      // le fil ni remplacer les lectures et abonnements en cours.
+      try { ouvrirEcranDeLAncre(); } catch (e) {}
+      try { performance.mark("passio:compte-repris"); } catch (e) {}
     } else if (typeof initApp === "function") {
       console.log("📱 Appel initApp()");
       try {
