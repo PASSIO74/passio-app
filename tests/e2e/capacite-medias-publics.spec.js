@@ -57,7 +57,7 @@ test("Bobines : seule la vidéo courante reçoit une source, fermeture libère l
   expect(await page.locator("#reelsList video[src]").count()).toBe(0);
 });
 
-test("Bobines sobres : seules les affiches courante et suivante sont demandées à l’ouverture", async ({ page }) => {
+async function preparerAffiches(page) {
   const demandes = new Set();
   await page.route("**/__affiche__/*.gif", route => {
     demandes.add(path.basename(new URL(route.request().url()).pathname));
@@ -68,17 +68,45 @@ test("Bobines sobres : seules les affiches courante et suivante sont demandées 
     // Les vidéos du banc sont des adresses témoins sans fichier derrière.
     window._reelVideoError = () => {};
     state.userPosts.forEach((p, i) => { p.poster = location.origin + "/__affiche__/" + i + ".gif"; });
-    openReels();
   });
-  await expect.poll(() => demandes.has("1.gif")).toBe(true);
-  expect(await page.locator("#reelsList video[poster]").count()).toBe(2);
-  expect([...demandes].sort()).toEqual(["0.gif", "1.gif"]);
-  await page.evaluate(() => document.querySelector('#reelsList [data-reel-idx="18"]').scrollIntoView());
-  await expect.poll(() => demandes.has("19.gif")).toBe(true);
-  expect([...demandes].sort()).toEqual(["0.gif", "1.gif", "18.gif", "19.gif"]);
+  return demandes;
+}
+
+for (const geste of ["défilement animé", "balayage rapide"]) {
+  test("Bobines sobres : seules les affiches courante et suivante sont demandées après " + geste, async ({ page }) => {
+    const demandes = await preparerAffiches(page);
+    await page.evaluate(() => openReels());
+    await expect.poll(() => [...demandes].sort()).toEqual(["0.gif", "1.gif"]);
+    await expect(page.locator("#reelsList video[poster]")).toHaveCount(2);
+    await page.evaluate(async geste => {
+      const cartes = document.querySelectorAll("#reelsList .reel-item");
+      if (geste === "défilement animé") cartes[18].scrollIntoView({ behavior: "smooth" });
+      else {
+        // Une autre bobine traverse l'écran à chaque image. L'observateur
+        // réel voit les passages, même quand les animations sont coupées.
+        for (let i = 1; i <= 18; i++) {
+          await new Promise(resolve => requestAnimationFrame(resolve));
+          cartes[i].scrollIntoView({ behavior: "instant" });
+        }
+      }
+    }, geste);
+    await expect(page.locator("#reelsList video[src]")).toHaveAttribute("src", /\/18\.webm$/);
+    await expect.poll(() => [...demandes].sort()).toEqual(["0.gif", "1.gif", "18.gif", "19.gif"]);
+    await expect(page.locator("#reelsList video[poster]")).toHaveCount(4);
+    expect(await page.evaluate(() => __lecturesPubliques.map(src => src.split("/").pop()))).toEqual(["0.webm", "18.webm"]);
+    await page.evaluate(() => closeReels());
+    await expect(page.locator("#reelsList .reel-item")).toHaveCount(0);
+  });
+}
+
+test("Bobines sobres : un accès direct lance la cible et prépare uniquement celle qui suit", async ({ page }) => {
+  const demandes = await preparerAffiches(page);
+  expect(await page.evaluate(() => openReelById("media_capacite_18"))).toBe(true);
   await expect(page.locator("#reelsList video[src]")).toHaveAttribute("src", /\/18\.webm$/);
-  await page.evaluate(() => closeReels());
-  await expect(page.locator("#reelsList .reel-item")).toHaveCount(0);
+  // buildReels épingle la cible en tête. L'ancienne première devient la suivante.
+  await expect.poll(() => [...demandes].sort()).toEqual(["0.gif", "18.gif"]);
+  await expect(page.locator("#reelsList video[poster]")).toHaveCount(2);
+  expect(await page.evaluate(() => __lecturesPubliques.map(src => src.split("/").pop()))).toEqual(["18.webm"]);
 });
 
 test("Bobines sobres : aucun travail de pause sur les vidéos inactives ni relance tardive", async ({ page }) => {

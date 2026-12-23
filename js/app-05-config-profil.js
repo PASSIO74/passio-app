@@ -4005,26 +4005,42 @@ function _syncReelSoundBtns(cible) {
 function setupReelsObserver() {
   if (reelsState.observer) { try { reelsState.observer.disconnect(); } catch(e){} }
   const list = document.getElementById("reelsList");
-  let finVisible = false;
+  let interrompu = false, passage = 0;
+  // En défilement rapide plusieurs cartes franchissent 60 % sans s'arrêter.
+  // Attendre une image stable avant de charger une vidéo et l'affiche suivante.
+  function activerApresGeste(carte, idx, version, position) {
+    requestAnimationFrame(() => {
+      if (!reelsState.open || reelsState.observer !== observer || version !== passage) return;
+      if (list.scrollTop !== position) {
+        activerApresGeste(carte, idx, version, list.scrollTop);
+        return;
+      }
+      const zone = list.getBoundingClientRect(), rect = carte.getBoundingClientRect();
+      if (!rect.height || Math.min(zone.bottom, rect.bottom) - Math.max(zone.top, rect.top) < rect.height * 0.6) return;
+      interrompu = false;
+      if (idx === reelsState.current) { playReelAt(idx); return; }
+      reelsState.current = idx;
+      reelsState.viewedSinceOpen += 1;
+      updateReelsCounter();
+      updateReelsNavState(idx);
+      playReelAt(idx);
+      maybePromptPause();
+    });
+  }
   const observer = new IntersectionObserver((entries) => {
     if (!reelsState.open || reelsState.observer !== observer) return;
     entries.forEach(entry => {
       if (entry.isIntersecting && entry.intersectionRatio >= 0.6) {
-        if (entry.target.classList.contains("reels-fin")) {
-          finVisible = true;
-          list.querySelectorAll("video").forEach(_arreterVideoBobine);
-          return;
-        }
+        passage++;
+        const fin = entry.target.classList.contains("reels-fin");
         const idx = Number(entry.target.getAttribute("data-reel-idx") || 0);
-        if (idx !== reelsState.current) {
-          reelsState.current = idx;
-          reelsState.viewedSinceOpen += 1;
-          updateReelsCounter();
-          updateReelsNavState(idx);
-          playReelAt(idx);
-          maybePromptPause();
-        } else if (finVisible) playReelAt(idx);
-        finVisible = false;
+        if (!fin && idx === reelsState.current && !interrompu) return;
+        if (!interrompu) {
+          const vid = list.querySelector('[data-reel-idx="' + reelsState.current + '"] video');
+          if (vid) _arreterVideoBobine(vid);
+          interrompu = true;
+        }
+        if (!fin) activerApresGeste(entry.target, idx, passage, list.scrollTop);
       }
     });
   }, { root: list, threshold: [0.6] });
