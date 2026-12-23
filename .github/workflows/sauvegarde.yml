@@ -59,7 +59,11 @@ jobs:
             echo "::error title=Sauvegarde interrompue::SAUVEGARDE_AGE_PUBLIC absente. Rétablir la clé publique validée puis relancer la sauvegarde."
             exit 1
           fi
-          sudo apt-get install -y -qq age
+          # Les index de l'image du runner peuvent pointer vers un paquet retiré.
+          if ! sudo apt-get install -y -qq age; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq age
+          fi
           # Vérifier le destinataire sur une entrée vide sans afficher sa valeur.
           if ! age -r "${DESTINATAIRE}" < /dev/null > /dev/null 2>&1; then
             echo "::error title=Sauvegarde interrompue::Destinataire age invalide. Vérifier SAUVEGARDE_AGE_PUBLIC puis relancer la sauvegarde."

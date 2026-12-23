@@ -164,7 +164,8 @@ jobs:
   # Seul ce job peut ouvrir ou clore une issue. Il ne charge aucun code du dépôt.
   verdict:
     needs: health
-    if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.health.outputs.active == 'true'
+    # Seule une pause explicite dispense du verdict. Une sortie absente est un incident.
+    if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.health.outputs.active != 'false'
     permissions:
       issues: write
     runs-on: ubuntu-latest
@@ -173,6 +174,8 @@ jobs:
       - name: Publier le verdict
         env:
           GH_TOKEN: ${{ github.token }}
+          HEALTH: ${{ needs.health.result }}
+          ACTIVE: ${{ needs.health.outputs.active }}
           AUDITS: ${{ needs.health.outputs.audits }}
           PUBLIC: ${{ needs.health.outputs.public }}
           AUTHZ: ${{ needs.health.outputs.authz }}
@@ -184,6 +187,8 @@ jobs:
             echo
             echo "| Contrôle | Résultat |"
             echo "|---|---|"
+            echo "| Exécution | ${HEALTH:-inconnue} |"
+            echo "| Surveillance active | ${ACTIVE:-indéterminée} |"
             echo "| Audits statiques | ${AUDITS} |"
             echo "| Page publique | ${PUBLIC} |"
             echo "| Autorisation critique | ${AUTHZ} |"
@@ -194,7 +199,7 @@ jobs:
 
           cat /tmp/sentinelle.md >> "${GITHUB_STEP_SUMMARY}"
 
-          if [ "${AUDITS}" = "success" ] && [ "${PUBLIC}" = "success" ] && [ "${AUTHZ}" = "success" ]; then
+          if [ "${HEALTH}" = "success" ] && [ "${ACTIVE}" = "true" ] && [ "${AUDITS}" = "success" ] && [ "${PUBLIC}" = "success" ] && [ "${AUTHZ}" = "success" ]; then
             if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
               exit 0
             fi

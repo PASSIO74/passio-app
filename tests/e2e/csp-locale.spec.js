@@ -18,8 +18,12 @@ test.beforeEach(async ({ context, page }) => {
   await context.routeWebSocket("**/*", ws => ws.close());
   await page.addInitScript(() => {
     window.controlesCSP = [];
+    window.scriptsIntegresBloques = 0;
     document.addEventListener("securitypolicyviolation", e => {
       window.controlesCSP.push(e.effectiveDirective);
+      if (e.effectiveDirective === "script-src-elem" && e.blockedURI === "inline") {
+        window.scriptsIntegresBloques++;
+      }
     });
   });
 });
@@ -83,6 +87,6 @@ test("site principal : mesurer localement les scripts et attributs intégrés du
   expect(mesures.scriptsIntegres).toBeLessThanOrEqual(48);
   expect(mesures.attributsEvenement).toBeLessThanOrEqual(196);
   await expect.poll(() => page.evaluate(() =>
-    window.controlesCSP.filter(d => d === "script-src-elem").length
+    window.scriptsIntegresBloques
   )).toBe(mesures.scriptsIntegres);
 });

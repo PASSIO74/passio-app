@@ -45,6 +45,8 @@ test("Sentinelle distante : seul le verdict écrit les issues, sans checkout ni 
   assert.equal(publier("schedule", "true"), true);
   assert.equal(publier("workflow_dispatch", "true"), true);
   assert.equal(publier("schedule", "false"), false);
+  assert.equal(publier("schedule", ""), true);
+  assert.equal(publier("schedule", null), true);
   assert.equal(publier("pull_request", "true"), false);
   assert.equal(publier("workflow_dispatch", "true", "refs/heads/test"), false);
 });
@@ -52,10 +54,14 @@ test("Sentinelle distante : seul le verdict écrit les issues, sans checkout ni 
 test("le verdict ferme un incident résolu et conserve le statut rouge si le canari échoue", () => {
   // Rejouer le bloc réel. Toutes les commandes GitHub sont simulées, aucune requête réseau.
   const bloc = distante.jobs.verdict.steps[0].run.replaceAll("/tmp/sentinelle.md", "/dev/null");
-  for (const [resultat, code, action] of [["success", 0, "close"], ["failure", 1, "comment"], ["skipped", 1, "comment"]]) {
+  for (const [resultat, code, action, health = "success", active = "true"] of [
+    ["success", 0, "close"], ["failure", 1, "comment"], ["skipped", 1, "comment"],
+    ["success", 1, "comment", "cancelled"], ["success", 1, "comment", "failure"],
+    ["success", 1, "comment", "success", ""],
+  ]) {
     const r = spawnSync("bash", ["-e", "-c", 'gh() { if [ "$2" = list ]; then echo 42; else echo "$2"; fi; }\n' + bloc], {
       encoding: "utf8", env: { PATH: process.env.PATH, GITHUB_STEP_SUMMARY: "/dev/null", GITHUB_EVENT_NAME: "schedule",
-        AUDITS: "success", PUBLIC: "success", AUTHZ: resultat },
+        HEALTH: health, ACTIVE: active, AUDITS: "success", PUBLIC: "success", AUTHZ: resultat },
     });
     assert.equal(r.status, code, r.error?.message || r.stderr);
     assert.equal(r.stdout.trim().split(/\r?\n/).at(-1), action);
