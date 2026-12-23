@@ -5134,7 +5134,51 @@ function pushOverlayToHistory(overlayType, overlayId = "") {
   if (pushHistorySafe(state, hash)) _navOverlayDepth++;
 }
 
+let positionFilQuitte = null;
+let annulerRetourFil = null;
+
+function comptePositionFil() {
+  return typeof MY_UID === "string" ? MY_UID : null;
+}
+
+function restaurerFilReconstruit(main, y) {
+  // Le premier lot n'a que 12 cartes. Leur hauteur évolue avec les images,
+  // puis le complément arrive au repos. Éviter la double correction native
+  // et n'avancer que tant que le navigateur borne la position demandée.
+  const ancrage = main.style.overflowAnchor;
+  const liste = document.getElementById("feedList");
+  const jeton = window._feedRenderToken;
+  const compte = comptePositionFil();
+  main.style.overflowAnchor = "none";
+  main.scrollTop = y;
+  let position = main.scrollTop;
+  let observer = null;
+  // Le complément est programmé au repos sous 300 ms. La borne libère
+  // aussi la veille si le nouveau fil est plus court que l'ancien.
+  const fin = setTimeout(arreter, 500);
+  function arreter() {
+    clearTimeout(fin);
+    observer?.disconnect();
+    main.style.overflowAnchor = ancrage;
+    _FEED_GESTES.forEach(ev => window.removeEventListener(ev, arreter, true));
+    annulerRetourFil = null;
+  }
+  annulerRetourFil = arreter;
+  _FEED_GESTES.forEach(ev => window.addEventListener(ev, arreter, { capture: true, passive: true }));
+  if (liste && position < y - 1 && typeof ResizeObserver === "function") {
+    observer = new ResizeObserver(() => {
+      if (annulerRetourFil !== arreter) return;
+      if (window._feedRenderToken !== jeton || main.scrollTop !== position || compte !== comptePositionFil()) return arreter();
+      main.scrollTop = y;
+      position = main.scrollTop;
+      if (position >= y - 1) observer.disconnect();
+    });
+    observer.observe(liste);
+  }
+}
+
 function goTo(screen) {
+  if (annulerRetourFil) annulerRetourFil();
   if (screen !== "feed") document.getElementById("studioSuiteSortie")?.remove();
   // LOT-12 (PAR-C16) : quitter le Studio efface le rattachement d'un souvenir à
   // l'album d'une activité — il ne doit pas s'appliquer à une autre publication.
@@ -5204,7 +5248,10 @@ function goTo(screen) {
   var _retourAuFil = screen === "feed" && (!_quitteFil || !_quitteFil.classList.contains("active"));
   if (_quitteFil && _quitteFil.classList.contains("active") && screen !== "feed") {
     try { feedWindowRememberScroll(); feedWindowTeardown(); } catch (e) {}
-    try { var _m = document.getElementById("appMain"); window._filScrollY = _m ? _m.scrollTop : 0; } catch (e) {}
+    // Le fil peut être repeint pendant qu'on consulte un autre écran.
+    // Garder ensemble la profondeur, son lecteur et le rendu qu'il quitte.
+    const y = document.getElementById("appMain")?.scrollTop || 0;
+    positionFilQuitte = y > 0 ? { y, compte: comptePositionFil(), jeton: window._feedRenderToken } : null;
   }
 
   // La page « Mes passions » est une page, pas un état persistant de l'écran :
@@ -5259,22 +5306,22 @@ function goTo(screen) {
     }
   } catch (e) {}
 
+  // La position du fil est mémorisée. Revenir en haut avant de changer
+  // l'écran actif évite de calculer la mise en page de la destination
+  // une première fois avec son ancien contenu, juste avant le rendu.
+  if (screen !== "feed") $("#appMain").scrollTop = 0;
   $$(".screen").forEach(s => s.classList.remove("active"));
   const el = document.getElementById("screen-" + screen);
   if (el) el.classList.add("active");
   arreterVideosPubliquesHorsEcran();
-  $("#appMain").scrollTop = 0;
-  // ENT-C10 (audit UX/UI du 2026-11-10) : changer d'onglet ramenait tout en
-  // haut du fil. Hors fil fenêtré (qui a sa propre ancre), la position est
-  // mémorisée en le quittant et rendue au retour ; un second toucher sur
-  // « Découvrir » déjà actif remonte en haut (rien n'est rendu).
-  if (_retourAuFil && !feedWindowEnabled() && typeof window._filScrollY === "number" && window._filScrollY > 0) {
-    var _yFil = window._filScrollY;
-    window._filScrollY = 0;
-    setTimeout(function () {
-      var fil = document.getElementById("screen-feed");
-      if (fil && fil.classList.contains("active")) $("#appMain").scrollTop = _yFil;
-    }, 60);
+  // ENT-C10. Au retour, rendre la position après renderFeed dans le même tour.
+  // Le délai de 60 ms montrait le haut du fil puis annulait le premier geste.
+  // Le fil fenêtré garde son ancre, un second toucher sur Découvrir remonte.
+  const retourFil = _retourAuFil && state && !feedWindowEnabled()
+    && positionFilQuitte?.compte === comptePositionFil() ? positionFilQuitte : null;
+  if (screen === "feed") {
+    positionFilQuitte = null;
+    if (!retourFil) $("#appMain").scrollTop = 0;
   }
   document.body.classList.toggle("screen-feed-active", screen === "feed");
   // ⚠️ REVENIR AU FIL RÉVEILLE LES DEUX FILETS. Ils ne sont « le seul chemin »
@@ -5308,7 +5355,14 @@ function goTo(screen) {
 
   // Re-render dynamic screens on navigate
   if (screen === "feed") {
-    renderFeed();
+    try { renderFeed(); } catch (e) {
+      if (retourFil) $("#appMain").scrollTop = 0;
+      throw e;
+    }
+    if (retourFil && el?.classList.contains("active")) {
+      if (retourFil.jeton === window._feedRenderToken) $("#appMain").scrollTop = retourFil.y;
+      else restaurerFilReconstruit($("#appMain"), retourFil.y);
+    }
     try { feedWindowRestoreScroll(); } catch (e) {}
   }
   if (screen === "profiles") {
