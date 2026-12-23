@@ -10,6 +10,7 @@
 // Ce qui compte est l'état À L'INSTANT où l'écran se lève : un témoin le relève.
 // ═══════════════════════════════════════════════════════════════════════════
 const { test, expect } = require("@playwright/test");
+const { readFileSync } = require("node:fs");
 const { bootVisiteur, couperReseauSupabase } = require("./first-run-helper");
 const { sansDonneesDistantes } = require("./app-helper");
 const { FauxServeur, ouvrirCompte } = require("./audit-2026-11-parcours-faux-serveur");
@@ -43,6 +44,87 @@ async function temoin(cible) {
   });
 }
 const releve = (page) => page.evaluate(() => window.__lancement);
+
+// Horloge maîtrisée pour distinguer la sortie dès le prochain rendu de la
+// pose de 340 ms, y compris si le serveur répond avant la fin du démarrage.
+async function filInvite(page) {
+  await page.clock.install({ time: new Date("2026-01-01T10:00:00Z") });
+  await page.clock.pauseAt(new Date("2026-01-01T10:01:00Z"));
+  await page.setContent(`<html class="passio-ui-v2"><body>
+    <div id="ecranLancement"></div><img id="logoTopbar">
+    <div id="screen-feed" class="active"><section id="frWelcome"></section>
+    <div id="feedList"><article class="post" data-postid="reelle_1">
+    <div class="post-media"><img id="photo"></div></article></div></div></body></html>`);
+  await page.evaluate(async () => {
+    window.PassioFirstRun = { estVisiteur: () => true };
+    const canevas = document.createElement("canvas");
+    canevas.width = 32; canevas.height = 24;
+    const url = URL.createObjectURL(await new Promise(resolve => canevas.toBlob(resolve)));
+    await Promise.all(Array.from(document.images, img => { img.src = url; return img.decode(); }));
+  });
+  await page.addScriptTag({ content: readFileSync(require.resolve("../../js/ecran-lancement.js"), "utf8") });
+}
+
+for (const ordre of ["lecture puis boot", "boot puis lecture"]) {
+  test("visiteur, photo prête, " + ordre + " : le fondu démarre sans attendre 340 ms", async ({ page }) => {
+    await filInvite(page);
+    await page.evaluate(ordre => {
+      const e = window.PassioLancement;
+      e.attendre();
+      if (ordre === "lecture puis boot") e.contenu(new Set(["reelle_1"]));
+      e.pret();
+      if (ordre === "boot puis lecture") e.contenu(new Set(["reelle_1"]));
+    }, ordre);
+    await page.clock.runFor(64);
+    expect(await page.locator("#ecranLancement.el-fin").count()).toBe(1);
+  });
+}
+
+test("visiteur, la carte change avant le rendu : conserver le délai de secours", async ({ page }) => {
+  await filInvite(page);
+  await page.evaluate(() => {
+    const e = window.PassioLancement;
+    e.attendre(); e.pret(); e.contenu(new Set(["reelle_1"]));
+    document.querySelector(".post").dataset.postid = "exemple";
+  });
+  await page.clock.runFor(320);
+  expect(await page.locator("#ecranLancement.el-fin").count()).toBe(0);
+  await page.clock.runFor(30);
+  expect(await page.locator("#ecranLancement.el-fin").count()).toBe(1);
+});
+
+test("visiteur, photo en attente : attendre son chargement puis vérifier le rendu", async ({ page }) => {
+  await filInvite(page);
+  await page.evaluate(() => {
+    const img = document.getElementById("photo");
+    // Une image en chargement ne doit jamais lever le rideau.
+    Object.defineProperty(img, "complete", { configurable: true, value: false });
+    const e = window.PassioLancement;
+    e.attendre(); e.pret(); e.contenu(new Set(["reelle_1"]));
+  });
+  await page.clock.runFor(64);
+  expect(await page.locator("#ecranLancement.el-fin").count()).toBe(0);
+  await page.evaluate(() => {
+    const img = document.getElementById("photo");
+    delete img.complete;
+    img.dispatchEvent(new Event("load"));
+  });
+  await page.clock.runFor(64);
+  expect(await page.locator("#ecranLancement.el-fin").count()).toBe(1);
+});
+
+test("visiteur, bienvenue en retard : ne pas dévoiler un fil qui va se décaler", async ({ page }) => {
+  await filInvite(page);
+  await page.evaluate(() => {
+    document.getElementById("frWelcome").remove();
+    const e = window.PassioLancement;
+    e.attendre(); e.pret(); e.contenu(new Set(["reelle_1"]));
+  });
+  await page.clock.runFor(320);
+  expect(await page.locator("#ecranLancement.el-fin").count()).toBe(0);
+  await page.clock.runFor(30);
+  expect(await page.locator("#ecranLancement.el-fin").count()).toBe(1);
+});
 
 test("① visiteur : se lève sur le fil en place, carte de bienvenue comprise", async ({ page }) => {
   await temoin(page);
