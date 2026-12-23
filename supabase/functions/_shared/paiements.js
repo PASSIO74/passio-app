@@ -204,7 +204,7 @@ export async function verifierSignatureStripe(corps, entete, secret, maintenantS
  * @returns {null
  *   | { genre: "paye", paiementId: string, session: string, intention: string | null, compte: string | null, centimes: number | null }
  *   | { genre: "abandonne", paiementId: string, session: string }
- *   | { genre: "rembourse", intention: string, compte: string | null }
+ *   | { genre: "rembourse", paiementId: string | null, intention: string, compte: string | null }
  *   | { genre: "compte", compte: string, pret: boolean, dossier: boolean }}
  */
 export function lireEvenementStripe(evt) {
@@ -226,7 +226,8 @@ export function lireEvenementStripe(evt) {
   if (evt.type === "charge.refunded") {
     // Remboursement PARTIEL (fait à la main dans Stripe) : la place reste payée.
     if (!texte(o.payment_intent) || o.refunded !== true) return null;
-    return { genre: "rembourse", intention: o.payment_intent, compte };
+    // La référence de la place voyage de la session au paiement, puis au débit (`payment_intent_data.metadata`).
+    return { genre: "rembourse", paiementId: texte(o.metadata && o.metadata.paiement_id), intention: o.payment_intent, compte };
   }
   if (evt.type === "account.updated") {
     if (!texte(o.id)) return null;

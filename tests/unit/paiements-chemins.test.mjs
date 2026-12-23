@@ -29,29 +29,41 @@ const banc = { user: null, env: {}, tables: {}, activites: {}, inscrits: new Set
 // ── Une base en mémoire : juste ce que la fonction demande à supabase-js ──
 function requeteTable(nom) {
   const filtres = [];
-  let op = "select", valeurs = null, limite = null, unique = false;
+  let op = "select", valeurs = null, limite = null, unique = false, relire = false;
   const lignes = () => banc.tables[nom].filter((l) => filtres.every((f) => f(l)));
+  const vivante = (l) => ["en_cours", "paye"].includes(l.statut);
   const q = {
-    select: () => q,
+    select: () => { relire = true; return q; },
     insert: (v) => { op = "insert"; valeurs = v; return q; },
     update: (v) => { op = "update"; valeurs = v; return q; },
     eq: (c, v) => { filtres.push((l) => l[c] === v); return q; },
     in: (c, vs) => { filtres.push((l) => vs.includes(l[c])); return q; },
+    is: (c, v) => { filtres.push((l) => (l[c] ?? null) === v); return q; },
     order: () => q,
     limit: (n) => { limite = n; return q; },
     maybeSingle: () => { unique = true; return q; },
-    then: (ok, ko) => Promise.resolve().then(() => {
+    then: (ok, ko) => Promise.resolve().then(async () => {
       if (banc.panneBase) return { data: null, error: { code: "57014", message: "panne" } };
       if (op === "insert") {
         const l = { statut: "en_cours", pret: false, dossier_envoye: false, ...valeurs };
-        if (nom === "event_paiements" && banc.tables[nom].some((x) => x.event_id === l.event_id && x.user_id === l.user_id && ["en_cours", "paye"].includes(x.statut))) return { data: null, error: { code: "23505" } };
+        if (nom === "event_paiements" && banc.tables[nom].some((x) => x.event_id === l.event_id && x.user_id === l.user_id && vivante(x))) return { data: null, error: { code: "23505" } };
         if (nom === "paiement_comptes" && banc.tables[nom].some((x) => x.user_id === l.user_id)) return { data: null, error: { code: "23505" } };
         banc.tables[nom].push(l);
         return { data: null, error: null };
       }
-      if (op === "update") { for (const l of lignes()) Object.assign(l, valeurs); return { data: null, error: null }; }
+      if (op === "update") {
+        const touchees = lignes();
+        // L'index `event_paiements_une_place` : une seule place vivante par personne et par activité, à la mise à jour aussi.
+        if (nom === "event_paiements" && touchees.some((l) => !vivante(l) && vivante({ ...l, ...valeurs })
+          && banc.tables[nom].some((x) => x !== l && x.event_id === l.event_id && x.user_id === l.user_id && vivante(x)))) return { data: null, error: { code: "23505" } };
+        for (const l of touchees) Object.assign(l, valeurs);
+        return { data: relire ? touchees.map((l) => ({ ...l })) : null, error: null };
+      }
       let r = lignes().map((l) => ({ ...l }));
       if (limite !== null) r = r.slice(0, limite);
+      // Ce qui arrive APRÈS cette lecture et avant que la fonction s'en serve (comme `banc.entre` pour le contexte).
+      const apres = nom === "event_paiements" ? banc.apresLecture : null;
+      if (apres) { banc.apresLecture = null; await apres(); }
       return { data: unique ? (r[0] ?? null) : r, error: null };
     }).then(ok, ko),
   };
@@ -79,14 +91,18 @@ const MODULES = {
       from: (nom) => { assert.equal(cle, "cle-service", "les tables ne se lisent qu'en service_role"); return requeteTable(nom); },
       rpc: async (nom, args) => {
         assert.equal(nom, "paiement_contexte");
-        return banc.panneBase ? { data: null, error: { message: "panne" } } : { data: contexte(args.p_event_id, args.p_user_id), error: null };
+        if (banc.panneBase || banc.panneContexte) return { data: null, error: { message: "panne" } };
+        const data = contexte(args.p_event_id, args.p_user_id);
+        // Ce qui arrive APRÈS cette lecture et avant que la fonction s'en serve.
+        const entre = banc.entre; banc.entre = null;
+        if (entre) await entre();
+        return { data, error: null };
       },
     }),
   },
   "../_shared/paiements.js": logique,
   "../_shared/plafond.js": {
     verifierPlafondEnBase: async (admin, uid, nom, plafond) => { banc.plafonds.push({ uid, nom, plafond }); return banc.verdict; },
-    reponsePlafond: (verdict, cors) => new Response(JSON.stringify({ error: "plafond" }), { status: 429, headers: cors }),
   },
   "../_shared/revision.js": { REVISION: "revision-du-banc" },
 };
@@ -106,7 +122,7 @@ function fauxStripe(url, init) {
   banc.stripe.push(appel);
   const prevue = banc.reponses.find((r) => r.chemin.test(u.pathname) && (!r.methode || r.methode === init.method));
   let status = 200, data;
-  if (prevue) { status = prevue.status ?? 200; data = prevue.data; }
+  if (prevue && prevue.data) { status = prevue.status ?? 200; data = prevue.data; }
   // Plateforme française : ces champs exigent un jeton de compte, Stripe les refuse en direct (vécu le 21/12/2026).
   else if (u.pathname === "/v2/core/accounts" && (["contact_email", "contact_phone", "display_name"].some((c) => c in params) || Object.keys(params.identity || {}).some((c) => c !== "country"))) {
     status = 400; data = { error: { code: "account_token_required", param: "contact_email" } };
@@ -122,7 +138,9 @@ function fauxStripe(url, init) {
   else if (u.pathname === "/v1/refunds") data = { id: "re_1", status: "succeeded" };
   else if (/^\/v1\/accounts\//.test(u.pathname)) data = { id: u.pathname.split("/").pop(), charges_enabled: true, details_submitted: true };
   else { status = 404; data = { error: { code: "resource_missing" } }; }
-  return Promise.resolve(new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } }));
+  const reponse = new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
+  // Stripe a fait ce qu'on lui demande, mais tarde à le dire : la suite passe `prevue.tarde` (une promesse).
+  return prevue && prevue.tarde ? prevue.tarde.then(() => reponse) : Promise.resolve(reponse);
 }
 
 let gestionnaire;
@@ -149,6 +167,9 @@ beforeEach(() => {
   banc.plafonds = [];
   banc.verdict = { ok: true };
   banc.panneBase = false;
+  banc.entre = null;
+  banc.apresLecture = null;
+  banc.panneContexte = false;
   numero = 0;
 });
 
@@ -264,7 +285,9 @@ test("④ payer : chaque condition manquante refuse AVANT Stripe, sans rien écr
     banc.tables = g.t; banc.activites = g.a; banc.inscrits = new Set(g.i); banc.valides = new Set(g.v); banc.user = g.u;
   }
   banc.verdict = { ok: false, retryAfterS: 30 };
-  assert.equal((await appeler({ action: "payer", eventId: "ev1" })).status, 429);
+  const trop = await appeler({ action: "payer", eventId: "ev1" });
+  assert.deepEqual([trop.status, trop.corps], [429, { error: "plafond", retry_after_s: 30 }], "un motif fermé : c'est lui que l'app traduit (`MESSAGES.plafond`)");
+  assert.equal(trop.entetes.get("Retry-After"), "30");
   assert.equal(banc.stripe.length, 0);
 });
 
@@ -294,6 +317,211 @@ test("④ payer : Stripe en panne → 502 et la place n'est pas gardée « en co
   assert.deepEqual([enVol.status, enVol.corps], [409, { error: "confirmation_en_cours" }]);
   assert.equal(q.statut, "en_cours", "la place attend son webhook");
   assert.equal(banc.stripe.some((a) => a.chemin === "/v1/checkout/sessions" && a.methode === "POST"), false);
+});
+
+test("④ payer : l'organisation a changé son prix — la page ouverte à l'ancien prix est fermée, la neuve est au prix affiché (2026-12-23)", async () => {
+  await appeler({ action: "payer", eventId: "ev1" });
+  const p = place();
+  banc.activites.ev1.price = 12;
+  banc.stripe = [];
+  assert.equal((await appeler({ action: "etat", eventId: "ev1" })).corps.centimes, 1200, "la fiche affiche 12 €");
+  const r = await appeler({ action: "payer", eventId: "ev1" });
+  assert.equal(r.status, 200);
+  assert.deepEqual(banc.stripe.map((a) => a.chemin), ["/v1/checkout/sessions/" + p.stripe_session_id + "/expire", "/v1/checkout/sessions"]);
+  assert.deepEqual([banc.stripe[1].params["line_items[0][price_data][unit_amount]"], banc.stripe[1].params["payment_intent_data[application_fee_amount]"]], ["1200", "120"]);
+  assert.deepEqual(banc.tables.event_paiements.map((l) => [l.statut, l.montant_centimes]), [["abandonne", 1500], ["en_cours", 1200]]);
+});
+
+test("④ payer : deux « Payer » qui se croisent pendant que Stripe répond — UNE seule page reste payable, celle que la base connaît (2026-12-23)", async () => {
+  // `casser` : ce qui passe devant pendant que le premier « Payer » attend Stripe.
+  for (const [quoi, devant] of [
+    ["un second « Payer »", async () => (await appeler({ action: "payer", eventId: "ev1" })).corps.url],
+    ["l'annulation de l'activité", async () => { banc.user = { id: ORGA }; const r = await appeler({ action: "rembourser_tous", eventId: "ev1" }); assert.equal(r.status, 200); return null; }],
+  ]) {
+    banc.tables.event_paiements = []; banc.stripe = []; banc.user = { id: MOI }; numero = 0;
+    let lacher;
+    banc.reponses = [{ chemin: /^\/v1\/checkout\/sessions$/, tarde: new Promise((ok) => { lacher = ok; }) }];
+    const premier = appeler({ action: "payer", eventId: "ev1" });
+    while (!banc.stripe.length) await new Promise((ok) => setImmediate(ok));   // Stripe a reçu la première demande
+    banc.reponses = [];
+    const url = await devant();
+    lacher();
+    const r = await premier;
+    assert.deepEqual([r.status, r.corps], [409, { error: "confirmation_en_cours" }], quoi + " : le premier n'a pas de page à montrer");
+    const fermees = banc.stripe.filter((a) => /\/expire$/.test(a.chemin)).map((a) => a.chemin.split("/")[4]);
+    assert.deepEqual(fermees, ["cs_1"], quoi + " : sa page est fermée chez Stripe");
+    const vivantes = banc.tables.event_paiements.filter((l) => l.statut === "en_cours");
+    assert.deepEqual(vivantes.map((l) => l.stripe_session_url), url ? [url] : [], quoi + " : la base ne garde que la page rendue");
+  }
+});
+
+test("④ payer : la page du premier s'ouvre juste après que le second a lu la base — le second ne l'abandonne pas sous ses pieds (2026-12-23)", async () => {
+  let lacher;
+  banc.reponses = [{ chemin: /^\/v1\/checkout\/sessions$/, tarde: new Promise((ok) => { lacher = ok; }) }];
+  const premier = appeler({ action: "payer", eventId: "ev1" });
+  while (!banc.stripe.length) await new Promise((ok) => setImmediate(ok));
+  banc.reponses = [];
+  banc.entre = async () => { lacher(); assert.equal((await premier).status, 200); };
+  const second = await appeler({ action: "payer", eventId: "ev1" });
+  assert.deepEqual([second.status, second.corps], [409, { error: "confirmation_en_cours" }]);
+  assert.deepEqual(banc.tables.event_paiements.map((l) => [l.statut, l.stripe_session_id]), [["en_cours", "cs_1"]], "la page que la personne a sous les yeux reste celle de la base");
+  assert.equal(banc.stripe.some((a) => /\/expire$/.test(a.chemin)), false);
+  assert.equal((await appeler({ action: "payer", eventId: "ev1" })).corps.url, (await premier).corps.url, "redemandée, elle se rouvre");
+});
+
+/** Ce que fait l'organisation : elle annule, puis l'app demande de rembourser tout le monde. */
+async function annulerLaSortie() {
+  const avant = banc.user;
+  banc.activites.ev1.status = "cancelled";
+  banc.user = { id: ORGA };
+  const r = await appeler({ action: "rembourser_tous", eventId: "ev1" });
+  banc.user = avant;
+  return r;
+}
+const ouvertesChezStripe = () => {
+  const fermees = new Set(banc.stripe.filter((a) => /\/expire$/.test(a.chemin)).map((a) => a.chemin.split("/")[4]));
+  return Array.from({ length: numero }, (_, i) => "cs_" + (i + 1)).filter((id) => !fermees.has(id));
+};
+
+test("④ payer : l'activité est annulée juste après que « Payer » a lu la base — aucune page ne reste payable (2026-12-23)", async () => {
+  // L'annulation et son remboursement passent EN ENTIER avant que la place ne soit écrite : ils n'ont rien vu à fermer.
+  banc.entre = async () => assert.deepEqual((await annulerLaSortie()).corps, { ok: true, rembourses: 0, echecs: 0, reste: false });
+  const r = await appeler({ action: "payer", eventId: "ev1" });
+  assert.deepEqual([r.status, r.corps], [409, { error: "activite_fermee" }]);
+  assert.deepEqual(ouvertesChezStripe(), []);
+  assert.equal(place().statut, "abandonne");
+});
+
+test("④ payer : la page s'ouvre pendant que l'annulation ferme les pages — celui des deux qui la voit la ferme (2026-12-23)", async () => {
+  let lacher;
+  banc.reponses = [{ chemin: /^\/v1\/checkout\/sessions$/, tarde: new Promise((ok) => { lacher = ok; }) }];
+  const premier = appeler({ action: "payer", eventId: "ev1" });
+  while (!banc.stripe.length) await new Promise((ok) => setImmediate(ok));
+  banc.reponses = [];
+  // `rembourser_tous` vient de lire la place SANS page ; « Payer » écrit la sienne juste avant l'abandon.
+  banc.apresLecture = async () => { lacher(); await premier; };
+  assert.equal((await annulerLaSortie()).status, 200);
+  assert.deepEqual([(await premier).status, (await premier).corps], [409, { error: "activite_fermee" }]);
+  assert.deepEqual(ouvertesChezStripe(), []);
+  assert.equal(banc.tables.event_paiements.some((l) => l.statut === "en_cours"), false);
+});
+
+test("④ payer : le prix ou la participation change pendant que Stripe répond — la page n'est pas montrée ; impossible à fermer, elle ne l'est pas davantage (2026-12-23)", async () => {
+  for (const [code, changer, remettre] of [
+    ["prix_change", () => { banc.activites.ev1.price = 12; }, () => { banc.activites.ev1.price = 15; }],
+    ["participation_requise", () => banc.valides.clear(), () => banc.valides.add("ev1|" + MOI)],
+    ["activite_fermee", () => { delete banc.activites.ev1; }, () => {}],
+  ]) for (const refermable of [true, false]) {
+    if (code === "activite_fermee") banc.activites.ev1 = { title: "Sortie vélo", price: 15, date_at: DANS_3J(), status: "active", author_id: ORGA };
+    banc.tables.event_paiements = []; banc.stripe = [];
+    banc.reponses = refermable ? [] : [{ chemin: /\/expire$/, status: 500, data: { error: { code: "api_error" } } }];
+    banc.entre = async () => changer();
+    const r = await appeler({ action: "payer", eventId: "ev1" });
+    assert.deepEqual([r.status, r.corps], [409, { error: code }], code);
+    assert.equal(place().statut, refermable ? "abandonne" : "en_cours", code + " : une page qu'on n'a pas pu fermer reste connue de la base");
+    remettre();
+  }
+  // La base ne répond plus au moment de relire : rien n'est montré, et la page se rouvre au geste suivant.
+  banc.tables.event_paiements = []; banc.stripe = []; banc.reponses = [];
+  banc.activites.ev1 = { title: "Sortie vélo", price: 15, date_at: DANS_3J(), status: "active", author_id: ORGA };
+  let lacher;
+  banc.reponses = [{ chemin: /^\/v1\/checkout\/sessions$/, tarde: new Promise((ok) => { lacher = ok; }) }];
+  const enVol = appeler({ action: "payer", eventId: "ev1" });
+  while (!banc.stripe.length) await new Promise((ok) => setImmediate(ok));
+  banc.reponses = [];
+  banc.panneContexte = true;
+  lacher();
+  assert.equal((await enVol).status, 500);
+  banc.panneContexte = false;
+  assert.equal((await appeler({ action: "payer", eventId: "ev1" })).corps.url, place().stripe_session_url);
+  assert.equal(banc.stripe.length, 1, "la même page, pas une seconde");
+});
+
+test("⑤ webhook : payée sur une activité annulée ou supprimée entre-temps — l'argent est rendu d'office, une seule fois (2026-12-23)", async () => {
+  for (const [motif, fermer] of [["activite_annulee", () => { banc.activites.ev1.status = "cancelled"; }], ["activite_supprimee", () => { delete banc.activites.ev1; }]]) {
+    banc.activites.ev1 = { title: "Sortie vélo", price: 15, date_at: DANS_3J(), status: "active", author_id: ORGA };
+    banc.tables.event_paiements = []; banc.reponses = [];
+    await appeler({ action: "payer", eventId: "ev1" });
+    const p = place(), evt = sessionPayee(p);
+    fermer();
+    banc.stripe = [];
+    // Stripe refuse (solde insuffisant) : 500, il renverra — la place reste payée, donc remboursable à la main.
+    banc.reponses = [{ chemin: /^\/v1\/refunds$/, status: 402, data: { error: { code: "insufficient_funds" } } }];
+    assert.equal((await webhook(evt)).status, 500, motif);
+    assert.equal(p.statut, "paye");
+    banc.reponses = [];
+    assert.deepEqual(await webhook(evt), { status: 200, corps: { recu: true } });
+    assert.equal(p.statut, "rembourse");
+    const rendu = banc.stripe.at(-1);
+    assert.deepEqual([rendu.chemin, rendu.compte, rendu.params.payment_intent, rendu.params.refund_application_fee, rendu.params["metadata[motif]"]], ["/v1/refunds", "acct_orga", "pi_1", "true", motif]);
+    // Renvoyé encore : rien de plus.
+    const n = banc.stripe.length;
+    assert.equal((await webhook(evt)).status, 200);
+    assert.deepEqual([banc.stripe.length, p.statut], [n, "rembourse"]);
+  }
+  // Une activité qui a lieu : payée, et rien n'est remboursé.
+  banc.activites.ev1 = { title: "Sortie vélo", price: 15, date_at: DANS_3J(), status: "active", author_id: ORGA };
+  banc.tables.event_paiements = [];
+  await appeler({ action: "payer", eventId: "ev1" });
+  banc.stripe = [];
+  await webhook(sessionPayee(place()));
+  assert.deepEqual([place().statut, banc.stripe.length], ["paye", 0]);
+});
+
+test("⑤ webhook : « remboursé » arrive avant « payé » — la place finit remboursée, pas payée pour toujours (2026-12-23)", async () => {
+  await appeler({ action: "payer", eventId: "ev1" });
+  const p = place();
+  const rembourse = (o = {}, compte = "acct_orga") => ({ type: "charge.refunded", account: compte, data: { object: { payment_intent: "pi_1", refunded: true, metadata: { paiement_id: p.id }, ...o } } });
+  const page = (payment_intent, status = 200) => { banc.reponses = [{ chemin: /^\/v1\/checkout\/sessions\/cs_1$/, methode: "GET", status, data: status === 200 ? { id: "cs_1", status: "complete", payment_intent } : { error: { code: "api_error" } } }]; };
+  page("pi_1");
+  await webhook(rembourse({}, "acct_autre"));
+  await webhook(rembourse({ refunded: false }));
+  assert.equal(p.statut, "en_cours", "ni un autre compte, ni un remboursement partiel");
+  // Un autre débit de l'organisateur, qui porte la même référence : Stripe dit que ce n'est pas le paiement de NOTRE page.
+  await webhook(rembourse({ payment_intent: "pi_un_euro" }));
+  assert.equal(p.statut, "en_cours");
+  // Stripe ne répond pas : il renverra.
+  page(null, 500);
+  assert.equal((await webhook(rembourse())).status, 500);
+  assert.equal(p.statut, "en_cours");
+  page("pi_1");
+  await webhook(rembourse());
+  assert.deepEqual([p.statut, p.stripe_payment_intent], ["rembourse", "pi_1"]);
+  const quand = p.rembourse_le;
+  assert.equal((await webhook(sessionPayee(p))).status, 200);
+  assert.equal((await webhook(rembourse())).status, 200);
+  assert.deepEqual([p.statut, p.rembourse_le, p.paye_le], ["rembourse", quand, undefined]);
+});
+
+test("⑤ webhook : un autre débit, remboursé en portant la référence d'une place PAYÉE, ne la fait pas passer pour rendue (2026-12-23)", async () => {
+  await appeler({ action: "payer", eventId: "ev1" });
+  const p = place();
+  await webhook(sessionPayee(p));
+  assert.equal(p.statut, "paye");
+  banc.stripe = [];
+  await webhook({ type: "charge.refunded", account: "acct_orga", data: { object: { payment_intent: "pi_un_euro", refunded: true, metadata: { paiement_id: p.id } } } });
+  assert.deepEqual([p.statut, p.stripe_payment_intent, banc.stripe.length], ["paye", "pi_1", 0], "l'argent n'est pas rendu, la place reste remboursable");
+  assert.equal((await appeler({ action: "rembourser", eventId: "ev1" })).status, 200);
+  assert.equal(p.statut, "rembourse");
+});
+
+test("⑤ webhook : la banque a encaissé une place que la base croyait abandonnée — elle est payée, jamais perdue (2026-12-23)", async () => {
+  await appeler({ action: "payer", eventId: "ev1" });
+  const p = place();
+  p.statut = "abandonne";
+  assert.equal((await webhook(sessionPayee(p))).status, 200);
+  assert.deepEqual([p.statut, p.stripe_payment_intent], ["paye", "pi_1"]);
+  // Remboursée depuis : le même message, renvoyé par Stripe, ne la ressuscite pas.
+  p.statut = "rembourse";
+  assert.equal((await webhook(sessionPayee(p))).status, 200);
+  assert.equal(p.statut, "rembourse");
+  // Une autre place vivante de la même personne : deux paiements ne se confondent pas, Stripe insiste (500).
+  p.statut = "abandonne";
+  await appeler({ action: "payer", eventId: "ev1" });
+  const autre = place();
+  assert.notEqual(autre.id, p.id);
+  assert.equal((await webhook(sessionPayee(p))).status, 500);
+  assert.deepEqual([p.statut, autre.statut], ["abandonne", "en_cours"]);
 });
 
 test("⑤ webhook : « payé » ne s'écrit que sur un événement SIGNÉ qui correspond à la ligne (session, compte, montant)", async () => {
@@ -403,6 +631,12 @@ test("⑥ rembourser : Stripe refuse → 502, la place reste payée ; « déjà 
   const ko = await appeler({ action: "rembourser", eventId: "ev1" });
   assert.deepEqual([ko.status, ko.corps], [502, { error: "stripe_indisponible" }]);
   assert.equal(p.statut, "paye");
+  // Acceptée, puis aussitôt en échec : rien n'est rendu, rien n'est dit rendu.
+  for (const status of ["failed", "canceled"]) {
+    banc.reponses = [{ chemin: /^\/v1\/refunds$/, data: { id: "re_1", status } }];
+    assert.equal((await appeler({ action: "rembourser", eventId: "ev1" })).status, 502, status);
+    assert.equal(p.statut, "paye");
+  }
   banc.reponses = [{ chemin: /^\/v1\/refunds$/, status: 400, data: { error: { code: "charge_already_refunded" } } }];
   assert.equal((await appeler({ action: "rembourser", eventId: "ev1" })).status, 200);
   assert.equal(p.statut, "rembourse");

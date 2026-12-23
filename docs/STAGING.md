@@ -52,6 +52,12 @@ Trois façons de poser la cible :
 
 3. **À la main** dans une page : `window.PASSIO_SUPABASE_CIBLE = {...}` avant les scripts de l'app.
 
+## Une fonction serveur, contre la vraie base
+
+`tests/e2e/fonction-reelle.js` charge le `index.ts` de la **branche** et le branche sur la copie : vraie base, vrais droits, vrais comptes, avant toute fusion. Le reste du réseau est fermé — un service extérieur s'imite ou l'appel lève. Il refuse toute autre cible que la copie. S'en servent : `paiements-reel.spec.js` et `suppression-compte.spec.js`.
+
+Ce qu'il ne montre pas : le moteur de Supabase (ici, Node) et sa passerelle.
+
 ## Les comptes de test : un jeu PERSISTANT (ADR-013 décision 4, D16-01, 2026-11-23)
 
 Le staging partage les quotas de l'**organisation** Supabase avec la production. Au 20/11 il en consommait 35 % des utilisateurs actifs mensuels (MAU) : un compte créé puis connecté est un MAU, même supprimé dans la minute.
