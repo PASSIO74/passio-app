@@ -45,6 +45,7 @@
 - ❤️ MES PUBLICATIONS : LE COMPTE DE « J'AIME » LU EN BASE S'ÉCRIT AUSSI SUR MA COPIE (2026-12-11)
 - 🖼️ « LE CONTENU MET DU TEMPS À S'AFFICHER » — L'INTERFACE ÉTAIT FLUIDE, C'ÉTAIENT LES PHOTOS PROTÉGÉES (2026-12-11)
 - 🌍 LE COURTIER DES MÉDIAS S'EXÉCUTE PRÈS DE LA BASE, PLUS PRÈS DU RELAIS — ET POURQUOI RIEN N'A ÉTÉ PARALLÉLISÉ (2026-12-11)
+- 🫨 LES À-COUPS DE LA BASE — DIX MINUTES LENTES EN 24 H : CE QUI EST MESURÉ, ET CE QUI NE L'EST PAS (2026-12-23)
 
 ---
 
@@ -3764,3 +3765,63 @@ Benjamin a demandé « fais tout », y compris un cache persistant des images. *
 
 **Non mesuré.** Le gain en production (à relire dans quelques jours : nombre de lectures d'un octet contre lectures entières).
 
+## 🫨 LES À-COUPS DE LA BASE — DIX MINUTES LENTES EN 24 H : CE QUI EST MESURÉ, ET CE QUI NE L'EST PAS (2026-12-23)
+
+**Pourquoi cette fiche.** En cadrant le robot visiteur (fiche 🤖 de `telemetrie-pilotage-sentinelle.md`),
+les journaux de la passerelle ont montré que la base cale par à-coups d'une à deux minutes. Le robot
+s'en protège (deux tentatives à trois minutes d'écart) ; restait à savoir d'où ils viennent. Cette
+fiche dit ce qui a été MESURÉ, en lecture seule, et s'arrête là où la mesure s'arrête : **la cause
+n'est pas établie.**
+
+**Le constat** (journaux de la passerelle, du 22/12 12:45 au 23/12 12:44 UTC — 54 142 requêtes).
+- **Dix minutes** où trois réponses au moins dépassent 3 s (jusqu'à 14,3 s), en **sept épisodes**
+  d'une à deux minutes : le 22/12 à 12:52, 13:21-13:22, 13:31-13:32, 14:42, 14:52 et 15:45 ; le 23/12
+  à 06:06-06:07. 196 requêtes de plus de 3 s en tout (186 dans ces dix minutes), 36 de plus de 8 s,
+  3 en 5xx.
+- **Toute la base cale à la fois** : jusqu'à 18 chemins différents dans la même minute lente,
+  connexion comprise. Ce n'est pas un point d'entrée qui rame.
+- **Ce ne sont pas nos outils qui subissent** : 0 à 2 des requêtes lentes portent la clé de service
+  (11 à 12 pendant l'épisode de 06:06). Ce sont les visiteurs et les comptes.
+- **Aucun épisode entre 06:08 et 12:44 UTC le 23** (six heures et demie) : le phénomène n'est pas
+  continu. Huit des dix minutes tiennent dans le seul après-midi du 22.
+
+**Ce que les journaux de Postgres montrent aux mêmes minutes.**
+1. **La réplication de Realtime redémarre vingt-sept fois en 24 h.** La connexion
+   `supabase_realtime_messages_replication_slot…` démarre son décodage logique, puis se coupe dix à
+   vingt minutes plus tard (« unexpected EOF on standby connection »), et recommence. Quatre des dix
+   minutes lentes tombent sur un de ces démarrages (12:52, 13:22, 14:42, 15:45), et l'épisode de
+   06:06 commence deux minutes après un autre (06:04). **Mais les vingt-deux autres démarrages n'ont
+   rien ralenti**, dont douze le 23 au matin : seul, il ne suffit pas.
+2. **Deux requêtes de diagnostic de plus de dix secondes** — les seules requêtes lentes journalisées en
+   24 h : le diagnostic `pg_stat_statements` du tableau de bord Supabase (11,9 s, le 22 à 13:32:04) et
+   le linter de conseils (13,2 s, le 23 à 06:06:58). Toutes deux PENDANT un épisode, avec une attente
+   de verrou et des requêtes annulées au délai. **Elles viennent de nos outils** (tableau de bord,
+   connecteur : conseils, performance des requêtes), jamais d'un visiteur. Cause ou victime ? À cette
+   finesse (la minute), on ne sait pas dire si elles ont déclenché l'à-coup ou l'ont subi.
+3. **Les tâches planifiées ne sont pas en cause** : dix-sept tâches `pg_cron`, la plus longue dure
+   4,0 s une fois par jour (`purge_historique_taches`), les horaires moins de 1,7 s, aucune en échec.
+
+**Le contexte, sur la même fenêtre** : 72 % du trafic de la passerelle porte la clé de service
+(39 220 requêtes), et 40 % de toutes les requêtes sont des lectures de `telemetry_events` (21 844) —
+le pilotage qui relit la télémétrie. Ce trafic-là ne subit pas les à-coups ; rien ne montre non plus
+qu'il les cause.
+
+**Ce qui n'est PAS établi.** La cause. Ni la charge du processeur ni celle du disque de l'instance
+n'ont été lues (le connecteur ne les donne pas) : il faut le tableau de bord Supabase, onglet des
+rapports de la base, à l'heure d'un épisode. Deux pistes restent ouvertes, aucune n'est prouvée :
+une instance trop petite pour ses pointes, ou une contention autour du journal de transactions quand
+plusieurs choses arrivent ensemble (point de contrôle, démarrage du décodage, requête lourde).
+
+**Ce qu'on en tire dès maintenant.**
+- **Prudence, pas règle** : les conseils (linter) et la page « performance des requêtes » coûtent une
+  requête de 12 à 13 s sur la base de production. Tant que rien n'est tranché, ne pas les lancer sans
+  besoin aux heures d'usage — une lecture ciblée (`list_tables`, un `select` précis) dit souvent la
+  même chose.
+- **Le robot visiteur ne crie pas sur un à-coup** (deux tentatives, trois minutes d'écart) : c'est
+  voulu, et c'est aussi sa limite — il ne mesure pas la lenteur.
+
+**À faire, non fait.** ① Un signal « lenteur » dans la veille : compter les minutes lentes dans les
+journaux de la passerelle, pour savoir si le phénomène est quotidien ou s'il tenait à cet après-midi.
+② Lire les rapports de l'instance (processeur, disque, connexions) au moment d'un épisode — geste
+humain, dans le tableau de bord. ③ Si les redémarrages de la réplication de Realtime se confirment
+comme facteur : chercher pourquoi la connexion se coupe toutes les dix à vingt minutes.
