@@ -198,11 +198,15 @@ test("⑥ aucun autre lecteur (une HEURISTIQUE, dite comme telle : elle attrape 
   // Chaque occurrence de `edge` suivie d'un tiret bas — même échappé (`edge\_%`) — ou d'un joker (`edge%`) doit être
   // exactement le nom de la source, entre apostrophes : `'edge_'`, `like 'edge\_%'`, `starts_with(event, 'edge_')`
   // ne passent pas. (La première garde coupait sur `edge_` et ne voyait pas l'antislash : relevé en relecture.)
-  const garde = (code) => code.split(/edge(?=\\*_|%)/).slice(1).filter((suite) => !suite.startsWith("_logs'"));
-  assert.ok(veille.split(/edge(?=\\*_|%)/).length >= 2, "la veille ne nomme plus `edge_logs` : retirer son inscription de ce verrou");
+  // La coupe IGNORE LA CASSE : `ilike 'EDGE\_%'` lit les mêmes lignes. Elle y était sensible, et la forme en
+  // majuscules de la liste ci-dessous passait par `.toLowerCase()` avant d'être éprouvée — elle redisait la
+  // première et ne prouvait rien (relevé à la quatrième relecture).
+  const COUPE = /edge(?=\\*_|%)/i;
+  const garde = (code) => code.split(COUPE).slice(1).filter((suite) => !suite.startsWith("_logs'"));
+  assert.ok(veille.split(COUPE).length >= 2, "la veille ne nomme plus `edge_logs` : retirer son inscription de ce verrou");
   assert.deepEqual(garde(veille).map((x) => "edge" + x.slice(0, 24).replace(/\s+/g, " ")), [], "seule la source `'edge_logs'` est permise dans la veille");
   // La garde elle-même est éprouvée : chacune de ces formes d'une lecture des événements `edge_*` la fait rougir.
-  for (const lecture of ["event like 'edge\\_%'", "event like 'edge_%'", "event like 'edge%'", "starts_with(event, 'edge_')", "event = 'edge_plafond'", "event ilike 'EDGE\\_%'".toLowerCase()]) {
+  for (const lecture of ["event like 'edge\\_%'", "event like 'edge_%'", "event like 'edge%'", "starts_with(event, 'edge_')", "event = 'edge_plafond'", "event ilike 'EDGE\\_%'"]) {
     assert.equal(garde(veille + "\n" + lecture).length, 1, lecture + " devrait être refusée");
   }
   assert.match(veille, /from logs\s+where source = 'edge_logs'/, "`edge_logs` reste un nom de source dans la requête des journaux");

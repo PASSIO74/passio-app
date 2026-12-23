@@ -3730,8 +3730,17 @@ n'est recopié ; les dates lues en UTC dans trois fuseaux ; la requête (SELECT 
 agrégats, pas d'alias cyclique) ; la lecture exécutée contre une fausse API (porte, jeton, fenêtre,
 nombres en chaînes, 200 avec `error`, corps non JSON, refus HTTP) ; les refus de `lireJournaux` avant
 tout appel ; l'alerte lue sur l'issue, même journal en panne ; le câblage dans `mesurer()`.
-Réinjection : 51 défauts remis dans le code, 51 attrapés. Trois relectures `audit-passio` : la
-première a rendu quatre corrections (durées absentes, geste adressé à l'agent, alerte tenue, texte de
-l'API par un message d'erreur) ; la seconde, la garde des durées (une durée LUE, pas seulement
-présente), la fin d'alerte dite juste dans le geste, le verrou de la purge et la documentation ; la
-troisième, le motif de ce verrou, qui ne voyait pas `edge\_%`.
+Réinjection : 51 défauts remis dans le code, 51 attrapés. Relectures `audit-passio`, ce que chacune
+a changé : la première, quatre corrections (durées absentes, geste adressé à l'agent, alerte tenue,
+texte de l'API par un message d'erreur) ; la seconde, la garde des durées (une durée LUE, pas
+seulement présente), la fin d'alerte dite juste dans le geste, le verrou de la purge et la
+documentation ; la troisième, le motif de ce verrou, qui ne voyait pas `edge\_%` ; la quatrième, sur
+la tête poussée, sa casse — `ilike 'EDGE\_%'` passait, et la forme en majuscules que le verrou
+prétendait éprouver était mise en minuscules avant de l'être : un verrou qui s'éprouve lui-même se
+relit comme le reste.
+
+**Premier appel réel (23/12, 17:08 UTC, « Run workflow » sur la branche, passage 51390147822).** La
+ligne du `[TABLEAU]` : 3 minutes lentes sur 24 h, 64 réponses de plus de 3 s, la pire 19,7 s, dernière
+à 15:33 UTC — au chiffre près ce que rend la même requête par le connecteur sur la même fenêtre. Les
+trois minutes : 06:06 et 06:07 (ancienne machine), 15:33 (le redémarrage de la production pour son
+passage en Small).
