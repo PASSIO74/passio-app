@@ -5134,7 +5134,12 @@ function pushOverlayToHistory(overlayType, overlayId = "") {
   if (pushHistorySafe(state, hash)) _navOverlayDepth++;
 }
 
+let positionFilQuitte = null;
 let annulerRetourFil = null;
+
+function comptePositionFil() {
+  return typeof MY_UID === "string" ? MY_UID : null;
+}
 
 function restaurerFilReconstruit(main, y) {
   // Le premier lot n'a que 12 cartes. Leur hauteur évolue avec les images,
@@ -5143,7 +5148,7 @@ function restaurerFilReconstruit(main, y) {
   const ancrage = main.style.overflowAnchor;
   const liste = document.getElementById("feedList");
   const jeton = window._feedRenderToken;
-  const compte = typeof MY_UID === "string" ? MY_UID : null;
+  const compte = comptePositionFil();
   main.style.overflowAnchor = "none";
   main.scrollTop = y;
   let position = main.scrollTop;
@@ -5163,8 +5168,7 @@ function restaurerFilReconstruit(main, y) {
   if (liste && position < y - 1 && typeof ResizeObserver === "function") {
     observer = new ResizeObserver(() => {
       if (annulerRetourFil !== arreter) return;
-      if (window._feedRenderToken !== jeton || main.scrollTop !== position
-          || compte !== (typeof MY_UID === "string" ? MY_UID : null)) return arreter();
+      if (window._feedRenderToken !== jeton || main.scrollTop !== position || compte !== comptePositionFil()) return arreter();
       main.scrollTop = y;
       position = main.scrollTop;
       if (position >= y - 1) observer.disconnect();
@@ -5244,7 +5248,10 @@ function goTo(screen) {
   var _retourAuFil = screen === "feed" && (!_quitteFil || !_quitteFil.classList.contains("active"));
   if (_quitteFil && _quitteFil.classList.contains("active") && screen !== "feed") {
     try { feedWindowRememberScroll(); feedWindowTeardown(); } catch (e) {}
-    try { var _m = document.getElementById("appMain"); window._filScrollY = _m ? _m.scrollTop : 0; } catch (e) {}
+    // Le fil peut être repeint pendant qu'on consulte un autre écran.
+    // Garder ensemble la profondeur, son lecteur et le rendu qu'il quitte.
+    const y = document.getElementById("appMain")?.scrollTop || 0;
+    positionFilQuitte = y > 0 ? { y, compte: comptePositionFil(), jeton: window._feedRenderToken } : null;
   }
 
   // La page « Mes passions » est une page, pas un état persistant de l'écran :
@@ -5310,10 +5317,12 @@ function goTo(screen) {
   // ENT-C10. Au retour, rendre la position après renderFeed dans le même tour.
   // Le délai de 60 ms montrait le haut du fil puis annulait le premier geste.
   // Le fil fenêtré garde son ancre, un second toucher sur Découvrir remonte.
-  const yFil = _retourAuFil && state && !feedWindowEnabled()
-    && typeof window._filScrollY === "number" && window._filScrollY > 0 ? window._filScrollY : 0;
-  if (yFil) window._filScrollY = 0;
-  else if (screen === "feed") $("#appMain").scrollTop = 0;
+  const retourFil = _retourAuFil && state && !feedWindowEnabled()
+    && positionFilQuitte?.compte === comptePositionFil() ? positionFilQuitte : null;
+  if (screen === "feed") {
+    positionFilQuitte = null;
+    if (!retourFil) $("#appMain").scrollTop = 0;
+  }
   document.body.classList.toggle("screen-feed-active", screen === "feed");
   // ⚠️ REVENIR AU FIL RÉVEILLE LES DEUX FILETS. Ils ne sont « le seul chemin »
   // d'un visiteur que pendant qu'il regarde le fil (`filetEstLeSeulChemin`) :
@@ -5346,11 +5355,13 @@ function goTo(screen) {
 
   // Re-render dynamic screens on navigate
   if (screen === "feed") {
-    const jeton = window._feedRenderToken;
-    renderFeed();
-    if (yFil && el?.classList.contains("active")) {
-      if (jeton === window._feedRenderToken) $("#appMain").scrollTop = yFil;
-      else restaurerFilReconstruit($("#appMain"), yFil);
+    try { renderFeed(); } catch (e) {
+      if (retourFil) $("#appMain").scrollTop = 0;
+      throw e;
+    }
+    if (retourFil && el?.classList.contains("active")) {
+      if (retourFil.jeton === window._feedRenderToken) $("#appMain").scrollTop = retourFil.y;
+      else restaurerFilReconstruit($("#appMain"), retourFil.y);
     }
     try { feedWindowRestoreScroll(); } catch (e) {}
   }
