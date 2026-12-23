@@ -48,6 +48,9 @@ before(async () => {
 /** À appeler en tête de chaque test : rend `true` s'il faut sauter, en le disant. */
 function sauter(t) {
   if (!indisponible) return false;
+  if (process.env.PASSIO_NAVIGATEUR_REQUIS === "1") {
+    assert.fail("Navigateur obligatoire pour la validation du pilotage : " + indisponible);
+  }
   t.skip("navigateur indisponible — " + indisponible);
   return true;
 }
@@ -222,4 +225,43 @@ test("quitter un onglet pendant son rafraîchissement ne lève rien", async (t) 
   assert.deepEqual(soucis.filter((s) => s.startsWith("exception")), [],
     "un rafraîchissement en vol ne doit pas lever quand sa cible a disparu");
   await ctx.close();
+});
+
+test("revenir sur le MÊME onglet : la réponse de l'ancienne instance n'écrit pas dans la nouvelle", async (t) => {
+  if (sauter(t)) return;
+  const { ctx, page, soucis } = await pageConnectee();
+
+  // Première lecture de /api/visitors : LENTE et marquée « PERIME ». Les
+  // suivantes : rapides, marquées « FRAIS ». La réponse périmée arrive donc
+  // APRÈS celle de la nouvelle instance. Ici les nœuds cibles existent à
+  // nouveau (même onglet) : un simple garde « le nœud existe-t-il ? » ne suffit
+  // pas, il faut que la vue périmée s'abstienne.
+  let n = 0;
+  const visiteur = (ecran) => ({ funnel: { total: 1 }, visitors: [{ deviceId: "d_" + ecran, platform: "web", browser: "chrome", screen: ecran }] });
+  let signaler;
+  const premiere = new Promise(resolve => { signaler = resolve; });
+  await page.route("**/api/visitors", async (r) => {
+    if (++n === 1) return signaler(r);
+    await r.fulfill({ json: visiteur("FRAIS") });
+  });
+  t.after(() => ctx.close());
+  const depart = page.waitForRequest("**/api/visitors", { timeout: 20_000 });
+  await page.goto("/#visitors");
+  await depart;
+  const ancienne = await premiere;
+  await page.goto("/#overview");
+  await page.locator("#ovProv").waitFor({ state: "attached" });
+  await page.goto("/#visitors");
+  await page.locator("#viRows").getByText("FRAIS", { exact: false }).first().waitFor({ state: "attached" });
+  const fin = page.waitForEvent("requestfinished", req => req === ancienne.request());
+  await ancienne.fulfill({ json: visiteur("PERIME") });
+  await fin;
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+
+  assert.ok(n >= 2, `la nouvelle instance devait relire /api/visitors (lectures : ${n})`);
+  const lignes = await page.$eval("#viRows", (el) => el.textContent);
+  assert.ok(lignes.includes("FRAIS"), "la nouvelle instance doit afficher sa propre réponse : " + lignes);
+  assert.ok(!lignes.includes("PERIME"), "l'ancienne instance a écrit dans la nouvelle : " + lignes);
+  assert.deepEqual(soucis.filter((s) => s.startsWith("exception")), [],
+    "une réponse périmée ne doit rien lever");
 });

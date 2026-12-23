@@ -517,7 +517,7 @@ async function onbForgotPassword() {
 // Depuis l'activation de « Confirm email » (SMTP Brevo, 2026-08-30), `signUp`
 // ne rend PLUS de session : le compte existe mais reste inutilisable tant que
 // l'adresse n'est pas confirmée. Sans ce renvoi, un lien non reçu (spam, boîte
-// pleine, lien expiré au bout de 24 h) enferme la personne : l'inscription
+// pleine, lien expiré au bout d'une heure) enferme la personne : l'inscription
 // répond « cet e-mail est déjà utilisé », la connexion « confirme ton e-mail »,
 // et aucun des deux écrans n'offrait de sortie.
 //

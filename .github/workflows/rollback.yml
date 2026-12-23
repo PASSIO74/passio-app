@@ -20,13 +20,17 @@ concurrency:
   group: rollback-passio
   cancel-in-progress: false
 
-permissions:
-  contents: write
-  pull-requests: write
+permissions: {}
 
 jobs:
   prepare:
-    name: Branche et PR de rollback
+    name: Branche de rollback
+    permissions:
+      contents: write
+    outputs:
+      branch: ${{ steps.revert.outputs.branch }}
+      target: ${{ steps.revert.outputs.target }}
+      short: ${{ steps.revert.outputs.short }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -44,15 +48,14 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Préparer le revert isolé
         id: revert
         env:
           TARGET_INPUT: ${{ inputs.commit }}
-          REASON: ${{ inputs.reason }}
         run: |
           set -euo pipefail
-          git fetch origin main
 
           case "${TARGET_INPUT}" in
             *[!0-9a-fA-F]*|"")
@@ -65,7 +68,8 @@ jobs:
           fi
 
           target="$(git rev-parse --verify "${TARGET_INPUT}^{commit}")"
-          if ! git merge-base --is-ancestor "${target}" origin/main; then
+          # Le checkout complet a fixé main. On valide et on annule sur cette même révision.
+          if ! git merge-base --is-ancestor "${target}" HEAD; then
             echo "::error title=Commit hors main::Le commit demandé n'appartient pas à l'historique de main."
             exit 1
           fi
@@ -79,7 +83,7 @@ jobs:
           branch="rollback/${GITHUB_RUN_ID}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -b "${branch}" origin/main
+          git checkout -b "${branch}" HEAD
 
           if ! git revert --no-edit "${target}"; then
             git revert --abort || true
@@ -87,13 +91,34 @@ jobs:
             exit 1
           fi
 
-          git push origin "HEAD:refs/heads/${branch}"
           {
             echo "branch=${branch}"
             echo "target=${target}"
             echo "short=${target:0:8}"
           } >> "${GITHUB_OUTPUT}"
 
+      - name: Pousser la branche isolée
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ steps.revert.outputs.branch }}
+        run: |
+          # Le gestionnaire d'identifiants ne s'applique qu'à cette commande.
+          git -c credential.helper= -c 'credential.https://github.com.helper=!gh auth git-credential' push origin "HEAD:refs/heads/${BRANCH}"
+
+  brouillon:
+    needs: prepare
+    permissions:
+      contents: read
+      pull-requests: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Décrire le rollback
+        env:
+          target: ${{ needs.prepare.outputs.target }}
+          branch: ${{ needs.prepare.outputs.branch }}
+          REASON: ${{ inputs.reason }}
+        run: |
           {
             echo "## Rollback demandé"
             echo
@@ -115,8 +140,8 @@ jobs:
       - name: Ouvrir la PR en brouillon
         env:
           GH_TOKEN: ${{ github.token }}
-          BRANCH: ${{ steps.revert.outputs.branch }}
-          SHORT: ${{ steps.revert.outputs.short }}
+          BRANCH: ${{ needs.prepare.outputs.branch }}
+          SHORT: ${{ needs.prepare.outputs.short }}
         run: |
           gh pr create --repo "${GITHUB_REPOSITORY}" --base main --head "${BRANCH}" --draft \
             --title "rollback: annuler ${SHORT}" \

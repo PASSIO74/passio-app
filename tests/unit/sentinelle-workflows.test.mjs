@@ -1246,13 +1246,14 @@ test("digest.yml : Tableau — issue présente → `issue edit N --body-file`, A
 // tests/unit/lib/expression-github.mjs, lui-même ancré sur les verdicts rendus par GitHub (test ②).
 const IF_REEL = CC.jobs.claude.if;
 const PILOTE = "PASSIO74";
+const CANAL = { repository: "PASSIO74/passio-app", actor: PILOTE, triggering_actor: PILOTE };
 const TIERS = "un-tiers";
 const MENTION = "@claude";
 const evIssue = (action, { corps = "tâche", titre = "titre", auteur = PILOTE, etiquette = null, changes = null } = {}) => ({
-  github: { event_name: "issues", event: { action, issue: { body: corps, title: titre, user: { login: auteur } }, ...(etiquette ? { label: { name: etiquette } } : {}), ...(changes ? { changes } : {}) } },
+  github: { ...CANAL, event_name: "issues", event: { action, issue: { body: corps, title: titre, user: { login: auteur } }, ...(etiquette ? { label: { name: etiquette } } : {}), ...(changes ? { changes } : {}) } },
 });
 const evCommentaire = (nom, cleCible) => (action, { corps = "remarque", auteur = PILOTE, cible = PILOTE, changes = null } = {}) => ({
-  github: { event_name: nom, event: { action, comment: { body: corps, user: { login: auteur } }, [cleCible]: { user: { login: cible } }, ...(changes ? { changes } : {}) } },
+  github: { ...CANAL, event_name: nom, event: { action, comment: { body: corps, user: { login: auteur } }, [cleCible]: { user: { login: cible } }, ...(changes ? { changes } : {}) } },
 });
 const lignesCommentaire = (etiquette, ev) => [
   [`${etiquette} : nouveau, avec la mention`, ev("created", { corps: `${MENTION} fais-le` }), true],
@@ -1294,6 +1295,21 @@ const TABLE_ORDRES = [
   ...lignesCommentaire("commentaire de revue", evCommentaire("pull_request_review_comment", "pull_request")),
 ];
 const ecartsOrdres = (expr) => TABLE_ORDRES.filter(([, ctx, attendu]) => decide(expr, ctx) !== attendu).map(([nom]) => nom);
+test("Claude : provenance et relance vérifiées pour chaque forme d’ordre", () => {
+  for (const [nom, { github }, accepte] of TABLE_ORDRES) {
+    if (!accepte) continue;
+    for (const champ of Object.keys(CANAL)) {
+      for (const valeur of [TIERS, null]) {
+        assert.equal(decide(IF_REEL, { github: { ...github, [champ]: valeur } }), false, nom + " / " + champ);
+      }
+    }
+  }
+  const etapes = CC.jobs.claude.steps;
+  const extraction = etapes.find(s => s.uses?.startsWith("actions/checkout@"));
+  assert.equal(extraction.with.ref, "refs/heads/main");
+  assert.equal(String(extraction.with["persist-credentials"]), "false");
+  assert.equal(etapes.find(s => s.id === "auth").uses, "$/.github/actions/claude-auth-guard");
+});
 
 test("expression-github : les règles de GitHub, et tout ce qui sort du sous-ensemble lève", () => {
   const c = { github: { vide: "", nul: null, liste: ["a", "b"], objet: { x: 1 }, nom: "Claude" } };
@@ -1340,7 +1356,7 @@ test("le banc : l'évaluateur rend, ligne à ligne, les verdicts que GitHub a re
     .split("'@claude'").join(`'${O}'`)
     .split("github.event.label.name == 'claude'").join("github.event.label.name == 'banc-label-ordre'");
   const pr = (action, corps, titre, { etiquette = null, changes = null } = {}) => ({
-    github: { event_name: "pull_request", event: { action, pull_request: { body: corps, title: titre, user: { login: PILOTE } }, ...(etiquette ? { label: { name: etiquette } } : {}), ...(changes ? { changes } : {}) } },
+    github: { ...CANAL, event_name: "pull_request", event: { action, pull_request: { body: corps, title: titre, user: { login: PILOTE } }, ...(etiquette ? { label: { name: etiquette } } : {}), ...(changes ? { changes } : {}) } },
   });
   const revue = (action, corps, from) => evCommentaire("pull_request_review_comment", "pull_request")(action, { corps, ...(from !== undefined ? { changes: { body: { from } } } : {}) });
   const p1 = "banc PR1", p1b = "banc PR1 titre 2", c1 = `tache ${O}`, c1b = `tache ${O} precisee`;

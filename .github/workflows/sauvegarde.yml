@@ -11,19 +11,9 @@
 # e-mails, messages). Elle est donc CHIFFRÉE avant d'être déposée
 # Sur un dépôt public, tout compte GitHub peut TÉLÉCHARGER l'artefact : tout repose sur la clé.
 #
-# ⚠️ CIBLE (audit de sécurité du 2026-11-06, E-08, H-12) : chiffrement par CLÉ PUBLIQUE `age`, variable
-# `SAUVEGARDE_AGE_PUBLIC`. La CI sait chiffrer et personne en CI ne sait déchiffrer ; la clé privée
-# reste hors ligne, deux copies. Déchiffrer : `age -d -i cle.txt <archive>.age | tar xzf -`.
-#
-# ⚠️ REPLI, tant que la variable n'est pas posée : AES-256-CBC avec `SAUVEGARDE_PASSPHRASE`, sinon le
-# SHA-256 de `service_role`. Ce repli AFFAIBLIT : la clé d'aujourd'hui ouvre 30 jours d'archives déjà
-# publiques, données effacées comprises, et remplacer la clé rend ces archives illisibles si
-# l'ancienne n'est pas conservée. Le run le signale par un avertissement.
-#
-# Déchiffrer le repli (en local, jamais dans la CI) :
-#   openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in passio-sauvegarde-<date>.tar.gz.enc \
-#     -pass pass:"$(printf %s "$SUPABASE_SERVICE_ROLE_KEY" | sha256sum | cut -d' ' -f1)" | tar xzf -
-#   node scripts/sauvegarde-donnees.js --verifier <dossier>
+# Clé publique age obligatoire. Le contrôle précède toute lecture Supabase.
+# Conserver deux copies hors ligne de la clé privée et contrôler chaque mois
+# la relecture hors CI (docs/SAUVEGARDE_INTEGRALE_MANUELLE.md).
 #
 # Le schéma exécutable est archivé AVANT les données pour que son empreinte
 # entre dans le manifeste. Les tables privées de rencontres passent par le
@@ -60,6 +50,22 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      - name: Vérifier le destinataire age avant tout export
+        env:
+          DESTINATAIRE: ${{ vars.SAUVEGARDE_AGE_PUBLIC }}
+        run: |
+          set -euo pipefail
+          if [ -z "${DESTINATAIRE:-}" ]; then
+            echo "::error title=Sauvegarde interrompue::SAUVEGARDE_AGE_PUBLIC absente. Rétablir la clé publique validée puis relancer la sauvegarde."
+            exit 1
+          fi
+          sudo apt-get install -y -qq age
+          # Vérifier le destinataire sur une entrée vide sans afficher sa valeur.
+          if ! age -r "${DESTINATAIRE}" < /dev/null > /dev/null 2>&1; then
+            echo "::error title=Sauvegarde interrompue::Destinataire age invalide. Vérifier SAUVEGARDE_AGE_PUBLIC puis relancer la sauvegarde."
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -133,40 +139,14 @@ jobs:
       - name: Chiffrer
         env:
           DESTINATAIRE: ${{ vars.SAUVEGARDE_AGE_PUBLIC }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          SAUVEGARDE_PASSPHRASE: ${{ secrets.SAUVEGARDE_PASSPHRASE }}
         run: |
           set -euo pipefail
-          if [ -n "${DESTINATAIRE:-}" ]; then
-            sudo apt-get install -y -qq age
-            nom="passio-sauvegarde-$(date -u +%F).tar.gz.age"
-            tar czf - sauvegarde | age -r "${DESTINATAIRE}" -o "${nom}"
-            rm -rf sauvegarde
-            ls -la "${nom}"
-            # La CI ne sait pas déchiffrer : la relecture se fait à la main, chaque mois, hors CI.
-            echo "nom=${nom}" >> "${GITHUB_ENV}"
-            echo "Archive chiffrée par clé publique : ${nom}" >> "${GITHUB_STEP_SUMMARY}"
-            exit 0
-          fi
-          echo "::warning title=Sauvegarde sous cle symetrique::Poser la variable SAUVEGARDE_AGE_PUBLIC : voir l'en-tete du workflow."
-          if [ -n "${SAUVEGARDE_PASSPHRASE:-}" ]; then
-            PASS="${SAUVEGARDE_PASSPHRASE}"; echo "Phrase de passe : secret SAUVEGARDE_PASSPHRASE" >> "${GITHUB_STEP_SUMMARY}"
-          else
-            PASS="$(printf %s "${SUPABASE_SERVICE_ROLE_KEY}" | sha256sum | cut -d' ' -f1)"
-            echo "Phrase de passe : SHA-256 de la clé service_role (repli, cf. en-tête du workflow)" >> "${GITHUB_STEP_SUMMARY}"
-          fi
-          export PASS
-          nom="passio-sauvegarde-$(date -u +%F).tar.gz.enc"
-          tar czf - sauvegarde | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:PASS -out "${nom}"
+          nom="passio-sauvegarde-$(date -u +%F).tar.gz.age"
+          tar czf - sauvegarde | age -r "${DESTINATAIRE:?}" -o "${nom}"
+          test -s "${nom}"
           rm -rf sauvegarde
-          ls -la "${nom}"
-          # Preuve que l'archive se DÉCHIFFRE et se relit : une sauvegarde jamais
-          # restaurée est une intention, pas une sauvegarde.
-          mkdir -p /tmp/controle && openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in "${nom}" -pass env:PASS | tar xzf - -C /tmp/controle
-          node scripts/sauvegarde-donnees.js --verifier /tmp/controle/sauvegarde
-          rm -rf /tmp/controle
           echo "nom=${nom}" >> "${GITHUB_ENV}"
-          echo "Archive chiffrée : ${nom} — déchiffrée et relue avec succès" >> "${GITHUB_STEP_SUMMARY}"
+          echo "Archive chiffrée par clé publique : ${nom}" >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Déposer l'artefact (30 jours)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

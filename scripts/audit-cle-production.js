@@ -146,7 +146,7 @@ function auditerTexte(nom, texte) {
       else if (job.secrets && typeof job.secrets === "object") for (const [k, v] of Object.entries(job.secrets)) r.chemins.secretsTransmis.push({ job: jn, nom: k, valeur: String(v) });
     }
     for (const [si, step] of (Array.isArray(job.steps) ? job.steps : []).entries()) {
-      if (step && typeof step.uses === "string" && /^\.\//.test(step.uses)) r.chemins.actionsComposites.push({ job: jn, etape: si, uses: step.uses });
+      if (step && typeof step.uses === "string" && /^[.$]\//.test(step.uses)) r.chemins.actionsComposites.push({ job: jn, etape: si, uses: step.uses });
     }
   }
   // Les occurrences de la clé : au niveau du workflow, du job, de l'étape.

@@ -23,6 +23,22 @@ option ne lance aucune sauvegarde, n'autorise aucune nouvelle dépense et ne
 crée aucune ressource cloud. Les accords de tests précédents restent limités
 à leur périmètre ; ils ne valent pas autorisation de nouvelle campagne.
 
+## En cas de refus du chiffrement
+
+Chaque nouvelle archive exige une clé publique `age`. Avant de lire Supabase,
+le workflow essaie de chiffrer une entrée vide avec `SAUVEGARDE_AGE_PUBLIC`.
+Un destinataire absent ou invalide interrompt la sauvegarde. La clé de service
+Supabase sert uniquement à l’export des données.
+
+En cas d’échec, vérifier l’alerte dans Actions et l’heure du dernier dépôt réussi.
+Le responsable rétablit la clé publique validée, puis relance la sauvegarde sur
+`main` avec `avec_medias` si la copie manquée devait inclure les fichiers.
+Vérifier le succès et le nom de l’artefact. Le contrôle initial valide le format
+du destinataire. Vérifier séparément que la clé privée correspondante est
+disponible hors ligne lors de la relecture mensuelle et après chaque rotation.
+Conserver les anciennes clés hors ligne jusqu’à expiration des archives associées.
+Le suivi reconnaît encore les anciens dépôts `.enc`.
+
 ## Renforcer la fréquence et surveiller les fichiers
 
 Par défaut, le dimanche reste le seul jour planifié avec fichiers. La variable de dépôt GitHub Actions `SAUVEGARDE_MEDIAS_MERCREDI=true` ajoute les fichiers à l’export déjà prévu le mercredi UTC. Aucune exécution supplémentaire n’est créée. Le délai théorique maximal entre deux copies passe de sept à quatre jours, sous réserve d’exécution. La variable reste désactivée tant que le responsable n’a pas validé cette dépense éventuelle. La retirer rétablit le rythme initial. Une demande manuelle reste indépendante.

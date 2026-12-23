@@ -733,7 +733,7 @@ Demande de Benjamin : relire le parcours d'un nouveau venu, du lien jusqu'au pre
 
 **Mesuré en production le 20/11, au canal ① (lecture seule).**
 - **Comptes.** 13 comptes hors comptes de test de Benjamin, dont **10 nés par le formulaire e-mail** et 3 par Google : le « 3 sur 4 par Google » de la fiche 📱 du 09/11 ne tient pas sur l'ensemble. 2 inscriptions e-mail sur 10 n'ont jamais été confirmées, sans aucun renvoi demandé ; 9 des confirmées l'ont été en moins de 10 minutes. 7 comptes sur 13 n'ont fait aucun geste (publication, commentaire, abonnement, inscription à une activité, message).
-- **Lien de confirmation.** Le lien expirait au bout d'**une heure** (`mailer_otp_exp` = 3 600 s). Il vaut **24 h depuis le 2026-11-21** (« Validité des liens », plus bas).
+- **Lien de confirmation.** Après une période à 24 h commencée le 2026-11-21, le délai est revenu à **une heure** le 2026-12-23 (« Validité des liens », plus bas).
 - **Télémétrie.** Les 11 « visiteurs » des trois derniers jours ont l'allure d'un trafic automatisé (6 appareils Windows en 90 s, des sessions de 0 à 13 s, aucun lien d'origine, aucun geste) : la télémétrie récente ne dit rien d'un parcours humain.
 
 **Ce qui change**
@@ -789,7 +789,9 @@ Demande de Benjamin : relire le parcours d'un nouveau venu, du lien jusqu'au pre
 | Code non nettoyé | ④ ter rouge |
 | Adresse non nettoyée | ④ bis rouge |
 
-**Validité des liens : 24 h depuis le 2026-11-21, sur décision de Benjamin** (« Oui, passe à 24 h »)
+**Validité des liens depuis le 2026-12-23.** Benjamin a choisi une heure pour la confirmation et la récupération du compte. La valeur de `mailer_otp_exp` est de 3 600 s sur les deux environnements. En cas d'expiration, demander un nouveau lien.
+
+**Historique du 2026-11-21 au 2026-12-23** (« Oui, passe à 24 h »)
 - `mailer_otp_exp` est passé de 3 600 à 86 400 s par l'API de gestion (`PATCH /v1/projects/<ref>/config/auth`, jeton de la CLI). Relu ensuite : c'est la seule clé changée de toute la configuration d'Auth.
 - ⚠️ **SUPABASE N'A QU'UN RÉGLAGE POUR TOUS LES LIENS ET CODES ENVOYÉS PAR E-MAIL.** Le lien de nouveau mot de passe et le code de vérification du changement de mot de passe valent donc 24 h, eux aussi.
 - `get_advisors` signale depuis `auth_otp_long_expiry` (WARN : moins d'une heure recommandé). **C'est voulu** : ne pas le « corriger » sans rouvrir la décision. Retour arrière : le même appel avec 3 600.

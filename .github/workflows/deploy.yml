@@ -677,8 +677,16 @@ jobs:
       # script d'installation de tiers sur le runner ; aucun paquet de ce lockfile n'en a besoin sur Linux.
       - name: Tests centre de pilotage / Sentinel
         working-directory: dashboard
+        env:
+          PASSIO_NAVIGATEUR_REQUIS: "1"
         run: |
+          set -euo pipefail
           npm ci --ignore-scripts
+          # Chrome est fourni sur le runner Ubuntu. Les tests de navigation doivent
+          # tourner aussi sur les pull requests, sans clé ni donnée de production.
+          CHROMIUM_PATH="$(command -v google-chrome || command -v chromium)"
+          test -x "$CHROMIUM_PATH"
+          export CHROMIUM_PATH
           npm test
 
   test-prod:

@@ -2,7 +2,7 @@
 // PASSIO — Centre de pilotage : SPA (routeur + vues + temps réel).
 // ═══════════════════════════════════════════════════════════════════════════
 import { icon } from "./icons.js";
-import { api, connectStream } from "./api.js";
+import { api as apiBrut, connectStream } from "./api.js";
 import { lineChart, gauge, bars } from "./charts.js";
 
 // ─── État global ─────────────────────────────────────────────────────────────
@@ -20,6 +20,37 @@ const S = {
   names: {},                  // uid -> pseudo public (résolu au fil des événements)
   alias: {},                  // uid -> "Visiteur N" pour les inconnus (stable)
   aliasN: 0,
+  vue: 0,                     // génération de la vue montée (incrémentée à CHAQUE route())
+};
+/**
+ * Lectures LIÉES À LA VUE qui les a lancées.
+ *
+ * Une vue lit (`await api.get(…)`) puis écrit dans `#view`, pose des `oninput`,
+ * lit des `.value`, réinstalle `S.refresh`… Si l'on change d'onglet pendant
+ * l'attente — ou si l'on revient sur LE MÊME onglet, qui remonte une nouvelle
+ * instance — cette suite tournait quand même : écritures sur des nœuds absents
+ * (« Cannot set properties of null »), ou pire, sur ceux de la nouvelle instance.
+ *
+ * La génération est capturée à l'APPEL ; si une navigation a eu lieu avant la
+ * réponse, la promesse n'est jamais tenue : la suite de la vue périmée ne
+ * s'exécute pas, et son éventuelle erreur réseau ne s'affiche pas dans la vue
+ * suivante. Ce n'est pas un masquage : la vue qui l'attendait n'existe plus.
+ *
+ * Seul `get` est lié à la vue. Les mutations (`post`/`patch`/`del`) gardent leur
+ * retour (toast, erreur) ; l'amorçage et le tiroir, qui survivent à la
+ * navigation, passent par `appli.api`.
+ */
+const JAMAIS = () => new Promise(() => {});
+// Client NON lié à une vue (amorçage, minuteurs globaux, tiroir).
+const appli = { api: apiBrut };
+const api = {
+  ...apiBrut,
+  get(p) {
+    const gen = S.vue;
+    return apiBrut.get(p).then(
+      (r) => (gen === S.vue ? r : JAMAIS()),
+      (e) => { if (gen === S.vue) throw e; return JAMAIS(); });
+  },
 };
 const $ = (s, r = document) => r.querySelector(s);
 const LIVE = new Set(["overview", "activity", "devices", "users", "content", "links", "visitors", "messaging", "services", "performance", "bugs", "traces"]);
@@ -159,14 +190,19 @@ function route() {
   const id = (location.hash.slice(1) || "overview");
   const [base] = id.split("/");
   if (!VIEWS[base] || !hasCap((NAV.find((n) => n[0] === base) || [])[3])) { location.hash = "overview"; return; }
-  S.currentView = base; S.refresh = null;
+  // Nouvelle génération AVANT de monter la vue : toute lecture lancée par une
+  // vue précédente (même onglet compris) est désormais périmée — voir `api.get`.
+  S.vue++;
+  S.currentView = base; S.refresh = null; VIEWS._sessRefresh = null;
   $$(".nav a").forEach((a) => a.classList.toggle("active", a.dataset.id === base));
   // Si la vue active est un outil avancé, déplie le groupe pour la rendre visible.
   const navItem = NAV.find((n) => n[0] === base);
   if (navItem && navItem[4] === "avance") { $("#navAdv")?.classList.add("open"); $("#advToggle")?.classList.add("open"); }
   $("#topbarTitle").textContent = TITLES[base] || "";
   document.getElementById("app").classList.remove("nav-open");
-  const view = $("#view"); view.scrollTop = 0; view.focus();
+  // `#view` survit aux vues (seul son contenu change) : la délégation de clic
+  // posée par Traçage / Intégrité ne doit pas suivre dans l'onglet suivant.
+  const view = $("#view"); view.onclick = null; view.scrollTop = 0; view.focus();
   VIEWS[base](view, id.split("/").slice(1));
 }
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -1044,7 +1080,7 @@ function linkRow(l) {
 window.__linkDetail = async (id) => {
   openDrawer("Chargement…", '<div class="empty"><span class="spinner"></span></div>');
   let l;
-  try { l = await api.get("/links/" + encodeURIComponent(id)); }
+  try { l = await appli.api.get("/links/" + encodeURIComponent(id)); }   // tiroir : survit à la navigation
   catch (e) { return openDrawer("Erreur", `<div class="empty">${esc(e.message)}</div>`); }
   if (!l) return openDrawer("Lien", '<div class="empty">Lien introuvable.</div>');
   const cfg = LINK_STATUS[l.status] || LINK_STATUS.unknown;
@@ -1472,7 +1508,7 @@ async function integrityFix(check) {
 async function diagnosePlatform() {
   openDrawer(`${icon("wrench")} Diagnostic global`, `<div class="empty"><span class="spinner"></span><p style="margin-top:10px">Assemblage de l'état de santé réel…</p></div>`);
   let d;
-  try { d = await api.get("/diagnose"); }
+  try { d = await appli.api.get("/diagnose"); }   // tiroir
   catch (e) { setHtml("#drawerBody", `<div class="fix-note err">${esc(e.message)}</div>`); return; }
   const s = d.summary || {};
   const chip = (label, val, bad) => `<div class="diag-kpi ${bad ? "bad" : ""}"><div class="diag-kpi-v">${val}</div><div class="diag-kpi-l">${label}</div></div>`;
@@ -1499,7 +1535,7 @@ async function diagnosePlatform() {
 async function traceDetail(cid) {
   openDrawer(`${icon("route")} Détail de l'action`, `<div class="empty"><span class="spinner"></span></div>`);
   let payload;
-  try { payload = await api.get(`/traces/${encodeURIComponent(cid)}`); }
+  try { payload = await appli.api.get(`/traces/${encodeURIComponent(cid)}`); }   // tiroir
   catch (e) { setHtml("#drawerBody", `<div class="fix-note err">${esc(e.message)}</div>`); return; }
   const t = payload.trace;
   const dur = t.durationMs == null ? "—" : (t.durationMs < 1000 ? t.durationMs + " ms" : (t.durationMs / 1000).toFixed(2) + " s");
@@ -1535,7 +1571,7 @@ async function traceDetail(cid) {
 }
 // Réparation depuis un incident groupé (on a juste le cid échantillon).
 async function traceFixByCid(cid) {
-  try { const p = await api.get(`/traces/${encodeURIComponent(cid)}`); traceFix(p.trace, p.prompt); }
+  try { const p = await appli.api.get(`/traces/${encodeURIComponent(cid)}`); traceFix(p.trace, p.prompt); }   // ouvre le tiroir
   catch (e) { toast(e.message); }
 }
 // Réparation d'une trace : synthétise un événement d'erreur pour l'assistant Claude.
@@ -1736,7 +1772,7 @@ VIEWS.bugs = async () => {
 window.__bug = async (id) => {
   openDrawer("Chargement…", '<div class="empty"><span class="spinner"></span></div>');
   try {
-    const b = await api.get("/bugs/" + id);
+    const b = await appli.api.get("/bugs/" + id);   // tiroir
     const cr = b.codeRef;
     openDrawer(`Bug · <span class="pill ${esc(b.severity)}">${esc(b.severity)}</span>`, `
       <h3 style="margin:0 0 4px">${esc(b.title)}</h3>
@@ -1930,7 +1966,7 @@ VIEWS.tests = async () => {
   if (d.current.running && canRun) $("#suites").insertAdjacentHTML("afterbegin", `<div class="card card-pad accent" style="grid-column:1/-1;display:flex;justify-content:space-between;align-items:center"><span><span class="spinner"></span> Test en cours…</span><button class="btn btn-sm btn-danger" onclick="window.__stopTest()">${icon("pause")} Arrêter</button></div>`);
   $("#clearLog").onclick = () => { S.testLog = []; setHtml("#testLog", "En attente…"); };
 };
-window.__runTest = async (id) => { try { S.testLog = []; await api.post("/tests/run", { id }); toast("Test lancé"); VIEWS.tests($("#view")); } catch (e) { toast(e.message); } };
+window.__runTest = async (id) => { try { S.testLog = []; await api.post("/tests/run", { id }); toast("Test lancé"); if (S.currentView === "tests") VIEWS.tests($("#view")); } catch (e) { toast(e.message); } };
 window.__stopTest = async () => { await api.post("/tests/stop", {}); toast("Arrêt demandé"); };
 
 // ── Réparer avec Claude (liste simple des problèmes → 1 clic) ────────────────
@@ -1989,7 +2025,7 @@ function gitMutations() {
 function wireGitMutations() {
   $("#gApply").onclick = async () => {
     if (!$("#gConfirm").checked) return toast("Confirme d'abord l'opération.");
-    try { const r = await api.post("/git/apply", { branch: $("#gBranch").value, patch: $("#gPatch").value, confirm: true }); toast("Patch appliqué sur " + r.branch); VIEWS.git($("#view")); }
+    try { const r = await api.post("/git/apply", { branch: $("#gBranch").value, patch: $("#gPatch").value, confirm: true }); toast("Patch appliqué sur " + r.branch); if (S.currentView === "git") VIEWS.git($("#view")); }
     catch (e) { toast(e.message); }
   };
 }
@@ -2189,7 +2225,7 @@ function wireSentinelMerge(d) {
 window.__openSentinel = async (id) => {
   openDrawer(`${icon("sparkles")} Diagnostic automatique`, '<div class="empty"><span class="spinner"></span></div>');
   try {
-    const d = await api.get("/sentinel/" + encodeURIComponent(id));
+    const d = await appli.api.get("/sentinel/" + encodeURIComponent(id));   // tiroir
     const v = SENT_VERDICT[d.verdict];
     openDrawer(`${icon("sparkles")} ${esc(d.title)}`,
       `<div class="fix-intro">${esc(d.subject || "")}</div>
@@ -2683,7 +2719,7 @@ function setupCommandPalette() {
 async function boot() {
   document.documentElement.dataset.theme = localStorage.getItem("dash_theme") || "dark";
   try {
-    S.me = await api.get("/me");
+    S.me = await appli.api.get("/me");
     showApp();
   } catch { showLogin(); }
 }
@@ -2707,16 +2743,17 @@ async function showApp() {
   setHtml("#notifBtn", icon("alerts") + '<span id="notifCount" class="badge-count" hidden>0</span>');
   renderNav();
   // Amorçage : buffer initial + alertes
-  try { S.buffer = (await api.get("/events?limit=500")).reverse(); learnNames(S.buffer); } catch {}
+  // Amorçage et minuteurs globaux : état de l'application, pas d'une vue → `appli.api`.
+  try { S.buffer = (await appli.api.get("/events?limit=500")).reverse(); learnNames(S.buffer); } catch {}
   // Amorce le centre de notifications avec le contexte récent. Le seuil « vu » est
   // mémorisé (localStorage) : au chargement, le badge rouge montre déjà les notifs
   // non vues depuis la dernière ouverture du panneau.
   S.notifs = S.buffer.slice(-80).reverse().map(notifFromEvent).filter(Boolean).slice(0, 50);
   S.notifSeen = Number(localStorage.getItem("dash_notif_seen") || 0); updateNotifBadge();
-  try { Object.assign(S.names, await api.get("/names")); } catch {}
+  try { Object.assign(S.names, await appli.api.get("/names")); } catch {}
   // Rafraîchit les pseudos résolus par le serveur toutes les 30 s.
-  setInterval(async () => { try { Object.assign(S.names, await api.get("/names")); if (LIVE.has(S.currentView) && S.refresh) S.refresh(); } catch {} }, 30000);
-  try { S.alerts = await api.get("/alerts"); updateAlertBadges(); } catch {}
+  setInterval(async () => { try { Object.assign(S.names, await appli.api.get("/names")); if (LIVE.has(S.currentView) && S.refresh) S.refresh(); } catch {} }, 30000);
+  try { S.alerts = await appli.api.get("/alerts"); updateAlertBadges(); } catch {}
   // SSE
   connectStream({
     open: () => setSse(true), error: () => setSse(false),
