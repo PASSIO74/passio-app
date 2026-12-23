@@ -335,6 +335,52 @@ test.describe("Rencontrer — ergonomie, visuel et accessibilité", () => {
     await expect(bandeau).toHaveCount(0);
   });
 
+  test("④ bis une aide du fil déjà visible laisse toucher « Plus tard » sur la fiche", async ({ page }) => {
+    // À cette hauteur, « Compris » sur le fil tombait au centre de « Plus tard ».
+    await page.setViewportSize({ width: 390, height: 620 });
+    await local(page, { id: "evt_aide", title: "Jam du jeudi" });
+    const aide = page.locator('.passio-hint[data-hint="feed_auteur"]');
+    await expect(aide).toBeVisible();
+    await page.evaluate(() => {
+      openEventDetails("evt_aide");
+      _ouvrirBandeauRappels(_findCanonicalEvent("evt_aide"));
+    });
+    await animationsFinies(page);
+    const plusTard = page.locator("#bandeauRappels").getByRole("button", { name: "Plus tard" });
+    const libre = await plusTard.evaluate(b => {
+      const r = b.getBoundingClientRect();
+      return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === b;
+    });
+    expect(libre, "le centre de Plus tard doit recevoir le toucher").toBe(true);
+    await plusTard.click();
+    await expect(page.locator("#bandeauRappels")).toHaveCount(0);
+    await expect(aide).toHaveCount(0);
+    expect(await page.evaluate(() => hintDejaVu("feed_auteur"))).toBe(true);
+  });
+
+  test("④ ter une aide différée du fil attend le retour à l’écran sans être marquée vue", async ({ page }) => {
+    await local(page, { id: "evt_aide", title: "Jam du jeudi" });
+    const etats = await page.evaluate(() => {
+      // Rejouer les deux ordres sans dépendre de la durée des minuteurs.
+      fermerHint(false);
+      state.hintsVus = {};
+      const auteur = document.querySelector("#feedList .post .post-author");
+      const bulle = document.querySelector('#profileStrip [data-passion-tile]:not([data-passion-tile="__suivis__"])');
+      openEventDetails("evt_aide");
+      const durant = [montrerHint("feed_auteur", auteur), montrerHint("bulles_appui_long", bulle)];
+      const vues = [hintDejaVu("feed_auteur"), hintDejaVu("bulles_appui_long")];
+      closeEventDetail();
+      const auRetour = montrerHint("feed_auteur", auteur);
+      fermerHint(false);
+      const appuiLong = montrerHint("bulles_appui_long", bulle);
+      openEventDetails("inconnue");
+      const conservee = hintVisible();
+      openEventDetails("evt_aide");
+      return { durant, vues, auRetour, appuiLong, conservee, reste: hintVisible() };
+    });
+    expect(etats).toEqual({ durant: [false, false], vues: [false, false], auRetour: true, appuiLong: true, conservee: true, reste: false });
+  });
+
   test("⑤ pendant l'activité, « Je suis arrivé·e » est l'action principale du pied (et le corps ne le double pas)", async ({ page }) => {
     await local(page, { id: "evt_erg_5", title: "Jam en cours", dans: -30 * 60000, duree: 2 * 3600e3 }, { rsvp: "going" });
     await page.evaluate(() => {
