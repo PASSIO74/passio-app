@@ -76,6 +76,73 @@ async function semerConvs(page) {
 }
 
 test.describe("Ouverture d'une conversation", () => {
+  test("ouvrir un fil local depuis un profil ne laisse pas une ouverture différée", async ({ page }) => {
+    await bootOnboarded(page);
+    await semerConvs(page);
+    await page.evaluate(async () => {
+      supa = null;
+      getConversations().find((c) => c.id === "c_a").userId = "u_lea";
+      goTo("profiles");
+      await openUserProfile("u_lea");
+    });
+    const r = await page.evaluate(async () => {
+      document.querySelector("#modalContent #visitedProfileActions .btn.primary").click();
+      const fp = document.getElementById("conv-fullpage");
+      const ouvert = fp.classList.contains("active") && fp.getAttribute("data-conv-id");
+      // Une fermeture programmée par la navigation se manifesterait après le clic.
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      const maintenu = fp.classList.contains("active") && window._openedConvId;
+      const texte = document.getElementById("convFpThread").textContent;
+      closeConversation();
+      return { ouvert, maintenu, texte, profil: !!document.querySelector("#screen-profiles.active") };
+    });
+    expect(r.ouvert).toBe("c_a");
+    expect(r.maintenu).toBe("c_a");
+    expect(r.texte).toContain("Message de Alice deux");
+    expect(r.profil).toBe(true);
+    await expect(page.locator("#conv-fullpage")).not.toHaveClass(/active/);
+  });
+
+  test("la liste et la première page ne parcourent que les messages utiles, même avec des blocages", async ({ page }) => {
+    await bootOnboarded(page);
+    const r = await page.evaluate(() => {
+      const messages = Array.from({ length: 200 }, (_, i) => ({
+        id: "m" + i, from: i % 2 ? "u_masque" : "u_a", text: "texte " + i, at: Date.now() - 200 + i,
+      }));
+      const c = { id: "g_a", isGroup: true, groupName: "Atelier", messages, unread: 0 };
+      conversationsState = [c];
+      state.user.blocked = ["u_masque"];
+      goTo("messages");
+      const visible = window._msgVisiblePourMoi;
+      let n = 0;
+      window._msgVisiblePourMoi = (m) => { n++; return visible(m); };
+      renderMessages();
+      const liste = { n, texte: document.getElementById("messageList").textContent };
+      n = 0;
+      const fil = document.getElementById("convFpThread");
+      const ids = () => [...fil.querySelectorAll(".conv-bubble-wrap")].map((e) => e.getAttribute("data-mid"));
+      renderConvFpThread(c, "Atelier");
+      const debut = { n, ids: ids(), anciens: fil.textContent.includes("messages plus anciens") };
+      c._convPage = 3;
+      renderConvFpThread(c, "Atelier");
+      const suite = { ids: ids(), anciens: fil.textContent.includes("messages plus anciens") };
+      c._convPage = 1;
+      state.user.blocked = [];
+      renderConvFpThread(c, "Atelier");
+      return { liste, debut, suite, apres: ids() };
+    });
+    expect(r.liste.texte).toContain("texte 198");
+    expect(r.liste.texte).not.toContain("texte 199");
+    expect(r.liste.n).toBeLessThanOrEqual(2);
+    const visibles = Array.from({ length: 100 }, (_, i) => "m" + i * 2);
+    expect(r.debut.ids).toEqual(visibles.slice(-40));
+    expect(r.debut.anciens).toBe(true);
+    expect(r.debut.n).toBeLessThanOrEqual(82);
+    expect(r.suite.ids).toEqual(visibles);
+    expect(r.suite.anciens).toBe(false);
+    expect(r.apres).toEqual(Array.from({ length: 40 }, (_, i) => "m" + (160 + i)));
+  });
+
   test("le fil porte déjà ses messages quand le panneau entre à l'écran", async ({ page }) => {
     await bootOnboarded(page);
     await semerConvs(page);
