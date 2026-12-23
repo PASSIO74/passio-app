@@ -995,9 +995,10 @@ test("aucune animation quand l'utilisateur demande moins de mouvement", async ({
 
   const m = await page.evaluate(() => {
     const st = getComputedStyle(document.querySelector("#v3PassioSheet .v3-sheet-trace"));
-    return { duree: parseFloat(st.transitionDuration), transform: st.transform };
+    return { duree: parseFloat(st.transitionDuration), animation: st.animationName, transform: st.transform };
   });
   expect(m.duree, "aucune transition sur le trait").toBe(0);
+  expect(m.animation, "aucune animation sur le trait").toBe("none");
   // Le trait doit être ENTIÈREMENT déployé, pas figé à scaleX(0) : couper
   // l'animation ne doit pas couper l'élément qu'elle animait.
   expect(m.transform, "le trait reste déployé (identité, pas scaleX(0))")
@@ -1009,16 +1010,24 @@ test("aucune animation quand l'utilisateur demande moins de mouvement", async ({
   await expect(page.locator("#v3PassioSheet")).toBeHidden();
 });
 
-// Le pendant : sans réglage particulier, la transition courte EXISTE bien.
-test("la transition d'ouverture existe par défaut", async ({ page }) => {
+// La feuille est utilisable tout de suite. Seul le trait décoratif se déploie.
+test("à l'ouverture seul le trait de la passerelle s'anime", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
   await boot(page);
   await seedFeed(page, POSTS);
+  await page.evaluate(() => {
+    document.addEventListener("animationstart", e => {
+      if (e.target.matches("#v3PassioSheet .v3-sheet-trace")) window.__traitAnime = e.animationName;
+    });
+  });
   await taperLien(page, 'article.post[data-postid="v3_a"] [data-v3-tempt]');
   await expect(page.locator("#v3PassioSheet")).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.__traitAnime)).toBe("tracerPasserelle");
+  await expect(page.locator("#v3PassioSheet .v2-sheet")).toHaveCSS("transform", "none");
 
   const duree = await page.evaluate(() => {
     const st = getComputedStyle(document.querySelector("#v3PassioSheet .v3-sheet-trace"));
-    return parseFloat(st.transitionDuration);
+    return parseFloat(st.animationDuration);
   });
   expect(duree, "une transition, et courte").toBeGreaterThan(0);
   expect(duree, "pas plus de 400 ms : « transitions courtes et tactiles »").toBeLessThanOrEqual(0.4);

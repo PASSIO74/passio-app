@@ -8020,9 +8020,6 @@ body.ctx-locked #appMain { overflow: hidden; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .v2-sheet-backdrop,
-  .v2-sheet { transition: none; }
-  .v2-sheet { transform: none; }
   #appNavV2 .nav-icon { transition: none; }
 }
 
@@ -8409,10 +8406,12 @@ body.ctx-locked #appMain { overflow: hidden; }
      vers le corail à l'ouverture. Courte, une seule fois, puis plus rien. */
   width: 100%;
   transform-origin: left center;
-  transform: scaleX(0);
-  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform: scaleX(1);
 }
-#v3PassioSheet.open .v3-sheet-trace { transform: scaleX(1); }
+@keyframes tracerPasserelle { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@media (prefers-reduced-motion: no-preference) {
+  #v3PassioSheet.open .v3-sheet-trace { animation: tracerPasserelle 260ms cubic-bezier(0.22, 1, 0.36, 1); }
+}
 
 /* La même hauteur que les entrées de la feuille « Créer », dont cette feuille
    partage désormais toute la mise en forme (2026-09-01). 52 px reste très
@@ -8420,10 +8419,6 @@ body.ctx-locked #appMain { overflow: hidden; }
    n'a plus d'aide sous lui à loger depuis que les textes explicatifs ont été
    retirés. */
 #v3PassioSheet .v3-sheet-item { min-height: 52px; }
-
-@media (prefers-reduced-motion: reduce) {
-  #v3PassioSheet .v3-sheet-trace { transition: none; transform: scaleX(1); }
-}
 
 /* ══════════════════════════════════════════════════════════════════════════
    PASSIO UI V3 — lot UI-3B (publication déjà reliée à une activité)
@@ -10141,10 +10136,7 @@ body.ctx-locked #appMain { overflow: hidden; }
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  opacity: 0;
-  transition: opacity 180ms ease;
 }
-.v7-sheet-backdrop.open { opacity: 1; }
 .v7-sheet-backdrop[hidden] { display: none !important; }
 .v7-sheet {
   width: min(520px, 100%);
@@ -15450,12 +15442,7 @@ label.field > span.ev-champ-erreur {
   #eventDetailPage.event-detail-page > .event-detail-cta { left: var(--pc-rail); }
 }
 
-/* g) Le pied fixe se cale sur la FENÊTRE… sauf pendant les 200 ms d'entrée de
-   la fiche : `fadeIn` y pose un `transform`, qui fait de la fiche le bloc de
-   référence du pied (décalé de la moitié du menu sur ordinateur, et entraîné
-   par le défilement sur téléphone). La fiche entre en fondu seul. */
-@keyframes ficheEntre { from { opacity: 0; } to { opacity: 1; } }
-#eventDetailPage.event-detail-page { animation-name: ficheEntre; }
+/* g) La fiche s’ouvre sans transformation pour garder le pied fixe sur la fenêtre. */
 
 /* h) La fiche est un dialogue : elle reçoit le focus sans halo parasite. */
 #eventDetailPage:focus { outline: none; }
