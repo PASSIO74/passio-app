@@ -608,6 +608,63 @@ let _feedCartesBrutes = null;
 let _feedCartesRpcAbsentJusqua = 0;
 const _feedRevisionsAffichees = new WeakMap();
 
+// Construire la même lecture pour la réouverture et le parcours normal.
+// Aucun effet sur le fil, les médias, les profils ou le curseur à ce stade.
+function requetePostsDirecte(offset, authorId, options, pageSize) {
+  // ⚠️ `event_id` fait partie du SELECT depuis le 2026-08-28. Il était ÉCRIT
+  // par `supaPublishPostWithRetry` mais jamais RELU : une publication reliée
+  // à une activité perdait son lien au premier rechargement, et le
+  // « Voir l'activité » du fil (lot UI-3B) ne fonctionnait donc que sur le
+  // contenu de démonstration. Défaut silencieux : rien n'échouait, la porte
+  // vers l'IRL disparaissait simplement.
+  // `edited_at` (CRE-C16 / FIL-C24, migration du 2026-11-13) : la mention
+  // « modifié ». Même repli qu'`event_id` sur une base pas encore migrée.
+  const compacte = typeof PassioCartesFil !== "undefined" && PassioCartesFil.lectureCompacteActive?.(SUPABASE_URL) === true;
+  // Une PWA peut encore servir l'ancien module de cartes pendant la mise à jour.
+  var COLONNES = "id, author_id, passion_id, mood, content, media_url, created_at, edited_at, is_reel, overlays, vlog, shared_from_post_id, shared_data, event_id, profiles!author_id(username,emoji,color,avatar_url,is_private)";
+  if (compacte) COLONNES = PassioCartesFil.colonnesDirectes;
+  async function _interroger(cols, idsCites) {
+    let q = supa.from("posts").select(cols);
+    if (compacte && typeof q.setHeader === "function") q = q.setHeader("Accept", PassioCartesFil.acceptDirect);
+    if (idsCites) {
+      const resultat = await q.in("id", idsCites).limit(idsCites.length);
+      if (compacte && Array.isArray(resultat.data)) resultat.data = resultat.data.map(PassioCartesFil.normaliserLigneDirecte);
+      return resultat;
+    }
+    if (authorId) q = q.eq("author_id", authorId);
+    if (options.pagePassions) q = q.in("passion_id", options.pagePassions.ids);
+    // Pages pro (2026-12-17) : les publications d'UNE page, par identifiants
+    // (`publications_pages`, js/pages-pro.js). Ni curseur ni cache du fil.
+    if (options.pageIds) q = q.in("id", options.pageIds);
+    if (options.postId) q = q.eq("id", options.postId);
+    // Le curseur porte la dernière ligne BRUTE, même si le filtre local la
+    // cache. Une insertion/suppression récente ne décale plus la page suivante.
+    if (!authorId && options.cursor) {
+      const date = JSON.stringify(options.cursor.created_at);
+      const id = JSON.stringify(options.cursor.id);
+      q = q.or("created_at.lt." + date + ",and(created_at.eq." + date + ",id.lt." + id + ")");
+    }
+    const debut = options.cursor && !authorId ? 0 : offset;
+    const resultat = await q.order("created_at", { ascending: false }).order("id", { ascending: false }).range(debut, debut + pageSize - 1);
+    if (compacte && Array.isArray(resultat.data)) resultat.data = resultat.data.map(PassioCartesFil.normaliserLigneDirecte);
+    return resultat;
+  }
+  return { COLONNES, interroger: _interroger };
+}
+
+// Uniquement la première page d'un compte de retour. Le résultat brut reste
+// local à cette ouverture. Le filtrage dépend de l'état restauré et ne peut
+// donc pas commencer ici, même si le serveur répond immédiatement.
+function anticiperPremierePage() {
+  if (_feedTeteSeq !== 0 || window.PASSIO_SUPABASE_CIBLE?.testerCartesFil === true) return null;
+  const { COLONNES, interroger } = requetePostsDirecte(0, null, {}, FEED_SERVER_PAGE_SIZE);
+  return {
+    colonnes: COLONNES, generation: _profileCacheGeneration, boucle: _feedRefreshGeneration,
+    extras: window._feedExtraPosts,
+    lecture: interroger(COLONNES).then(reponse => ({ reponse, recu: Date.now() })).catch(() => null),
+  };
+}
+
 async function supaLoadPosts(offset = 0, authorId = null, options = {}) {
   // Hors du `try` : le `catch` final rend lui aussi le verdict réseau de la tête.
   let teteSeq = 0;
@@ -632,44 +689,7 @@ async function supaLoadPosts(offset = 0, authorId = null, options = {}) {
     };
     const pageSize = authorId ? 60 : FEED_SERVER_PAGE_SIZE;
     const extraAvant = !authorId && !options.pagePassions && !options.pageIds && offset === 0 ? new Set((window._feedExtraPosts || []).map(p => p.id)) : null;
-    // ⚠️ `event_id` fait partie du SELECT depuis le 2026-08-28. Il était ÉCRIT
-    // par `supaPublishPostWithRetry` mais jamais RELU : une publication reliée
-    // à une activité perdait son lien au premier rechargement, et le
-    // « Voir l'activité » du fil (lot UI-3B) ne fonctionnait donc que sur le
-    // contenu de démonstration. Défaut silencieux : rien n'échouait, la porte
-    // vers l'IRL disparaissait simplement.
-    // `edited_at` (CRE-C16 / FIL-C24, migration du 2026-11-13) : la mention
-    // « modifié ». Même repli qu'`event_id` sur une base pas encore migrée.
-    const compacte = typeof PassioCartesFil !== "undefined" && PassioCartesFil.lectureCompacteActive?.(SUPABASE_URL) === true;
-    // Une PWA peut encore servir l'ancien module de cartes pendant la mise à jour.
-    var COLONNES = "id, author_id, passion_id, mood, content, media_url, created_at, edited_at, is_reel, overlays, vlog, shared_from_post_id, shared_data, event_id, profiles!author_id(username,emoji,color,avatar_url,is_private)";
-    if (compacte) COLONNES = PassioCartesFil.colonnesDirectes;
-    async function _interroger(cols, idsCites) {
-      let q = supa.from("posts").select(cols);
-      if (compacte && typeof q.setHeader === "function") q = q.setHeader("Accept", PassioCartesFil.acceptDirect);
-      if (idsCites) {
-        const resultat = await q.in("id", idsCites).limit(idsCites.length);
-        if (compacte && Array.isArray(resultat.data)) resultat.data = resultat.data.map(PassioCartesFil.normaliserLigneDirecte);
-        return resultat;
-      }
-      if (authorId) q = q.eq("author_id", authorId);
-      if (options.pagePassions) q = q.in("passion_id", options.pagePassions.ids);
-      // Pages pro (2026-12-17) : les publications d'UNE page, par identifiants
-      // (`publications_pages`, js/pages-pro.js). Ni curseur ni cache du fil.
-      if (options.pageIds) q = q.in("id", options.pageIds);
-      if (options.postId) q = q.eq("id", options.postId);
-      // Le curseur porte la dernière ligne BRUTE, même si le filtre local la
-      // cache. Une insertion/suppression récente ne décale plus la page suivante.
-      if (!authorId && options.cursor) {
-        const date = JSON.stringify(options.cursor.created_at);
-        const id = JSON.stringify(options.cursor.id);
-        q = q.or("created_at.lt." + date + ",and(created_at.eq." + date + ",id.lt." + id + ")");
-      }
-      const debut = options.cursor && !authorId ? 0 : offset;
-      const resultat = await q.order("created_at", { ascending: false }).order("id", { ascending: false }).range(debut, debut + pageSize - 1);
-      if (compacte && Array.isArray(resultat.data)) resultat.data = resultat.data.map(PassioCartesFil.normaliserLigneDirecte);
-      return resultat;
-    }
+    let { COLONNES, interroger: _interroger } = requetePostsDirecte(offset, authorId, options, pageSize);
     // La variante a réduit les octets, mais a dépassé le seuil de latence du banc.
     const versionner = teteSeq && owner && SUPABASE_URL === "https://fcksxofaelcdmmifnwjo.supabase.co"
       && window.PASSIO_SUPABASE_CIBLE?.testerCartesFil === true
@@ -679,7 +699,25 @@ async function supaLoadPosts(offset = 0, authorId = null, options = {}) {
       return !r.profiles?.is_private && !(typeof postSupprime === "function" && postSupprime(r.id))
         && !projectionHeritageLecture().candidat(r.media_url);
     }
-    let resultat = versionner ? await PassioCartesFil.lire(connues => supa.rpc("fil_cartes_page", { _versions: connues }),
+    // L'anticipation ne vaut que pour la première lecture, avec le même
+    // client, le même compte restauré et le même format de réponse. Une
+    // autre lecture entre-temps doit garder son ordre normal de priorité.
+    const ouverture = options.ouverture;
+    const avance = ouverture?.page;
+    let resultat;
+    if (avance && !versionner && teteSeq === 1 && ouverture.etatLu &&
+        avance.colonnes === COLONNES && avance.generation === cacheGeneration &&
+        avance.extras === window._feedExtraPosts &&
+        avance.boucle === _feedRefreshGeneration && ouverture.reutilisable()) {
+      const recue = await avance.lecture;
+      if (!lectureValide() || !ouverture.courante()) return [];
+      // Une suspension pendant la restauration peut dépasser toute la durée
+      // du lancement. Dans ce cas, relire la page comme à l'ordinaire.
+      const age = recue ? Date.now() - recue.recu : -1;
+      if (age >= 0 && age < 6000 && Array.isArray(recue.reponse?.data) && !recue.reponse.error &&
+          ouverture.reutilisable() && avance.boucle === _feedRefreshGeneration) resultat = recue.reponse;
+    }
+    if (!resultat) resultat = versionner ? await PassioCartesFil.lire(connues => supa.rpc("fil_cartes_page", { _versions: connues }),
       precedentBrut && precedentBrut.owner === owner && precedentBrut.generation === cacheGeneration
         ? precedentBrut.page : null, carteAdmissible) : await _interroger(COLONNES);
     if (versionner && ["PGRST202", "42883", "42501", "PAGE_FIL_INVALIDE"].includes(resultat.error?.code)) {

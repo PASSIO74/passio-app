@@ -158,8 +158,14 @@ const loader = ""
   + "    if (integrite) l.integrity = integrite;\n"
   + "    document.head.appendChild(l);\n"
   + "  }\n"
+  // La liste est désormais dans l'en-tête, après le verrou et la feuille.
+  // Profiter de la lecture du reste du HTML pour télécharger les scripts.
+  // Leur exécution attend toujours le point d'insertion d'origine dans le corps.
+  + "  var bloc = new Promise(function (ok) { window.__passioBlocPret = ok; });\n"
   + "  (window.__gateReady || Promise.resolve()).then(function () {\n"
   + '    scripts.forEach(function (x) { lier("preload", x[0], x[1]); });\n'
+  + "    return bloc;\n"
+  + "  }).then(function () {\n"
   + "    var i = 0, essais = 0;\n"
   + "    (function suivant() {\n"
   + "      if (i === scripts.length) {\n"
@@ -198,7 +204,8 @@ const loader = ""
   + "  }\n"
   + "})();\n"
   + "</script>";
-html = html.slice(0, startMark) + loader + html.slice(endMark + "<!-- BUILD:APP-END -->".length);
+const debutBloc = "<script>window.__passioBlocPret(); delete window.__passioBlocPret;</script>";
+html = html.slice(0, startMark) + debutBloc + html.slice(endMark + "<!-- BUILD:APP-END -->".length);
 html = html.replace(EMOJI_TAG, "<!-- emoji-misc.js + passion-context.js : inclus dans le 9e script (app/app-09-…) -->");
 
 // 2. CSS : EXTERNALISÉ dans dist/styles.css (avant le 2026-07-15 : inline dans le
@@ -297,7 +304,7 @@ const repriseFeuille = ""
   + "})();\n"
   + "  </script>\n";
 html = html.replace(CSS_TAG, "").replace(GATE_TAG, () =>
-  GATE_TAG + "\n" + repriseFeuille + '  <link rel="stylesheet" href="' + cssRef + '" integrity="' + cssIntegrite + '" />');
+  GATE_TAG + "\n" + repriseFeuille + '  <link rel="stylesheet" href="' + cssRef + '" integrity="' + cssIntegrite + '" />\n' + loader);
 
 // 3. Les gardes sont chargés juste après telemetry.js :
 //    - identity-transition observe les POST telemetry_events avant le bloc app ;

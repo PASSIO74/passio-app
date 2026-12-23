@@ -712,9 +712,9 @@ test("le vrai parcours fil utilise le RPC du client courant, sans anciennes list
 for (const mode of ["complete", "compacte"]) {
   test("page " + mode + " : le banc reprend les colonnes, l’en-tête et le tri du vrai chargeur UI", async () => {
     const client = lireSource("js/app-08-ui-modals-tour.js");
-    const chargeur = client.indexOf("async function supaLoadPosts("), debut = client.indexOf("var COLONNES =", chargeur);
-    const fin = client.indexOf("const versionner =", debut);
-    assert.ok(chargeur >= 0 && debut > chargeur && fin > debut, "extraire la requête du chargeur produit, pas une copie de son ordre");
+    const debut = client.indexOf("function requetePostsDirecte(");
+    const fin = client.indexOf("function anticiperPremierePage(", debut);
+    assert.ok(debut >= 0 && fin > debut, "extraire la requête du chargeur produit, pas une copie de son ordre");
     const ordres = [], entetes = {};
     let projection;
     const requete = {
@@ -723,9 +723,10 @@ for (const mode of ["complete", "compacte"]) {
       order(colonne, options) { ordres.push(`${colonne}.${options.ascending ? "asc" : "desc"}`); return this; },
       range() { return { data: [], error: null }; },
     };
-    await runInNewContext(client.slice(debut, fin) + '\n_interroger(COLONNES);', {
+    await runInNewContext(client.slice(debut, fin) + '\nconst q = requetePostsDirecte(0, null, {}, 20); q.interroger(q.COLONNES);', {
       supa: { from: table => { assert.equal(table, "posts"); return requete; } },
-      authorId: null, options: {}, offset: 0, pageSize: 20, compacte: mode === "compacte", PassioCartesFil,
+      SUPABASE_URL: "https://exemple.invalid",
+      PassioCartesFil: { ...PassioCartesFil, lectureCompacteActive: () => mode === "compacte" },
     });
     assert.ok(ordres.length >= 2, "la date seule ne départage pas les créations simultanées");
     const { etat, lire } = filSimule("fil", mode); await lire();

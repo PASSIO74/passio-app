@@ -81,7 +81,7 @@
     if (logoAttendu) logoAttendu.removeEventListener("load", verifierAuRendu);
     logoAttendu = null;
   }
-  function lever(photoComptePrete) {
+  function lever(carteComptePrete) {
     if (leve || quitte || !ecran) return;
     leve = true;
     clearTimeout(minuteur);
@@ -89,9 +89,9 @@
     // Couleurs choisies dans « Affichage » : posées avant de montrer l'application.
     try { if (localStorage.getItem("passio_config") && typeof applyConfig === "function") applyConfig(); } catch (e) {}
     commencerMesure();
-    // Au retour sur un compte, la première carte a déjà été validée et
-    // sa photo décodée dans la frame courante. L'afficher dès cette frame.
-    if (photoComptePrete === true && lecteur) ecran.classList.add("el-direct");
+    // Au retour sur un compte, la première carte est validée à ce rendu
+    // et sa photo éventuelle déjà décodée. L'afficher immédiatement.
+    if (carteComptePrete === true && lecteur) ecran.classList.add("el-direct");
     photo = publications = null;
     lecteur = filInitial = filRecu = teteRecue = null;
     ecran.classList.add("el-fin");
@@ -133,6 +133,36 @@
   function photoDuFil() {
     var carte = carteDuFil();
     return carte && carte.querySelector(".post-media img");
+  }
+  // Une publication texte n'émettra aucun événement de chargement d'image.
+  // Vérifier la carte et son propriétaire au rendu, comme pour une photo.
+  function verifierTexte() {
+    if (!lecteur || photo || !filRecu) return;
+    var carte = carteDuFil();
+    if (!carte) return;
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", verifierTexte, { once: true });
+      return;
+    }
+    var logo = document.getElementById("logoTopbar");
+    if (!logo) return;
+    if (!logo.complete) {
+      logo.addEventListener("load", verifierTexte, { once: true });
+      return;
+    }
+    requestAnimationFrame(function () {
+      if (leve || quitte || document.hidden ||
+          !lecteur || carte !== carteDuFil() || !window.PassioFirstRun || window.PassioFirstRun.estVisiteur() ||
+          !document.documentElement.classList.contains("passio-ui-v2") ||
+          document.querySelector("#landing.active, #feedSkeleton")) return;
+      var texte = carte.querySelector(".post-body");
+      if (texte && texte.textContent.trim() && !carte.querySelector(".post-media, video, audio") &&
+          logo === document.getElementById("logoTopbar") && logo.complete && logo.naturalWidth) lever(true);
+    });
+  }
+  function verifierCarte() {
+    verifierFil();
+    if (!photo) verifierTexte();
   }
   function verifierAuRendu() {
     if (leve || quitte || !photo || !photo.complete || photo.naturalWidth <= 1) return;
@@ -238,7 +268,7 @@
     limitePhoto = Math.min(MAX_MS, maintenant + CONTENU_MS);
     var reste = Math.max(POSE_MS, MAX_MS - maintenant);
     minuteur = setTimeout(apresPose, attendu && !arrive ? Math.min(CONTENU_MS, reste) : POSE_MS);
-    verifierFil();
+    verifierCarte();
   }
   // Une lecture du fil est partie : l'attendre. Appelé PENDANT boot() (supaInit, first-run) ;
   // les chemins sans lecture (landing, session expirée) n'attendent donc rien.
@@ -265,7 +295,7 @@
       teteRecue = _feedPagination;
       // Une reconnexion peut remplacer la carte avant le décodage.
       // Reprendre la photo courante sans repousser le délai de secours.
-      if (arrive && demarre) verifierFil();
+      if (arrive && demarre) verifierCarte();
     }
     if (arrive) return;
     arrive = true;
@@ -273,7 +303,7 @@
     if (!demarre) return;
     clearTimeout(minuteur);
     minuteur = setTimeout(apresPose, POSE_MS);
-    verifierFil();
+    verifierCarte();
   }
 
   window.PassioLancement = { pret: pret, attendre: attendre, contenu: contenu, mesure: function () { return resultat; } };
@@ -299,6 +329,12 @@
   function revenir() {
     if (document.hidden) interrompu = true;
     if (quitte && !document.hidden) { quitte = false; lever(); }
+    // Un changement d'onglet n'émet pas forcément pagehide. Si le décodage
+    // s'est terminé en arrière-plan, reprendre sa vérification dès le retour.
+    else if (!document.hidden && interrompu && demarre && arrive && !leve) {
+      if (photo) verifierAuRendu();
+      else verifierTexte();
+    }
   }
   window.addEventListener("pageshow", revenir);
   document.addEventListener("visibilitychange", revenir);

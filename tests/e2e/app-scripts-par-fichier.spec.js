@@ -203,15 +203,14 @@ function servir() {
         "Content-Type": TYPES[path.extname(f)] || "application/octet-stream",
         "Cache-Control": (nom || rel === "styles.css") ? "public, max-age=31536000, immutable" : "no-store",
       });
-      // ⑤ bis : la page jusqu'au chargeur compris ; ce qui le suit n'arrive que quand le cas
-      // appelle `etat.finDePage()` — un réseau lent, pendant que les scripts sont déjà là.
-      // ⚠️ Le chargeur se repère à sa liste de scripts (`["app/app-01-…`), pas à
-      // `passio:app-ready` : des scripts de l'EN-TÊTE le nomment aussi (telemetry.js…), et
-      // couper après eux retient la page avant même sa feuille de style.
+      // Deux pauses possibles, après le préchargement dans l'en-tête ou
+      // après le signal de démarrage dans le corps de la page (⑤ bis).
       if (rel === "index.html" && etat.retenirFinDePage) {
+        const entete = etat.retenirFinDePage === "entete";
         etat.retenirFinDePage = false;
         const liste = corps.indexOf('["app/app-01-');
-        const coupe = corps.indexOf("</script>", liste) + "</script>".length;
+        const signal = corps.indexOf("window.__passioBlocPret()", liste);
+        const coupe = corps.indexOf("</script>", entete ? liste : signal) + "</script>".length;
         etat.coupe = { liste, coupe, chargeursAvant: corps.subarray(0, coupe).toString().split('["app/app-01-').length - 1, finDePage: corps.subarray(coupe).toString() };
         res.write(corps.subarray(0, coupe));
         let liberee = false;
@@ -372,6 +371,20 @@ test.describe("sans worker : l'ordre, le parallélisme, la reprise, l'arrêt", (
     await page.waitForFunction(() => window.__appPrete && window._supaReal === true);
     expect(sdk(), "le script réutilise le préchargement, sans deuxième transfert").toHaveLength(1);
     expect(await page.evaluate(() => window.__ordre)).toEqual([...nomsA(), "ready"]);
+  });
+
+  test("les 9 téléchargements débutent dans l'en-tête, l'exécution attend le corps", async ({ page }) => {
+    etat.retenirFinDePage = "entete";
+    try {
+      await page.goto(adresse(), { waitUntil: "commit" });
+      await expect.poll(() => requetesApp().length, { timeout: 15000 }).toBe(9);
+      expect(await page.evaluate(() => [document.body === null, window.__ordre, typeof boot])).toEqual([true, [], "undefined"]);
+    } finally {
+      if (etat.finDePage) etat.finDePage();
+    }
+    await page.waitForFunction(() => window.__appPrete === true);
+    expect(await page.evaluate(() => window.__ordre)).toEqual([...nomsA(), "ready"]);
+    expect(requetesApp()).toHaveLength(9);
   });
 
   test("① 9 scripts téléchargés en parallèle, exécutés dans l'ordre du bloc — même quand le premier arrive en dernier", async ({ page }) => {

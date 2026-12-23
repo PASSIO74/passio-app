@@ -3131,10 +3131,13 @@ var passioMediaProteges = (function () {
   function pret(element) { return element && element.getAttribute("data-pmp-epoch") === String(epoch) && /^blob:/.test(element.getAttribute("src") || ""); }
   function chargerVisuel(el,attribut){
     var src=el._pmpReferences&&el._pmpReferences[attribut],capture=epoch;
-    if(!src||!local(src)||!proche(el))return;
+    if(!src)return;
+    // Au retour sur l'onglet, ne mesurer que les visuels encore à charger.
     if(el.getAttribute("data-pmp-epoch")===String(epoch)&&/^blob:/.test(el.getAttribute(attribut)||""))return;
-    var cle=String(epoch)+":"+src;el._pmpChargements=el._pmpChargements||{};
-    if(el._pmpChargements[attribut]===cle)return;el._pmpChargements[attribut]=cle;
+    var cle=String(epoch)+":"+src;
+    if(el._pmpChargements&&el._pmpChargements[attribut]===cle)return;
+    if(!local(src)||!proche(el))return;
+    el._pmpChargements=el._pmpChargements||{};el._pmpChargements[attribut]=cle;
     charger(src,"image",el,attribut).then(function(u){
       if(el.isConnected&&capture===epoch&&el._pmpReferences&&el._pmpReferences[attribut]===src){
         el.setAttribute(attribut,u);if(el._pmpEssais)delete el._pmpEssais[attribut];delete el._pmpEvince;enAttente.delete(el);

@@ -76,6 +76,51 @@ for (const [ancre, lent] of [["", false], ["#messages", false], ["", true], ["#m
   });
 }
 
+for (const cas of ["succès", "refus", "suspension"]) {
+  test("réouverture, lecture anticipée du fil avant restauration, " + cas, async ({ context }) => {
+    const serveur = new FauxServeur();
+    serveur.compte(A, "alice_ouverture");
+    const brancher = serveur.brancher.bind(serveur);
+    let lectures = 0, avantRestauration;
+    serveur.brancher = async page => {
+      await brancher(page);
+      const estTete = r => {
+        const url = new URL(r.url());
+        return r.method() === "GET" && url.pathname === "/rest/v1/posts" && !url.searchParams.has("author_id");
+      };
+      const premiere = page.waitForResponse(r => estTete(r.request()), { timeout: 5000 }).catch(() => null);
+      await page.route(/supabase\.co\/rest\/v1\/posts\?/, async route => {
+        if (!estTete(route.request())) return route.fallback();
+        lectures++;
+        if (lectures === 1 && cas === "refus") return route.fulfill({ status: 403, json: { message: "Refus" } });
+        return route.fulfill({ json: [{ id: "page_" + lectures, author_id: A, content: "Bonjour",
+          passion_id: "musique", created_at: new Date().toISOString(), is_reel: false }] });
+      });
+      await page.route(/supabase\.co\/rest\/v1\/user_state/, async route => {
+        if (route.request().method() !== "GET" || avantRestauration) return route.fallback();
+        const reponse = await premiere;
+        if (reponse) await reponse.finished();
+        avantRestauration = await page.evaluate(async cas => {
+          // Laisser le SDK lire la réponse avant de simuler la reprise de l'app.
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          if (cas === "suspension") {
+            const horloge = Date.now;
+            Date.now = () => horloge() + 10000;
+          }
+          return { sequence: _feedTeteSeq, affichee: !!document.querySelector('[data-postid="page_1"]') };
+        }, cas);
+        avantRestauration.reponse = !!reponse;
+        return route.fallback();
+      });
+    };
+    const { page } = await ouvrirCompte(context, serveur, A, { nom: "alice_ouverture" });
+    expect(avantRestauration).toEqual({ sequence: 0, affichee: false, reponse: true });
+    const attendue = cas === "succès" ? 1 : 2;
+    await expect(page.locator('#feedList .post[data-postid="page_' + attendue + '"]').first()).toBeVisible();
+    expect(lectures).toBe(attendue);
+  });
+}
+
 test("réouverture du compte, le profil est à jour dès sa première ouverture", async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
   try {

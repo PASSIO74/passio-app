@@ -108,6 +108,44 @@ async function filCompte(page, debutBoot) {
   }, A);
 }
 
+for (const cas of ["texte", "changement de compte", "photo ajoutée"]) {
+  test("réouverture sur du texte sans délai artificiel, " + cas, async ({ page }) => {
+    await filCompte(page);
+    await page.evaluate(cas => {
+      const carte = document.querySelector(".post");
+      carte.innerHTML = '<div class="post-body">Bonjour</div>';
+      state.supabasePosts = [{ id: "reelle_1", type: "text" }];
+      window._feedTeteDerniereServie++;
+      PassioLancement.contenu();
+      if (cas === "changement de compte") localStorage.setItem("passio_uid", "autre");
+      if (cas === "photo ajoutée") carte.insertAdjacentHTML("beforeend", '<div class="post-media"><img></div>');
+    }, cas);
+    await page.clock.runFor(64);
+    expect(await page.locator("#ecranLancement.el-fin.el-direct").count()).toBe(cas === "texte" ? 1 : 0);
+  });
+}
+
+test("retour sur un onglet dont la première photo est prête depuis le passage en arrière-plan", async ({ page }) => {
+  await filCompte(page);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    state.supabasePosts = [{ id: "reelle_1" }];
+    window._feedTeteDerniereServie++;
+    document.getElementById("photo").decode = () => Promise.resolve();
+    PassioLancement.contenu();
+  });
+  await page.clock.runFor(64);
+  expect(await page.locator("#ecranLancement.el-fin").count()).toBe(0);
+  await page.evaluate(() => {
+    delete document.hidden;
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await page.clock.runFor(64);
+  expect(await page.locator("#ecranLancement.el-fin.el-direct").count()).toBe(1);
+  expect(await page.evaluate(() => PassioLancement.mesure())).toBeNull();
+});
+
 test("compte de retour, photo prête et stories reçues, le logo se lève au rendu", async ({ page }) => {
   await filCompte(page);
   await page.clock.runFor(100);
