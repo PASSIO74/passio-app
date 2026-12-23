@@ -295,6 +295,30 @@ test.describe("sans worker : l'ordre, le parallélisme, la reprise, l'arrêt", (
   test.use({ serviceWorkers: "block" });
   test.beforeEach(async ({ page }) => { await sansDonneesDistantes(page); });
 
+  test("le verrou précède la feuille et reste fermé pendant sa panne puis sa reprise", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("passio_gate_actif", "1"));
+    let liberer, demandes = 0;
+    const retenue = new Promise((ok) => { liberer = ok; });
+    await page.route(/\/styles\.css\?v=/, async (route) => {
+      if (++demandes > 1) return route.continue();
+      await retenue;
+      await route.fulfill({ status: 503, body: "", headers: { "Cache-Control": "no-store" } });
+    });
+    try {
+      await page.goto(adresse(), { waitUntil: "commit" });
+      await page.waitForFunction(() => document.querySelector('link[rel="stylesheet"][integrity]') !== null, null, { polling: 50 });
+      expect(await page.evaluate(() => document.documentElement.classList.contains("passio-locked") &&
+        window.__gateReady instanceof Promise && !window.__appPrete)).toBe(true);
+      expect(requetesApp()).toHaveLength(0);
+    } finally { liberer(); }
+    await expect(page.locator("#passioGate")).toBeVisible();
+    await expect(page.locator(".app-shell")).toBeHidden();
+    await expect.poll(() => page.evaluate(() => window.__feuille.map(e => [e.type, e.empreinte])))
+      .toEqual([["error", true], ["load", false], ["load", true]]);
+    expect(requetesApp()).toHaveLength(0);
+    expect(referencesManquantes()).toEqual([]);
+  });
+
   test("le SDK Supabase se télécharge après le code, en parallèle du bloc, et ne tourne qu'au démarrage", async ({ page }) => {
     const sdk = () => etat.journal.filter((r) => /^js\/vendor\/supabase-js-[\d.]+\.js$/.test(r.rel));
     await page.addInitScript(() => {

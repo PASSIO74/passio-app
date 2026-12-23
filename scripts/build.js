@@ -205,8 +205,9 @@ html = html.replace(EMOJI_TAG, "<!-- emoji-misc.js + passion-context.js : inclus
 //    HTML). index.html est servi en no-store → les ~230 Ko de CSS inline étaient
 //    re-téléchargés À CHAQUE visite. Externalisé avec cache-busting par contenu
 //    (?v=<hash>, cf. _headers : /styles.css immutable), il n'est téléchargé qu'une
-//    fois par version — et le <link> reste dans les premiers octets du HTML, donc
-//    découvert immédiatement par le preload-scanner (pas de flash sans style).
+//    fois par version. Dans la page compilée les autres scripts du <head>
+//    deviennent du texte inline. Placer la reprise et le lien juste après le
+//    verrou d'accès évite d'attendre tous ces octets avant de demander la CSS.
 //    ⚠️ LA FEUILLE PORTE L'EMPREINTE `integrity` (sha384) DE SES OCTETS SERVIS, ET UNE
 //    REPRISE (2026-11-10). Le cas des 9 scripts (étape 1), pour la feuille : Netlify
 //    ignore le `?v=`, et pendant un retour arrière de C vers A
@@ -242,7 +243,10 @@ html = html.replace(EMOJI_TAG, "<!-- emoji-misc.js + passion-context.js : inclus
 //    moteurs. Contrôle des octets servis, et de la présence de la reprise :
 //    scripts/verifier-integrite-app.js.
 const CSS_TAG = '  <link rel="stylesheet" href="styles.css" />';
-if (!html.includes(CSS_TAG)) throw new Error("Tag <link styles.css> introuvable dans index.html");
+const GATE_TAG = '  <script src="js/access-gate.js"></script>';
+if (html.split(CSS_TAG).length !== 2 || html.split(GATE_TAG).length !== 2 || html.indexOf(GATE_TAG) > html.indexOf(CSS_TAG)) {
+  throw new Error("Un seul verrou d'accès, suivi d'une seule feuille styles.css, attendu dans index.html");
+}
 const css = read("styles.css");
 const cssHash = crypto.createHash("sha1").update(css).digest("hex").slice(0, 10);
 const cssRef = "styles.css?v=" + cssHash;
@@ -292,7 +296,8 @@ const repriseFeuille = ""
   + "  }, true);\n"
   + "})();\n"
   + "  </script>\n";
-html = html.replace(CSS_TAG, () => repriseFeuille + '  <link rel="stylesheet" href="' + cssRef + '" integrity="' + cssIntegrite + '" />');
+html = html.replace(CSS_TAG, "").replace(GATE_TAG, () =>
+  GATE_TAG + "\n" + repriseFeuille + '  <link rel="stylesheet" href="' + cssRef + '" integrity="' + cssIntegrite + '" />');
 
 // 3. Les gardes sont chargés juste après telemetry.js :
 //    - identity-transition observe les POST telemetry_events avant le bloc app ;
