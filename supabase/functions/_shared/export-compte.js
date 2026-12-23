@@ -31,9 +31,13 @@ export const EXCLUS_EXPORT = new Set([
   "cdv_live_collaborators.added_by",
 ]);
 
-/** Les couples (table, colonne) exportés, dérivés de la liste de purge. */
+/** Exportées sans être purgées (2026-12-23) : une place payée est une pièce comptable qui survit au compte, et le
+ *  compte Stripe de l'organisateur part seul avec le profil. */
+export const EN_PLUS_DE_LA_PURGE = [["event_paiements", "user_id"], ["paiement_comptes", "user_id"]];
+
+/** Les couples (table, colonne) exportés : la liste de purge, moins ce qui est à autrui, plus ce qu'elle ne purge pas. */
 export function tablesExport() {
-  return TABLES_COMPTE.filter(([t, c]) => !EXCLUS_EXPORT.has(t + "." + c));
+  return TABLES_COMPTE.filter(([t, c]) => !EXCLUS_EXPORT.has(t + "." + c)).concat(EN_PLUS_DE_LA_PURGE);
 }
 
 export const PAGE = 1000;

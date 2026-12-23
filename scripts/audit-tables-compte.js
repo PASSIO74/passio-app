@@ -65,8 +65,8 @@ const EXCEPTIONS = {
   // Croissance (2026-11-01) : la base l'emporte elle-même avec le compte.
   "activite_jour.uid": "clé étrangère vers auth.users ON DELETE CASCADE (migration_croissance_2026-11-01.sql) : la ligne part avec le compte, sans passer par la purge",
   // Paiements (2026-12-21, migration_paiements_stripe_2026-12-21.sql).
-  "paiement_comptes.user_id": "clé étrangère vers profiles ON DELETE CASCADE : la ligne (l'identifiant du compte Stripe de l'organisateur) part avec le profil, sans passer par la purge ; le compte Stripe lui-même appartient à l'organisateur, chez Stripe",
-  "event_paiements.user_id": "pièce comptable d'une place payée (montant, commission, références Stripe) : conservation légale de dix ans (Code de commerce, art. L123-22), RGPD art. 17-3-b — elle survit au compte, sans nom ni contenu ; à inclure dans l'export du compte (suite à écrire)",
+  "paiement_comptes.user_id": "clé étrangère vers profiles ON DELETE CASCADE : la ligne (l'identifiant du compte Stripe de l'organisateur) part avec le profil, sans passer par la purge ; le compte Stripe lui-même appartient à l'organisateur, chez Stripe ; exportée (EN_PLUS_DE_LA_PURGE)",
+  "event_paiements.user_id": "pièce comptable d'une place payée (montant, commission, références Stripe) : conservation légale de dix ans (Code de commerce, art. L123-22), RGPD art. 17-3-b — elle survit au compte, sans nom ni contenu ; exportée (EN_PLUS_DE_LA_PURGE, export-compte.js)",
   // E-08 (2026-11-03, migration_signalements_preuves_2026-11-03.sql) : la copie
   // du message signalé. La purger avec le compte de son AUTEUR rendrait à
   // celui-ci le pouvoir d'effacer la preuve que la table existe pour garder —
