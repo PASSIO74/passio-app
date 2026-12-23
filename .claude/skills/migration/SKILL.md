@@ -24,12 +24,12 @@ description: "Crée et applique une migration SQL Supabase en prod : nouvelle ta
    - **Une migration qui casse l'ANCIEN client** (table retirée d'une publication, colonne retirée, RPC renommée…) : l'ordre s'INVERSE — le client en ligne d'abord, la migration ensuite (étape 7 avant l'étape 3). Le déclarer dans l'en-tête par `-- PREREQUIS-CLIENT: <motif>` (une chaîne que le bundle servi doit porter) : `appliquer-migration.mjs` refuse alors la production tant que le client servi ne la porte pas.
    - **Fonctions de visibilité** : si ça touche du contenu privé, réutiliser `post_is_visible` / `can_edit_post` (SECURITY DEFINER) plutôt que de dupliquer la logique.
 
-3. **Appliquer en prod** — DDL, donc **ni le canal ① (lecture seule, il refuserait) ni le canal ②** : canal ③ d'ADR-012, chemins A et B de `docs/APPLIQUER_MIGRATION_PASSIONS.md`.
-   - **Chemin A**, depuis un poste :
-     ```
-     psql "$DATABASE_URL" -f migrations/migration_<nom>.sql
-     ```
-   - **Chemin B**, tableau de bord Supabase : *Project → SQL Editor → New query*, coller le fichier, **Run** (y compris pour un one-shot).
+3. **Appliquer : la copie de test d'abord, puis la prod, d'un seul geste** — DDL, donc **ni le canal ① (lecture seule, il refuserait) ni le canal ②** : canal ③ d'ADR-012, depuis un poste, la revue et l'attestation faites (`.passio/migrations/README.md`) :
+   ```
+   node scripts/appliquer-migration.mjs migrations/migration_<nom>.sql --projet njkiyoklssvefstljemx
+   ```
+   La copie refuse, ou un contrôle y est rouge → la prod ne reçoit rien. Le fichier est UNE transaction rejouable, finie par un tableau de verdict (`select … as controle, … as valeur`).
+   L'éditeur SQL du tableau de bord et `psql` ne passent PAS par la copie (un retour arrière sans tableau de verdict, par exemple) : la remettre à niveau ensuite (`docs/STAGING.md`).
 
 4. **Vérifier** que c'est bien passé — re-query `information_schema` / `pg_policies` / `pg_publication_tables` par le canal ① (`execute_sql`).
 

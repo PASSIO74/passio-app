@@ -23,7 +23,8 @@ tant que le contenu EXACT du fichier n'est pas attesté ici.
   refuse en nommant les deux empreintes. Une revue postérieure ne répare pas
   l'ordre des gestes ;
 - une attestation ne vaut **que pour les cibles qu'elle nomme**. Attester pour
-  le staging n'attese pas la production ;
+  le staging n'atteste pas la production. L'inverse, si : un contenu relu pour la
+  production passe d'abord par la copie de test (ci-dessous) ;
 - `pr`, `relecteur`, `revue_le` et `source` sont **obligatoires** : une
   attestation sans origine n'atteste rien, et l'outil la refuse.
 
@@ -73,6 +74,35 @@ de sa propre empreinte. Il se joue donc à l'éditeur SQL du tableau de bord
 (canal ③), puis il se MESURE au canal ① : la migration donne, dans son en-tête,
 l'état d'arrivée attendu.
 
+## La copie de test d'abord, la production ensuite (2026-12-22)
+
+Visé sur la production, `appliquer-migration.mjs` franchit toute la barrière, joue
+la migration sur la copie de test, lit son verdict, et ne continue que s'il est
+vert. Un seul geste, et la revue n'a que la production à nommer
+(`cible: njkiyoklssvefstljemx`). Codes de sortie : 0, appliquée ; 1, la production
+l'a reçue, ou peut-être, et son état est à lire ; 2, elle n'a rien reçu.
+
+- **La copie refuse, un contrôle y est rouge, ou sa réponse se perd** : rien ne
+  part vers la production. L'outil dit si la copie a du retard (la remettre à
+  niveau, puis relancer) ou si le refus vient de la migration.
+- **Un changement qui ne touche que des lignes** (réparation, message, lot de
+  passions) va droit à la production : il vise des comptes que la copie n'a pas.
+- **Relancer après un refus de la production** ne rejoue pas la copie si ce
+  contenu est la dernière chose qu'elle a reçue, contrôles verts.
+- **`--sans-copie "<raison>"`** la saute : la copie ne répond plus, son rouge ne
+  tient qu'à elle, ou un retour arrière n'attend pas. La raison reste au journal
+  de la production (`attestation.copie`), et la copie est alors à remettre à niveau.
+- **L'éditeur SQL et `psql` ne passent pas par elle** : même suite.
+- ⚠️ **L'outil est celui du dossier d'où il est lancé.** Un lanceur du Bureau extrait
+  la branche de sa PR : partie de `main` avant #1381, elle porte l'ancien outil et va
+  encore droit à la production, sans le dire. La mettre à jour de `main` d'abord. Visé
+  sur la production, l'outil à jour affiche toujours une ligne « trajet : … ».
+- Une tâche planifiée qui appelle un projet (`net.http`, Vault) est retirée de la
+  copie aussitôt posée : elle y ferait doublon.
+- Un contrôle d'empreinte de fonction s'écrit `md5(replace(prosrc, chr(13), ''))` :
+  la production porte des fonctions en CRLF que la copie a en LF. Sans le
+  `replace`, la copie refuserait à tort.
+
 ## Appliquer depuis le poste (Windows, PowerShell)
 
 Le script lit le fichier, l'attestation et la revue **dans le clone où il est
@@ -101,9 +131,9 @@ de travail** : le 06/11 (C-02), un bloc qui l'a fait a basculé sur `main` le
 travail non commité d'une autre session — rien n'était perdu, mais elle n'était
 plus sur sa branche (`docs/journal/serveur-securite-base.md`, C-02).
 
-## Éprouver une migration avant la production
+## Faire tourner les suites sur une migration avant la production
 
-Le job « Suites production (comptes réels) » vise le **staging**, jamais la production : le relancer après une application en production ne prouve rien. Pour éprouver une migration en conditions réelles, attester aussi `fcksxofaelcdmmifnwjo` (la revue doit nommer cette cible), l'y appliquer, puis laisser ce job tourner sur la tête de la PR. Fait pour R25 le 04/11. Le staging a dérivé (`docs/STAGING.md`) : un contrôle de publication de son verdict peut y dire ECHEC sans défaut de la migration.
+La copie la reçoit juste avant la production : aucune suite n'a le temps d'y tourner. Le job « Suites production (comptes réels) » vise le **staging**, jamais la production : le relancer après une application en production ne prouve rien. Pour éprouver une migration en conditions réelles, attester aussi `fcksxofaelcdmmifnwjo` (la revue doit nommer cette cible), l'y appliquer seule (`--projet fcksxofaelcdmmifnwjo`), puis laisser ce job tourner sur la tête de la PR. Fait pour R25 le 04/11. Le même contenu, visé ensuite sur la production, n'y est pas rejoué tant que rien d'autre n'est passé sur la copie.
 
 ⚠️ **Une migration à prérequis client (règle ④), une fois au staging, y fait rougir toute PR dont la base précède ce client** : la suite teste l'ancien client contre la base migrée. Vécu le 2026-11-04 : deux rouges de `multi-comptes` sur #709, le second sur un run créé 14 minutes après la fusion du client, encore fusionné sur l'ancienne base. Avant de chercher un défaut, lire `HEAD is now at … into <base>` dans le journal du job. Le remède est une relance sur une base à jour ; `gh run rerun` garde la fusion du run d'origine. Appliquer au staging juste avant de fusionner le client, pas avant.
 
