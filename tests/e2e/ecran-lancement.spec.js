@@ -80,6 +80,72 @@ for (const ordre of ["lecture puis boot", "boot puis lecture"]) {
   });
 }
 
+async function filCompte(page) {
+  // Origine locale pour disposer du stockage de session dans la page synthétique.
+  await page.route("**/test-compte", route => route.fulfill({ contentType: "text/html", body: "<html></html>" }));
+  await page.goto("/test-compte");
+  await filInvite(page);
+  await page.evaluate((uid) => {
+    window.MY_UID = window._uidProprietaireEtat = uid;
+    localStorage.setItem("passio_uid", uid);
+    window._supaReal = window._etatCompteCharge = true;
+    window._accountPurged = false;
+    window._peutPousserEtat = window._compteAuthReel = () => true;
+    window.PassioFirstRun.estVisiteur = () => false;
+    document.getElementById("frWelcome").remove();
+    window.state = { supabasePosts: [{ id: "reelle_1" }] };
+    PassioLancement.attendre();
+    PassioLancement.pret();
+  }, A);
+}
+
+test("compte de retour, photo prête et stories reçues, le logo se lève au rendu", async ({ page }) => {
+  await filCompte(page);
+  await page.clock.runFor(100);
+  expect(await page.locator("#ecranLancement.el-fin").count()).toBe(0);
+  await page.evaluate(() => {
+    state.supabasePosts = [{ id: "reelle_1" }];
+    PassioLancement.contenu();
+  });
+  await page.clock.runFor(64);
+  expect(await page.locator("#ecranLancement.el-fin").count()).toBe(1);
+});
+
+for (const cas of ["ancien fil", "compte changé", "restauration en attente", "exemple", "purge"]) {
+  test("réouverture prudente du compte, " + cas, async ({ page }) => {
+    await filCompte(page);
+    await page.evaluate((cas) => {
+      if (cas === "restauration en attente") window._peutPousserEtat = () => false;
+      if (cas !== "ancien fil") state.supabasePosts = [{ id: "reelle_1", _source: cas === "exemple" ? "seed" : "supabase" }];
+      PassioLancement.contenu();
+      if (cas === "compte changé") localStorage.setItem("passio_uid", "autre");
+      if (cas === "purge") window._accountPurged = true;
+    }, cas);
+    await page.clock.runFor(320);
+    expect(await page.locator("#ecranLancement.el-fin").count()).toBe(0);
+    await page.clock.runFor(30);
+    expect(await page.locator("#ecranLancement.el-fin").count()).toBe(1);
+  });
+}
+
+test("page encore en lecture, les commandes ont le temps de se poser avant le fondu", async ({ page }) => {
+  await filInvite(page);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "readyState", { configurable: true, value: "loading" });
+    document.documentElement.classList.remove("passio-ui-v2");
+    PassioLancement.pret();
+  });
+  await page.clock.runFor(500);
+  expect(await page.locator("#ecranLancement.el-fin").count()).toBe(0);
+  await page.evaluate(() => {
+    delete document.readyState;
+    document.addEventListener("DOMContentLoaded", () => document.documentElement.classList.add("passio-ui-v2"), { once: true });
+    document.dispatchEvent(new Event("DOMContentLoaded"));
+  });
+  await page.clock.runFor(64);
+  expect(await page.locator(".passio-ui-v2 #ecranLancement.el-fin").count()).toBe(1);
+});
+
 test("visiteur, la carte change avant le rendu : conserver le délai de secours", async ({ page }) => {
   await filInvite(page);
   await page.evaluate(() => {

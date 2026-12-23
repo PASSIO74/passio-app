@@ -27,6 +27,7 @@
   var leve = false, quitte = false, minuteur = null;
   var attendu = false, arrive = false, demarre = false;
   var publications = null, photo = null;
+  var lecteur = null, filInitial = null, filRecu = null;
 
   function retirer() {
     if (ecran && ecran.parentNode) ecran.parentNode.removeChild(ecran);
@@ -39,18 +40,39 @@
     clearTimeout(minuteur);
     if (photo) photo.removeEventListener("load", verifierAuRendu);
     photo = publications = null;
+    lecteur = filInitial = filRecu = null;
     // Couleurs choisies dans « Affichage » : posées avant de montrer l'application.
     try { if (localStorage.getItem("passio_config") && typeof applyConfig === "function") applyConfig(); } catch (e) {}
     ecran.classList.add("el-fin");
     setTimeout(retirer, FONDU_MS + 40);
   }
 
-  // Visiteur uniquement. Au second rendu, le fil n'anime plus ses cartes.
-  // Si la première photo publique est déjà prête, ne pas refaire les 340 ms
+  // Au second rendu, le fil n'anime plus ses cartes.
+  // Si la première photo est déjà prête, ne pas refaire les 340 ms
   // d'attente. La pose habituelle reste armée, même si l'image échoue.
+  function compteCourant() {
+    try {
+      if (window._supaReal && typeof _compteAuthReel === "function" && _compteAuthReel() &&
+          !_accountPurged && typeof state !== "undefined" && state && _uidProprietaireEtat === MY_UID &&
+          localStorage.getItem("passio_uid") === MY_UID) return MY_UID;
+    } catch (e) {}
+    return null;
+  }
+  function comptePret() {
+    return lecteur && lecteur === compteCourant() && window._etatCompteCharge &&
+      typeof _peutPousserEtat === "function" && _peutPousserEtat() &&
+      filRecu && filRecu === state.supabasePosts;
+  }
   function photoDuFil() {
     var carte = document.querySelector("#screen-feed.active #feedList:not(.feed-intro) .post");
-    if (!carte || !publications.has(carte.dataset.postid)) return null;
+    if (!carte) return null;
+    var id = carte.dataset.postid;
+    if (!id) return null;
+    if (lecteur) {
+      if (!comptePret() || !filRecu.some(function (p) {
+        return p && p.id === id && p._source !== "seed";
+      })) return null;
+    } else if (!publications || !publications.has(id)) return null;
     return carte.querySelector(".post-media img");
   }
   function verifierAuRendu() {
@@ -65,19 +87,33 @@
     requestAnimationFrame(function () {
       if (leve || quitte || document.hidden || !photo || !photo.complete || photo.naturalWidth <= 1) return;
       if (photo.currentSrc !== src) return;
-      if (!window.PassioFirstRun || !window.PassioFirstRun.estVisiteur() || photoDuFil() !== photo) return;
+      if (!window.PassioFirstRun || photoDuFil() !== photo) return;
+      if (lecteur ? window.PassioFirstRun.estVisiteur() :
+          !window.PassioFirstRun.estVisiteur() || !document.getElementById("frWelcome")) return;
       if (!document.documentElement.classList.contains("passio-ui-v2") ||
-          !document.getElementById("frWelcome") || document.querySelector("#landing.active, #feedSkeleton")) return;
+          document.querySelector("#landing.active, #feedSkeleton")) return;
       var logo = document.getElementById("logoTopbar");
       if (logo && logo.complete && logo.naturalWidth) lever();
     });
   }
-  function verifierFilInvite() {
-    if (!attendu || !publications || leve || quitte) return;
+  function verifierFil() {
+    if (!attendu || (!publications && !filRecu) || leve || quitte) return;
     photo = photoDuFil();
     if (!photo) return;
     if (photo.complete) verifierAuRendu();
     else photo.addEventListener("load", verifierAuRendu, { once: true });
+  }
+
+  // Sur une page encore en cours de lecture, la barre peut attendre
+  // DOMContentLoaded. Laisser ses gestionnaires finir avant le fondu,
+  // sans dépasser la borne de secours si un fichier manque.
+  function apresPose() {
+    if (leve || quitte || !ecran) return;
+    if (document.readyState !== "loading" || performance.now() >= MAX_MS) { lever(); return; }
+    minuteur = setTimeout(lever, MAX_MS - performance.now());
+    document.addEventListener("DOMContentLoaded", function () {
+      requestAnimationFrame(lever);
+    }, { once: true });
   }
 
   // boot() est fini (app-09).
@@ -86,21 +122,32 @@
     demarre = true;
     clearTimeout(minuteur);
     var reste = Math.max(POSE_MS, MAX_MS - performance.now());
-    minuteur = setTimeout(lever, attendu && !arrive ? Math.min(CONTENU_MS, reste) : POSE_MS);
-    verifierFilInvite();
+    minuteur = setTimeout(apresPose, attendu && !arrive ? Math.min(CONTENU_MS, reste) : POSE_MS);
+    verifierFil();
   }
   // Une lecture du fil est partie : l'attendre. Appelé PENDANT boot() (supaInit, first-run) ;
   // les chemins sans lecture (landing, session expirée) n'attendent donc rien.
-  function attendre() { if (!demarre) attendu = true; }
+  function attendre() {
+    if (demarre || attendu || leve || !ecran) return;
+    attendu = true;
+    lecteur = compteCourant();
+    if (lecteur) filInitial = state.supabasePosts;
+  }
   // Elle est rentrée (ou a échoué) et elle est peinte.
   function contenu(idsPublics) {
     if (arrive || leve || !ecran) return;
     arrive = true;
     publications = idsPublics;
+    // supaInit signale ici le retour des stories ET des publications.
+    // La liste en mémoire au départ ne suffit jamais à lever le logo.
+    if (lecteur && !idsPublics && lecteur === compteCourant() &&
+        Array.isArray(state.supabasePosts) && state.supabasePosts !== filInitial) {
+      filRecu = state.supabasePosts;
+    }
     if (!demarre) return;
     clearTimeout(minuteur);
-    minuteur = setTimeout(lever, POSE_MS);
-    verifierFilInvite();
+    minuteur = setTimeout(apresPose, POSE_MS);
+    verifierFil();
   }
 
   window.PassioLancement = { pret: pret, attendre: attendre, contenu: contenu };
