@@ -195,6 +195,25 @@ test("le plafond glissant du détail conserve les gestes isolés et toutes les m
   expect(r).toEqual({ lots: [[12, 21, 21], [6, 42, 42], [3, 63, 63]], lignes: 22, fin: 125 });
 });
 
+test("une trame non annulable ne redémarre jamais une deuxième boucle au retour", async ({ page }) => {
+  await bancDefilement(page);
+  const boucles = await page.evaluate(() => {
+    const compte = [];
+    for (const annuler of [undefined, () => { throw new Error("annulation impossible"); }]) {
+      window.cancelAnimationFrame = annuler;
+      geste(20, 6);
+      Object.defineProperty(document, "hidden", { configurable: true, value: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+      // Reprendre avant que le navigateur n'ait exécuté l'ancien rappel.
+      Object.defineProperty(document, "hidden", { configurable: true, value: false });
+      defiler();
+      compte.push(avancer(20), avancer(20), avancer(100));
+    }
+    return compte;
+  });
+  expect(boucles).toEqual([1, 1, 0, 1, 1, 0]);
+});
+
 test("la photo de sortie survit à une erreur de fermeture du défilement", async ({ page }) => {
   await bancDefilement(page);
   const erreurs = [];

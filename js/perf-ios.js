@@ -218,7 +218,7 @@
   // laisse une courte marge entre deux événements. La période immobile en fin
   // de geste ne doit ni gonfler les FPS ni entretenir une boucle de rendu.
   var scrolling = false, dureeGeste = 0, tLastFrame = 0, tLastScrollEvt = 0;
-  var rafScroll = null, deplace = false, finGeste = 0, imagesGeste = 0, saccadesGeste = 0;
+  var rafScroll = null, boucleScroll = null, deplace = false, finGeste = 0, imagesGeste = 0, saccadesGeste = 0;
   var trameEnAttente = 0, nbGestes = 0, duree = 0, images = 0, saccades = 0;
   var ecranLot = "";
   // Fenêtre glissante par onglet, bornée à douze instants. Garder les gestes
@@ -241,7 +241,10 @@
   function terminerGeste(sortie) {
     if (scrolling) {
       scrolling = false;
-      if (rafScroll !== null && W.cancelAnimationFrame) W.cancelAnimationFrame(rafScroll);
+      boucleScroll = null;
+      try {
+        if (rafScroll !== null && W.cancelAnimationFrame) W.cancelAnimationFrame(rafScroll);
+      } catch (e) { /* un éventuel rappel tardif est déjà neutralisé */ }
       rafScroll = null;
       if (dureeGeste > 0) {
         nbGestes++;
@@ -300,7 +303,7 @@
     trameEnAttente = !deplace && delta > 50 ? delta : 0;
     deplace = false;
     tLastFrame = t;
-    rafScroll = W.requestAnimationFrame(frameTick);
+    rafScroll = W.requestAnimationFrame(boucleScroll);
   }
   function onScroll() {
     if (document.hidden || !W.requestAnimationFrame) return;
@@ -322,7 +325,12 @@
     ecranLot = ecran;
     finGeste = dureeGeste = imagesGeste = saccadesGeste = trameEnAttente = 0;
     scrolling = true; tLastFrame = tLastScrollEvt;
-    rafScroll = W.requestAnimationFrame(frameTick);
+    // Un rappel suspendu peut survivre au changement d’écran. Une seule
+    // fonction par geste, sans allocation supplémentaire à chaque trame.
+    boucleScroll = function trameDuGeste() {
+      if (boucleScroll === trameDuGeste) frameTick();
+    };
+    rafScroll = W.requestAnimationFrame(boucleScroll);
   }
   (function attachScroll() {
     var opts = false;
