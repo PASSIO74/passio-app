@@ -114,6 +114,33 @@ test("réouverture du compte après un échec de lecture, nouvel essai avant le 
   } finally { await ctx.close(); }
 });
 
+test("réouverture du compte, une restauration exigée entre les deux lectures ne fige pas le fil", async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  try {
+    const serveur = new FauxServeur();
+    serveur.compte(A, "alice_ouverture");
+    const { page } = await ouvrirCompte(ctx, serveur, A, { nom: "alice_ouverture" });
+    await page.waitForFunction(() => window._supaInitTerminee, null, { timeout: 30000 });
+    const lectures = [];
+    page.on("request", r => {
+      const nom = new URL(r.url()).pathname.split("/").pop();
+      if (r.method() === "GET" && ["user_state", "stories"].includes(nom)) lectures.push(nom);
+    });
+    const reprise = await page.evaluate(async () => {
+      const ouverture = preparerReouverture();
+      if (!ouverture) throw Error("Réouverture indisponible");
+      ouverture.etatLu = true;
+      _exigerRestaurationAvantEcriture(MY_UID);
+      if (ouverture.reutilisable()) throw Error("Le verrou doit invalider le raccourci");
+      window._supaInitTerminee = false;
+      await supaInit(ouverture);
+      return window._supaInitTerminee && _peutPousserEtat();
+    });
+    expect(reprise).toBe(true);
+    expect(lectures).toEqual(["user_state", "stories"]);
+  } finally { await ctx.close(); }
+});
+
 test("réouverture du compte, le profil arrivé après une bascule ne s'applique pas", async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
   try {

@@ -567,16 +567,21 @@ async function lireProfilOuverture() {
 function preparerReouverture() {
   const uid = MY_UID, etat = state, client = supa;
   function courante() {
+    // Seule une bascule d'identité ou une purge interrompt le travail en
+    // cours. Un verrou d'écriture temporaire ne doit pas geler le fil.
+    if (MY_UID !== uid || state !== etat || _accountPurged || _identiteDivergeDeLaSession(uid)) return false;
+    try { return localStorage.getItem("passio_uid") === uid; } catch (e) { return true; }
+  }
+  function reutilisable() {
     try {
       return window._supaReal && supa === client && _compteAuthReel() &&
-        MY_UID === uid && _uidProprietaireEtat === uid && state === etat && !_identiteDivergeDeLaSession(uid) &&
-        !_accountPurged && localStorage.getItem("passio_uid") === uid &&
+        courante() && _uidProprietaireEtat === uid &&
         !localStorage.getItem(CLE_RESTAURATION_REQUISE) && _peutPousserEtat();
     } catch (e) { return false; }
   }
-  if (!courante()) return null;
+  if (!reutilisable()) return null;
   // Un échec anticipé se rejoue au point habituel, sans rejet non observé.
-  return { courante, etatLu: false, profil: lireProfilOuverture().catch(() => null) };
+  return { courante, reutilisable, etatLu: false, profil: lireProfilOuverture().catch(() => null) };
 }
 
 async function supaInit(ouverture) {
@@ -591,6 +596,7 @@ async function supaInit(ouverture) {
     // plus r\u00e9cent (couvre le chemin onAuthStateChange/SIGNED_IN apr\u00e8s le boot).
     try {
       if (ouverture && !ouverture.courante()) return;
+      if (ouverture && !ouverture.reutilisable()) ouverture.etatLu = false;
       if (!ouverture?.etatLu && typeof supaLoadUserState === "function") {
         const restored = await supaLoadUserState();
         if (ouverture && !ouverture.courante()) return;
@@ -625,7 +631,7 @@ async function supaInit(ouverture) {
     if (_compteAuthReel()) { try {
       let reponse = ouverture?.etatLu ? await ouverture.profil : null;
       if (ouverture && !ouverture.courante()) return;
-      if (!reponse?.data || reponse.error) reponse = await lireProfilOuverture();
+      if (!reponse?.data || reponse.error || !ouverture?.reutilisable()) reponse = await lireProfilOuverture();
       if (ouverture && !ouverture.courante()) return;
       const { data: srv } = reponse;
       // ⚠️ `srv` non nul PROUVE que la ligne existe, et cette preuve ne dépend NI

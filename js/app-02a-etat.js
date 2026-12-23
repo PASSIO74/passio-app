@@ -2270,7 +2270,7 @@ async function supaLoadUserState(ouverture) {
     // fusion, pas le succès de la lecture (un état local à jour renvoie false).
     // Ne jamais réutiliser une lecture échouée, interrompue ou d'un autre compte.
     function termine(fusion) {
-      if (ouverture && lectureCourante() && ouverture.courante()) ouverture.etatLu = true;
+      if (ouverture && lectureCourante() && ouverture.reutilisable()) ouverture.etatLu = true;
       return fusion;
     }
     const { data, error } = await supa.from("user_state").select("data,updated_at").eq("user_id", compteLu).maybeSingle();
