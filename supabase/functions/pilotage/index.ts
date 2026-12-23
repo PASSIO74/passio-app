@@ -12,9 +12,15 @@
 //    2026-10-05) : le minuteur serveur existait, aucune migration n'est
 //    nécessaire. Idempotents (une marque par rappel) : la rappeler ne renvoie rien.
 //
+// ① bis MODÉRATION — { action: "moderation" }, lancée par son PROPRE minuteur
+//    (migration_moderation_agent_2026-12-23, toutes les 2 min quand la file
+//    n'est pas vide), sous le même secret que la veille. C'est le passage de
+//    l'agent (_shared/moderation-agent.js) : il appelle un modèle, la veille
+//    non — une panne ou une lenteur du modèle ne retarde jamais la veille.
+//
 // ② PILOTE — JWT de la personne, réservé au compte de l'éditeur (`autorise`,
 //    échec fermé : 401 sans session, 403 pour tout autre compte).
-//      etat · inscrits · connectes · ouvertures · relancer · fusionner · fermer · pause · reprendre · signalement · masquage · reparer · reglages
+//      etat · inscrits · connectes · ouvertures · relancer · fusionner · fermer · pause · reprendre · signalement · masquage · moderation_avis · moderation_agent · reparer · reglages
 //    Les gestes GitHub exigent le secret PILOTAGE_GITHUB_TOKEN (sinon 501, dit).
 //    Plafond 30/min, 600/h.
 //
@@ -60,6 +66,8 @@ import {
 // Parcours critiques, politique d'automatisation, battement (2026-11-06).
 import { bilanParcours, couverture as couvertureParcours, confirmerPannes, comptesAVerifier, melanger } from "../_shared/parcours.js";
 import { POLITIQUE, autoriser, resumerPolitique } from "../_shared/politique-autonomie.js";
+// L'agent de modération (2026-12-23) : son passage, et ce que l'écran en lit.
+import { passage as passageModeration, lireEtat as lireEtatModeration, RUNBOOK as RUNBOOK_MODERATION } from "../_shared/moderation-agent.js";
 import { BATTEMENT, AUTEUR_BATTEMENT, BATTEMENT_TOUTES_MS, contenuBattement, resumerBattement } from "../_shared/battement.js";
 import { EVT_ENVOI, TYPE_ACCUSE, ACTION_ACCUSE, DELAI_ACCUSE_MS, JUGEMENT_MAX_MS, FENETRE_RAPPELS_MS, FENETRE_APPELS_MS, UID_APPELS, NOTES_RAPPELS_MAX, NOTES_APPELS_MAX, FENETRE_NOTIFS_MS, UID_NOTIFS, NOTES_NOTIFS_MAX, PAQUET_RAPPELS, PLAFOND_PAQUET, adresseAccuse, pidNeuf, avecAccuse, bilanReception, serviceDe, pidsEnvoi, essaiDu } from "../_shared/reception.js";
 import { APPELS_ACTIFS } from "../_shared/appels.js";
@@ -116,6 +124,13 @@ Deno.serve(async (req) => {
     if (!reconnu) return json({ error: "Non authentifié" }, 401);
     return veille(admin);
   }
+  if (action === "moderation") {
+    // Même secret, même échec fermé que la veille : la clé anon seule ne lance aucun passage.
+    const secret = Deno.env.get("PILOTAGE_VEILLE_SECRET") || "";
+    const presente = req.headers.get("x-passio-veille") || "";
+    if (!secret || !egaliteConstante(presente, secret)) return json({ error: "Non authentifié" }, 401);
+    return moderation(admin);
+  }
 
   const authHeader = req.headers.get("Authorization") ?? "";
   const userClient = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!,
@@ -144,7 +159,9 @@ Deno.serve(async (req) => {
       case "pause": return pause(true);
       case "reprendre": return pause(false);
       case "signalement": return traiterSignalement(admin, String(corps.id || ""), String(corps.statut || ""));
-      case "masquage": return deciderMasquage(admin, String(corps.id || ""), String(corps.decision || ""));
+      case "masquage": return deciderMasquage(admin, String(corps.id || ""), String(corps.decision || ""), String(corps.type || "post"));
+      case "moderation_avis": return avisModeration(admin, Number(corps.examen), String(corps.avis || ""));
+      case "moderation_agent": return reglerModeration(admin, corps);
       case "reparer": return reparer(admin, corps);
       case "reglages": return poserReglage(admin, corps);
       case "retour_apercu": return retourApercu(admin);
@@ -1741,13 +1758,26 @@ async function listerOuvertures(admin: Admin, corps: Record<string, unknown>) {
 async function lireSignalements(admin: Admin) {
   const { data, error } = await admin.from("reports").select("id,target_type,target_id,reason,created_at").or("status.is.null,status.eq.open").order("created_at", { ascending: false }).limit(20);
   if (error) throw error;
-  // Les publications masquées par le pré-tri (2026-11-01) se décident en UNE
-  // fois : leurs signalements ne sont pas listés un par un.
-  const masques = await lireMasques(admin);
-  const cibles = new Set(masques.map((m) => m.id));
-  const liste = (data || []).filter((r) => !(r.target_type === "post" && cibles.has(String(r.target_id))))
-    .map((r) => ({ id: String(r.id), type: String(r.target_type || "autre").slice(0, 40), motif: String(r.reason || "").slice(0, 200), le: r.created_at }));
-  return { ouverts: liste.length, liste, masques };
+  // L'agent de modération (2026-12-23) : ses masques, ses remontées et son avis sur ce qui est
+  // signalé, en UNE lecture. Migration pas encore appliquée : l'ancien chemin (pré-tri, publications).
+  const mod = await lireModeration(admin);
+  // Les contenus masqués se décident en UNE fois : leurs signalements ne sont pas listés un par un.
+  const masques = mod ? mod.masques : (await lireMasques(admin)).map((m) => ({ ...m, type: "post", source: "signalements", motif: null, conteste: false }));
+  const cibles = new Set(masques.map((m) => m.type + "|" + m.id));
+  const liste = (data || []).filter((r) => !cibles.has(String(r.target_type) + "|" + String(r.target_id)))
+    .map((r) => ({ id: String(r.id), type: String(r.target_type || "autre").slice(0, 40), motif: String(r.reason || "").slice(0, 200), le: r.created_at,
+      avis: (mod && mod.avis[String(r.target_type) + "|" + String(r.target_id)]) || null }));
+  return { ouverts: liste.length, liste, masques, contestes: masques.filter((m) => m.conteste).length,
+    aVoir: mod ? mod.aVoir : [], aVoirTotal: mod ? mod.aVoirTotal : 0,
+    agent: mod ? { ...mod.agent, actif: mod.actif, mode: mod.mode, enFile: mod.enFile, compteurs: mod.compteurs } : null };
+}
+
+// Ce que rend `moderation_etat()` (migration_moderation_agent_2026-12-23), normalisé par le module de
+// l'agent. `null` = la migration n'est pas appliquée : rien de l'agent n'est montré, l'ancien chemin sert.
+async function lireModeration(admin: Admin) {
+  const { data, error } = await admin.rpc("moderation_etat", {});
+  if (error) { if (estObjetAbsent(error)) return null; throw error; }
+  return lireEtatModeration(data, !!Deno.env.get("ANTHROPIC_API_KEY"));
 }
 
 // Pré-tri (migration_moderation_pretri_2026-11-01) : table absente = rien de masqué.
@@ -1765,11 +1795,21 @@ async function lireMasques(admin: Admin) {
   return (data || []).map((m) => ({ id: String(m.target_id), signaleurs: Number(m.signaleurs) || 0, le: m.masque_le, extrait: extraits.get(String(m.target_id)) || "" }));
 }
 
-// La décision du pilote : « retablir » remet la publication dans le fil (la
-// machine ne la remasquera plus), « garder » la laisse masquée. Jamais de
-// suppression. Les signalements de la publication suivent la décision.
-async function deciderMasquage(admin: Admin, id: string, decision: string) {
-  if (!id || !["retablir", "garder"].includes(decision)) return json({ error: "Décision inconnue." }, 400);
+// La décision du pilote : « retablir » remet le contenu dans le fil (la machine ne le
+// remasquera plus), « garder » le laisse masqué. Jamais de suppression. Les signalements
+// de la cible suivent la décision. `moderation_trancher` fait tout en UNE transaction, pour
+// une publication comme pour un commentaire ; sans elle (migration pas encore appliquée),
+// l'ancien chemin, publications seulement.
+async function deciderMasquage(admin: Admin, id: string, decision: string, type = "post") {
+  if (!id || id.length > 120 || !["retablir", "garder"].includes(decision) || !["post", "comment"].includes(type)) return json({ error: "Décision inconnue." }, 400);
+  const f = type === "comment";
+  const tranche = await admin.rpc("moderation_trancher", { p_type: type, p_id: id, p_decision: decision });
+  if (!tranche.error) {
+    if (!tranche.data || (tranche.data as { ok?: boolean }).ok !== true) return json({ error: "Déjà décidé, ou rien de masqué." }, 409);
+    return json({ ok: true, message: decision === "retablir" ? (f ? "Commentaire rétabli." : "Publication rétablie.") : (f ? "Commentaire laissé masqué." : "Publication laissée masquée.") });
+  }
+  if (!estObjetAbsent(tranche.error)) return json({ error: "Écriture refusée : " + String(tranche.error.message || tranche.error).slice(0, 120) }, 502);
+  if (f) return json({ error: "Le masquage des commentaires arrive avec la migration de l'agent de modération." }, 400);
   const { data, error } = await admin.from("contenus_masques").update({ decision: decision === "retablir" ? "retabli" : "garde", decide_le: new Date().toISOString() })
     .eq("target_type", "post").eq("target_id", id).is("decision", null).select("target_id");
   if (error) return json({ error: "Écriture refusée : " + String(error.message || error).slice(0, 120) }, 502);
@@ -1778,6 +1818,50 @@ async function deciderMasquage(admin: Admin, id: string, decision: string) {
     .eq("target_type", "post").eq("target_id", id).or("status.is.null,status.eq.open");
   return json({ ok: true, message: (decision === "retablir" ? "Publication rétablie." : "Publication laissée masquée.")
     + (e2 ? " Signalements non classés : " + String(e2.message || e2).slice(0, 80) : "") });
+}
+
+// ─── L'agent de modération (2026-12-23, _shared/moderation-agent.js) ─────────
+// Le passage : étalonner si besoin, prendre un lot dans la file, juger, conclure. La politique
+// est consultée AVANT (`autoriser`) : en observation, en pause de politique ou invalide, l'agent
+// lit encore et remonte, il ne masque plus. Plafonné comme la veille : l'appeler en boucle ne
+// fait rien de plus. Le bilan ne porte que des nombres — jamais un texte, jamais un identifiant.
+async function moderation(admin: Admin) {
+  const plafond = await verifierPlafondEnBase(admin, "systeme:moderation", "moderation", { parMinute: 2, parHeure: 70 });
+  if (!plafond.ok) return json({ ok: true, ignore: "trop tôt" });
+  const bilan = await passageModeration({
+    rpc: (nom: string, args: Record<string, unknown>) => admin.rpc(nom, args),
+    // Le modèle est joint par le `fetch` nu : la file du projet (`fetchProjet`) est celle de la base.
+    fetch: (u: string, init?: RequestInit) => fetch(u, init),
+    cle: Deno.env.get("ANTHROPIC_API_KEY") || "",
+    jeton: () => crypto.randomUUID().replace(/-/g, ""),
+    autorise: autoriser(POLITIQUE, RUNBOOK_MODERATION),
+  });
+  // Le pilote sait ce que l'agent a fait SEUL, et ce qui ne peut pas attendre l'ouverture de l'écran.
+  try {
+    if (bilan.detresse > 0) await sonnerPilote(admin, "⚠️ Quelqu'un semble aller très mal", "L'agent de modération a lu un message inquiétant. Ouvre le pilotage : il t'attend en haut de la liste.");
+    else if (bilan.masques > 0) await sonnerPilote(admin, "🛡️ Modération : " + bilan.masques + " contenu" + (bilan.masques > 1 ? "s masqués" : " masqué"), "L'agent l'a fait seul. Rien n'est supprimé : tu peux rétablir d'un toucher dans le pilotage.");
+  } catch { /* la sonnerie n'est pas le geste : l'écran le dira */ }
+  return json({ ok: true, bilan });
+}
+
+// La réponse du pilote à une remontée de l'agent : « masquer » ou « rien ».
+async function avisModeration(admin: Admin, examen: number, avis: string) {
+  if (!Number.isInteger(examen) || examen < 1 || !["masquer", "rien"].includes(avis)) return json({ error: "Avis inconnu." }, 400);
+  const { data, error } = await admin.rpc("moderation_avis", { p_examen: examen, p_avis: avis });
+  if (error) return json({ error: "Écriture refusée : " + String(error.message || error).slice(0, 120) }, 502);
+  if (!data || (data as { ok?: boolean }).ok !== true) return json({ error: "Déjà répondu, ou introuvable." }, 409);
+  return json({ ok: true, message: avis === "masquer" ? ((data as { masque?: boolean }).masque ? "Masqué. L'auteur est prévenu." : "Noté : il était déjà masqué ou supprimé.") : "Noté : rien à signaler." });
+}
+
+// L'interrupteur de l'agent, et son mode (« applique » : il masque ; « observation » : il lit et remonte).
+async function reglerModeration(admin: Admin, corps: Record<string, unknown>) {
+  const actif = typeof corps.actif === "boolean" ? corps.actif : null;
+  const mode = corps.mode === "applique" || corps.mode === "observation" ? corps.mode : null;
+  if (actif === null && mode === null) return json({ error: "Réglage inconnu." }, 400);
+  const { data, error } = await admin.rpc("moderation_regler", { p_actif: actif, p_mode: mode });
+  if (error) return json({ error: estObjetAbsent(error) ? "L'agent de modération n'est pas encore installé (migration)." : "Écriture refusée : " + String(error.message || error).slice(0, 120) }, estObjetAbsent(error) ? 501 : 502);
+  const r = (data || {}) as { actif?: boolean; mode?: string };
+  return json({ ok: true, message: r.actif !== true ? "Agent de modération en pause." : r.mode === "observation" ? "Agent en observation : il lit et te remonte, sans masquer." : "Agent de modération en service." });
 }
 
 // Croissance (2026-11-01, _shared/croissance.js) : une lecture agrégée.

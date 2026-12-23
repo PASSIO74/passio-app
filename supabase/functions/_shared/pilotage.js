@@ -428,6 +428,11 @@ export function verdict(e) {
   if (veille) orange.push("la veille signale un problème");
   const signal = Number(e && e.signalements && e.signalements.ouverts) || 0;
   if (signal) orange.push(`${signal} signalement(s) à traiter`);
+  // L'agent de modération (2026-12-23) : ce qu'il n'a pas le droit de trancher seul t'attend.
+  const contestes = Number(e && e.signalements && e.signalements.contestes) || 0;
+  if (contestes) orange.push(`${contestes} masquage(s) contesté(s) à trancher`);
+  const aVoirAgent = Number(e && e.signalements && e.signalements.aVoirTotal) || 0;
+  if (aVoirAgent) orange.push(`${aVoirAgent} contenu(s) que l'agent de modération te demande de regarder`);
   // L'argent qu'on doit depuis plus d'une heure (2026-12-23) : la veille l'essaie toutes les 5 min, Stripe refuse.
   if (Number(e && e.placesDues) > 0) orange.push(minuscule(titrePlacesDues(e.placesDues)));
   // Pas pendant la PAUSE du pilote (contre-revue de #1007) : `aFaire` taisait déjà la ligne, et le
@@ -1033,11 +1038,16 @@ export function aFaire(d, maintenant = Date.now()) {
         gestes: gestesGh ? [...(i.externe || !fusionner ? [] : [{ libelle: "Fusionner", ...fusionner }]), ...refuser] : [] });
     }
   }
-  // Les signalements : une décision humaine, en deux gestes d'un toucher.
+  // Les signalements : une décision humaine, en deux gestes d'un toucher. Si l'agent de modération
+  // (2026-12-23) a lu la cible sans la masquer, son avis est dit à côté : il aide, il ne tranche pas.
   for (const x of signalements) {
+    const av = x.avis && typeof x.avis === "object" ? x.avis : null;
+    const avis = !av ? "" : av.gravite === "aucune" ? "L'agent de modération l'a lu : rien à signaler pour lui" + (Number.isInteger(av.confiance) ? " (sûr à " + av.confiance + " %)" : "") + "."
+      : av.gravite ? "L'agent de modération l'a lu : " + av.gravite + (av.categorieLibelle ? " (" + borne(av.categorieLibelle, 60) + ")" : "") + (av.raisonLibelle ? ", " + borne(av.raisonLibelle, 80) : "") + "."
+      : av.raisonLibelle ? "L'agent de modération : " + borne(av.raisonLibelle, 80) + "." : "";
     ajoute({ id: "signalement:" + x.id, prio: 1, etiquette: "Signalement", depuis: x.le || null,
       titre: "Quelqu'un a signalé " + (Object.hasOwn(NATURES_SIGNALEMENT, x.type) ? NATURES_SIGNALEMENT[x.type] : "un contenu"),
-      quoi: "À toi de trancher.", detail: x.motif ? "« " + x.motif + " »" : "",
+      quoi: "À toi de trancher.", detail: x.motif ? "« " + x.motif + " »" : "", reference: avis,
       gestes: [{ libelle: "C'est traité", corps: { action: "signalement", id: x.id, statut: "handled" } },
         { libelle: "Sans suite", corps: { action: "signalement", id: x.id, statut: "dismissed" } }] });
   }
@@ -1166,11 +1176,46 @@ export function aFaire(d, maintenant = Date.now()) {
       quoi: ralentir ? "Ralentit l'app d'un cran." : gestes.length ? "Ouvre la page du forfait." : "",
       reference: (j.couleur === "rouge" ? "L'app peut ralentir ou refuser des inscriptions." : "C'est le moment d'agir, avant le mur.") + (j.geste ? " Le geste : " + j.geste + prix : ""), gestes });
   }
-  // Les contenus masqués par le pré-tri (2026-11-01) : ils attendent une décision.
+  // Les contenus masqués : par le pré-tri (2026-11-01, trois signalements) ou par l'agent de
+  // modération (2026-12-23). Contesté par son auteur, ou masqué par les signalements : une décision
+  // t'attend. Masqué par l'agent sans contestation : pour info — rien ne presse, tout se rétablit.
   for (const x of (sg && Array.isArray(sg.masques) ? sg.masques : [])) {
-    ajoute({ id: "masque:" + x.id, prio: 1, etiquette: "Masqué", depuis: x.le || null, titre: "Une publication a été masquée après " + (Number(x.signaleurs) || 0) + " signalements",
-      quoi: "La laisse masquée. Rien n'est supprimé.", detail: x.extrait ? "« " + borne(x.extrait, 160) + " »" : "",
-      gestes: [regler({ action: "masquage", id: x.id, decision: "garder" }, false), { libelle: "La rétablir", corps: { action: "masquage", id: x.id, decision: "retablir" } }] });
+    const com = x.type === "comment", agent = x.source === "agent", conteste = x.conteste === true;
+    const motif = x.motifLibelle ? borne(x.motifLibelle, 60) : "";
+    const corps = (decision) => ({ action: "masquage", id: x.id, decision, ...(com ? { type: "comment" } : {}) });
+    ajoute({ id: "masque:" + (com ? "comment:" : "") + x.id, prio: agent && !conteste ? 2 : 1, etiquette: conteste ? "Contesté" : "Masqué", depuis: x.le || null,
+      titre: conteste ? "L'auteur conteste le masquage de " + (com ? "son commentaire" : "sa publication")
+        : agent ? "L'agent de modération a masqué " + (com ? "un commentaire" : "une publication") + (motif ? " : " + motif : "")
+        : "Une publication a été masquée après " + (Number(x.signaleurs) || 0) + " signalements",
+      quoi: (com ? "Le laisse masqué" : "La laisse masquée") + ". Rien n'est supprimé.", detail: x.extrait ? "« " + borne(x.extrait, 160) + " »" : "",
+      reference: conteste ? (agent ? "Masqué par l'agent" + (motif ? " (" + motif + ")" : "") + ". " : "") + "Relis-le, puis tranche : ta décision est définitive."
+        : agent ? "Il l'a fait seul. L'auteur est prévenu et peut contester ; sans contestation sous 30 jours, le masquage est acquis." : "",
+      gestes: [regler(corps("garder"), false), { libelle: com ? "Le rétablir" : "La rétablir", corps: corps("retablir") }] });
+  }
+  // Ce que l'agent a lu sans avoir le droit, ou la certitude, de masquer : à toi de regarder.
+  // Une personne qui va mal ne se masque jamais : elle se lit, et vite.
+  for (const x of (sg && Array.isArray(sg.aVoir) ? sg.aVoir : [])) {
+    if (!Number.isInteger(x.examen)) continue;
+    const com = x.type === "comment", detresse = x.raison === "detresse";
+    const cat = x.categorieLibelle ? borne(x.categorieLibelle, 60) : "";
+    const avis = (a) => ({ action: "moderation_avis", examen: x.examen, avis: a });
+    ajoute({ id: "avoir:" + x.examen, prio: 1, etiquette: detresse ? "À lire" : "À regarder", depuis: x.le || null,
+      titre: detresse ? "Quelqu'un semble aller très mal" : x.gravite === "grave" ? "L'agent trouve " + (com ? "un commentaire" : "une publication") + " grave" + (cat ? " : " + cat : "")
+        : "L'agent hésite sur " + (com ? "un commentaire" : "une publication") + (cat ? " : " + cat : ""),
+      quoi: detresse ? "Lis son message et écris-lui. Danger immédiat : le 112. Le 3114 (prévention du suicide) répond jour et nuit." : "À toi de regarder.",
+      detail: x.extrait ? "« " + borne(x.extrait, 160) + " »" : "",
+      reference: detresse ? "Rien n'a été masqué : une détresse ne se cache pas." : x.raisonLibelle ? "Il ne l'a pas masqué : " + borne(x.raisonLibelle, 80) + "." : "",
+      gestes: detresse ? [{ libelle: "J'ai lu", corps: avis("rien") }, { libelle: "Masquer", corps: avis("masquer") }]
+        : [{ libelle: "Masquer", corps: avis("masquer") }, { libelle: "Rien à signaler", corps: avis("rien") }] });
+  }
+  if (sg && Number(sg.aVoirTotal) > (Array.isArray(sg.aVoir) ? sg.aVoir.length : 0)) {
+    ajoute({ id: "avoir:suite", prio: 2, etiquette: "À regarder", titre: "Encore " + (Number(sg.aVoirTotal) - sg.aVoir.length) + " contenu(s) remonté(s) par l'agent de modération", quoi: "Ils s'affichent à mesure que tu traites les premiers." });
+  }
+  // L'agent lui-même, quand il ne fait pas son travail : dit, avec ce qui lui manque.
+  const ag = sg && sg.agent && typeof sg.agent === "object" ? sg.agent : null;
+  if (ag && ag.etat && ag.etat !== "ok" && ag.etat !== "attente") {
+    ajoute({ id: "agent-moderation", prio: 2, etiquette: "Modération", titre: "Agent de modération : " + borne(ag.titre, 60).charAt(0).toLowerCase() + borne(ag.titre, 60).slice(1), quoi: borne(ag.texte, 260),
+      reference: "Les signalements des membres et le masquage après 3 signalements continuent sans lui. Réglages › Modération automatique." });
   }
   // Le palier de croissance (2026-11-01) : une bonne nouvelle, pas un problème. Pas de bouton à
   // presser ; l'accueil le montre dans la croissance la semaine où il est franchi (`franchi`).

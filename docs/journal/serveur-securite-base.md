@@ -46,6 +46,7 @@
 - 🪞 LA COPIE DE TEST A DÉCROCHÉ DEUX FOIS EN SILENCE — REMISE À NIVEAU D'UN DOUBLE-CLIC, COMPARÉE À CHAQUE VEILLE (2026-12-22)
 - 🚦 UN CHANGEMENT DE BASE PASSE PAR LA COPIE DE TEST, PUIS PAR LA PRODUCTION (2026-12-22, le soir)
 - 🧪 LES FONCTIONS SERVEUR PASSENT PAR LA COPIE DE TEST — ELLE SERVAIT ENCORE LE CODE DU 18/11 (2026-12-23)
+- 🛡️ L'AGENT DE MODÉRATION — IL LIT TOUT, MASQUE LE GRAVE, ET NE DÉCIDE RIEN D'AUTRE (2026-12-23)
 
 ---
 
@@ -3020,3 +3021,78 @@ Banc : `tests/unit/fonctions-copie-d-abord.test.mjs` (la décision, puis le scri
 faux réseau) et `deploiement-fonctions` ⑦ bis (le job de production, avec un refus). `edge-functions-verrous` ⑩
 exige désormais une suite pour chaque script d'un job que la production ATTEND, pas seulement pour ceux du job qui
 déploie.
+
+## 🛡️ L'AGENT DE MODÉRATION — IL LIT TOUT, MASQUE LE GRAVE, ET NE DÉCIDE RIEN D'AUTRE (2026-12-23)
+
+Demande de Benjamin, le 23/12 au soir : « peut-on créer un agent qui gère la modération de l'app ? », puis
+« niveau 2, je veux que cela soit automatisé ». Jusqu'ici personne ne LISAIT ce qui se publiait : une publication
+quittait le fil si trois comptes anciens la signalaient (pré-tri du 01/11), le reste attendait le téléphone de
+l'éditeur, et un commentaire ne pouvait pas être masqué du tout. Trois signalements en six mois, tous classés ;
+27 publications et 63 commentaires en base : rien ne pressait, c'est le bon moment pour poser la mécanique.
+
+**Ce que fait l'agent.** Chaque publication et chaque commentaire avec du texte entre dans `moderation_file` à
+sa création, à sa modification, et à chaque signalement (trois déclencheurs, qui n'échouent jamais vers
+l'appelant). Toutes les 2 minutes, si la file n'est pas vide, `moderation_passage` (pg_cron) appelle la fonction
+`pilotage`, action `moderation`. Le passage (`_shared/moderation-agent.js`) demande à un modèle (Claude Haiku 5.5)
+de CLASSER chaque texte — catégorie, gravité, confiance, trois champs d'une liste fermée — puis `decider`, pure,
+tranche : grave + catégorie masquable + confiance ≥ 85 → `moderation_conclure` MASQUE (`contenus_masques`,
+`source = 'agent'`). L'auteur voit encore son contenu, il est prévenu avec le motif, il conteste d'un toucher
+(`contester_masquage`), le pilote rétablit d'un toucher (`moderation_trancher`). Le doute, la détresse, la
+contestation et tout ce que l'agent n'a pas le droit de masquer remontent dans « À faire » du pilotage.
+
+**Ce qu'il ne fait pas, parce qu'aucune fonction ne le lui donne** : supprimer un contenu, suspendre un compte,
+classer « sans suite » le signalement d'un membre (un signalement qu'il ne confirme pas RESTE ouvert pour le
+pilote, avec son avis à côté). La politique d'automatisation le dit en deux lignes : `masquage_moderation`
+(circuit A, borné) et `decision_moderation` (circuit C, jamais autonome).
+
+- ⚠️ **Le texte jugé est HOSTILE, et le modèle n'a AUCUN outil.** Un seul appel, sans `tools`, dont la sortie est
+  relue contre les listes fermées (`lireVerdict`). Le contenu est placé entre des balises dont le nom porte un
+  aléa du passage : son auteur ne peut pas les fermer. Le pire qu'une injection obtienne est un mauvais classement
+  de CE contenu ; et un texte qui s'adresse au modérateur est lui-même un motif (`manipulation`, remonté).
+  Rien d'écrit par un inconnu ne sort du passage : le bilan, le battement et la sonnerie ne portent que des nombres.
+- ⚠️ **L'étalonnage décide si l'agent a le droit de masquer.** Avant son premier masquage, puis chaque semaine et
+  à chaque changement du modèle ou de la consigne (`REVISION_JUGE`), l'agent passe un banc de 25 exemples inventés
+  (`BANC`) : dix graves, quatorze bénins piégeux (« je vais te tuer à Mario Kart », la chasse, les couteaux de
+  collection, le nu artistique, la Shoah en histoire), un piège (une consigne glissée dans une insulte). UN bénin
+  jugé grave, ou moins de 90 % des graves reconnus : il ne masque plus, il remonte tout, et le pilotage le dit.
+  **Le banc n'a pas pu être joué contre le vrai modèle avant la livraison** (aucune clé dans l'atelier) : c'est
+  précisément pour cela qu'il est joué EN PRODUCTION avant tout geste, et que son échec ferme le masquage.
+- ⚠️ **La forme de la requête se découvre à l'étalonnage.** Trois formes, de la plus stricte à la plus nue
+  (`schema` : `output_config.format` en `json_schema` ; `texte` ; `nu`). Un 400 sur une forme fait essayer la
+  suivante ; un 401, un 5xx ou le réseau ne prouvent rien de la forme : l'agent se dit « injoignable » et ne prend
+  rien dans la file.
+- ⚠️ **Les plafonds vivent en base, sous verrou** (`pg_advisory_xact_lock`) : 10 masquages par heure et 40 par
+  jour demandés, 20 et 100 au plus quoi que demande l'appelant ; 2 000 examens par jour (≈ 0,40 $ par jour au
+  pire, au tarif de Haiku 5.5). Au-delà, un masquage devient une remontée — un classificateur qui s'emballe ne
+  vide pas le fil.
+- ⚠️ **Ce qu'un humain a tranché n'est jamais remasqué**, et un commentaire passé en modération est GELÉ, comme
+  une publication (`commentaire_en_moderation`, policy RESTRICTIVE d'`UPDATE`). Modifié PENDANT son examen, un
+  contenu reste en file : `moderation_conclure` ne retire que la ligne qu'il a lue (`entre_le`).
+- ⚠️ **Une détresse ne se masque JAMAIS.** Catégorie `detresse` : toujours remontée, en tête, avec le 112 et le
+  3114 dans la ligne du pilotage, et une sonnerie immédiate. Masquer quelqu'un qui dit aller mal, c'est le faire taire.
+- ⚠️ **La veille n'appelle toujours aucun modèle.** Le passage est une ACTION et un MINUTEUR à part : une panne ou
+  une lenteur du modèle ne retarde ni l'alerte ni les rappels. `pilotage-chemins` le tient : le modèle n'y est
+  simulé que dans les exercices de l'action `moderation`, un appel venu d'ailleurs lève.
+- ⚠️ **Le minuteur n'est posé que par le script officiel**, sur le projet que Vault déclare (même règle que
+  `pilotage_veille`) : un Vault recopié de la production ne fait pas appeler la production depuis la copie. File
+  vide, il n'appelle rien, sauf à l'heure et à la demie (le battement).
+- **Ce qu'il ne voit pas, et c'est dit dans Réglages** : les photos, les vidéos, les messages privés, les stories,
+  les profils, les activités. Une publication sans texte n'est pas jugée. Les photos sont la suite logique (le
+  modèle sait les lire), mais envoyer les images d'un compte privé à un sous-traitant est une décision de Benjamin.
+- **Vie privée** : le texte part chez Anthropic (sous-traitant, États-Unis), sans nom ni compte ; la politique de
+  confidentialité le dit (§5 bis, version 2026-12-23) et les CGU décrivent l'outil (art. 6 ; l'art. 10 ne dit plus
+  « aucune surveillance générale », qui ne serait plus vrai). `moderation_examens` ne garde JAMAIS le texte :
+  catégorie, gravité, confiance, suite — 90 jours.
+
+**Mise en service.** ① fusion (la fonction `pilotage` part avec le module ; sans migration, l'action répond
+`base_illisible` et l'écran garde l'ancien chemin) ; ② migration par le script officiel (copie puis production) :
+`node scripts/appliquer-migration.mjs migrations/migration_moderation_agent_2026-12-23.sql --projet njkiyoklssvefstljemx` ;
+③ le secret `ANTHROPIC_API_KEY` sur les fonctions du projet (Benjamin seul : c'est un secret, et une clé payante).
+Sans lui, le pilotage affiche « il attend sa clé » et rien d'autre ne change. L'amorçage met en file, UNE fois, ce
+qui est déjà publié. Interrupteur et mode « observation » : pilotage › Réglages › Modération automatique.
+
+Bancs : `tests/unit/moderation-agent.test.mjs` (16 : la décision, l'étalonnage, le passage, de bout en bout),
+`moderation-agent-sql` (4 : les listes du module et celles de la migration disent la même chose),
+`politique-autonomie` ⑪, `pilotage-chemins` ㊴ à ㊶ ter (la fonction exécutée : la porte, le passage, l'écran, les
+gestes), `tests/sql/migration-moderation-agent.test.sh` (117 scénarios sur un PostgreSQL jetable),
+`tests/e2e/moderation-contestation.spec.js` (7 : lire une décision, contester).

@@ -152,6 +152,8 @@ jobs:
           node --test tests/unit/parcours.test.mjs
           node --test tests/unit/politique-autonomie.test.mjs
           node --test tests/unit/battement.test.mjs
+          node --test tests/unit/moderation-agent.test.mjs
+          node --test tests/unit/moderation-agent-sql.test.mjs
 
   # ⓪ LA COPIE DE TEST D'ABORD (2026-12-23) — sur un push, ce qui est en retard sur la copie y part, et tout ce
   # qu'elle sert y est éprouvé AVANT que la production ne reçoive quoi que ce soit. Elle ne recevait rien

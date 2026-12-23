@@ -1460,6 +1460,22 @@
     if (!d.reglages) nonLu("protection", "Protection", "reglages");
     else if (d.reglages.absente) prot.append(carte("Pas encore allumée", "Migration", "Appliquer " + (d.reglages.migration || "la migration des réglages distants") + " (npm run migration:appliquer) : la veille pourra alors ralentir l'app d'elle-même.", "gris"));
     else rendreProtection(prot, d.reglages);
+    // L'agent de modération (2026-12-23) : son état, ce qu'il a fait, son interrupteur. Il vit dans la
+    // lecture des signalements (`signalements.agent`) ; `null` = sa migration n'est pas appliquée.
+    const mo = vider("moderation");
+    const ag = d.signalements && d.signalements.agent;
+    if (!d.signalements) nonLu("moderation", "Modération", "signalements");
+    else if (!ag) mo.append(carte("Pas encore installé", "Migration", "L'agent de modération arrive avec sa migration (migration_moderation_agent). En attendant : les signalements des membres, et le masquage après 3 signalements.", "gris"));
+    else {
+      const cpt = ag.compteurs || {};
+      const cm = carte("Agent de modération", String(ag.titre || ""), [String(ag.texte || ""),
+        "7 derniers jours : " + (Number(cpt.examines7j) || 0) + " contenu(s) lu(s), " + (Number(cpt.masques7j) || 0) + " masqué(s)" + (Number(ag.enFile) > 0 ? ", " + Number(ag.enFile) + " en attente de lecture" : ""),
+        "Il ne lit ni les photos, ni les vidéos, ni les messages privés. Il ne supprime rien et ne suspend personne."].filter(Boolean).join(" · "),
+        ["vert", "orange", "gris"].includes(ag.couleur) ? ag.couleur : "gris");
+      bouton(cm, ag.actif ? "Mettre l'agent en pause" : "Remettre l'agent en service", { action: "moderation_agent", actif: !ag.actif });
+      if (ag.actif) bouton(cm, ag.mode === "observation" ? "Le laisser masquer seul" : "Le passer en observation (il lit, sans masquer)", { action: "moderation_agent", mode: ag.mode === "observation" ? "applique" : "observation" });
+      mo.append(cm);
+    }
     // Ce qui agit seul (2026-10-12) : réveil de la Sentinelle ; le retour arrière,
     // lui, n'est JAMAIS automatique — la veille le propose (sur l'accueil), le
     // pilote le fait.

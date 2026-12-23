@@ -500,7 +500,8 @@ const ANON_SANS_LECTURE = new Set([
   "access_policies", "activite_jour", "call_invites", "cdv_live_collaborators", "cdv_live_comments",
   "cdv_live_followers", "cdv_live_reactions", "cdv_live_steps", "cdv_lives", "comptes_en_suppression",
   "contenus_masques", "croissance_jour", "debit_ecritures", "event_attendees", "event_checkin_secrets",
-  "migrations_appliquees", "moderation_actions", "pointage_essais", "signalements_preuves",
+  "migrations_appliquees", "moderation_actions", "moderation_examens", "moderation_file", "moderation_reglages",
+  "pointage_essais", "signalements_preuves",
   "step_interactions", "telemetrie_debit", "user_safety",
 ]);
 // Lisibles COLONNE PAR COLONNE seulement : `select=*` est refusé en entier
