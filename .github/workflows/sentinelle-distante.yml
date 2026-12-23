@@ -15,9 +15,7 @@ concurrency:
   group: sentinelle-distante
   cancel-in-progress: false
 
-permissions:
-  contents: read
-  issues: write
+permissions: {}
 
 env:
   PASSIO_PROD_URL: https://passio-app.netlify.app
@@ -42,6 +40,14 @@ jobs:
 
   health:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      active: ${{ steps.gate.outputs.active }}
+      audits: ${{ steps.audits.outcome }}
+      public: ${{ steps.public.outcome }}
+      authz: ${{ steps.authz.outcome }}
     # ⚠️ CE JOB CRÉE DE VRAIS COMPTES EN PRODUCTION (canari d'autorisation), il
     # tient donc le MÊME verrou que le job `test-prod` de `deploy.yml`.
     #
@@ -88,6 +94,8 @@ jobs:
       - name: Checkout
         if: steps.gate.outputs.active == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Node
         if: steps.gate.outputs.active == 'true'
@@ -153,13 +161,24 @@ jobs:
           PASSIO_E2E_PROD: "1"
         run: npx playwright test tests/e2e/authz-critical.spec.js --project=prod --reporter=line
 
+  # Seul ce job peut ouvrir ou clore une issue. Il ne charge aucun code du dépôt.
+  verdict:
+    needs: health
+    # Seule une pause explicite dispense du verdict. Une sortie absente est un incident.
+    if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.health.outputs.active != 'false'
+    permissions:
+      issues: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
       - name: Publier le verdict
-        if: always() && steps.gate.outputs.active == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          AUDITS: ${{ steps.audits.outcome }}
-          PUBLIC: ${{ steps.public.outcome }}
-          AUTHZ: ${{ steps.authz.outcome }}
+          HEALTH: ${{ needs.health.result }}
+          ACTIVE: ${{ needs.health.outputs.active }}
+          AUDITS: ${{ needs.health.outputs.audits }}
+          PUBLIC: ${{ needs.health.outputs.public }}
+          AUTHZ: ${{ needs.health.outputs.authz }}
         run: |
           title="[SENTINELLE DISTANTE] Santé rouge"
           existing="$(gh issue list --repo "${GITHUB_REPOSITORY}" --state open --author "app/github-actions" --search '"[SENTINELLE DISTANTE] Santé rouge" in:title' --json number --jq '.[0].number // empty')"
@@ -168,6 +187,8 @@ jobs:
             echo
             echo "| Contrôle | Résultat |"
             echo "|---|---|"
+            echo "| Exécution | ${HEALTH:-inconnue} |"
+            echo "| Surveillance active | ${ACTIVE:-indéterminée} |"
             echo "| Audits statiques | ${AUDITS} |"
             echo "| Page publique | ${PUBLIC} |"
             echo "| Autorisation critique | ${AUTHZ} |"
@@ -178,7 +199,7 @@ jobs:
 
           cat /tmp/sentinelle.md >> "${GITHUB_STEP_SUMMARY}"
 
-          if [ "${AUDITS}" = "success" ] && [ "${PUBLIC}" = "success" ] && [ "${AUTHZ}" = "success" ]; then
+          if [ "${HEALTH}" = "success" ] && [ "${ACTIVE}" = "true" ] && [ "${AUDITS}" = "success" ] && [ "${PUBLIC}" = "success" ] && [ "${AUTHZ}" = "success" ]; then
             if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
               exit 0
             fi

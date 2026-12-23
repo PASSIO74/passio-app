@@ -63,6 +63,10 @@ jobs:
     # veilleur de la sentinelle.
     # Verrou : table de vérité rejouée sur ce texte, tests/unit/sentinelle-workflows.test.mjs.
     if: |
+      github.repository == 'PASSIO74/passio-app' &&
+      github.actor == 'PASSIO74' &&
+      github.triggering_actor == 'PASSIO74' &&
+      (
       (
         github.event_name == 'issues' &&
         github.event.issue.user.login == 'PASSIO74' &&
@@ -116,6 +120,7 @@ jobs:
           )
         )
       )
+      )
     # ⚠️ LA FILE EST ICI, AU NIVEAU DU JOB, ET ELLE GARDE TOUS LES ORDRES (2026-11-04).
     # Posée au niveau du run sans `queue: max`, elle ne gardait qu'un run en attente,
     # et TOUT événement y entrait, même celui que le `if:` écarte ensuite : le
@@ -165,6 +170,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Le code d'une PR ne doit pas servir de point de départ à l'agent.
+          ref: refs/heads/main
           fetch-depth: 1
           # Aucun jeton laissé dans .git/ : l'agent lit ce dossier, et l'action pose sa propre identification.
           persist-credentials: false
@@ -186,7 +193,7 @@ jobs:
       # Avant toute dépense de jeton : prouver que l'auth est bien l'abonnement.
       - name: Contrôle d'authentification (subscription-only)
         id: auth
-        uses: ./.github/actions/claude-auth-guard
+        uses: $/.github/actions/claude-auth-guard
         with:
           oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           policy: subscription-only

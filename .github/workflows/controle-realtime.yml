@@ -50,18 +50,21 @@ concurrency:
   cancel-in-progress: false
   queue: max
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   controler:
+    permissions:
+      contents: read
     name: Joindre les canaux et rendre un verdict
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { fetch-depth: 1 }
+        with:
+          fetch-depth: 1
+          persist-credentials: false
 
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0

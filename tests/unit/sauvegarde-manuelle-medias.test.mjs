@@ -67,17 +67,76 @@ test('seule une vérification réussie avec index marque l’artefact médias', 
   }
 });
 
-test('le digest reconnaît les deux noms réellement produits par le workflow sans modifier le fichier chiffré', async () => {
+test('age obligatoire avant les lectures et secret de service limité à l’export', () => {
+  const steps = workflow.jobs.sauvegarder.steps;
+  const prevol = steps[0];
+  const chiffrer = steps.find(s => s.name === 'Chiffrer');
+  for (const s of [prevol, chiffrer]) {
+    assert.deepEqual(Object.keys(s.env), ['DESTINATAIRE']);
+    assert.equal(s.env.DESTINATAIRE, '${{ vars.SAUVEGARDE_AGE_PUBLIC }}');
+    assert.doesNotMatch(s.run, /secrets\.|SUPABASE_|openssl|\.enc\b/);
+  }
+  assert.deepEqual(steps.filter(s => JSON.stringify(s).includes('SUPABASE_SERVICE_ROLE_KEY')), [step]);
+  assert.doesNotMatch(JSON.stringify(workflow), /SAUVEGARDE_PASSPHRASE/);
+  for (const [destinataire, succes] of [['', false], ['INVALIDE', false], ['SYNTHETIQUE', true]]) {
+    const env = { PATH: '/usr/bin:/bin', DESTINATAIRE: destinataire };
+    for (const k of ['SystemRoot', 'WINDIR']) if (process.env[k]) env[k] = process.env[k];
+    // Aucun paquet installé. age simulé rejette tout autre destinataire.
+    const script = `sudo(){ :; }
+age(){ echo "$2" >&2; [[ "$1" == -r && "$2" == SYNTHETIQUE ]]; }
+` + prevol.run;
+    const r = spawnSync(bash, ['--noprofile', '--norc', '-c', script], {
+      env, encoding: 'utf8', windowsHide: true, timeout: 5000,
+    });
+    assert.ifError(r.error);
+    assert.equal(r.status, succes ? 0 : 1, r.stderr);
+    if (!succes) assert.match(r.stdout, /::error/);
+    assert.doesNotMatch(r.stdout + r.stderr, /INVALIDE|SYNTHETIQUE/);
+  }
+});
+
+test('un échec de tar ou de age et une sortie vide empêchent la sélection de l’artefact', t => {
+  const chiffrer = workflow.jobs.sauvegarder.steps.find(s => s.name === 'Chiffrer');
+  for (const cas of ['tar', 'age', 'vide', 'succes']) {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'passio-age-'));
+    t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+    const env = { PATH: '/usr/bin:/bin', DESTINATAIRE: 'SYNTHETIQUE', CAS: cas,
+      GITHUB_ENV: 'variables', GITHUB_STEP_SUMMARY: 'resume' };
+    for (const k of ['SystemRoot', 'WINDIR']) if (process.env[k]) env[k] = process.env[k];
+    const script = `date(){ echo 2026-09-10; }
+tar(){ echo exemple; [[ "$CAS" != tar ]]; }
+age(){
+  [[ "$1" == -r && "$2" == SYNTHETIQUE && "$3" == -o ]] || return 1
+  read -r ligne
+  if [[ "$CAS" == vide ]]; then : > "$4"; else echo simulation > "$4"; fi
+  [[ "$CAS" != age ]]
+}
+rm(){ :; }
+` + chiffrer.run;
+    const r = spawnSync(bash, ['--noprofile', '--norc', '-c', script], {
+      cwd, env, encoding: 'utf8', windowsHide: true, timeout: 5000,
+    });
+    assert.ifError(r.error);
+    assert.equal(r.status, cas === 'succes' ? 0 : 1, cas + r.stderr);
+    const fichier = path.join(cwd, 'variables');
+    if (cas === 'succes') assert.equal(fs.readFileSync(fichier, 'utf8').trim(), 'nom=passio-sauvegarde-2026-09-10.tar.gz.age');
+    else assert.equal(fs.existsSync(fichier), false);
+  }
+});
+
+test('le digest reconnaît le dépôt age et les anciens dépôts enc avec médias', async () => {
   const steps = workflow.jobs.sauvegarder.steps;
   const chiffrement = steps.find(s => s.name === 'Chiffrer');
   const depot = steps.find(s => String(s.uses).startsWith('actions/upload-artifact@'));
   const noms = [...chiffrement.run.matchAll(/^\s*nom="([^"]+)"/gm)].map(m => m[1].replace('$(date -u +%F)', '2026-09-10'));
-  assert.deepEqual(noms, ['passio-sauvegarde-2026-09-10.tar.gz.age', 'passio-sauvegarde-2026-09-10.tar.gz.enc']);
+  assert.deepEqual(noms, ['passio-sauvegarde-2026-09-10.tar.gz.age']);
   const runs = [{ id: 1, branche: 'main', event: 'schedule', conclusion: 'success' }];
-  for (const nom of noms) {
+  for (const nom of [...noms, 'passio-sauvegarde-2026-09-10.tar.gz.enc']) {
     const name = depot.with.name.replace('${{ env.PREFIXE_MEDIAS }}', 'medias-').replace('${{ env.nom }}', nom);
     const fichier = { name, expired: false, size_in_bytes: 123, created_at: '2026-09-10', expires_at: '2026-10-10' };
     const media = await derniereArchiveMedias(runs, async () => ({ artifacts: [fichier] }), Date.parse('2026-09-11'));
     assert.equal(media.etat, 'recente');
+    const sansMedias = await derniereArchiveMedias(runs, async () => ({ artifacts: [{ ...fichier, name: nom }] }), Date.parse('2026-09-11'));
+    assert.equal(sansMedias.etat, 'absente');
   }
 });
