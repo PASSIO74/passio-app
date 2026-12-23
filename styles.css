@@ -87,6 +87,12 @@
       overscroll-behavior: none;
     }
 
+    /* À la largeur de la coque opaque, les dégradés des marges restent
+       masqués et WebKit peut les repeindre à chaque défilement. */
+    @media (max-width: 540px) {
+      html, body { background-image: none; }
+    }
+
     body {
       display: flex;
       align-items: stretch;

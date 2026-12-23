@@ -37,6 +37,9 @@ name: Edge Functions
 #      prérequis manque —, le run rougit APRÈS : le résumé nomme la fonction,
 #      l'objet et la migration, et le pilotage en fait une ligne « À faire »
 #      (un run « Edge Functions » en échec sur main).
+#   ⓪ LA COPIE D'ABORD (2026-12-23, scripts/fonctions-copie-d-abord.mjs) : sur un
+#      push, ces fonctions passent par la copie de test avant la production, qui
+#      garde sa version de celles que la copie refuse — et reçoit les autres.
 # Chaque étape exige le témoin de celle d'avant (`selection=faite`, `plan=lu`) :
 # un script qui ne ferait rien ne passe pas pour « rien à faire ».
 # Banc : tests/unit/deploiement-fonctions.test.mjs (les étapes réelles, jouées
@@ -61,6 +64,7 @@ on:
       - "scripts/fonctions-a-deployer.mjs"
       - "scripts/verifier-prerequis-fonctions.mjs"
       - "scripts/fumee-private-media.mjs"
+      - "scripts/fonctions-copie-d-abord.mjs"
       - "scripts/lib/lecteur-imports.mjs"
       # Les verrous de ce workflow : un run rougi par une suite ne reverdit que par un run — le correctif
       # d'une suite doit donc en lancer un (sinon la ligne du pilotage resterait, sans geste qui l'efface).
@@ -110,6 +114,7 @@ jobs:
         run: |
           node --test tests/unit/edge-functions-verrous.test.mjs
           node --test tests/unit/deploiement-fonctions.test.mjs
+          node --test tests/unit/fonctions-copie-d-abord.test.mjs
           node --test tests/unit/plafond.test.mjs
           node --test tests/unit/lien-metier.test.mjs
           node --test tests/unit/purge-compte.test.mjs
@@ -148,11 +153,44 @@ jobs:
           node --test tests/unit/politique-autonomie.test.mjs
           node --test tests/unit/battement.test.mjs
 
-  deployer:
+  # ⓪ LA COPIE DE TEST D'ABORD (2026-12-23) — sur un push, ce qui est en retard sur la copie y part, et tout ce
+  # qu'elle sert y est éprouvé AVANT que la production ne reçoive quoi que ce soit. Elle ne recevait rien
+  # d'elle-même : le parcours « supprimer mon compte », joué à chaque PR contre elle, éprouvait le code du 18/11.
+  # Ce job rougit si une fonction ne tient pas son contrat sur la copie : la production garde sa version de
+  # CELLE-LÀ (`refusees`) et reçoit les autres. Une copie en panne se dit, et n'arrête rien. À la demande (« Run
+  # workflow »), ce job est sauté : c'est la sortie de secours. Toute la règle : l'en-tête du script.
+  copie:
     needs: [valider]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    name: La copie de test d'abord
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      refusees: ${{ steps.passage.outputs.refusees }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0   # la sélection compare ce commit à celui que la copie sert, parfois ancien
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
+        with:
+          version: 2.105.0
+      - name: Envoyer sur la copie ce qui y est en retard, éprouver tout ce qu'elle sert
+        id: passage
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: node scripts/fonctions-copie-d-abord.mjs
+
+  deployer:
+    needs: [valider, copie]
     name: Déployer et éprouver
     # Déployer en production depuis une branche contournait la CI et la gouvernance (E-09).
-    if: github.ref == 'refs/heads/main'
+    # `!cancelled()` : sans fonction d'état, GitHub exigerait que `copie` ait RÉUSSI. Rouge, elle ne retient que
+    # les fonctions qu'elle nomme ; sautée (à la demande) ou tombée avant d'avoir conclu, elle ne retient rien.
+    if: ${{ !cancelled() && needs.valider.result == 'success' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -207,16 +245,18 @@ jobs:
       # fonctions dont la révision servie n'est plus ce commit, sur ce qu'elles EMPORTENT (leur dossier et la
       # clôture des imports de leur index.ts — le lecteur du banc des verrous). Le doute déploie : révision
       # illisible, commit absent de l'historique, clôture incalculable. À la demande : la fonction nommée, ou
-      # toutes. Une requête OPTIONS par fonction, sans jeton ; rien n'est écrit.
+      # toutes. Une requête OPTIONS par fonction, sans jeton ; rien n'est écrit. `--sauf` : ce que la copie de
+      # test vient de refuser garde sa version ici (2026-12-23) ; vide à la demande.
       - name: Sélection — les fonctions en retard sur ce commit (lecture seule)
         id: selection
         env:
           ENTREE_FONCTION: ${{ github.event.inputs.fonction }}
+          REFUSEES: ${{ needs.copie.outputs.refusees }}
         run: |
           set -euo pipefail
           case "${ENTREE_FONCTION:-}" in ''|ask-ai|notify-call|delete-account|export-account|pilotage|private-media|commercial|paiements) ;; *) echo "::error::Fonction inconnue."; exit 1 ;; esac
           if [ "$GITHUB_EVENT_NAME" = "push" ]; then
-            node scripts/fonctions-a-deployer.mjs --cible "$SUPABASE_URL"
+            node scripts/fonctions-a-deployer.mjs --cible "$SUPABASE_URL" --sauf "${REFUSEES:-}"
           elif [ -n "${ENTREE_FONCTION:-}" ]; then
             node scripts/fonctions-a-deployer.mjs --fonction "$ENTREE_FONCTION"
           else
@@ -245,7 +285,8 @@ jobs:
       # une dérive en base (une empreinte qui change, une table retirée) serait
       # passée inaperçue tant que le code de la fonction ne bougeait pas. Leurs
       # prérequis sont relus à chaque passage : absents, rien n'est retenu (rien ne
-      # part pour elles), mais c'est dit (`sans_prerequis`) et le Verdict rougit.
+      # part pour elles), mais c'est dit (`sans_prerequis`) et le Verdict rougit. Celles que la copie de test
+      # refuse sont en service aussi : elles gardent leur version, leurs prérequis se relisent.
       # Bancs : tests/sql/prerequis-fonctions.test.sh (PostgreSQL réel),
       # tests/unit/deploiement-fonctions.test.mjs.
       - name: Retenue — prérequis SQL des fonctions sur la cible (lecture seule)
@@ -253,7 +294,7 @@ jobs:
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           CONCERNEES: ${{ steps.selection.outputs.concernees }}
-          EN_SERVICE: ${{ steps.selection.outputs.a_jour }}
+          EN_SERVICE: ${{ steps.selection.outputs.a_jour }} ${{ steps.selection.outputs.refusees }}
           SELECTION: ${{ steps.selection.outputs.selection }}
         run: |
           set -euo pipefail
@@ -331,6 +372,7 @@ jobs:
           MEDIAS_ACTIFS: ${{ steps.retenue.outputs.etat_medias_proteges_actif }}
           SERVIES: ${{ steps.selection.outputs.servies }}
           RETENUES: ${{ steps.retenue.outputs.retenues }}
+          REFUSEES: ${{ steps.selection.outputs.refusees }}
           PLAN: ${{ steps.retenue.outputs.plan }}
         run: |
           set -euo pipefail
@@ -370,6 +412,15 @@ jobs:
             opt=$(requete -o /dev/null -w "%{http_code}" -X OPTIONS "$url")
             post=$(requete -o /dev/null -w "%{http_code}" -X POST -H "Content-Type: application/json" -d '{}' "$url")
             rev=$(requete -I -X OPTIONS "$url" | tr -d '\r' | awk -F': ' 'tolower($1)=="x-passio-revision"{r=$2} END{print r}')
+            # Stripe n'a pas de jeton PASSIO (2026-12-23) : une passerelle qui en exigerait un rendrait 401 à ses
+            # messages, et plus aucun paiement ne serait confirmé. Une signature fausse prouve que la porte est là.
+            if [ "$f" = "paiements" ]; then
+              stripe=$(requete -o /dev/null -w "%{http_code}" -X POST -H "Content-Type: application/json" -H "Stripe-Signature: t=1,v1=00" -d '{}' "$url")
+              if [ "$stripe" != "400" ]; then
+                rouge "$f" "$quoi" "un message Stripe mal signé reçoit ${stripe:-sans réponse} (attendu 400) : la fonction ne reçoit plus les messages de Stripe"
+                return 0
+              fi
+            fi
             if [ "$opt" = "200" ] && [ "$post" = "401" ] && [ "$rev" = "$attendue" ]; then
               echo "  ✅ $f ($quoi) : OPTIONS $opt, POST sans jeton $post, révision servie = $attendue"
             else
@@ -380,14 +431,16 @@ jobs:
           for paire in ${SERVIES:-}; do
             if ! [[ "$paire" =~ ^[a-z][a-z0-9-]*=[0-9a-f]{40}$ ]]; then echo "::error::Révision servie illisible dans le plan de la sélection."; exit 1; fi
             f="${paire%%=*}"
-            # Déjà éprouvée à ce commit ; retenue, elle sert sa version d'avant — éprouvée elle aussi.
+            # Déjà éprouvée à ce commit ; retenue ou refusée, elle sert sa version d'avant — éprouvée elle aussi.
             case " ${DEPLOYEES:-} " in *" $f "*) continue ;; esac
-            case " ${RETENUES:-} " in *" $f "*) quoi="retenue, sert sa version d'avant" ;; *) quoi="à jour, non redéployée" ;; esac
+            quoi="à jour, non redéployée"
+            case " ${RETENUES:-} " in *" $f "*) quoi="retenue, sert sa version d'avant" ;; esac
+            case " ${REFUSEES:-} " in *" $f "*) quoi="refusée par la copie de test, sert sa version d'avant" ;; esac
             eprouver "$f" "${paire#*=}" "$quoi"
           done
-          # Une fonction retenue dont la révision ne se lit pas n'a pas pu être éprouvée : c'est dit, pas tu.
-          for f in ${RETENUES:-}; do
-            case " ${SERVIES:-} " in *" $f="*) ;; *) echo "- ⚠️ **$f** (retenue) : non éprouvée — la révision qu'elle sert ne se lit pas." >> "$GITHUB_STEP_SUMMARY" ;; esac
+          # Une fonction retenue ou refusée dont la révision ne se lit pas n'a pas pu être éprouvée : c'est dit, pas tu.
+          for f in ${RETENUES:-} ${REFUSEES:-}; do
+            case " ${SERVIES:-} " in *" $f="*) ;; *) echo "- ⚠️ **$f** (retenue ou refusée) : non éprouvée — la révision qu'elle sert ne se lit pas." >> "$GITHUB_STEP_SUMMARY" ;; esac
           done
           if [ "$ko" -eq 0 ] && [ "$eprouvees" -gt 0 ]; then echo "- ✅ $eprouvees fonction(s) éprouvée(s) : chacune tient son contrat à la révision attendue." >> "$GITHUB_STEP_SUMMARY"; fi
           if [ "$eprouvees" -eq 0 ]; then echo "- Aucune fonction éprouvée par ce passage." >> "$GITHUB_STEP_SUMMARY"; fi
@@ -397,6 +450,7 @@ jobs:
       - name: Trace
         env:
           A_JOUR: ${{ steps.selection.outputs.a_jour }}
+          REFUSEES: ${{ steps.selection.outputs.refusees }}
           RETENUES: ${{ steps.retenue.outputs.retenues }}
           SANS_PREREQUIS: ${{ steps.retenue.outputs.sans_prerequis }}
         run: |
@@ -408,6 +462,7 @@ jobs:
             echo "- Déjà à jour (non redéployées, éprouvées quand même) : ${A_JOUR:-aucune}"
             echo "- Retenues (un prérequis SQL obligatoire manque) : ${RETENUES:-aucune}"
             echo "- En service sans un prérequis obligatoire : ${SANS_PREREQUIS:-aucune}"
+            echo "- Refusées par la copie de test (la version d'avant reste en service) : ${REFUSEES:-aucune}"
             echo "- Cible : $PROJECT_REF"
             echo "- Fumée : contrat HTTP de tout ce qui est servi ; X-Passio-Revision = ${{ github.sha }} pour les déployées, la révision lue par la sélection pour les autres"
           } >> "$GITHUB_STEP_SUMMARY"
