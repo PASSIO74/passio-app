@@ -21,8 +21,13 @@ const { GATE_TOKEN, GATE_KEY, poserGateSansPremiereVisite } = require("./gate-he
 const { projetSupabaseVide } = require("./app-helper");
 const { readFileSync } = require("node:fs");
 
-test("défilement mesuré sans les trames immobiles ni le temps passé en arrière-plan", async ({ page }) => {
-  await page.setContent("<main>Fil</main>");
+async function bancDefilement(page) {
+  // Origine locale, vrai filtre de telemetry.js, aucune configuration de base.
+  // La file après scrubMeta reste donc consultable même après pagehide.
+  await projetSupabaseVide(page);
+  await page.route("**/banc-raf.html*", route => route.fulfill({ contentType: "text/html", body: "<main>Fil</main>" }));
+  await page.goto("/banc-raf.html?telemetry=1");
+  await page.addScriptTag({ content: readFileSync(require.resolve("../../js/telemetry.js"), "utf8") });
   await page.evaluate(() => {
     let ms = 0, numero = 0;
     const file = new Map();
@@ -36,20 +41,22 @@ test("défilement mesuré sans les trames immobiles ni le temps passé en arriè
       callbacks.forEach(f => f(ms));
       return file.size;
     };
-    window.releves = [];
-    window.tel = { perf(action, fps, m) {
-      if (action === "ios_scroll_fps") releves.push([fps, m.dur_ms, m.jank_geste, m.jank_n, m.mesure]);
-    } };
-  });
-  await page.addScriptTag({ content: readFileSync(require.resolve("../../js/perf-ios.js"), "utf8") });
-  const r = await page.evaluate(() => {
-    function geste(pas) {
-      for (let i = 0; i < 10; i++) {
-        document.dispatchEvent(new Event("scroll"));
-        document.dispatchEvent(new Event("scroll"));
+    window.defiler = () => document.dispatchEvent(new Event("scroll"));
+    window.geste = (pas, n = 10) => {
+      for (let i = 0; i < n; i++) {
+        defiler();
+        defiler();
         avancer(pas);
       }
-    }
+    };
+    window.releves = () => tel._queue().filter(e => e.action === "ios_scroll_fps");
+  });
+  await page.addScriptTag({ content: readFileSync(require.resolve("../../js/perf-ios.js"), "utf8") });
+}
+
+test("défilement mesuré sans les trames immobiles ni le temps passé en arrière-plan", async ({ page }) => {
+  await bancDefilement(page);
+  const r = await page.evaluate(() => {
     geste(60);
     avancer(60);
     const repos = avancer(70);
@@ -61,10 +68,51 @@ test("défilement mesuré sans les trames immobiles ni le temps passé en arriè
     Object.defineProperty(document, "hidden", { value: false });
     geste(50);
     window.dispatchEvent(new Event("pagehide"));
-    return { repos, cache, fin: avancer(150), releves, lente: PassioPerf.stats("frame_ms").mx };
+    return { repos, cache, fin: avancer(150), lente: PassioPerf.stats("frame_ms").mx,
+      version: tel._queue().find(e => e.action === "ios_stat_scroll_fps")?.meta.mesure,
+      mesures: releves().map(({ duration_ms, meta: m }) => [duration_ms, m.dur_ms, m.jank_geste, m.jank_n, m.mesure]) };
   });
-  expect(r).toEqual({ repos: 0, cache: 0, fin: 0,
-    releves: [[17, 600, 10, 10, 2], [22, 450, 0, 10, 2], [20, 500, 0, 10, 2]], lente: 60 });
+  expect(r).toEqual({ repos: 0, cache: 0, fin: 0, version: 2,
+    mesures: [[17, 540, 10, 10, 2], [22, 405, 0, 10, 2], [20, 450, 0, 10, 2]], lente: 60 });
+});
+
+test("la saccade de 200 ms compte une fois, que le mouvement précède ou suive la trame", async ({ page }) => {
+  await bancDefilement(page);
+  const r = await page.evaluate(() => {
+    for (const avant of [true, false]) {
+      geste(20, 11);
+      if (avant) { defiler(); defiler(); }
+      avancer(200);
+      if (!avant) { defiler(); defiler(); }
+      avancer(16);
+      avancer(120);
+      avancer(16);
+    }
+    // Deux images seulement mais un intervalle complet. L'ancien minimum
+    // de six images éliminait précisément les gestes les plus lents.
+    geste(0, 1);
+    geste(600, 1);
+    window.dispatchEvent(new Event("pagehide"));
+    return releves().map(({ duration_ms, meta: m }) => [duration_ms, m.dur_ms, m.frames, m.jank_geste, m.jank_n]);
+  });
+  expect(r).toEqual([[28, 400, 12, 1, 1], [28, 400, 12, 1, 2], [2, 600, 2, 1, 3]]);
+});
+
+test("les gestes brefs sont groupés sans leurs pauses et le dernier lot part à la sortie", async ({ page }) => {
+  await bancDefilement(page);
+  const r = await page.evaluate(() => {
+    for (let i = 0; i < 4; i++) {
+      geste(20, 6);
+      avancer(200); // aucun mouvement ne vient confirmer cette trame lente
+      avancer(16);
+      avancer(1000);
+    }
+    geste(25, 6);
+    window.dispatchEvent(new Event("pagehide"));
+    return { fin: avancer(1000), mesures: releves().map(({ duration_ms, meta: m }) =>
+      [duration_ms, m.dur_ms, m.gestes, m.jank_lot ?? m.jank_geste, m.jank_n]) };
+  });
+  expect(r).toEqual({ fin: 0, mesures: [[50, 400, 4, 0, 0], [40, 125, 1, 0, 0]] });
 });
 
 // Intercepte les lots de télémétrie AVANT la base : il n'existe qu'une seule

@@ -217,47 +217,74 @@
   // mesure. On n'échantillonne que tant que l'utilisateur fait défiler, et on
   // laisse une courte marge entre deux événements. La période immobile en fin
   // de geste ne doit ni gonfler les FPS ni entretenir une boucle de rendu.
-  var scrolling = false, frames = 0, tScroll = 0, tLastFrame = 0, tLastScrollEvt = 0;
+  var scrolling = false, tScroll = 0, tLastFrame = 0, tLastScrollEvt = 0;
   var rafScroll = null, deplace = false, finGeste = 0, imagesGeste = 0, saccadesGeste = 0;
-  function terminerGeste() {
-    if (!scrolling) return;
-    scrolling = false;
-    if (rafScroll !== null && W.cancelAnimationFrame) W.cancelAnimationFrame(rafScroll);
-    rafScroll = null;
-    var dur = finGeste - tScroll;
-    if (dur > 400 && imagesGeste > 5) {
-      var fps = Math.round((imagesGeste / dur) * 1000);
-      record("scroll_fps", fps);
-      // V2 exclut les trames immobiles. Garder jank_n cumulatif pour les
-      // lecteurs existants et distinguer le compteur de ce geste.
-      emit("ios_scroll_fps", fps, { mesure: 2, frames: imagesGeste, dur_ms: Math.round(dur),
-        jank_n: counters.jank_n || 0, jank_geste: saccadesGeste });
+  var trameEnAttente = 0, nbGestes = 0, duree = 0, images = 0, saccades = 0;
+  function terminerGeste(sortie) {
+    if (scrolling) {
+      scrolling = false;
+      if (rafScroll !== null && W.cancelAnimationFrame) W.cancelAnimationFrame(rafScroll);
+      rafScroll = null;
+      if (finGeste > tScroll) {
+        nbGestes++;
+        duree += finGeste - tScroll;
+        images += imagesGeste;
+        saccades += saccadesGeste;
+      }
     }
+    // Grouper les gestes brefs sans leurs pauses. Avant de quitter, sauver
+    // aussi un lot incomplet, sauf si l'intervalle est trop court pour un taux.
+    if (duree < 400 && !(sortie && duree >= 100)) return;
+    // N images donnent N - 1 intervalles par geste. Le premier rAF peut
+    // tomber immédiatement après le scroll, surtout à haute fréquence.
+    var fps = Math.round(((images - nbGestes) / duree) * 1000);
+    record("scroll_fps", fps);
+    var meta = { mesure: 2, frames: images, dur_ms: Math.round(duree), gestes: nbGestes,
+      jank_n: counters.jank_n || 0 };
+    if (nbGestes === 1) meta.jank_geste = saccades;
+    else meta.jank_lot = saccades;
+    emit("ios_scroll_fps", fps, meta);
+    nbGestes = duree = images = saccades = 0;
+  }
+  function trameMobile(t, delta) {
+    if (!imagesGeste) tScroll = t;
+    finGeste = t;
+    imagesGeste++;
+    if (delta > 50) { bump("jank_n"); saccadesGeste++; }
+    if (delta > 16.7) record("frame_ms", delta);
   }
   function frameTick() {
     rafScroll = null;
     if (!scrolling) return;
+    if (document.hidden) { terminerGeste(true); return; }
     var t = now();
-    if (document.hidden || (!deplace && t - tLastScrollEvt > 120)) { terminerGeste(); return; }
     var delta = t - tLastFrame;
-    frames++;
-    if (deplace) {
-      deplace = false;
-      finGeste = t;
-      imagesGeste = frames;
-      if (delta > 50) { bump("jank_n"); saccadesGeste++; }
-      if (delta > 16.7) record("frame_ms", delta);
+    // Après un blocage, le navigateur peut livrer le scroll APRÈS la trame.
+    // Attendre au plus un autre rAF avant de clore. Sans mouvement confirmé,
+    // cette trame lente ne compte ni dans le taux ni dans les saccades.
+    var graceEpuisee = trameEnAttente && finGeste !== tLastFrame;
+    if (!deplace && t - tLastScrollEvt > 120 && (delta <= 50 || graceEpuisee)) {
+      terminerGeste(false);
+      return;
     }
+    if (deplace) trameMobile(t, delta);
+    trameEnAttente = !deplace && delta > 50 ? delta : 0;
+    deplace = false;
     tLastFrame = t;
     rafScroll = W.requestAnimationFrame(frameTick);
   }
   function onScroll() {
     if (document.hidden || !W.requestAnimationFrame) return;
     tLastScrollEvt = now();
+    if (scrolling && trameEnAttente && tLastScrollEvt - tLastFrame <= 50) {
+      // Plusieurs événements peuvent confirmer la même image.
+      if (finGeste !== tLastFrame) trameMobile(tLastFrame, trameEnAttente);
+      return;
+    }
     deplace = true;
     if (scrolling) return;
-    finGeste = imagesGeste = saccadesGeste = 0;
-    scrolling = true; frames = 0; tScroll = tLastScrollEvt; tLastFrame = tLastScrollEvt;
+    finGeste = imagesGeste = saccadesGeste = trameEnAttente = 0;
+    scrolling = true; tScroll = tLastFrame = tLastScrollEvt;
     rafScroll = W.requestAnimationFrame(frameTick);
   }
   (function attachScroll() {
@@ -272,8 +299,8 @@
     // capture:true — les événements `scroll` des conteneurs internes ne bouillonnent
     // pas ; seule la phase de capture sur `document` les voit tous.
     document.addEventListener("scroll", onScroll, opts || true);
-    document.addEventListener("visibilitychange", function () { if (document.hidden) terminerGeste(); });
-    W.addEventListener("pagehide", terminerGeste);
+    document.addEventListener("visibilitychange", function () { if (document.hidden) terminerGeste(true); });
+    W.addEventListener("pagehide", function () { terminerGeste(true); });
   })();
 
   // ─── Contexte : volume DOM, mémoire, connexion ─────────────────────────────
@@ -362,14 +389,14 @@
       if (_recusEmis[names[i]] === vus) continue;   // rien de neuf depuis sa dernière ligne
       _recusEmis[names[i]] = vus;
       emises++;
-      emit("ios_stat_" + names[i], s.p95, {
-        phase: ph, n: s.n, p50: s.p50, p99: s.p99, mn: s.mn, mx: s.mx, avg: s.avg,
-      });
+      var meta = { phase: ph, n: s.n, p50: s.p50, p99: s.p99, mn: s.mn, mx: s.mx, avg: s.avg };
+      if (names[i] === "scroll_fps" || names[i] === "frame_ms") meta.mesure = 2;
+      emit("ios_stat_" + names[i], s.p95, meta);
     }
     var ctx = r.context;
     var m = { phase: ph, uptime_s: r.uptime_s,
       sup_longtask: r.support.longtask ? 1 : 0, sup_event: r.support.event_timing ? 1 : 0,
-      longtask_n: counters.longtask_n || 0, tbt_ms: counters.tbt_ms || 0, jank_n: counters.jank_n || 0 };
+      longtask_n: counters.longtask_n || 0, tbt_ms: counters.tbt_ms || 0, jank_n: counters.jank_n || 0, mesure: 2 };
     var empreinteCtx = m.longtask_n + "|" + m.tbt_ms + "|" + m.jank_n;
     if (emises > 0 || _ctxEmis !== empreinteCtx) {
       _ctxEmis = empreinteCtx;
