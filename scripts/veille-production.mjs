@@ -991,12 +991,12 @@ export function signalVisiteur(m, now) {
 //    une lecture refusée — plausible justement pendant une panne — refermait une alerte toujours vraie.
 //  · `retardMaxH`, `requetesMin`, `partMesureeMin` : en dessous, c'est le journal qui est vide, en retard ou
 //    sans durées — illisible, jamais « calme ». Mesuré le 23/12 : une dizaine de requêtes par minute au creux
-//    de la nuit, 47 000 par jour, et une durée sur 100 % des lignes.
+//    de la nuit, 47 000 par jour, et une durée lue (au-dessus de zéro) sur 93 % des lignes.
 export const LENTEUR = Object.freeze({
   seuilMs: 3000, parMinute: 3, fenetreH: 24, warn: 1, alert: 10, tenir: 5,
   retardMaxH: 2, requetesMin: 100, partMesureeMin: 0.5,
   ou: "Supabase > Reports > Database à cette heure-là (mémoire, échange, processeur, disque)",
-  geste: "GESTE HUMAIN, pas une PR. Un agent à qui « Régler » confie cette issue n'a pas accès à Supabase : il ne change AUCUN code sur la foi de cette alerte, il écrit ici ce que le dépôt permet d'établir (une mise en ligne récente qui alourdit une lecture) et il s'arrête. Benjamin : la base met plus de 3 s à répondre, plusieurs fois dans la même minute. Regarde d'abord la machine — Supabase > Reports > Database à l'heure de la dernière minute lente (mémoire, échange, processeur, disque), et la fiche 🫨 de docs/journal/capacite-perf-realtime.md. Mémoire ou échange saturés : c'est la taille de la machine (Settings > Compute and Disk). Sinon, cherche dans les journaux Postgres ce qui tournait à ces minutes (requête longue, tâche planifiée, migration). ⚠️ Pas de diagnostic lourd sur la production pendant un épisode : les conseils (linter) et la page « performance des requêtes » coûtent chacun une requête de 12 à 13 s. L'alerte tient jusqu'à 24 h après la dernière minute lente : c'est la fenêtre de la mesure.",
+  geste: "GESTE HUMAIN, pas une PR. Un agent à qui « Régler » confie cette issue n'a pas accès à Supabase : il ne change AUCUN code sur la foi de cette alerte, il écrit ici ce que le dépôt permet d'établir (une mise en ligne récente qui alourdit une lecture) et il s'arrête. Benjamin : la base met plus de 3 s à répondre, plusieurs fois dans la même minute. Regarde d'abord la machine — Supabase > Reports > Database à l'heure de la dernière minute lente (mémoire, échange, processeur, disque), et la fiche 🫨 de docs/journal/capacite-perf-realtime.md. Mémoire ou échange saturés : c'est la taille de la machine (Settings > Compute and Disk). Sinon, cherche dans les journaux Postgres ce qui tournait à ces minutes (requête longue, tâche planifiée, migration). ⚠️ Pas de diagnostic lourd sur la production pendant un épisode : les conseils (linter) et la page « performance des requêtes » coûtent chacun une requête de 12 à 13 s. L'alerte tombe d'elle-même quand il reste moins de 5 minutes lentes sur 24 h. Si le journal reste illisible, elle tient jusqu'à ce qu'il soit relu, ou que tu fermes cette issue à la main.",
 });
 
 /** L'instant d'une minute rendue par le journal (`AAAA-MM-JJ HH:MM:SS`, toujours UTC) ; NaN pour toute autre forme. */
@@ -1023,7 +1023,8 @@ export function clesDuTitre(titre) {
  * ⚠️ ZÉRO MINUTE LENTE NE VAUT « ok » QUE SI LE JOURNAL A ÉTÉ LU, DURÉES COMPRISES : vide, muet depuis plus
  * de `retardMaxH` heures, ou sans durée sur ses lignes (un attribut renommé rendrait 0 ms partout, donc
  * « aucune minute lente » pour toujours), il est illisible.
- * ⚠️ ILLISIBLE NE REFERME PAS UNE ALERTE OUVERTE (`tenir`) : elle tient, et son texte dit pourquoi.
+ * ⚠️ ILLISIBLE NE REFERME PAS UNE ALERTE OUVERTE (`tenir`) : elle tient, et son texte dit pourquoi — sans limite de
+ * durée : la sortie est un journal relu, ou l'issue fermée à la main (elle n'est alors plus lue comme ouverte).
  * @param {{minutes:number, appels:number, pireMs:number, derniere:string|null, requetes:number, mesurees:number, derniereVue:string|null, ouverte?:boolean, erreur?:string}|null} m
  */
 export function signalLenteur(m, now) {
@@ -1321,13 +1322,15 @@ export async function lireSql(env, sql) {
 // aucune ligne de journal ne sort — une ligne porte une adresse IP, un chemin, un agent.
 // La requête a été éprouvée telle quelle sur la production (fenêtre du 22/12 12:45 au 23/12 12:45 UTC :
 // 10 minutes lentes, 186 réponses lentes, la pire à 14,3 s ; fenêtre calme : 0, et l'époque Unix pour date).
-// `mesurees` : les lignes qui PORTENT une durée — sans elle, un attribut renommé vaudrait « 0 ms partout ».
+// `mesurees` : les lignes dont la durée est LUE (un nombre au-dessus de zéro : 93 % le 23/12) — un attribut
+// renommé, ou rendu dans un format que `toFloat64OrZero` ne lit pas, vaudrait « 0 ms partout ». Ce que cette garde
+// ne voit pas : un changement d'UNITÉ (des secondes au lieu de millisecondes).
 export const JOURNAUX = {
   lenteur: `select countIf(lentes >= ${LENTEUR.parMinute}) as minutes, sumIf(lentes, lentes >= ${LENTEUR.parMinute}) as appels,
       round(maxIf(pire, lentes >= ${LENTEUR.parMinute})) as pire_ms, toString(maxIf(minute, lentes >= ${LENTEUR.parMinute})) as derniere,
       sum(total) as requetes, sum(avec_duree) as mesurees, toString(max(minute)) as derniere_vue
     from (select toStartOfMinute(timestamp) as minute, count() as total,
-        countIf(toString(log_attributes['response.origin_time']) != '') as avec_duree,
+        countIf(toFloat64OrZero(toString(log_attributes['response.origin_time'])) > 0) as avec_duree,
         countIf(toFloat64OrZero(toString(log_attributes['response.origin_time'])) >= ${LENTEUR.seuilMs}) as lentes,
         max(toFloat64OrZero(toString(log_attributes['response.origin_time']))) as pire
       from logs

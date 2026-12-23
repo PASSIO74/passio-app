@@ -195,11 +195,12 @@ test("⑥ aucun autre lecteur (une HEURISTIQUE, dite comme telle : elle attrape 
   for (const mention of cronSecret.matchAll(/\bedge_[a-z_]+/g)) assert.equal(mention[0], "edge_disponible");
   // Même garde pour la veille : sa seule mention est le nom de la source de journaux, entre apostrophes dans du SQL ClickHouse.
   const veille = lignesCode("scripts/veille-production.mjs").join("\n");
-  const mentionsVeille = [...veille.matchAll(/\bedge_[a-z_]+/g)].map((m) => m[0]);
-  assert.ok(mentionsVeille.length >= 1, "la veille ne nomme plus `edge_logs` : retirer son inscription de ce verrou");
-  for (const mention of mentionsVeille) assert.equal(mention, "edge_logs");
+  // Chaque occurrence de `edge_`, quelle que soit sa forme (`'edge_'`, `edge\_%`, `starts_with(event, 'edge_')`…),
+  // doit être exactement le nom de la source, entre apostrophes : rien d'autre ne passe.
+  const suites = veille.split("edge_").slice(1);
+  assert.ok(suites.length >= 1, "la veille ne nomme plus `edge_logs` : retirer son inscription de ce verrou");
+  for (const suite of suites) assert.ok(suite.startsWith("logs'"), "la veille nomme `edge_" + suite.slice(0, 24).replace(/\s+/g, " ") + "…` : seule la source `'edge_logs'` est permise");
   assert.match(veille, /from logs\s+where source = 'edge_logs'/, "`edge_logs` reste un nom de source dans la requête des journaux");
-  assert.doesNotMatch(veille, /event (?:like|ilike) 'edge_/i, "aucune lecture des événements analytics edge_* dans la veille");
   assert.ok(nommentNote.includes("supabase/functions/pilotage/index.ts"));
 
   // Les écrivains n'écrivent que : chaque mention est l'import, ou `event: EVT_ENVOI` dans un `.insert(`.

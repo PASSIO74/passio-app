@@ -3663,7 +3663,8 @@ battements possibles pour ce signal : la fenêtre qui glisse de 10 à 9 minutes 
 mesurées, 3 à 18 par jour, entourent le seuil), et une lecture du journal en échec — un 429, un délai,
 l'API des journaux en panne, donc justement pendant un incident. Une alerte déjà ouverte tient donc
 tant qu'il reste 5 minutes lentes, et tant que le journal est illisible (« alerte tenue — … », avec la
-raison). « Déjà ouverte » se lit sur l'issue elle-même — label `veille`, auteur `github-actions[bot]`,
+raison) — dans ce second cas SANS LIMITE de durée : la sortie est un journal relu, ou l'issue fermée à
+la main (elle n'est alors plus lue comme ouverte, et rien ne se rouvre sur une lecture manquée). « Déjà ouverte » se lit sur l'issue elle-même — label `veille`, auteur `github-actions[bot]`,
 titre de la forme exacte qu'écrit `verdictVeille` (`clesDuTitre`) : c'est la seule mémoire de la
 veille. Elle est lue AVANT le journal et gardée quand il ne répond pas ; si GitHub ne répond pas, rien
 n'est tenu sur une supposition.
@@ -3681,10 +3682,12 @@ la foi de cette alerte, écrit ce que le dépôt permet d'établir, et s'arrête
    dernière requête date de plus de deux heures, est illisible. Mesuré le 23/12 : une dizaine de
    requêtes par minute au creux de la nuit, 47 000 par jour, et environ six minutes de retard
    d'écriture. La requête rend donc aussi le total des requêtes lues et la dernière minute vue.
-3. **Une durée absente vaut 0 ms.** Si l'attribut `response.origin_time` était renommé,
-   `toFloat64OrZero` rendrait 0 partout : aucune minute lente, pour toujours, avec un journal bien
-   vivant. La requête compte les lignes qui PORTENT une durée (100 % aujourd'hui) ; sous la moitié,
-   illisible. Trouvé par la relecture, pas par les sept premiers tests.
+3. **Une durée absente vaut 0 ms.** Si l'attribut `response.origin_time` était renommé, ou rendu
+   dans un format que `toFloat64OrZero` ne lit pas (« 1234ms »), il vaudrait 0 partout : aucune
+   minute lente, pour toujours, avec un journal bien vivant. La requête compte les lignes dont la
+   durée est LUE, un nombre au-dessus de zéro (93 % le 23/12, le reste étant de vraies réponses à
+   0 ms) ; sous la moitié, illisible. Trouvé par la relecture, pas par les sept premiers tests.
+   Ce que cette garde ne voit pas : un changement d'UNITÉ.
 4. **L'époque Unix.** Sans minute lente, `maxIf(minute, …)` rend `1970-01-01 00:00:00`. La date n'est
    lue que s'il y a des minutes lentes, et elle est toujours REFAITE à partir de l'instant relu
    (`Date.UTC`, jamais `Date.parse` d'une chaîne sans fuseau, qui se lirait à l'heure du poste — un
@@ -3705,12 +3708,20 @@ stockage : hors des chemins comptés, exprès. ③ La cadence : la veille passe 
 cron, une alerte de lenteur arrive donc avec une à cinq heures de retard — c'est une mesure de
 tendance, pas une sirène. ④ L'« après » du passage en Small : à relire le 24/12, et à écrire dans la
 fiche 🫨. ⑤ La tenue vaut pour ce signal seul : les autres signaux lus par SQL se referment toujours
-sur une lecture manquée.
+sur une lecture manquée. ⑥ Tant que `lenteur` tient l'issue ouverte, l'alerte NEUVE d'un autre signal
+s'y écrit par modification du titre et du corps, donc sans e-mail : c'était déjà vrai de toute
+`[VEILLE]` ouverte, la tenue peut seulement l'allonger.
 
 **Ce que les contrôles d'une PR ne prouvent pas.** Le verdict ne tourne pas sur `pull_request` : les
 verrous unitaires seulement. L'appel réel à l'API des journaux se vérifie par un « Run workflow » sur
-la branche (il réécrit le `[TABLEAU]`, sans danger) ou après fusion : la ligne `lenteur` ne doit pas
-être `[?]`.
+la branche, ou après fusion : la ligne `lenteur` ne doit pas être `[?]`.
+⚠️ **Un « Run workflow » sur une branche n'est PAS un essai à blanc** (relevé par la seconde
+relecture, le premier jet de cette fiche écrivait « sans danger ») : seules les étapes de
+`pull_request` sont neutralisées. Il fait tout ce que fait un passage de `main` — réécrire le
+`[TABLEAU]`, ouvrir une `[VEILLE]` (avec son e-mail), réécrire celle qui est ouverte, refermer les
+issues de veille. Avant de le lancer : compter par la requête les minutes lentes de la fenêtre en
+cours (dix ou plus, il ouvrirait une alerte depuis du code non fusionné), et vérifier qu'aucune
+`[VEILLE]` n'est ouverte.
 
 **Verrous.** `tests/unit/veille-production.test.mjs`, onze cas de plus (68) : les seuils et les
 chiffres réels du 22-23/12 ; le geste qui dit à l'agent de ne rien coder ; zéro minute lente ne vaut
@@ -3719,4 +3730,6 @@ n'est recopié ; les dates lues en UTC dans trois fuseaux ; la requête (SELECT 
 agrégats, pas d'alias cyclique) ; la lecture exécutée contre une fausse API (porte, jeton, fenêtre,
 nombres en chaînes, 200 avec `error`, corps non JSON, refus HTTP) ; les refus de `lireJournaux` avant
 tout appel ; l'alerte lue sur l'issue, même journal en panne ; le câblage dans `mesurer()`.
-Réinjection : 49 défauts remis dans le code, 49 attrapés.
+Réinjection : 51 défauts remis dans le code, 51 attrapés. Deux relectures `audit-passio` : la
+première a rendu quatre corrections (durées absentes, geste adressé à l'agent, alerte tenue, texte de
+l'API par un message d'erreur), la seconde aucune de code.

@@ -1686,7 +1686,9 @@ test("lenteur : le geste d'une alerte commence par dire à l'agent de « Régler
   assert.match(LENTEUR.geste, /il s'arrête\. Benjamin :/);
   assert.match(LENTEUR.geste, /Reports > Database/);
   assert.match(LENTEUR.geste, /Pas de diagnostic lourd/);
-  assert.match(LENTEUR.geste, /L'alerte tient jusqu'à 24 h après la dernière minute lente/);
+  // La fin de l'alerte est dite juste : d'elle-même sous le seuil de tenue ; journal illisible, par un journal relu ou à la main.
+  assert.ok(LENTEUR.geste.includes(`L'alerte tombe d'elle-même quand il reste moins de ${LENTEUR.tenir} minutes lentes sur ${LENTEUR.fenetreH} h.`), LENTEUR.geste.slice(-260));
+  assert.match(LENTEUR.geste, /Si le journal reste illisible, elle tient jusqu'à ce qu'il soit relu, ou que tu fermes cette issue à la main\.$/);
   const v = verdictVeille({ lenteur: LENTEUR_REELLE }, LENTEUR_NOW);
   assert.match(v.titre, /^\[VEILLE\] 1 alerte\(s\) : lenteur$/);
   assert.ok(v.corps.includes(`- **lenteur** : ${LENTEUR.geste}`), "le geste de la lenteur est dans « Ce que tu fais »");
@@ -1807,7 +1809,8 @@ test("lenteur : la requête — un SELECT seul, les seuils de LENTEUR, les seuls
   assert.ok(estSelectSeul(JOURNAUX.lenteur));
   assert.ok(q.includes(`>= ${LENTEUR.seuilMs}) as lentes`), q);
   assert.equal(q.split(`lentes >= ${LENTEUR.parMinute}`).length - 1, 4, "le seuil par minute décide des quatre agrégats");
-  assert.ok(q.includes("countIf(toString(log_attributes['response.origin_time']) != '') as avec_duree"), q);
+  // Une durée LUE (un nombre au-dessus de zéro), pas seulement présente : « 1234ms » vaudrait 0 comme une absence.
+  assert.ok(q.includes("countIf(toFloat64OrZero(toString(log_attributes['response.origin_time'])) > 0) as avec_duree"), q);
   assert.ok(q.includes("where source = 'edge_logs' and (startsWith(toString(log_attributes['request.path']), '/rest/v1/') or startsWith(toString(log_attributes['request.path']), '/auth/v1/'))"), q);
   assert.ok(q.endsWith("group by minute)"), q);
   // Ce que la requête rend : sept agrégats, nommés. Rien d'une ligne (adresse, agent, chemin, identité).
