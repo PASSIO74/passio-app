@@ -30,13 +30,25 @@ for (const [ancre, lent] of [["", false], ["#messages", false], ["", true]]) {
           });
         };
       }
+      const notifications = new Set();
       ctx.on("request", r => {
-        if (r.method() === "GET" && new URL(r.url()).pathname === "/rest/v1/stories") stories++;
+        if (r.method() !== "GET") return;
+        const url = new URL(r.url());
+        if (url.pathname === "/rest/v1/stories") stories++;
+        if (url.pathname === "/rest/v1/notifications") notifications.add(url.searchParams.get("kind"));
       });
       const { page } = await ouvrirCompte(ctx, serveur, A, { nom: "alice_ouverture", query: ancre });
       expect(retard).toBe(lent);
       if (lent) expect(await page.evaluate(() => performance.getEntriesByName("passio:restauration-en-cours").length)).toBe(1);
       await page.waitForFunction(() => performance.getEntriesByName("passio:compte-repris").length === 1);
+      // La reprise unique doit aussi mener au bout les travaux de fond.
+      await page.waitForFunction(() => window._supaInitTerminee, null, { timeout: 30000 });
+      expect(await page.evaluate(() => ({
+        abonne: !!window._supaSubscribed, repos: !!window._rtRepos?.arme,
+        fil: !!_feedRefreshInterval, likes: !!_postLikeRefreshRunning,
+      }))).toEqual({ abonne: true, repos: true, fil: true, likes: true });
+      // Les deux lectures sont planifiées après le premier affichage du fil.
+      await expect.poll(() => [...notifications], { timeout: 15000 }).toEqual(expect.arrayContaining(["eq.message", "neq.message"]));
       await expect(page.locator(ancre ? "#screen-messages.active" : "#screen-feed.active")).toHaveCount(1);
       await expect.poll(() => stories).toBeGreaterThan(0);
       expect(stories, "une seule initialisation lit les stories du compte").toBe(1);

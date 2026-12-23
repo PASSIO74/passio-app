@@ -3996,7 +3996,9 @@ function _syncReelSoundBtns(cible) {
     const b = it.querySelector(".reel-sound-btn");
     if (!b) return;
     const vid = it.querySelector("video");
-    const on = vid ? !vid.muted : !!reelsState.soundOn;
+    // Seule la carte active peut être passée en sourdine par le navigateur.
+    // Les autres annoncent le choix qui sera appliqué à leur démarrage.
+    const on = vid && Number(it.dataset.reelIdx) === reelsState.current ? !vid.muted : !!reelsState.soundOn;
     b.textContent = on ? "🔊" : "🔇";
     b.setAttribute("aria-label", on ? "Couper le son" : "Activer le son");
   });

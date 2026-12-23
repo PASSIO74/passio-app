@@ -110,6 +110,21 @@ test("Bobines sobres : un accès direct lance la cible et prépare uniquement ce
   expect(await page.evaluate(() => __lecturesPubliques.map(src => src.split("/").pop()))).toEqual(["18.webm"]);
 });
 
+test("Bobines sobres : la prochaine carte annonce le bon choix sonore avant sa lecture", async ({ page }) => {
+  await preparer(page, { autoplay: true, dataEco: false });
+  const etats = await page.evaluate(() => {
+    openReels();
+    const suivante = document.querySelector('#reelsList [data-reel-idx="1"]');
+    const bouton = suivante.querySelector(".reel-sound-btn");
+    const lire = () => [bouton.textContent, bouton.getAttribute("aria-label"), suivante.querySelector("video").hasAttribute("src")];
+    toggleReelsSound();
+    const sansSon = lire();
+    toggleReelsSound();
+    return [sansSon, lire()];
+  });
+  expect(etats).toEqual([["🔇", "Activer le son", false], ["🔊", "Couper le son", false]]);
+});
+
 test("Bobines sobres : aucun travail de pause sur les vidéos inactives ni relance tardive", async ({ page }) => {
   await preparer(page, { autoplay: true, dataEco: false });
   const bilan = await page.evaluate(() => {
