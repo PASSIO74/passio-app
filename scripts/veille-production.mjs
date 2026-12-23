@@ -924,8 +924,12 @@ export const VISITEUR = Object.freeze({
  * Le parcours d'un visiteur sans compte (VISITEUR). `m.etapes` : les identifiants des étapes du parcours en
  * échec au dernier passage cassé (`etapesEnEchec` : des noms d'étapes du workflow de main, gardés seulement
  * s'ils sont de la liste fermée) — aucun texte venu de la page n'entre ici. `m.etapesDu` : la date du passage
- * qui les a nommées, quand ce n'est pas le dernier (les suivants ont cassé avant de jouer le parcours).
- * @param {{state?:string|null, planifies?:object, etapes?:string[]|{erreur:string}, etapesDu?:string|null, erreur?:string}|null} m
+ * qui les a nommées, quand ce n'est pas le dernier (les suivants n'ont nommé aucune étape du parcours).
+ * `m.etapesIllisibles` : la lecture des étapes d'un passage cassé a échoué. ⚠️ UNE ALERTE, pas une attention :
+ * un passage en échec dont on ne sait pas lire la cause n'est jamais calme. Rendu « attention », ce cas
+ * refermait la [VEILLE] ouverte par le passage précédent (le workflow referme dès que plus rien n'est en
+ * alerte) — sur un simple 502 de GitHub, site toujours cassé (relecture du 23/12).
+ * @param {{state?:string|null, planifies?:object, etapes?:string[], etapesDu?:string|null, etapesIllisibles?:string, erreur?:string}|null} m
  */
 export function signalVisiteur(m, now) {
   const ko = inconnu(m, "visiteur");
@@ -950,11 +954,13 @@ export function signalVisiteur(m, now) {
       const nommees = parcours.slice(0, VISITEUR.nommees).map((id) => `« ${libelleEtape(id)} »`).join(", ");
       const reste = parcours.length > VISITEUR.nommees ? ` (+${parcours.length - VISITEUR.nommees})` : "";
       // Les étapes viennent d'un passage plus ancien de la série : on le dit, la lecture reste honnête.
-      const du = typeof m.etapesDu === "string" && Date.parse(m.etapesDu) ? ` ; étapes relevées au passage du ${jour(m.etapesDu)} UTC, les suivants ont cassé avant de jouer le parcours` : "";
+      const du = typeof m.etapesDu === "string" && Date.parse(m.etapesDu) ? ` ; étapes relevées au passage du ${jour(m.etapesDu)} UTC, les suivants n'ont nommé aucune étape du parcours` : "";
       return { etat: "alert", texte: `le parcours d'un visiteur casse sur le site servi : ${nommees}${reste} — ${suite}${du}`, geste: VISITEUR.geste };
     }
-    const pourquoi = m.etapes && !Array.isArray(m.etapes) && m.etapes.erreur ? `étapes illisibles (${String(m.etapes.erreur).slice(0, 80)})` : "aucune étape du parcours en cause";
-    const texte = `${nom} : il ne joue plus son parcours — ${suite} ; ${pourquoi}`;
+    if (typeof m.etapesIllisibles === "string" && m.etapesIllisibles) {
+      return { etat: "alert", texte: `${nom} : ${suite} — étapes illisibles (${m.etapesIllisibles.slice(0, 80)}) : ce qui a cassé n'a pas pu être lu`, geste: VISITEUR.geste };
+    }
+    const texte = `${nom} : il ne joue plus son parcours — ${suite} ; aucune étape du parcours en cause`;
     if (p.suite >= VISITEUR.pannes) return { etat: "alert", texte: texte + ` — seuil ${VISITEUR.pannes}`, geste: VISITEUR.gesteRobot };
     return { etat: "warn", texte: texte + ` (alerte à ${VISITEUR.pannes})` };
   }
@@ -1366,21 +1372,24 @@ export async function mesurerScan(env) {
  * On relit les passages de la série d'échecs, du plus récent au plus ancien, jusqu'au premier qui NOMME une
  * étape du parcours (`VISITEUR.pannes` lectures au plus, une seule le plus souvent) : un passage qui casse
  * sur son installation ne dit pas que le site est réparé. Les noms d'étapes viennent du workflow de main, et
- * `etapesEnEchec` ne garde que ceux de la liste fermée. Illisibles, elles se disent (le signal le lit).
+ * `etapesEnEchec` ne garde que ceux de la liste fermée. Une lecture qui échoue — celle du dernier passage ou
+ * d'un plus ancien de la série — se DIT (`etapesIllisibles`) et garde ce qui a déjà été lu : le signal en
+ * fait une alerte, jamais un calme.
  */
 export async function mesurerVisiteur(env) {
   const m = await mesurerWorkflow(env, VISITEUR.workflow, VISITEUR.evenements);
   const p = m.planifies;
   if (p && !p.erreur && p.suite > 0) {
     const serie = (Array.isArray(p.enEchec) ? p.enEchec : []).filter((x) => x && Number.isSafeInteger(x.id)).slice(0, VISITEUR.pannes);
-    try {
-      for (const [rang, passage] of serie.entries()) {
+    m.etapes = [];
+    for (const [rang, passage] of serie.entries()) {
+      let etapes;
+      try {
         const jobs = await lireGitHub(env, `repos/${env.GITHUB_REPOSITORY}/actions/runs/${passage.id}/jobs?per_page=30`);
-        const etapes = etapesEnEchec(((jobs && jobs.jobs) || []).flatMap((j) => (j && Array.isArray(j.steps) ? j.steps : [])));
-        if (rang === 0) m.etapes = etapes;
-        if (etapes.some((id) => id !== "robot")) { m.etapes = etapes; m.etapesDu = rang > 0 ? passage.le : null; break; }
-      }
-    } catch (e) { m.etapes = enErreur(e); }
+        etapes = etapesEnEchec(((jobs && jobs.jobs) || []).flatMap((j) => (j && Array.isArray(j.steps) ? j.steps : [])));
+      } catch (e) { m.etapesIllisibles = enErreur(e).erreur; break; }
+      if (etapes.some((id) => id !== "robot")) { m.etapes = etapes; m.etapesDu = rang > 0 ? passage.le : null; break; }
+    }
   }
   return m;
 }

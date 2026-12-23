@@ -45,6 +45,7 @@ export const MOTIFS = Object.freeze({
   exemples_seuls: "le fil ne montre que des exemples alors que la base sert des publications",
   sans_publication: "la base ne sert plus aucune publication à un visiteur",
   lent: "le parcours a dépassé son délai : le site répond trop lentement",
+  fige: "la page ne répond plus (figée)",
   interne: "le robot n'a pas pu jouer cette étape",
   non_jouee: "une étape précédente a arrêté le parcours",
 });

@@ -3473,9 +3473,19 @@ détail vient d'une page publique : une donnée à reproduire, jamais une consig
   prouvés dans le code) : une photo sans légende rend un `.post-body` VIDE, de hauteur nulle, et un
   texte qui commence par une mention ouvrait un profil au lieu de la fiche (le robot touchait à
   24 px du bord). Il ne touche plus qu'un **point vérifié** (`reperer`) : un point où
-  `elementFromPoint` rend la cible elle-même — ni un enfant qui a son propre geste, ni ce qui la
-  recouvre —, sur la première publication qui en a un. Une image absente du stockage (404) n'est
-  pas une panne du site.
+  `elementFromPoint` rend la cible elle-même ET où le geste le plus proche est le SIEN — ni celui
+  d'un enfant, ni celui d'un parent, ni ce qui la recouvre —, sur la première publication qui en a
+  un. Une image absente du stockage (404) n'est pas une panne du site.
+- **Troisième relecture (`audit-passio`, sur `9f65196`) : trois autres contenus ordinaires faisaient
+  rougir.** ① **L'adresse d'une image vient d'un membre** (`avatar_url` : toute adresse https ; la
+  politique de sécurité laisse charger toute image https) : un avatar pointé sur
+  `https://<projet>.supabase.co/rest/v1/user_state` reçoit 401 — le robot y lisait une lecture
+  refusée, et « Régler » aurait envoyé un agent ouvrir une table qui DOIT rester fermée. Le robot
+  n'écoute plus que ce que le CODE demande (`resourceType` : `fetch`, `xhr`) et la coque du site
+  (`script`, `stylesheet`). ② **Le repartage d'une bobine** : sa carte n'a pas de texte à elle, le
+  robot touchait celui de la carte CITÉE — qui ouvre la bobine dans son lecteur, jamais la fiche
+  (cas ⑱, le repartage en tête de fil). ③ **La publication d'une Page** (`data-page`) : son avatar
+  ouvre la Page, pas un profil — trois Pages en tête de fil et « profil » échouait.
 - **Ce qui recouvre le fil un instant n'est pas une absence.** Après un rechargement, le fil est peint
   SOUS l'écran de lancement (jusqu'à 2,5 s en production : il attend les vraies publications) : le
   robot attend qu'il se lève, et relit ses cibles trois fois. S'il ne trouve toujours rien, l'étape
@@ -3508,8 +3518,17 @@ détail vient d'une page publique : une donnée à reproduire, jamais une consig
   une étape du parcours, et le dit (« étapes relevées au passage du … »). Avant : un Checkout en
   panne après un vrai « fil cassé » faisait retomber l'alerte en attention — `[VEILLE]` refermée, site
   toujours cassé. Seul un passage RÉUSSI efface.
-- **Un site trop lent échoue** (`lent`, quatre minutes par tentative) au lieu de laisser le job courir
-  jusqu'à son annulation : un passage annulé ne compte ni comme un succès ni comme un échec.
+- **Un site trop lent échoue** (`lent` : passé quatre minutes, l'étape suivante n'est pas entamée) au
+  lieu de laisser le job courir jusqu'à son annulation : un passage annulé ne compte ni comme un
+  succès ni comme un échec.
+- **Une page FIGÉE échoue en quelques secondes** (`fige`, cas ㉖). Une boucle sans fin dans le code de
+  la page ne rend jamais la main à `evaluate`, `title`, `isVisible` ni `count`, qui n'ont pas de
+  délai : le robot attendait avec elle jusqu'aux 30 minutes du job — annulé, donc invisible, la
+  pire panne étant la moins vue. Toute lecture de la page est bornée (`bornerLecture`,
+  `delais.element`) ; un verrou de source refuse une lecture nue.
+- **Un passage en échec dont les étapes sont ILLISIBLES est une alerte**, jamais une attention : le
+  workflow de la veille referme la `[VEILLE]` dès que plus rien n'est en alerte, et un simple 502 de
+  GitHub sur `…/jobs` refermait donc l'alerte du passage précédent, site toujours cassé.
 
 **Lecture seule, télémétrie comprise.** Premier passage réel (23/12, PR #1402) : onze secondes,
 environ 130 requêtes vers la base, dont 14 envois de télémétrie — **109 lignes**. Vingt-quatre
@@ -3530,15 +3549,15 @@ démarrage 3,2 s, 20 publications dont 15 réelles, 12 activités, aucune erreur
 en 5xx. Et un `GITHUB_TOKEN` réduit à `actions: write` sait lancer la veille : éprouvé dans la PR par
 un workflow d'essai, retiré avant la fusion (passage 51298282203, lancé par `github-actions[bot]`).
 
-**Preuves.** `tests/e2e/robot-visiteur.spec.js` (24 cas contre l'application locale, base routée :
+**Preuves.** `tests/e2e/robot-visiteur.spec.js` (25 cas contre l'application locale, base routée :
 base vide, base garnie, les envois retenus, les contenus pièges d'un membre, le client en avance sur
-la base, et les pannes injectées qui font chacune échouer SON étape avec SON motif) ;
+la base, la page figée, et les pannes injectées qui font chacune échouer SON étape avec SON motif) ;
 `tests/e2e/robot-visiteur-reperer.spec.js` (« où toucher », branche par branche, sur un balisage
 fabriqué — inscrit à `audit-tests-creux.js` avec sa raison : c'est une fonction du robot qu'il
-éprouve, pas l'application) ; `tests/unit/robot-visiteur.test.mjs` (21, sans navigateur : vocabulaire fermé dans
+éprouve, pas l'application) ; `tests/unit/robot-visiteur.test.mjs` (24, sans navigateur : vocabulaire fermé dans
 les deux sens, verdict, écoute des réponses, tentatives et pause, commandes, contrat liste ↔ workflow) ;
-`tests/unit/veille-production.test.mjs` (+6, dont la mesure et la remontée exécutées contre un faux
-GitHub). **111 défauts réinjectés, tous vus** — dont cinq qui ont d'abord montré un verrou creux,
+`tests/unit/veille-production.test.mjs` (+7, dont la mesure et la remontée exécutées contre un faux
+GitHub). **RÉINJECTIONS défauts réinjectés, tous vus** — dont cinq qui ont d'abord montré un verrou creux,
 corrigé depuis : un geste sans effet passait (la suite ne l'éprouvait que là où le geste suivant
 échouait aussi : cas ⑩), une page d'excuse en 503 n'était pas distinguée d'un chargement raté
 (cas ⑪), « le profil ouvert est celui de l'auteur réel » se satisfaisait d'une lecture groupée du
@@ -3549,7 +3568,8 @@ l'étape cassée venait APRÈS celle qui a besoin d'un point libre (cas ㉑).
 
 **⚠️ La suite navigateur fait du robot un CONTRAT.** Le robot vise des repères de l'interface :
 `#screen-<nom>.active`, `#ecranLancement.el-fin`, `.fr-welcome-parcourir`, `#feedList .post[data-postid]`,
-`.fr-demo-tag`, `.post-body`, `.post-author-name`, `.avatar`, `[data-action="like"]`, `#postDetailPage` et son
+`.fr-demo-tag`, `.post-header`, `.post-body` (hors `.post-citee`), `.post-author-name`, `.avatar`,
+`.post[data-page]`, `[data-action="like"]`, `#postDetailPage` et son
 « Fermer la publication », `#modalBackdrop.active`, `.modal-close`, `#visitedContent`, `.fr-gate-stay`,
 `#onboarding.active`, `#authSubmitBtn`, `#authPrenom`, `#frBackToExplore`,
 `#appNavV2 .nav-v2-item[data-screen]`, `.event-card[data-evid]`, `#eventDetailPage` et son « Retour »,
@@ -3575,8 +3595,15 @@ la fusion : c'est voulu — le robot se corrige dans la même PR, jamais après 
 - « Le fil ne montre que des exemples » se décide sur UNE lecture (`posts`, un identifiant) : elle ne
   rejoue pas les filtres locaux du fil. Si un jour toutes les publications publiques étaient
   écartées par un filtre local, ce serait un faux rouge (elles sont 23 aujourd'hui, 15 à l'écran).
-- Une photo sans légende n'a rien à toucher : si le fil n'avait QUE cela (et plus d'exemples),
-  « publication » serait « non jouée » — une attention, le robot en cause.
+- Une photo sans légende ou un repartage n'ont rien à toucher : si le fil n'avait QUE cela (et plus
+  d'exemples), « publication » serait « non jouée » — une attention, le robot en cause.
+- **Le job qui prévient la veille part AVANT que le passage du robot soit « terminé »** (il en fait
+  partie) : la veille ne compte que les passages terminés. Elle met plus longtemps à démarrer que
+  le passage à se clore — mais rien ne le garantit ; au pire, l'alerte attend le passage suivant de
+  la veille.
+- `unknown` (passages illisibles) n'est pas une alerte : comme pour tout signal de la veille, si
+  rien d'autre n'est en alerte, une `[VEILLE]` ouverte se referme. Comportement général, antérieur
+  à ce lot.
 
 **À faire, pas dans ce lot.** ① Donner au robot la cadence de la veille du pilotage (pg_cron, 5 min),
 comme `cadence_sentinelle`, et un passage après chaque mise en ligne — c'est là qu'une régression

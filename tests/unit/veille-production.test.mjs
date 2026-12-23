@@ -1402,7 +1402,7 @@ test("visiteur : UNE étape du parcours en échec est une ALERTE dès le premier
   // Mutation : la mention `etapesDu` retirée → on lirait « dernier le 11:30 » comme la date du constat → rougit.
   const ancien = signalVisiteur({ ...passagesVisiteur(now, { suite: 2 }), etapes: ["fil"], etapesDu: "2026-12-23T10:30:00Z" }, now);
   assert.equal(ancien.etat, "alert", ancien.texte);
-  assert.equal(ancien.texte, "le parcours d'un visiteur casse sur le site servi : « Le fil affiche des publications » — 2 passage(s) en échec de suite, dernier le 2026-12-23 11:30 UTC ; étapes relevées au passage du 2026-12-23 10:30 UTC, les suivants ont cassé avant de jouer le parcours");
+  assert.equal(ancien.texte, "le parcours d'un visiteur casse sur le site servi : « Le fil affiche des publications » — 2 passage(s) en échec de suite, dernier le 2026-12-23 11:30 UTC ; étapes relevées au passage du 2026-12-23 10:30 UTC, les suivants n'ont nommé aucune étape du parcours");
   for (const faux of ["hier <b>soir</b>", 12, { le: "2026-12-23T10:30:00Z" }, null]) {
     const t = signalVisiteur({ ...passagesVisiteur(now, { suite: 2 }), etapes: ["fil"], etapesDu: faux }, now).texte;
     assert.doesNotMatch(t, /étapes relevées|<b>/, JSON.stringify(faux));
@@ -1415,7 +1415,7 @@ test("visiteur : UNE étape du parcours en échec est une ALERTE dès le premier
 test("visiteur : le robot en panne (aucune étape du parcours en cause) n'est qu'une ATTENTION, et une ALERTE au troisième passage de suite — avec SON geste", () => {
   // Mutation : `p.suite >= VISITEUR.pannes` → `p.suite >= 1` → une panne du runner rougit le pilotage au premier passage → rougit.
   const now = Date.parse("2026-12-23T12:00:00Z");
-  for (const etapes of [[], ["robot"], undefined, { erreur: "HTTP 403 sur api.github.com/repos/P/p/actions/runs/77/jobs" }]) {
+  for (const etapes of [[], ["robot"], undefined]) {
     const un = signalVisiteur({ ...passagesVisiteur(now, { suite: 1 }), etapes }, now);
     assert.equal(un.etat, "warn", JSON.stringify(etapes) + " : " + un.texte);
     assert.match(un.texte, /il ne joue plus son parcours — 1 passage\(s\) en échec de suite/);
@@ -1426,11 +1426,26 @@ test("visiteur : le robot en panne (aucune étape du parcours en cause) n'est qu
     assert.equal(trois.etat, "alert", trois.texte);
     assert.equal(trois.geste, VISITEUR.gesteRobot);
   }
-  // Des étapes illisibles se DISENT (bornées) : on ne sait pas, on ne dit pas « aucune ».
-  const illisible = signalVisiteur({ ...passagesVisiteur(now, { suite: 1 }), etapes: { erreur: "HTTP 403 sur api.github.com/" + "x".repeat(300) } }, now);
-  assert.match(illisible.texte, /étapes illisibles \(HTTP 403/);
-  assert.ok(illisible.texte.length < 300);
   assert.match(signalVisiteur({ ...passagesVisiteur(now, { suite: 1 }), etapes: [] }, now).texte, /aucune étape du parcours en cause/);
+});
+
+test("visiteur : un passage en échec dont les étapes sont ILLISIBLES est une ALERTE dès le premier — « attention » refermait la [VEILLE] du passage précédent sur un simple 502 de GitHub, site toujours cassé", () => {
+  // Mutation : le cas illisible rendu « warn » comme une panne du robot → le workflow (qui referme dès que plus rien n'est en alerte) refermerait l'issue → rougit.
+  const now = Date.parse("2026-12-23T12:00:00Z");
+  for (const [etapes, suite] of [[[], 1], [["robot"], 2], [undefined, 1]]) {
+    const s = signalVisiteur({ ...passagesVisiteur(now, { suite }), etapes, etapesIllisibles: "HTTP 502 sur api.github.com/" + "x".repeat(300) }, now);
+    assert.equal(s.etat, "alert", JSON.stringify(etapes) + " : " + s.texte);
+    assert.match(s.texte, new RegExp(`^robot visiteur : ${suite} passage\\(s\\) en échec de suite, dernier le 2026-12-23 11:30 UTC — étapes illisibles \\(HTTP 502 sur api\\.github\\.com/x+\\) : ce qui a cassé n'a pas pu être lu$`));
+    assert.ok(s.texte.length < 300, String(s.texte.length));
+    assert.equal(s.geste, VISITEUR.geste);
+    assert.equal(verdictVeille({ visiteur: { ...passagesVisiteur(now, { suite }), etapes, etapesIllisibles: "HTTP 502" } }, now).alerte, true, "le verdict global reste en alerte : rien ne se referme");
+  }
+  // Une étape du parcours DÉJÀ lue l'emporte : on sait ce qui casse, on le nomme.
+  const nomme = signalVisiteur({ ...passagesVisiteur(now, { suite: 2 }), etapes: ["fil"], etapesIllisibles: "HTTP 502" }, now);
+  assert.match(nomme.texte, /^le parcours d'un visiteur casse sur le site servi : « Le fil affiche des publications »/);
+  // Sans échec en cours, une ancienne marque d'illisibilité ne dit rien ; et une marque qui n'est pas un texte non plus.
+  assert.equal(signalVisiteur({ ...passagesVisiteur(now), etapesIllisibles: "HTTP 502" }, now).etat, "ok");
+  for (const faux of [true, { erreur: "x" }, 502, ""]) assert.equal(signalVisiteur({ ...passagesVisiteur(now, { suite: 1 }), etapes: [], etapesIllisibles: faux }, now).etat, "warn", JSON.stringify(faux));
 });
 
 test("visiteur : sans échec — frais = ok ; 10 h = ATTENTION ; 30 h = ALERTE ; désactivé = ALERTE ; aucun succès, aucun passage, mesure absente ou en échec : jamais « ok »", () => {
@@ -1582,12 +1597,28 @@ test("visiteur : la mesure EXÉCUTÉE contre un faux GitHub — passages planifi
     // Un passage réussi efface tout — c'est la SEULE chose qui efface.
     tous = [run(25, "schedule", "success", 0.002), ...tous];
     assert.equal(signalVisiteur(await mesurerVisiteur(env), now).etat, "ok");
-    // La lecture des étapes refusée : la mesure tient, les étapes se disent illisibles — une attention, jamais « ok ».
+    // La lecture des étapes refusée : la mesure tient, les étapes se disent illisibles — une ALERTE, jamais un calme.
     tous = [run(26, "schedule", "failure", 0.001), ...tous];
     refuserJobs = true;
     const sansEtapes = await mesurerVisiteur(env);
-    assert.match(String(sansEtapes.etapes && sansEtapes.etapes.erreur), /HTTP 403/);
-    assert.equal(signalVisiteur(sansEtapes, now).etat, "warn");
+    assert.match(String(sansEtapes.etapesIllisibles), /HTTP 403/);
+    assert.deepEqual(sansEtapes.etapes, []);
+    assert.equal(signalVisiteur(sansEtapes, now).etat, "alert");
+    // La remontée illisible : le dernier passage (28) casse sur son installation, la lecture du précédent (27)
+    // échoue. Ce qui est déjà lu est gardé, l'illisible se dit — et c'est une alerte : le 27 nommait peut-être une étape.
+    refuserJobs = false;
+    tous = [run(28, "schedule", "failure", 0.0005), run(27, "schedule", "failure", 0.0008), ...tous.filter((r) => r.id !== 26)];
+    jobsDe.set(28, installation);
+    const refuserLe = 27;
+    const fetchDuBanc = globalThis.fetch;
+    globalThis.fetch = async (url) => (new RegExp(`/runs/${refuserLe}/jobs$`).test(new URL(url).pathname) ? new Response("{}", { status: 502 }) : fetchDuBanc(url));
+    demandes.length = 0;
+    const remontee = await mesurerVisiteur(env);
+    assert.deepEqual(demandes.filter((d) => /\/jobs/.test(d)), ["runs/28/jobs?per_page=30"], "la lecture du 27 a échoué avant d'être comptée par le faux GitHub");
+    assert.deepEqual(remontee.etapes, []);
+    assert.match(String(remontee.etapesIllisibles), /HTTP 502/);
+    assert.equal(remontee.etapesDu, undefined);
+    assert.equal(signalVisiteur(remontee, now).etat, "alert");
   } finally { globalThis.fetch = avant; }
 });
 

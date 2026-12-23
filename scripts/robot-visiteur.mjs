@@ -44,6 +44,9 @@
 // robot ne touche donc qu'un POINT VÉRIFIÉ (`reperer`) : un point où le toucher
 // atteint la cible elle-même, ni un enfant qui a son propre geste, ni ce qui la
 // recouvre. Une image absente (404 du stockage) n'est pas une panne du site.
+// Et le robot n'écoute que ce que le CODE de l'application demande (`fetch`,
+// `xhr`) : l'adresse d'une image vient d'un membre — un avatar qui pointe sur
+// `/rest/v1/…` reçoit 401 sans que personne n'ait rien refusé à l'application.
 // ⚠️ UNE LECTURE REFUSÉE EST UNE PANNE, PAS UN SILENCE : 401 ou 403 sur une
 // lecture de `/rest/v1/` font échouer l'étape (une colonne retirée d'un GRANT
 // fait refuser la requête ENTIÈRE, et les exemples remplissent l'écran).
@@ -83,6 +86,15 @@ const REFUS = new Set([401, 403]);
  * retombe sur ses lectures d'avant. 406 n'est ni l'un ni l'autre : « une ligne demandée, zéro trouvée ».
  */
 const INCONNU = new Set([400, 404]);
+/**
+ * Ce que le CODE de l'application demande, par opposition à ce que le NAVIGATEUR charge pour afficher un contenu.
+ * L'adresse d'une image, d'une vidéo ou d'une police peut venir d'un membre (`avatar_url` : toute adresse https,
+ * et la politique de sécurité du site laisse charger toute image https) : un avatar pointé sur `/rest/v1/user_state`
+ * reçoit 401, un autre projet Supabase peut répondre 500 — rien de cela n'est une lecture de l'application.
+ */
+const DEMANDES_DU_CODE = new Set(["fetch", "xhr"]);
+/** Ce dont la page est faite : ses scripts et ses feuilles de style, nommés par index.html — sur le site seulement. */
+const COQUE = new Set(["script", "stylesheet"]);
 /** Les écritures qu'une page de visiteur envoie d'elle-même : la mesure, et la remontée de ses erreurs. */
 const ECRITURES_DE_MESURE = /\/rest\/v1\/(?:telemetry_events|client_errors)(?:\?|$)/;
 
@@ -125,21 +137,42 @@ function cheminCourt(url, origine) {
 export function observer(page, origine) {
   const o = { etape: "demarrage", erreurs: [], cinqCents: [], refus: [], inconnues: [], perdues: 0, ecrituresParties: 0 };
   const lire = (u) => { try { return new URL(u); } catch { return null; } };
-  const premierParti = (u) => { const x = lire(u); return !!x && (x.host === origine || estBase(x.host)); };
+  /** Une demande du code vers le site ou la base, ou la coque du site : le reste n'est pas écouté. */
+  const ecoutee = (q) => {
+    const x = lire(q.url());
+    if (!x) return false;
+    const type = q.resourceType();
+    if (DEMANDES_DU_CODE.has(type)) return x.host === origine || estBase(x.host);
+    return COQUE.has(type) && x.host === origine;
+  };
   page.on("pageerror", (e) => o.erreurs.push({ etape: o.etape, texte: assainir((e && (e.stack || e.message)) || e, 400) }));
   page.on("response", (r) => {
     const q = r.request(), url = r.url(), statut = r.status();
-    if (!premierParti(url) || !estLecture(q.method(), url)) return;
+    if (!ecoutee(q) || !estLecture(q.method(), url)) return;
     const fait = { etape: o.etape, texte: `${q.method()} ${cheminCourt(url, origine)} → ${statut}` };
     if (statut >= 500) { o.cinqCents.push(fait); return; }
-    // Le stockage n'en est pas : l'image qu'un membre a retirée répond 404 sans que le site soit en panne.
+    // Le stockage n'en est pas : un fichier qu'un membre a retiré répond 404 sans que le site soit en panne.
     if (!estBase(lire(url).host) || !lire(url).pathname.startsWith("/rest/v1/")) return;
     if (REFUS.has(statut)) o.refus.push(fait);
     else if (INCONNU.has(statut)) o.inconnues.push(fait);
   });
   page.on("request", (q) => { if (q.method() === "POST" && ECRITURES_DE_MESURE.test(q.url())) o.ecrituresParties++; });
-  page.on("requestfailed", (q) => { if (premierParti(q.url())) o.perdues++; });
+  page.on("requestfailed", (q) => { if (ecoutee(q)) o.perdues++; });
   return o;
+}
+
+/**
+ * Une page FIGÉE (une boucle sans fin dans son code) ne rend jamais la main à qui la lit : `evaluate`, `title`,
+ * `isVisible` et `count` n'ont pas de délai. Sans borne, le robot attendrait avec elle jusqu'au délai du job —
+ * un passage « annulé », que la veille ne compte pas : la pire des pannes aurait été la moins vue.
+ * Rend la promesse, ou lève un échec « figée » après `ms`.
+ */
+export function bornerLecture(promesse, ms, quoi) {
+  let minuteur;
+  const lue = Promise.resolve(promesse);
+  lue.catch(() => {});
+  const delai = new Promise((_, rejeter) => { minuteur = setTimeout(() => rejeter(new EchecEtape("fige", `la page ne répond plus (${quoi})`)), ms); });
+  return Promise.race([lue, delai]).finally(() => clearTimeout(minuteur));
 }
 
 /** Ce que l'observation retient contre une étape : une erreur de code d'abord, puis un 5xx, puis un refus. */
@@ -213,8 +246,10 @@ export function reperer({ quoi, motif }) {
   // de l'application, jamais un texte. Pour le journal du passage seulement.
   let obstacle = "";
   const signer = (e) => (String(e.tagName || "").toLowerCase() + (e.id ? "#" + e.id : "") + (e.classList && e.classList[0] ? "." + e.classList[0] : "")).replace(/[^A-Za-z0-9_#.-]/g, "").slice(0, 60);
-  // Un point de `el` où le toucher atteint `el` LUI-MÊME : ni un enfant qui a son propre geste (une
-  // mention, « Lire la suite », un bouton), ni ce qui le recouvre (une barre, une bulle, un écran).
+  // Un point de `el` où le toucher atteint `el` LUI-MÊME, et où le geste le plus proche est le SIEN : ni
+  // celui d'un enfant (une mention, « Lire la suite », un bouton), ni celui d'un parent (le texte d'une
+  // publication CITÉE n'a pas de geste : c'est sa carte qui ouvre — la bobine d'origine, pas la fiche),
+  // ni ce qui le recouvre (une barre, une bulle, un écran).
   const pointLibre = (el) => {
     if (!el) return null;
     try { el.scrollIntoView({ block: "center", inline: "nearest" }); } catch (e) {}
@@ -224,9 +259,7 @@ export function reperer({ quoi, motif }) {
       const x = Math.max(2, Math.min(r.width - 2, Math.round(r.width * fx))), y = Math.max(2, Math.min(r.height - 2, Math.round(r.height * fy)));
       const touche = document.elementFromPoint(r.left + x, r.top + y);
       if (!touche || !el.contains(touche)) { if (touche && !obstacle) obstacle = signer(touche); continue; }
-      // Le geste le plus proche du point touché doit être celui de `el` (ou d'un de ses parents) : pas celui d'un enfant.
-      const geste = touche.closest(GESTE);
-      if (!geste || geste.contains(el)) return { x, y };
+      if (touche.closest(GESTE) === el) return { x, y };
     }
     return null;
   };
@@ -239,12 +272,15 @@ export function reperer({ quoi, motif }) {
   const exemple = (p) => !!p.querySelector(".fr-demo-tag");
   let publication = null, aimer = null;
   const auteurs = [], noms = new Set();
+  // Le texte de la publication ELLE-MÊME : un repartage n'en a pas (il ne porte que la carte de son original).
+  const corpsDe = (p) => [...p.querySelectorAll(".post-body")].find((c) => !c.closest(".post-citee")) || null;
   for (const p of [...posts.filter((x) => !exemple(x)), ...posts.filter(exemple)]) {
     const id = p.getAttribute("data-postid");
     if (!aimer && visible(p.querySelector("[data-action='like']"))) aimer = id;
-    const nom = ((p.querySelector(".post-author-name") || {}).textContent || "").trim();
-    if (auteurs.length < 3 && nom && !noms.has(nom) && visible(p.querySelector(".avatar"))) { noms.add(nom); auteurs.push(id); }
-    if (!publication) { const pt = pointLibre(p.querySelector(".post-body")); if (pt) publication = { id, ...pt }; }
+    const nom = ((p.querySelector(".post-header .post-author-name") || {}).textContent || "").trim();
+    // La publication d'une Page (`data-page`, js/pages-pro.js) ouvre la Page, pas un profil : ce n'est pas un auteur à ouvrir.
+    if (auteurs.length < 3 && nom && !noms.has(nom) && !p.hasAttribute("data-page") && visible(p.querySelector(".post-header .avatar"))) { noms.add(nom); auteurs.push(id); }
+    if (!publication) { const pt = pointLibre(corpsDe(p)); if (pt) publication = { id, ...pt }; }
     if (publication && aimer && auteurs.length >= 3) break;
   }
   return { publication, auteurs, aimer, vues: posts.length, obstacle: publication ? "" : obstacle };
@@ -284,6 +320,10 @@ export async function parcourir(page, { url, delais = DELAIS, journal = () => {}
   const retiree = (id) => attendre((i) => { const p = document.getElementById(i); return !p || getComputedStyle(p).display === "none"; }, delais.geste, "fermeture de " + id, id);
   const publication = (id) => page.locator(`#feedList .post[data-postid="${id}"]`).first();
   const onglet = (nom) => page.locator(`#appNavV2 .nav-v2-item[data-screen="${nom}"]`).first();
+  // Toute lecture de la page passe par ici (`bornerLecture`). Figée une fois, la page n'est plus relue.
+  let figee = false;
+  const lirePage = (promesse, quoi) => bornerLecture(promesse, delais.element, quoi)
+    .catch((e) => { if (e instanceof EchecEtape && e.motif === "fige") figee = true; throw e; });
 
   // Le délai du passage court à partir du premier chargement ; le démarrage, lui, est toujours joué.
   let echeance = Infinity, aTemps = true;
@@ -321,7 +361,7 @@ export async function parcourir(page, { url, delais = DELAIS, journal = () => {}
       // Tant que l'écran de lancement couvre la page, aucun point n'est libre : `reperer` ne trouverait rien.
       await page.waitForFunction(lancementLeve, null, { timeout: delais.element });
       const b = page.locator(".fr-welcome-parcourir");
-      if (await b.isVisible().catch(() => false)) await b.click({ timeout: delais.geste }).catch(() => {});
+      if (await lirePage(b.isVisible(), "carte de bienvenue").catch(() => false)) await b.click({ timeout: delais.geste }).catch(() => {});
       await page.waitForTimeout(delais.repos);
       return true;
     } catch { return false; }
@@ -339,8 +379,8 @@ export async function parcourir(page, { url, delais = DELAIS, journal = () => {}
     if (!rep || !rep.ok()) throw new EchecEtape("page_http", `réponse ${rep ? rep.status() : "absente"}`);
     await attendre(() => !!document.querySelector("#screen-feed.active"), delais.demarrage, "le fil n'est pas devenu l'écran actif");
     await attendre(lancementLeve, delais.element, "l'écran de lancement ne s'est pas levé");
-    if (!/PASSIO/i.test(await page.title())) throw new EchecEtape("absent", "le titre de la page n'est pas celui de l'application");
-    if (!(await page.evaluate(() => navigator.webdriver === true))) notes.add("non_robot");
+    if (!/PASSIO/i.test(await lirePage(page.title(), "titre"))) throw new EchecEtape("absent", "le titre de la page n'est pas celui de l'application");
+    if (!(await lirePage(page.evaluate(() => navigator.webdriver === true), "nature du navigateur"))) notes.add("non_robot");
     debout = true;
   });
   mesures.demarrageMs = etapes[0].ms;
@@ -353,25 +393,26 @@ export async function parcourir(page, { url, delais = DELAIS, journal = () => {}
   let propre = await jouer("fil", async () => {
     await attendre(() => document.querySelectorAll("#feedList .post").length > 0, delais.element, "aucune publication dans le fil");
     const bienvenue = page.locator(".fr-welcome-parcourir");
-    if (await bienvenue.isVisible().catch(() => false)) {
+    if (await lirePage(bienvenue.isVisible(), "carte de bienvenue")) {
       await geste(bienvenue, () => attendre(() => { const b = document.querySelector(".fr-welcome-parcourir"); return !b || !(b.getBoundingClientRect().height > 0); }, delais.geste, "la carte de bienvenue ne s'est pas fermée"), "« Parcourir le fil »");
     }
-    const compter = () => page.evaluate(() => {
+    const compter = () => lirePage(page.evaluate(() => {
       const posts = [...document.querySelectorAll("#feedList .post")];
       return { tous: posts.length, reels: posts.filter((p) => !p.querySelector(".fr-demo-tag")).length };
-    });
+    }), "compte des publications");
     let n = await compter();
     if (n.reels === 0) {
       // Le fil ne montre que des exemples : est-ce la vérité de la base, ou une lecture perdue ?
       // On le demande à la base par le client de l'application — celui du visiteur, sous sa RLS.
-      const base = await page.evaluate(async () => {
+      const base = await bornerLecture(page.evaluate(async () => {
         try {
           if (window._supaReal !== true || !window.supa || typeof window.supa.from !== "function") return { ok: false, raison: "le client de la base n'a pas démarré" };
           const r = await window.supa.from("posts").select("id").limit(1);
           if (r.error) return { ok: false, raison: "refus ou panne, code " + String(r.error.code || r.status || "inconnu").slice(0, 20) };
           return { ok: true, n: Array.isArray(r.data) ? r.data.length : 0 };
         } catch (e) { return { ok: false, raison: "exception pendant la lecture" }; }
-      });
+        // Celle-ci attend la BASE, pas la page : passé le délai, c'est une lecture sans réponse — pas une page figée.
+      }), delais.page, "lecture des publications").catch(() => ({ ok: false, raison: "aucune réponse de la base dans le délai" }));
       if (!base.ok) throw new EchecEtape("lecture", `un visiteur ne peut pas lire les publications : ${base.raison}`);
       if (base.n > 0) {
         try { await page.waitForFunction(() => [...document.querySelectorAll("#feedList .post")].some((p) => !p.querySelector(".fr-demo-tag")), null, { timeout: delais.reel }); }
@@ -393,18 +434,22 @@ export async function parcourir(page, { url, delais = DELAIS, journal = () => {}
     if (!propre) propre = await repartir();
     cibles = RIEN;
     // Trois lectures au plus : ce qui recouvre le fil un instant (une bulle, un écran qui se lève) n'est pas une absence.
-    for (let lecture = 0; propre && lecture < 3; lecture++) {
+    for (let lecture = 0; propre && !figee && lecture < 3; lecture++) {
       if (lecture) await page.waitForTimeout(delais.repos * 2);
-      cibles = (await page.evaluate(reperer, { quoi: "fil", motif: IDENTIFIANT.source }).catch(() => null)) || RIEN;
+      cibles = (await lirePage(page.evaluate(reperer, { quoi: "fil", motif: IDENTIFIANT.source }), "choix des cibles").catch(() => null)) || RIEN;
       if (cibles.publication) break;
     }
     return propre;
   };
   /** Une étape d'après le fil : page remise d'aplomb si la précédente a cassé ; `besoin` dit ce qu'elle doit trouver dans le fil. */
   const etape = async (id, besoin, fn) => {
+    // Une page figée ne se recharge pas : on ne l'attend pas une seconde fois.
+    if (figee) return nonJouee(id, "la page ne répondait plus");
     // Délai du passage dépassé : `jouer` rend ce verdict lui-même, sans recharger la page pour rien.
     if (Date.now() <= echeance) {
-      if (!(await preparer())) return nonJouee(id, "le site n'a pas redémarré après l'échec précédent");
+      const prete = await preparer();
+      if (figee) { const e = { id, ok: false, motif: "fige", ms: 0, detail: "la page ne répond plus (au moment de choisir où toucher)" }; etapes.push(e); journal(e); return; }
+      if (!prete) return nonJouee(id, "le site n'a pas redémarré après l'échec précédent");
       const trouve = besoin === "publication" ? cibles.publication : besoin === "auteurs" ? cibles.auteurs.length : besoin === "aimer" ? cibles.aimer : true;
       if (!trouve) return nonJouee(id, `le fil ne montre rien où faire ce geste (${cibles.vues || 0} publication(s) lue(s)${cibles.obstacle ? `, recouvert par ${cibles.obstacle}` : ""})`);
     }
@@ -428,7 +473,7 @@ export async function parcourir(page, { url, delais = DELAIS, journal = () => {}
       await geste(avatar, () => attendre(() => !!document.querySelector("#modalBackdrop.active"), delais.reel, "ouverture du profil"), `${fois} toucher sur un auteur`);
       try { await page.waitForFunction(() => !!document.getElementById("visitedContent"), null, { timeout: delais.geste }); return "ouvert"; }
       catch {
-        if (await page.locator("#modalContent .modal-title").count()) return "indisponible";
+        if (await lirePage(page.locator("#modalContent .modal-title").count(), "fenêtre du profil")) return "indisponible";
         throw new EchecEtape("absent", "la fenêtre s'est ouverte sans la page du profil");
       }
     };
@@ -465,7 +510,7 @@ export async function parcourir(page, { url, delais = DELAIS, journal = () => {}
   await etape("rencontrer", null, async () => {
     await geste(onglet("irl"), () => ecranActif("irl"), "« Rencontrer »");
     await page.waitForFunction(() => document.querySelectorAll("#screen-irl .event-card[data-evid]").length > 0, null, { timeout: delais.geste }).catch(() => {});
-    const vu = (await page.evaluate(reperer, { quoi: "activites", motif: IDENTIFIANT.source }).catch(() => null)) || { activite: null, cartes: 0 };
+    const vu = (await lirePage(page.evaluate(reperer, { quoi: "activites", motif: IDENTIFIANT.source }), "choix d'une activité")) || { activite: null, cartes: 0 };
     mesures.activites = vu.cartes;
     if (vu.activite) {
       const carte = page.locator(`#screen-irl .event-card[data-evid="${vu.activite.id}"]`).first();
@@ -474,7 +519,7 @@ export async function parcourir(page, { url, delais = DELAIS, journal = () => {}
         await geste(page.locator('#eventDetailPage button.event-detail-back[aria-label="Retour"]').first(), () => retiree("eventDetailPage"), `retour de la fiche d'activité (${fois} passage)`);
       }
     } else {
-      const lettres = await page.evaluate(() => ((document.querySelector("#screen-irl") || {}).innerText || "").trim().length);
+      const lettres = await lirePage(page.evaluate(() => ((document.querySelector("#screen-irl") || {}).innerText || "").trim().length), "écran Rencontrer");
       if (lettres < 20) throw new EchecEtape("absent", "l'écran Rencontrer est vide");
       notes.add("sans_activite");
     }
@@ -488,7 +533,7 @@ export async function parcourir(page, { url, delais = DELAIS, journal = () => {}
     for (const nom of ["messages", "profiles"]) {
       // Un écran, ou la porte du compte : l'un ou l'autre est une réponse ; le silence n'en est pas une.
       await geste(onglet(nom), () => attendre((n) => !!document.querySelector("#screen-" + n + ".active") || !!document.querySelector("#modalBackdrop.active"), delais.geste, "onglet " + nom, nom), `onglet « ${nom} »`);
-      if (await page.locator("#modalBackdrop.active").count()) await fermerModale("fermeture de la porte du compte");
+      if (await lirePage(page.locator("#modalBackdrop.active").count(), "porte du compte")) await fermerModale("fermeture de la porte du compte");
     }
     await geste(onglet("feed"), () => ecranActif("feed"), "retour au fil");
     await attendre(() => document.querySelectorAll("#feedList .post").length > 0, delais.element, "le fil est vide au retour");

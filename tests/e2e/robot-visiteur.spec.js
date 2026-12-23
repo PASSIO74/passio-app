@@ -348,7 +348,7 @@ test.describe("le robot visiteur", () => {
     expect(autresOk(r, ["fil"])).toEqual([]);
   });
 
-  test("⑱ le CONTENU d'un membre ne fait pas rougir le robot : une photo sans légende, un texte fait de mentions, une image que le stockage ne sert plus — il trouve où toucher, et la fiche s'ouvre", async ({ page, baseURL }) => {
+  test("⑱ le CONTENU d'un membre ne fait pas rougir le robot : le repartage d'une bobine, une photo sans légende, un texte fait de mentions, une image que le stockage ne sert plus — il trouve où toucher, et la fiche s'ouvre", async ({ page, baseURL }) => {
     await sansDonneesDistantes(page);
     const STOCKAGE = "https://njkiyoklssvefstljemx.supabase.co/storage/v1/object/public/";
     // Une photo publiée avant les médias protégés : la page demande sa référence à la base, qui n'en rend aucune.
@@ -361,24 +361,38 @@ test.describe("le robot visiteur", () => {
     const perdues = [];
     await page.route(/robot-avatar-retire\.jpg/, (route) => { perdues.push(route.request().url()); return route.fulfill({ status: 404, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: '{"statusCode":"404","error":"not_found","message":"Object not found"}' }); });
     const signe = (l) => ({ ...l, profiles: { ...l.profiles, avatar_url: AVATAR } });
-    // Les DEUX seules vraies publications sont des pièges : une photo sans légende (rien à toucher), et un
-    // texte fait de deux mentions — son milieu ouvre un profil, pas la fiche.
+    // Les TROIS vraies publications du fil sont des pièges :
+    //  · le repartage d'une bobine — sa carte n'a pas de texte à elle, seulement la carte CITÉE, dont le toucher
+    //    ouvre la bobine dans son lecteur (jamais la fiche) ;
+    //  · une photo sans légende — rien à toucher ;
+    //  · un texte fait de deux mentions — son milieu ouvre un profil, pas la fiche.
+    const bobine = signe({ ...ligne("pr-robot-bobine", 60, "La légende de la bobine d'origine, assez longue pour qu'on la touche."), is_reel: true, media_url: STOCKAGE + "content/posts/" + AUTEUR + "/robot-bobine.mp4" });
     const pieges = [
+      signe({ ...ligne("pr-robot-repartage", 1, ""), shared_from_post_id: "pr-robot-bobine", shared_data: { type: "bobine", isReel: true, authorName: "Camille Robert", text: bobine.content } }),
       signe({ ...ligne("pr-robot-photo", 5, ""), media_url: STOCKAGE + "content/posts/" + AUTEUR + "/robot-photo.jpg" }),
       signe(ligne("pr-robot-mention", 10, "@Camille Robert @Camille Robert")),
     ];
-    await baseGarnie(page, (url, route) => (/author_id/.test(url.searchParams.get("select") || "") && /content/.test(url.searchParams.get("select") || "") && !(url.searchParams.get("author_id") || "").startsWith("eq.") ? json(route, pieges) : null));
+    await baseGarnie(page, (url, route) => {
+      const select = url.searchParams.get("select") || "";
+      if (!/author_id/.test(select) || !/content/.test(select) || (url.searchParams.get("author_id") || "").startsWith("eq.")) return null;
+      // L'original cité n'est pas dans la page du fil : l'application le relit par son identifiant.
+      if ((url.searchParams.get("id") || "").startsWith("in.")) return json(route, [bobine]);
+      return json(route, pieges);
+    });
     const ouvertes = [];
     await saboter(page, "openFeedPost", (vrai) => function (id) { (window.__ouvertes = window.__ouvertes || []).push(String(id)); return vrai.apply(this, arguments); });
     const r = await jouer(page, baseURL, { delais: COURTS });
     expect(r.etapes.filter((e) => !e.ok).map((e) => `${e.id}:${e.motif}:${e.detail}`)).toEqual([]);
     expect(r.verdict.ok).toBe(true);
-    expect(r.mesures.publicationsReelles).toBe(2);
-    // Prémisses : les pièges étaient bien à l'écran, tels qu'un visiteur les voit — le texte de la photo n'a
-    // aucune hauteur, et le MILIEU du texte aux deux mentions est une mention (y toucher ouvre un profil).
+    expect(r.mesures.publicationsReelles).toBe(3);
+    // Prémisses : les pièges étaient bien à l'écran, tels qu'un visiteur les voit — le repartage AVANT les autres,
+    // avec le texte de la bobine dans sa carte citée ; le texte de la photo sans aucune hauteur ; et le MILIEU du
+    // texte aux deux mentions sur une mention (y toucher ouvre un profil).
     const vu = await page.evaluate(() => {
       const de = (id) => document.querySelector('#feedList .post[data-postid="' + id + '"]');
       const corps = (id) => { const c = de(id) && de(id).querySelector(".post-body"); return c ? Math.round(c.getBoundingClientRect().height) : -1; };
+      const ordre = [...document.querySelectorAll("#feedList .post[data-postid]")].map((p) => p.getAttribute("data-postid")).filter((id) => id.startsWith("pr-robot-"));
+      const cite = de("pr-robot-repartage") && de("pr-robot-repartage").querySelector('.post-citee[data-bobine="1"] .post-body');
       const m = de("pr-robot-mention") && de("pr-robot-mention").querySelector(".post-body");
       let milieu = null;
       if (m) {
@@ -387,8 +401,14 @@ test.describe("le robot visiteur", () => {
         const touche = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
         milieu = !!(touche && touche.closest(".post-mention"));
       }
-      return { photo: !!de("pr-robot-photo"), corpsPhoto: corps("pr-robot-photo"), mentions: m ? m.querySelectorAll(".post-mention").length : 0, milieu, ouvertes: window.__ouvertes || [] };
+      return { ordre, texteCite: cite ? Math.round(cite.getBoundingClientRect().height) : -1, corpsARepartage: de("pr-robot-repartage") ? de("pr-robot-repartage").querySelectorAll(".post-body").length : -1,
+        photo: !!de("pr-robot-photo"), corpsPhoto: corps("pr-robot-photo"), mentions: m ? m.querySelectorAll(".post-mention").length : 0, milieu, ouvertes: window.__ouvertes || [] };
     });
+    // (L'ouverture du profil de l'auteur a ajouté ses autres publications au fil, APRÈS : elles n'y étaient pas quand le robot a choisi.)
+    expect(vu.ordre.slice(0, 3)).toEqual(["pr-robot-repartage", "pr-robot-photo", "pr-robot-mention"]);
+    // Le repartage n'a QU'UN texte, celui de la carte citée — c'est lui que l'ancien robot touchait.
+    expect(vu.corpsARepartage).toBe(1);
+    expect(vu.texteCite).toBeGreaterThan(10);
     expect(vu.photo).toBe(true);
     expect(vu.corpsPhoto).toBeLessThanOrEqual(0);
     expect(vu.mentions).toBe(2);
@@ -451,6 +471,30 @@ test.describe("le robot visiteur", () => {
     expect(r.parId.navigation.motif).toBe("erreur_page");
     expect(r.parId.navigation.detail).toContain("minuteurTardif is not a function");
     expect(autresOk(r, ["navigation"])).toEqual([]);
+  });
+
+  test("㉖ la page se FIGE (une boucle sans fin dans son code) : le robot ne l'attend pas jusqu'à l'annulation du job — l'étape en cours échoue (« figée »), les suivantes ne sont pas jouées", async ({ page, baseURL }) => {
+    test.setTimeout(60000);
+    await sansDonneesDistantes(page);
+    let gelee = false;
+    const debut = Date.now();
+    const r = await jouer(page, baseURL, {
+      // 2,5 s de patience pour une lecture de la page : assez pour une page lente, pas pour une page figée.
+      delais: { ...COURTS, element: 2500 },
+      journal: (e) => {
+        // « fil » vient de réussir : la page entre dans une boucle sans fin, AVANT que le robot ne lise où toucher.
+        if (e.id === "fil" && e.ok && !gelee) {
+          gelee = true;
+          page.evaluate(() => { for (;;) { /* figée */ } }).catch(() => {});
+        }
+      },
+    });
+    expect(gelee).toBe(true);
+    expect(causes(r)).toEqual(["publication"]);
+    expect(r.parId.publication.motif).toBe("fige");
+    expect(r.etapes.map((e) => `${e.id}:${e.ok ? "ok" : e.motif}`)).toEqual(["demarrage:ok", "fil:ok", "publication:fige", "profil:non_jouee", "inscription:non_jouee", "rencontrer:non_jouee", "navigation:non_jouee"]);
+    // Une seule attente, pas une par étape : le robot rend son verdict en quelques secondes.
+    expect(Date.now() - debut).toBeLessThan(25000);
   });
 
   // ── Où toucher : ce qui RECOUVRE le fil un instant n'est pas une absence ──────────────────────

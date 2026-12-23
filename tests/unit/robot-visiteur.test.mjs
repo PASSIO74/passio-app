@@ -13,7 +13,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { ETAPES, MOTIFS, NOTES, assainir, etapesEnEchec, libelleEtape, resumeMarkdown, verdictRobot } from "../../scripts/lib/robot-visiteur-etapes.mjs";
-import { DELAIS, PAUSE_ENTRE_TENTATIVES_S, executerPassage, lireReglages, observer, rattacherTardifs } from "../../scripts/robot-visiteur.mjs";
+import { DELAIS, PAUSE_ENTRE_TENTATIVES_S, bornerLecture, executerPassage, lireReglages, observer, rattacherTardifs } from "../../scripts/robot-visiteur.mjs";
 
 const require = createRequire(import.meta.url);
 const { lireYaml } = require("../../scripts/lib/yaml-workflow.js");
@@ -169,8 +169,9 @@ function fausseSource() {
   const ecoutes = new Map();
   return { on: (nom, fn) => { ecoutes.set(nom, fn); }, emettre: (nom, x) => ecoutes.get(nom)(x) };
 }
-const reponse = (methode, url, statut) => ({ url: () => url, status: () => statut, request: () => ({ method: () => methode, url: () => url }) });
-const requete = (methode, url) => ({ method: () => methode, url: () => url });
+// `type` : ce que Playwright nomme `resourceType()` — `fetch` et `xhr` pour ce que le CODE demande, `image`, `media`… pour ce que le navigateur charge.
+const requete = (methode, url, type = "fetch") => ({ method: () => methode, url: () => url, resourceType: () => type });
+const reponse = (methode, url, statut, type = "fetch") => ({ url: () => url, status: () => statut, request: () => requete(methode, url, type) });
 const BASE = "https://njkiyoklssvefstljemx.supabase.co";
 
 test("observer : une lecture REFUSÉE par la base (401, 403 sur /rest/v1/) est relevée contre l'étape en cours ; une lecture qu'elle ne RECONNAÎT pas (400, 404) n'est qu'une note — le client part en ligne avant la migration", () => {
@@ -211,11 +212,13 @@ test("observer : une lecture en 5xx du site ou de la base est relevée (GET, HEA
   const o = observer(page, "passio-app.netlify.app");
   o.etape = "fil";
   page.emettre("response", reponse("GET", `${BASE}/rest/v1/posts?select=id`, 500));
-  page.emettre("response", reponse("HEAD", "https://passio-app.netlify.app/app/app-02.js", 503));
+  page.emettre("response", reponse("HEAD", "https://passio-app.netlify.app/app/app-02.js", 503, "script"));
   page.emettre("response", reponse("POST", `${BASE}/rest/v1/rpc/interactions_cibles`, 544));
   page.emettre("response", reponse("POST", `${BASE}/rest/v1/telemetry_events`, 500));
   page.emettre("response", reponse("GET", "https://tuiles.exemple.invalid/carte.png", 502));
-  assert.deepEqual(o.cinqCents.map((x) => x.texte), ["GET base /rest/v1/posts → 500", "HEAD site /app/app-02.js → 503", "POST base /rest/v1/rpc/interactions_cibles → 544"]);
+  page.emettre("response", reponse("GET", "https://passio-app.netlify.app/styles.css", 502, "stylesheet"));
+  page.emettre("response", reponse("GET", `${BASE}/rest/v1/events?select=id`, 503, "xhr"));
+  assert.deepEqual(o.cinqCents.map((x) => x.texte), ["GET base /rest/v1/posts → 500", "HEAD site /app/app-02.js → 503", "POST base /rest/v1/rpc/interactions_cibles → 544", "GET site /styles.css → 502", "GET base /rest/v1/events → 503"]);
   assert.deepEqual([o.refus, o.inconnues], [[], []]);
   // Ce qui part vers la base malgré la retenue : compté, pour que le passage le DISE.
   page.emettre("request", requete("POST", `${BASE}/rest/v1/telemetry_events`));
@@ -233,6 +236,60 @@ test("observer : une lecture en 5xx du site ou de la base est relevée (GET, HEA
   assert.equal(o.erreurs[0].etape, "profil");
   assert.doesNotMatch(o.erreurs[0].texte, /::|\n/);
   assert.ok(o.erreurs[0].texte.length <= 401);
+});
+
+test("observer : l'adresse d'une IMAGE vient d'un membre — un avatar pointé sur `/rest/v1/…` (401), sur un autre projet (500) ou sur une page du site en panne ne fait RIEN relever : seules les demandes du CODE (fetch, xhr) et la coque du site sont écoutées", () => {
+  // Constat de la relecture du 23/12 : `avatar_url` accepte toute adresse https, et la politique de sécurité du site laisse charger
+  // toute image https. Sans ce filtre, n'importe quel membre faisait rougir le pilotage — et envoyait un agent « régler » un refus
+  // sur une table qui DOIT rester fermée.
+  // Mutation : `ecoutee` qui ne regarde plus `resourceType()` → les cinq réponses ci-dessous sont relevées → rougit.
+  const page = fausseSource();
+  const o = observer(page, "passio-app.netlify.app");
+  o.etape = "fil";
+  for (const type of ["image", "media", "font", "other", "document", "websocket", "eventsource", "manifest", "texttrack", "ping", "cspviolationreport"]) {
+    page.emettre("response", reponse("GET", `${BASE}/rest/v1/user_state?select=*`, 401, type));
+    page.emettre("response", reponse("GET", `${BASE}/rest/v1/inconnue`, 404, type));
+    page.emettre("response", reponse("GET", "https://projet-d-un-membre.supabase.co/functions/v1/x.png", 500, type));
+    page.emettre("response", reponse("GET", "https://passio-app.netlify.app/private-media/capabilities", 502, type));
+    page.emettre("requestfailed", requete("GET", `${BASE}/storage/v1/object/public/content/avatars/x.jpg`, type));
+  }
+  assert.deepEqual([o.refus, o.inconnues, o.cinqCents, o.perdues], [[], [], [], 0]);
+  // Un script ou une feuille de style n'est la coque que sur le SITE : ailleurs, ce n'est pas écouté.
+  page.emettre("response", reponse("GET", "https://projet-d-un-membre.supabase.co/x.js", 500, "script"));
+  page.emettre("response", reponse("GET", `${BASE}/rest/v1/user_state`, 401, "script"));
+  page.emettre("response", reponse("GET", `${BASE}/x.css`, 503, "stylesheet"));
+  assert.deepEqual([o.refus, o.cinqCents], [[], []]);
+  // Les mêmes adresses demandées par le CODE sont bien relevées : le filtre porte sur le type, pas sur l'adresse.
+  page.emettre("response", reponse("GET", `${BASE}/rest/v1/user_state?select=*`, 401, "fetch"));
+  page.emettre("response", reponse("GET", "https://passio-app.netlify.app/release.json", 502, "xhr"));
+  page.emettre("requestfailed", requete("GET", `${BASE}/rest/v1/posts`, "fetch"));
+  assert.deepEqual([o.refus.map((x) => x.texte), o.cinqCents.map((x) => x.texte), o.perdues], [["GET base /rest/v1/user_state → 401"], ["GET site /release.json → 502"], 1]);
+});
+
+test("bornerLecture : une page FIGÉE ne rend jamais la main — la lecture est abandonnée au délai, avec le motif « figée » ; une lecture qui répond n'est ni retardée ni changée", { timeout: 10000 }, async () => {
+  // Mutation : `Promise.race` retiré (on rend la promesse nue) → la première attente ne finit jamais → le banc dépasse son délai → rougit.
+  const jamais = new Promise(() => {});
+  const debut = Date.now();
+  const e = await bornerLecture(jamais, 60, "compte des publications").then(() => null, (x) => x);
+  assert.ok(Date.now() - debut >= 55 && Date.now() - debut < 2000, String(Date.now() - debut));
+  assert.deepEqual([e && e.name, e && e.motif, e && e.detail], ["EchecEtape", "fige", "la page ne répond plus (compte des publications)"]);
+  assert.equal(await bornerLecture(Promise.resolve(42), 60, "x"), 42);
+  assert.equal(await bornerLecture(7, 60, "x"), 7, "une valeur nue passe aussi");
+  await assert.rejects(bornerLecture(Promise.reject(new Error("contexte détruit")), 60, "x"), /contexte détruit/);
+  // Une lecture qui échoue APRÈS son abandon ne devient pas un rejet orphelin (il ferait tomber le processus).
+  let rejeter;
+  const tardive = new Promise((_, r) => { rejeter = r; });
+  await bornerLecture(tardive, 20, "x").catch(() => {});
+  rejeter(new Error("trop tard"));
+  await new Promise((ok) => setTimeout(ok, 20));
+});
+
+test("aucune lecture de la page n'attend sans borne : chaque `evaluate`, `title`, `isVisible` et `count` du parcours passe par `lirePage` ou `bornerLecture`", () => {
+  // Mutation : un `await page.evaluate(...)` nu ajouté au parcours → une page figée ferait courir le job jusqu'à son annulation → rougit.
+  const lignes = fs.readFileSync(SCRIPT, "utf8").split("\n");
+  const nues = lignes.map((l, i) => [i + 1, l]).filter(([, l]) => /\bpage\.evaluate\(|\.isVisible\(\)|\.count\(\)|\bpage\.title\(\)/.test(l) && !/^\s*(\/\/|\*)/.test(l) && !/lirePage\(|bornerLecture\(/.test(l));
+  assert.deepEqual(nues, []);
+  assert.ok(lignes.filter((l) => /lirePage\(|bornerLecture\(/.test(l)).length >= 10, "le verrou lit bien des lignes");
 });
 
 test("rattacherTardifs : ce qui arrive APRÈS le verdict d'une étape (un minuteur, une lecture tardive) lui revient — une étape réussie devient un échec ; une étape déjà en échec garde SA cause", () => {
