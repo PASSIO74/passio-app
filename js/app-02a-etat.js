@@ -2232,6 +2232,36 @@ function _noterRepriseUserState() {
   try { noterLectureAReprendre("user_state", _repriseUserState); } catch (_e) {}
 }
 
+// Au démarrage, saveState() marque aussi comme modifié un compte dont
+// l’accueil était déjà terminé. Seule la ligne tout juste relue peut
+// établir qu'il n'y a rien à envoyer. Une date seule ne suffit jamais.
+function _etatDejaSynchronise(ouverture, compteLu, ligne) {
+  try {
+    if (!ouverture || !ouverture.reutilisable() || MY_UID !== compteLu ||
+        _uidProprietaireEtat !== compteLu || !_stateDirty || _savingUserState ||
+        _saveUserStateAgain || _flushingPendingState || window._hydratingState ||
+        localStorage.getItem(_pendingUserStateKey(compteLu)) !== null) return false;
+    if (!ligne || typeof ligne.updated_at !== "string" ||
+        ligne.updated_at !== state._stateSyncedAt || !Number.isFinite(Date.parse(ligne.updated_at)) ||
+        !ligne.data || typeof ligne.data !== "object" || Array.isArray(ligne.data)) return false;
+    // Comparer la représentation JSON envoyée. JSONB peut réordonner les
+    // clés des objets, mais chaque position d'une liste est significative.
+    // Seules l'estampille du prochain envoi et la date de la précédente
+    // synchronisation sont techniques et exclues à la racine.
+    function identiques(a, b, profondeur) {
+      if (a === b) return true;
+      if (!a || !b || typeof a !== "object" || typeof b !== "object" ||
+          profondeur > 64 || Array.isArray(a) !== Array.isArray(b)) return false;
+      const cles = x => profondeur ? Object.keys(x) :
+        Object.keys(x).filter(k => k !== "_ecriture" && k !== "_stateSyncedAt");
+      const liste = cles(a);
+      return liste.length === cles(b).length && liste.every(k =>
+        Object.prototype.hasOwnProperty.call(b, k) && identiques(a[k], b[k], profondeur + 1));
+    }
+    return identiques(JSON.parse(JSON.stringify(_syncableState())), ligne.data, 0);
+  } catch (e) { return false; }
+}
+
 async function supaLoadUserState(ouverture) {
   // Les sorties sans lecture (visiteur, hors ligne) signalent toujours la fin.
   let lectureCourante = () => true;
@@ -2451,10 +2481,11 @@ async function supaLoadUserState(ouverture) {
       try { saveState(); } finally { window._hydratingState = false; }
       return termine(true);
     }
-    // Local plus récent → on pousse vers le serveur. La lecture a abouti et son
-    // contenu a été comparé : l'appareil a bien VU le compte.
+    // État local au moins aussi récent. Conserver toute vraie modification
+    // hors ligne, même si les deux appareils ont le même repère serveur.
     _restaurationConfirmee(compteLu);
-    await supaSaveUserState();
+    if (_etatDejaSynchronise(ouverture, compteLu, data)) _stateDirty = false;
+    else await supaSaveUserState();
     return termine(false);
   } catch (e) {
     if (!lectureCourante()) return false;

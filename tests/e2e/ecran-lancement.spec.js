@@ -148,6 +148,7 @@ for (const logoTardif of [false, true]) {
       await page.clock.runFor(64);
     }
     expect(await page.locator("#ecranLancement.el-fin").count()).toBe(1);
+    expect(await page.locator("#ecranLancement.el-direct").count()).toBe(1);
   });
 }
 
@@ -281,6 +282,7 @@ for (const cas of ["ancien fil", "copie locale", "autre tête", "autre propriét
     expect(await page.locator("#ecranLancement.el-fin").count()).toBe(0);
     await page.clock.runFor(30);
     expect(await page.locator("#ecranLancement.el-fin").count()).toBe(1);
+    expect(await page.locator("#ecranLancement.el-direct").count()).toBe(0);
   });
 }
 

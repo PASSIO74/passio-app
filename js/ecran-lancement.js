@@ -79,7 +79,7 @@
     if (logoAttendu) logoAttendu.removeEventListener("load", verifierAuRendu);
     logoAttendu = null;
   }
-  function lever() {
+  function lever(photoComptePrete) {
     if (leve || quitte || !ecran) return;
     leve = true;
     clearTimeout(minuteur);
@@ -87,6 +87,9 @@
     // Couleurs choisies dans « Affichage » : posées avant de montrer l'application.
     try { if (localStorage.getItem("passio_config") && typeof applyConfig === "function") applyConfig(); } catch (e) {}
     commencerMesure();
+    // Au retour sur un compte, la première carte a déjà été validée et
+    // sa photo décodée dans la frame courante. L'afficher dès cette frame.
+    if (photoComptePrete === true && enCours && enCours.compte && enCours.carte) ecran.classList.add("el-direct");
     photo = publications = null;
     lecteur = filInitial = filRecu = teteRecue = null;
     ecran.classList.add("el-fin");
@@ -147,7 +150,7 @@
       if (!document.documentElement.classList.contains("passio-ui-v2") ||
           document.querySelector("#landing.active, #feedSkeleton")) return;
       var logo = document.getElementById("logoTopbar");
-      if (logo && logo.complete && logo.naturalWidth) lever();
+      if (logo && logo.complete && logo.naturalWidth) lever(!!lecteur);
       else if (logo && logo !== logoAttendu) {
         if (logoAttendu) logoAttendu.removeEventListener("load", verifierAuRendu);
         logoAttendu = logo;
