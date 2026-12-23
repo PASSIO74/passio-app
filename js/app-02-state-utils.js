@@ -6399,6 +6399,7 @@ function purgeAccountScopedData() {
   // L'identité aussi : les fonctions d'écriture testent `!MY_UID` et s'abstiennent.
   try { MY_UID = null; window.MY_UID = null; } catch (e) {}
   try { passioParticipation(); } catch (_) {}
+  try { if (typeof retirerAvisLectureSorties === "function") retirerAvisLectureSorties(); } catch (_) {}
   // Caches en mémoire : le rechargement les emporte, mais il peut échouer ou tarder.
   try { if (typeof _clearProfileCache === "function") _clearProfileCache(); } catch (e) {}
   // ⚠️ Le cache « ligne profiles assurée » est indexé par UID, donc un changement
