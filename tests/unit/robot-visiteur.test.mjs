@@ -13,6 +13,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { ETAPES, MOTIFS, NOTES, assainir, etapesEnEchec, libelleEtape, resumeMarkdown, verdictRobot } from "../../scripts/lib/robot-visiteur-etapes.mjs";
+import { DELAIS, PAUSE_ENTRE_TENTATIVES_S, executerPassage, lireReglages, observer, rattacherTardifs } from "../../scripts/robot-visiteur.mjs";
 
 const require = createRequire(import.meta.url);
 const { lireYaml } = require("../../scripts/lib/yaml-workflow.js");
@@ -35,6 +36,20 @@ test("vocabulaire : huit étapes, le robot d'abord, des identifiants et des libe
   }
   assert.ok(Object.isFrozen(ETAPES) && Object.isFrozen(MOTIFS) && Object.isFrozen(NOTES));
   for (const inconnu of ["", "FIL", "fil ", "constructor", "__proto__", "toString", undefined, null, 3]) assert.equal(libelleEtape(inconnu), null, String(inconnu));
+});
+
+test("vocabulaire : chaque motif et chaque note que le script ÉCRIT est de la liste fermée — un motif hors liste sortirait « interne », une note hors liste ne sortirait pas du tout", () => {
+  // Mutation : un `new EchecEtape("nouveau_motif", …)` ajouté au script sans la liste → le passage dirait « le robot n'a pas pu jouer » pour une panne du site → rougit.
+  const script = fs.readFileSync(SCRIPT, "utf8");
+  const motifs = new Set([...script.matchAll(/new EchecEtape\("([a-z_0-9]+)"/g), ...script.matchAll(/\bmotif: "([a-z_0-9]+)"/g)].map((m) => m[1]));
+  assert.ok(motifs.size >= 10, [...motifs].join(" "));
+  for (const m of motifs) assert.ok(Object.prototype.hasOwnProperty.call(MOTIFS, m), "motif hors liste : " + m);
+  // Dans l'autre sens : un motif de la liste que plus rien n'écrit est un mot mort.
+  for (const m of Object.keys(MOTIFS)) assert.ok(motifs.has(m), "motif que le script n'écrit jamais : " + m);
+  const notes = new Set([...script.matchAll(/notes\.add\("([a-z_0-9]+)"\)/g), ...script.matchAll(/\[\.\.\.notes, "([a-z_0-9]+)"\]/g)].map((m) => m[1]));
+  for (const n of notes) assert.ok(Object.prototype.hasOwnProperty.call(NOTES, n), "note hors liste : " + n);
+  for (const n of Object.keys(NOTES)) assert.ok(notes.has(n), "note que le script ne pose jamais : " + n);
+  for (const texte of [...Object.values(MOTIFS), ...Object.values(NOTES)]) assert.doesNotMatch(texte, /[<>|`\[\]]|https?:/, texte);
 });
 
 test("assainir : un texte venu de la page ne peut ni ouvrir une ligne, ni lancer une commande de l'exécuteur, ni déborder", () => {
@@ -149,6 +164,163 @@ test("resumeMarkdown : le résumé du passage n'est fait QUE du vocabulaire ferm
   assert.match(resumeMarkdown(null), /\| Le robot a joué le parcours \| ÉCHEC — le robot n'a pas pu jouer cette étape \|/);
 });
 
+// ── Ce que le robot ÉCOUTE, sans navigateur : une fausse page qui émet ───────
+function fausseSource() {
+  const ecoutes = new Map();
+  return { on: (nom, fn) => { ecoutes.set(nom, fn); }, emettre: (nom, x) => ecoutes.get(nom)(x) };
+}
+const reponse = (methode, url, statut) => ({ url: () => url, status: () => statut, request: () => ({ method: () => methode, url: () => url }) });
+const requete = (methode, url) => ({ method: () => methode, url: () => url });
+const BASE = "https://njkiyoklssvefstljemx.supabase.co";
+
+test("observer : une lecture REFUSÉE par la base (401, 403 sur /rest/v1/) est relevée contre l'étape en cours ; une lecture qu'elle ne RECONNAÎT pas (400, 404) n'est qu'une note — le client part en ligne avant la migration", () => {
+  // Mutations : `REFUS` vidé → une colonne retirée d'un GRANT (requête entière refusée) passe inaperçue derrière les exemples → rougit ;
+  // 404 remis parmi les refus → chaque lot livré « client d'abord » (une fonction pas encore en base, un repli prévu) ferait sonner le pilotage → rougit ;
+  // le filtre `/rest/v1/` retiré → l'image qu'un membre a supprimée (404 du stockage) ferait rougir le robot → rougit.
+  const page = fausseSource();
+  const o = observer(page, "passio-app.netlify.app");
+  o.etape = "rencontrer";
+  for (const statut of [400, 401, 403, 404, 406, 416]) page.emettre("response", reponse("GET", `${BASE}/rest/v1/events?select=id%2Ctitle&id=eq.abc`, statut));
+  page.emettre("response", reponse("POST", `${BASE}/rest/v1/rpc/fil_compteurs`, 403));
+  page.emettre("response", reponse("POST", `${BASE}/rest/v1/rpc/amis_y_vont`, 404));
+  assert.deepEqual(o.refus.map((x) => x.texte), ["GET base /rest/v1/events → 401", "GET base /rest/v1/events → 403", "POST base /rest/v1/rpc/fil_compteurs → 403"]);
+  assert.deepEqual(o.inconnues.map((x) => x.texte), ["GET base /rest/v1/events → 400", "GET base /rest/v1/events → 404", "POST base /rest/v1/rpc/amis_y_vont → 404"]);
+  assert.ok([...o.refus, ...o.inconnues].every((x) => x.etape === "rencontrer"));
+  for (const x of [...o.refus, ...o.inconnues]) assert.doesNotMatch(x.texte, /select|eq\.|\?/, "le chemin seul : ni filtre ni identifiant");
+  // Le nom d'une fonction n'est gardé que s'il a la forme d'un nom : rien d'autre ne suit « rpc ».
+  page.emettre("response", reponse("POST", `${BASE}/rest/v1/rpc/Nom%20Bizarre%3Cb%3E`, 403));
+  page.emettre("response", reponse("POST", `${BASE}/rest/v1/rpc/${"a".repeat(61)}`, 403));
+  assert.deepEqual(o.refus.slice(-2).map((x) => x.texte), ["POST base /rest/v1/rpc → 403", "POST base /rest/v1/rpc → 403"]);
+  // Ce qui N'EST NI un refus NI une lecture inconnue.
+  const avant = [o.refus.length, o.inconnues.length];
+  page.emettre("response", reponse("GET", `${BASE}/storage/v1/object/public/medias/photo-retiree.jpg`, 404));
+  page.emettre("response", reponse("GET", `${BASE}/auth/v1/user`, 401));
+  page.emettre("response", reponse("GET", "https://passio-app.netlify.app/icones/absente.png", 404));
+  page.emettre("response", reponse("GET", "https://exemple.invalid/rest/v1/posts", 403));
+  page.emettre("response", reponse("POST", `${BASE}/rest/v1/post_likes`, 401));
+  page.emettre("response", reponse("GET", `${BASE}/rest/v1/posts?select=id`, 200));
+  page.emettre("response", reponse("GET", `${BASE}/rest/v1/posts?select=id`, 206));
+  page.emettre("response", reponse("GET", `${BASE}/rest/v1/posts?select=id`, 304));
+  assert.deepEqual([o.refus.length, o.inconnues.length], avant);
+  assert.deepEqual(o.cinqCents, []);
+});
+
+test("observer : une lecture en 5xx du site ou de la base est relevée (GET, HEAD, appel de fonction) ; les envois de mesure qui PARTENT sont comptés ; un tiers n'est jamais écouté", () => {
+  // Mutation : `statut >= 500` → `statut > 500` → un 500 tout rond n'est plus relevé → rougit.
+  const page = fausseSource();
+  const o = observer(page, "passio-app.netlify.app");
+  o.etape = "fil";
+  page.emettre("response", reponse("GET", `${BASE}/rest/v1/posts?select=id`, 500));
+  page.emettre("response", reponse("HEAD", "https://passio-app.netlify.app/app/app-02.js", 503));
+  page.emettre("response", reponse("POST", `${BASE}/rest/v1/rpc/interactions_cibles`, 544));
+  page.emettre("response", reponse("POST", `${BASE}/rest/v1/telemetry_events`, 500));
+  page.emettre("response", reponse("GET", "https://tuiles.exemple.invalid/carte.png", 502));
+  assert.deepEqual(o.cinqCents.map((x) => x.texte), ["GET base /rest/v1/posts → 500", "HEAD site /app/app-02.js → 503", "POST base /rest/v1/rpc/interactions_cibles → 544"]);
+  assert.deepEqual([o.refus, o.inconnues], [[], []]);
+  // Ce qui part vers la base malgré la retenue : compté, pour que le passage le DISE.
+  page.emettre("request", requete("POST", `${BASE}/rest/v1/telemetry_events`));
+  page.emettre("request", requete("POST", `${BASE}/rest/v1/client_errors?columns=a`));
+  page.emettre("request", requete("GET", `${BASE}/rest/v1/telemetry_events?select=id`));
+  page.emettre("request", requete("POST", `${BASE}/rest/v1/rpc/fil_compteurs`));
+  assert.equal(o.ecrituresParties, 2);
+  page.emettre("requestfailed", requete("GET", `${BASE}/rest/v1/posts`));
+  page.emettre("requestfailed", requete("GET", "https://tuiles.exemple.invalid/carte.png"));
+  assert.equal(o.perdues, 1);
+  // Une erreur de code : assainie dès l'écoute, bornée, rattachée à l'étape en cours.
+  o.etape = "profil";
+  page.emettre("pageerror", { message: "x", stack: "TypeError: x\n::error::piège\n" + "y".repeat(900) });
+  assert.equal(o.erreurs.length, 1);
+  assert.equal(o.erreurs[0].etape, "profil");
+  assert.doesNotMatch(o.erreurs[0].texte, /::|\n/);
+  assert.ok(o.erreurs[0].texte.length <= 401);
+});
+
+test("rattacherTardifs : ce qui arrive APRÈS le verdict d'une étape (un minuteur, une lecture tardive) lui revient — une étape réussie devient un échec ; une étape déjà en échec garde SA cause", () => {
+  // Mutation : la boucle vidée (`rattacherTardifs` rend []) → une erreur de code levée 300 ms après un toucher passe pour un succès → rougit.
+  const etapes = [
+    { id: "demarrage", ok: true, motif: null, ms: 900, detail: "" },
+    { id: "fil", ok: true, motif: null, ms: 400, detail: "" },
+    { id: "publication", ok: false, motif: "inerte", ms: 3000, detail: "premier toucher" },
+    { id: "profil", ok: true, motif: null, ms: 800, detail: "" },
+    { id: "rencontrer", ok: true, motif: null, ms: 800, detail: "" },
+  ];
+  const obs = {
+    erreurs: [{ etape: "fil", texte: "TypeError: tardive" }, { etape: "publication", texte: "ReferenceError: autre" }],
+    cinqCents: [{ etape: "fil", texte: "GET base /rest/v1/posts → 500" }, { etape: "profil", texte: "GET base /rest/v1/profiles → 502" }],
+    refus: [{ etape: "profil", texte: "GET base /rest/v1/follows → 403" }, { etape: "rencontrer", texte: "GET base /rest/v1/events → 403" }],
+  };
+  const retournees = rattacherTardifs(etapes, obs);
+  assert.deepEqual(retournees.map((e) => e.id), ["fil", "profil", "rencontrer"]);
+  // L'erreur de code l'emporte sur le 5xx, le 5xx sur le refus.
+  assert.deepEqual(etapes.map((e) => [e.id, e.ok, e.motif]), [["demarrage", true, null], ["fil", false, "erreur_page"], ["publication", false, "inerte"], ["profil", false, "reponse_5xx"], ["rencontrer", false, "refus"]]);
+  assert.equal(etapes[1].detail, "TypeError: tardive");
+  assert.equal(etapes[2].detail, "premier toucher", "une étape déjà en échec garde sa cause");
+  assert.equal(etapes[4].detail, "GET base /rest/v1/events → 403");
+  assert.deepEqual(rattacherTardifs(etapes, obs), [], "rien ne se retourne deux fois");
+  for (const vide of [null, undefined, "x", {}]) assert.deepEqual(rattacherTardifs(vide, obs), []);
+  assert.deepEqual(rattacherTardifs([{ id: "fil", ok: true }], {}), []);
+});
+
+test("lireReglages : deux tentatives à trois minutes par défaut, bornées ; `--exiger-publications` est un drapeau ; une adresse qui n'est pas http(s) ou une sortie absente est refusée", () => {
+  // Mutations : `entier(a.tentatives, 2, …)` → défaut 1 → un à-coup d'une minute ferait sonner la veille → rougit ;
+  // `a["exiger-publications"] === true` → `!!…` → `--exiger-publications non` exigerait → rougit.
+  const r = lireReglages({ url: "https://passio-app.netlify.app", sortie: "/tmp/r.json" });
+  assert.deepEqual([r.url.href, r.sortie, r.tentatives, r.pauseS, r.exigerPublications], ["https://passio-app.netlify.app/", "/tmp/r.json", 2, PAUSE_ENTRE_TENTATIVES_S, false]);
+  assert.equal(PAUSE_ENTRE_TENTATIVES_S, 180);
+  assert.equal(lireReglages({ url: "https://x.test", sortie: "s", "exiger-publications": true }).exigerPublications, true);
+  assert.equal(lireReglages({ url: "https://x.test", sortie: "s", "exiger-publications": "non" }).exigerPublications, false);
+  assert.deepEqual(["0", "1", "3", "9", "-4", "deux", true].map((t) => lireReglages({ url: "https://x.test", sortie: "s", tentatives: t }).tentatives), [1, 1, 3, 3, 1, 2, 2]);
+  assert.deepEqual(["0", "45", "9999", "-1", "x"].map((p) => lireReglages({ url: "https://x.test", sortie: "s", pause: p }).pauseS), [0, 45, 600, 0, 180]);
+  // L'adresse vient de l'argument, sinon de la variable — jamais d'ailleurs.
+  assert.equal(lireReglages({ sortie: "s" }, { PASSIO_PROD_URL: "http://127.0.0.1:8080/index.html" }).url.href, "http://127.0.0.1:8080/index.html");
+  for (const mauvais of [{ sortie: "s" }, { url: "javascript:alert(1)", sortie: "s" }, { url: "file:///etc/passwd", sortie: "s" }, { url: "pas une adresse", sortie: "s" }, { url: true, sortie: "s" }, { url: "https://x.test" }, { url: "https://x.test", sortie: true }, null]) {
+    assert.match(String(lireReglages(mauvais, {}).erreur), /^--(url|sortie) /, JSON.stringify(mauvais));
+  }
+});
+
+test("executerPassage : réussi d'emblée = un seul parcours ; cassé puis réussi = réussi AVEC la note « reprise », après la pause ; cassé deux fois = cassé, compte rendu du DERNIER parcours ; un robot qui lève est sa propre cause", async () => {
+  // Mutations : la pause retirée → les deux tentatives tombent dans le même à-coup → rougit ;
+  // `if (v.ok) … break` retiré → un passage réussi rejoue quand même → rougit ; la note « reprise » retirée → un site qui cale une fois sur deux ne se verrait jamais → rougit.
+  const ok = () => ({ etapes: PARCOURS.map(reussi), notes: ["sans_activite"], mesures: { demarrageMs: 900 } });
+  const casse = (id, motif) => () => ({ etapes: PARCOURS.map((x) => (x === id ? { id, ok: false, motif, ms: 10, detail: "d" } : reussi(x))), notes: [], mesures: { demarrageMs: 5 } });
+  const jouer = async (suite, reglages = {}) => {
+    const pauses = [], dits = [];
+    let n = 0;
+    const c = await executerPassage({ origine: "https://x.test", commit: "a".repeat(40), pauseS: 180, ...reglages,
+      jouerUneFois: async () => { const f = suite[n++]; if (!f) throw new Error("parcours de trop"); return f(); },
+      dormir: async (ms) => { pauses.push(ms); }, dire: (l) => dits.push(String(l)) });
+    return { c, n, pauses, dits, v: verdictRobot(c) };
+  };
+  const dEmblee = await jouer([ok]);
+  assert.deepEqual([dEmblee.n, dEmblee.pauses, dEmblee.v.ok, dEmblee.c.tentative, dEmblee.c.notes], [1, [], true, 1, ["sans_activite"]]);
+  assert.deepEqual([dEmblee.c.version, dEmblee.c.origine, dEmblee.c.commit, dEmblee.c.etapes[0].id, dEmblee.c.etapes.length], [1, "https://x.test", "a".repeat(40), "robot", ETAPES.length]);
+  assert.ok(Date.parse(dEmblee.c.debut) <= Date.parse(dEmblee.c.fin));
+
+  const repris = await jouer([casse("fil", "reponse_5xx"), ok]);
+  assert.deepEqual([repris.n, repris.pauses, repris.v.ok, repris.c.tentative], [2, [180000], true, 2]);
+  assert.deepEqual(repris.c.notes, ["sans_activite", "reprise"]);
+  assert.ok(repris.dits.some((l) => /parcours cassé : Le fil affiche des publications/.test(l)), repris.dits.join("|"));
+
+  const deuxFois = await jouer([casse("fil", "reponse_5xx"), casse("profil", "inerte")]);
+  assert.deepEqual([deuxFois.n, deuxFois.pauses, deuxFois.v.ok, deuxFois.c.tentative, deuxFois.v.causes], [2, [180000], false, 2, ["profil"]]);
+  assert.ok(!deuxFois.c.notes.includes("reprise"));
+  assert.equal(deuxFois.c.mesures.demarrageMs, 5);
+
+  // Le robot lui-même lève (navigateur absent) : `robot` est la cause, les étapes du site ne sont pas accusées.
+  const plante = await jouer([() => { throw new Error("browserType.launch: Executable doesn't exist\n::error::x"); }, () => { throw new Error("encore"); }]);
+  assert.deepEqual([plante.n, plante.v.ok, plante.v.causes], [2, false, ["robot"]]);
+  assert.deepEqual(plante.c.etapes.map((e) => [e.id, e.motif]), [["robot", "interne"]]);
+  assert.doesNotMatch(plante.dits.join("\n"), /::error/);
+  const plantePuisJoue = await jouer([() => { throw new Error("une fois"); }, ok]);
+  assert.deepEqual([plantePuisJoue.v.ok, plantePuisJoue.c.notes], [true, ["sans_activite", "reprise"]]);
+
+  // Une seule tentative demandée : pas de pause, pas de second parcours ; trois : deux pauses au plus.
+  const seule = await jouer([casse("fil", "absent"), ok], { tentatives: 1 });
+  assert.deepEqual([seule.n, seule.pauses, seule.v.ok], [1, [], false]);
+  const trois = await jouer([casse("fil", "absent"), casse("fil", "absent"), ok], { tentatives: 3, pauseS: 7 });
+  assert.deepEqual([trois.n, trois.pauses, trois.v.ok, trois.c.tentative], [3, [7000, 7000], true, 3]);
+});
+
 // ── Les commandes : ce que le workflow exécute, étape par étape ──────────────
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "robot-visiteur-"));
 const ecrire = (nom, contenu) => { const f = path.join(tmp, nom); fs.writeFileSync(f, typeof contenu === "string" ? contenu : JSON.stringify(contenu)); return f; };
@@ -211,6 +383,7 @@ test("--resume écrit le résumé ; une adresse qui n'en est pas une, ou --sorti
 // ── Le contrat avec le workflow ──────────────────────────────────────────────
 const yaml = lireYaml(fs.readFileSync(WORKFLOW, "utf8"));
 const source = fs.readFileSync(WORKFLOW, "utf8");
+const SI_PARCOURS_LANCE = "always() && steps.parcours.outcome != 'skipped'";
 
 test("workflow : UNE étape GitHub par étape du parcours, nommée par son libellé, qui juge SON étape — dans les deux sens, et dans l'ordre", () => {
   // Mutations : un libellé renommé dans la liste seule (ou une étape renommée dans le workflow seul) → rougit ;
@@ -220,18 +393,41 @@ test("workflow : UNE étape GitHub par étape du parcours, nommée par son libel
   assert.deepEqual(verdicts.map((s) => s.name), ETAPES.map((e) => e.libelle));
   for (const [i, s] of verdicts.entries()) {
     assert.equal(s.run, `node scripts/robot-visiteur.mjs --verdict "\${RUNNER_TEMP}/robot-visiteur.json" --etape ${ETAPES[i].id}`);
-    assert.equal(s.if, "always()", s.name + " doit juger même après une étape rouge");
+    // Même après une étape rouge — mais JAMAIS si le parcours n'a pas été lancé : un Checkout en panne ferait
+    // échouer les huit verdicts (« compte rendu absent ») et la veille accuserait le site d'une panne du runner.
+    assert.equal(s.if, SI_PARCOURS_LANCE, s.name);
     assert.equal(s["continue-on-error"], undefined, s.name + " : c'est cette étape qui fait rougir le passage");
   }
   // Aucune AUTRE étape du workflow ne porte un libellé de la liste (elle se ferait passer pour une étape du parcours).
   const autres = [...steps.filter((s) => !verdicts.includes(s)), ...yaml.jobs.veille.steps].map((s) => s.name);
   for (const e of ETAPES) assert.ok(!autres.includes(e.libelle), e.libelle);
   // Le parcours écrit le compte rendu que les verdicts lisent ; lui seul peut échouer sans rougir.
+  // `--exiger-publications` : la production a des publications publiques — sans elle, une règle d'accès retirée
+  // (« 200, zéro ligne ») laisserait passer le parcours sur les exemples.
   const jeu = steps.find((s) => s.name === "Rejouer le parcours");
-  assert.equal(jeu.run, 'node scripts/robot-visiteur.mjs --url "${PASSIO_PROD_URL}" --sortie "${RUNNER_TEMP}/robot-visiteur.json"');
+  assert.equal(jeu.run, 'node scripts/robot-visiteur.mjs --url "${PASSIO_PROD_URL}" --sortie "${RUNNER_TEMP}/robot-visiteur.json" --exiger-publications');
+  assert.equal(jeu.id, "parcours", "les verdicts lisent `steps.parcours.outcome`");
+  assert.equal(jeu.if, undefined, "le parcours ne se lance pas après une installation en échec");
   assert.equal(jeu["continue-on-error"], "true");
   assert.ok(steps.indexOf(jeu) < steps.indexOf(verdicts[0]));
   assert.deepEqual(steps.filter((s) => s["continue-on-error"] !== undefined).map((s) => s.name), ["Rejouer le parcours"]);
+  assert.deepEqual(steps.filter((s) => s.id !== undefined).map((s) => s.id), ["parcours"]);
+  assert.equal(steps.find((s) => s.name === "Résumé du passage").if, SI_PARCOURS_LANCE);
+  // Tout ce qui tourne « quoi qu'il arrive » ne tourne que si le parcours a été lancé.
+  for (const s of steps) if (/always\(\)/.test(String(s.if || ""))) assert.equal(s.if, SI_PARCOURS_LANCE, s.name);
+});
+
+test("workflow : aucune ligne du journal ne peut devenir une ANNOTATION du passage — les lecteurs posés par setup-node sont retirés avant que le robot n'imprime quoi que ce soit", () => {
+  // Mutation : l'étape retirée → le détail d'une erreur de page au format d'un lecteur (« … : line 3, col 4, Error - … ») deviendrait une annotation publique → rougit.
+  const steps = yaml.jobs.parcours.steps;
+  const retrait = steps.find((s) => s.name === "Retirer les lecteurs d'annotations");
+  assert.ok(retrait, "l'étape existe");
+  assert.deepEqual(String(retrait.run).trim().split("\n"), ['echo "::remove-matcher owner=tsc::"', 'echo "::remove-matcher owner=eslint-stylish::"', 'echo "::remove-matcher owner=eslint-compact::"']);
+  const noeud = steps.findIndex((s) => /^actions\/setup-node@[0-9a-f]{40}$/.test(String(s.uses || "")));
+  const jeu = steps.findIndex((s) => s.name === "Rejouer le parcours");
+  assert.ok(noeud >= 0 && noeud < steps.indexOf(retrait) && steps.indexOf(retrait) < jeu, "après setup-node, avant le parcours");
+  // Aucune autre action n'est appelée entre le retrait et la fin : rien ne peut reposer un lecteur.
+  assert.ok(steps.slice(steps.indexOf(retrait)).every((s) => s.uses === undefined));
 });
 
 test("workflow : lecture seule et sans secret — le job du parcours ne peut rien écrire, celui qui prévient la veille n'a QUE le droit de lancer un workflow, et ne lit ni le dépôt ni la page", () => {
@@ -258,8 +454,13 @@ test("workflow : il passe à heure fixe, à la main et sur ses propres fichiers 
   assert.match(source, /\n {2}schedule:\n {4}- cron: "23 \* \* \* \*"\n/);
   assert.match(source, /\n {2}workflow_dispatch:\n/);
   for (const f of [WORKFLOW, SCRIPT, "scripts/lib/robot-visiteur-etapes.mjs"]) assert.ok(source.includes(`      - "${f}"\n`), f);
-  assert.deepEqual({ ...yaml.concurrency }, { group: "robot-visiteur", "cancel-in-progress": "false" });
+  // Un passage de PR a son propre groupe : GitHub ne garde qu'un run en attente par groupe, il évincerait le passage planifié.
+  // Mutation : le groupe unique `robot-visiteur` pour tous → le passage d'une PR peut annuler celui de main → rougit.
+  assert.deepEqual({ ...yaml.concurrency }, { group: "${{ github.event_name == 'pull_request' && format('robot-visiteur-pr-{0}', github.event.pull_request.number) || 'robot-visiteur' }}", "cancel-in-progress": "false" });
   assert.doesNotMatch(source, /pull_request_target|workflow_run/);
+  // Le délai du job laisse finir deux tentatives bornées : un job qui dépasse finit « annulé », et un passage annulé ne compte pas.
+  const auPire = (2 * (DELAIS.passage + 150000) + PAUSE_ENTRE_TENTATIVES_S * 1000) / 60000 + 5;
+  assert.ok(Number(yaml.jobs.parcours["timeout-minutes"]) >= auPire, `timeout ${yaml.jobs.parcours["timeout-minutes"]} min < ${auPire} min au pire`);
   const veille = fs.readFileSync(".github/workflows/veille-production.yml", "utf8");
   assert.ok(veille.includes('      - "scripts/lib/robot-visiteur-etapes.mjs"\n'), "veille-production.yml rejoue ses tests quand la liste des étapes change");
 });
@@ -268,7 +469,7 @@ test("le robot ne lit que ce qu'il dit lire : aucune écriture, aucune saisie, a
   // Mutation : un `.fill(` ou un `.type(` ajouté au parcours → le robot saisit dans un formulaire de production → rougit.
   const script = fs.readFileSync(SCRIPT, "utf8");
   assert.doesNotMatch(script, /\.fill\(|\.type\(|\.press\(|keyboard\.|setInputFiles|\.check\(|selectOption/);
-  assert.doesNotMatch(script, /SERVICE_ROLE|SUPABASE_ACCESS_TOKEN|GH_TOKEN|process\.env\.(?!PASSIO_PROD_URL|PASSIO_CHROMIUM)/);
+  assert.doesNotMatch(script, /SERVICE_ROLE|SUPABASE_ACCESS_TOKEN|GH_TOKEN|process\.env(?!\.(?:PASSIO_PROD_URL|PASSIO_CHROMIUM)\b)/, "deux variables d'environnement, lues par leur nom — jamais l'environnement entier");
   // Les seuls appels à la base faits par le robot lui-même : UNE lecture d'un identifiant, par le client du visiteur.
   assert.deepEqual(script.match(/window\.supa\.from\([^)]*\)\.[a-z]+\([^)]*\)[^;]*/g), ['window.supa.from("posts").select("id").limit(1)']);
   assert.doesNotMatch(script, /\.(insert|update|upsert|delete|rpc)\(/);

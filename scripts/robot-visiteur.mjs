@@ -21,11 +21,12 @@
 //
 // CE QU'IL NE FAIT PAS. Il ne crée aucun compte, ne remplit aucun formulaire,
 // n'écrit rien : un visiteur n'a aucun droit d'écriture, et aucun geste du
-// parcours n'en demande. Pas même la télémétrie : le code de mesure de la page
-// tourne comme chez tout visiteur, mais ses envois sont RETENUS dans la page
-// (`retenirTelemetrie`). Mesuré sur le premier passage réel (23/12) : 109
-// lignes en onze secondes — vingt-quatre passages par jour auraient pesé
-// autant que tout le public, et rendu sourd le signal `flux` de la veille.
+// parcours n'en demande. Pas même la mesure : le code de télémétrie et de
+// remontée d'erreurs de la page tourne comme chez tout visiteur, mais ses
+// envois sont RETENUS dans la page (`retenirEcritures`). Mesuré sur le premier
+// passage réel (23/12) : 109 lignes de télémétrie en onze secondes — vingt-
+// quatre passages par jour auraient pesé autant que tout le public, et rendu
+// sourd le signal `flux` de la veille.
 //
 // CE QUI SORT D'ICI. Un compte rendu JSON (`--sortie`), lu ensuite étape par
 // étape par le workflow (`--verdict … --etape …`) : UNE étape GitHub par étape
@@ -37,12 +38,22 @@
 // par à-coups d'une à deux minutes (une dizaine de minutes par jour). Un robot
 // qui crie sur un à-coup ne serait plus lu : le passage n'échoue que si le
 // parcours casse DEUX fois.
-// ⚠️ LE ROBOT NE CONNAÎT PAS LES DONNÉES. « Le fil montre de vraies
-// publications » n'est exigé que si la base en sert au moins une à un visiteur
-// (il le lui demande, par le client de l'application, donc sous sa RLS).
+// ⚠️ LE CONTENU D'UN MEMBRE NE DOIT PAS POUVOIR FAIRE ROUGIR LE ROBOT (relecture
+// adverse du 23/12) : une photo sans légende a un texte de hauteur nulle, un
+// texte qui commence par une mention ouvre un profil au lieu de la fiche. Le
+// robot ne touche donc qu'un POINT VÉRIFIÉ (`reperer`) : un point où le toucher
+// atteint la cible elle-même, ni un enfant qui a son propre geste, ni ce qui la
+// recouvre. Une image absente (404 du stockage) n'est pas une panne du site.
+// ⚠️ UNE LECTURE REFUSÉE EST UNE PANNE, PAS UN SILENCE : 401 ou 403 sur une
+// lecture de `/rest/v1/` font échouer l'étape (une colonne retirée d'un GRANT
+// fait refuser la requête ENTIÈRE, et les exemples remplissent l'écran).
+// Mais 400 et 404 — « je ne connais pas ce que tu demandes » — ne sont qu'une
+// NOTE : la maison met le client en ligne AVANT la migration, avec un repli
+// (`fil_compteurs` : « un seul 404 par session »). Les accuser ferait sonner le
+// pilotage à chaque lot livré dans cet ordre.
 //
 // Usage :
-//   node scripts/robot-visiteur.mjs --url https://passio-app.netlify.app --sortie /tmp/robot.json
+//   node scripts/robot-visiteur.mjs --url https://passio-app.netlify.app --sortie /tmp/robot.json --exiger-publications
 //   node scripts/robot-visiteur.mjs --verdict /tmp/robot.json --etape fil
 //   node scripts/robot-visiteur.mjs --resume /tmp/robot.json
 // En local : `npm run serve`, puis `--url http://127.0.0.1:8080/index.html`
@@ -53,70 +64,132 @@ import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { ETAPES, MOTIFS, NOTES, assainir, libelleEtape, resumeMarkdown, verdictRobot } from "./lib/robot-visiteur-etapes.mjs";
 
-/** Les délais, en millisecondes. Larges : un site lent n'est pas un site cassé (la durée de chaque étape est notée). */
-export const DELAIS = Object.freeze({ page: 30000, demarrage: 25000, element: 15000, reel: 12000, geste: 8000, repos: 300 });
+// Les délais, en millisecondes. Larges : un site lent n'est pas un site cassé (la durée de chaque
+// étape est notée).
+// `passage` : le temps d'UNE tentative. Dépassé, l'étape suivante échoue (« lent ») au lieu de laisser
+// le job courir jusqu'à son délai : un job qui dépasse finit « annulé », et un passage annulé n'est
+// compté ni comme un succès ni comme un échec (veille, `echecsPlanifies`) — le site le plus lent
+// aurait été le moins vu. Deux tentatives, la pause et l'installation tiennent largement sous le délai du job
+// (30 min ; tests/unit/robot-visiteur.test.mjs refait le compte).
+export const DELAIS = Object.freeze({ page: 30000, demarrage: 25000, element: 15000, reel: 12000, geste: 8000, repos: 300, passage: 240000 });
 /** Secondes entre les deux tentatives d'un passage. */
 export const PAUSE_ENTRE_TENTATIVES_S = 180;
 const IDENTIFIANT = /^[A-Za-z0-9_-]{1,80}$/;
+/** Les réponses par lesquelles la base REFUSE une lecture à ce rôle : droit, règle d'accès, jeton. */
+const REFUS = new Set([401, 403]);
+/**
+ * Celles par lesquelles elle dit ne pas CONNAÎTRE ce qu'on lui demande : fonction, table ou colonne absente
+ * (PGRST202, PGRST205, 42703). Une NOTE, jamais un échec — le client part en ligne avant la migration, et
+ * retombe sur ses lectures d'avant. 406 n'est ni l'un ni l'autre : « une ligne demandée, zéro trouvée ».
+ */
+const INCONNU = new Set([400, 404]);
+/** Les écritures qu'une page de visiteur envoie d'elle-même : la mesure, et la remontée de ses erreurs. */
+const ECRITURES_DE_MESURE = /\/rest\/v1\/(?:telemetry_events|client_errors)(?:\?|$)/;
+
+/** EXÉCUTÉE DANS LA PAGE : l'écran de lancement (plein écran, au-dessus de tout) s'est-il levé ? */
+function lancementLeve() {
+  const e = document.getElementById("ecranLancement");
+  return !e || e.classList.contains("el-fin") || getComputedStyle(e).display === "none";
+}
 
 class EchecEtape extends Error {
   constructor(motif, detail) { super(detail); this.name = "EchecEtape"; this.motif = motif; this.detail = detail; }
 }
 const premiereLigne = (e) => assainir(String((e && e.message) || e).split("\n")[0], 200);
+const estBase = (hote) => /(^|\.)supabase\.co$/.test(hote);
 
 /** Une lecture dont l'écran du visiteur dépend : GET, HEAD, ou l'appel d'une fonction de la base. */
 function estLecture(methode, url) {
   if (methode === "GET" || methode === "HEAD") return true;
   try { return new URL(url).pathname.startsWith("/rest/v1/rpc/"); } catch { return false; }
 }
-/** « site » ou « base », et les trois premiers segments du chemin — jamais la requête, jamais un identifiant long. */
+/**
+ * « site » ou « base », et les trois premiers segments du chemin — jamais la requête, jamais un identifiant long.
+ * Le nom d'une fonction (`/rest/v1/rpc/<nom>`) est gardé s'il a la forme d'un nom : c'est l'application qui
+ * l'écrit, jamais un membre, et « rpc » seul ne dit pas quoi regarder.
+ */
 function cheminCourt(url, origine) {
   try {
     const u = new URL(url);
-    return (u.host === origine ? "site" : "base") + " /" + u.pathname.split("/").filter(Boolean).slice(0, 3).join("/");
+    const segments = u.pathname.split("/").filter(Boolean);
+    const gardes = segments[2] === "rpc" && /^[a-z0-9_]{1,60}$/.test(segments[3] || "") ? 4 : 3;
+    return (u.host === origine ? "site" : "base") + " /" + segments.slice(0, gardes).join("/");
   } catch { return "?"; }
 }
 
 /**
  * Ce que la page dit sans qu'on le lui demande : erreurs de code non rattrapées, lectures en 5xx,
- * requêtes perdues. Chaque fait porte l'étape EN COURS au moment où il arrive (`o.etape`).
+ * lectures refusées par la base, lectures qu'elle n'a pas reconnues, requêtes perdues. Chaque fait
+ * porte l'étape EN COURS au moment où il arrive (`o.etape`).
  */
 export function observer(page, origine) {
-  const o = { etape: "demarrage", erreurs: [], cinqCents: [], perdues: 0, telemetrie: 0 };
-  const hote = (u) => { try { return new URL(u).host; } catch { return ""; } };
-  const premierParti = (u) => { const h = hote(u); return h === origine || /(^|\.)supabase\.co$/.test(h); };
+  const o = { etape: "demarrage", erreurs: [], cinqCents: [], refus: [], inconnues: [], perdues: 0, ecrituresParties: 0 };
+  const lire = (u) => { try { return new URL(u); } catch { return null; } };
+  const premierParti = (u) => { const x = lire(u); return !!x && (x.host === origine || estBase(x.host)); };
   page.on("pageerror", (e) => o.erreurs.push({ etape: o.etape, texte: assainir((e && (e.stack || e.message)) || e, 400) }));
   page.on("response", (r) => {
-    const q = r.request();
-    if (r.status() >= 500 && premierParti(r.url()) && estLecture(q.method(), r.url())) {
-      o.cinqCents.push({ etape: o.etape, texte: `${q.method()} ${cheminCourt(r.url(), origine)} → ${r.status()}` });
-    }
+    const q = r.request(), url = r.url(), statut = r.status();
+    if (!premierParti(url) || !estLecture(q.method(), url)) return;
+    const fait = { etape: o.etape, texte: `${q.method()} ${cheminCourt(url, origine)} → ${statut}` };
+    if (statut >= 500) { o.cinqCents.push(fait); return; }
+    // Le stockage n'en est pas : l'image qu'un membre a retirée répond 404 sans que le site soit en panne.
+    if (!estBase(lire(url).host) || !lire(url).pathname.startsWith("/rest/v1/")) return;
+    if (REFUS.has(statut)) o.refus.push(fait);
+    else if (INCONNU.has(statut)) o.inconnues.push(fait);
   });
-  page.on("request", (q) => { if (q.method() === "POST" && /\/rest\/v1\/telemetry_events/.test(q.url())) o.telemetrie++; });
+  page.on("request", (q) => { if (q.method() === "POST" && ECRITURES_DE_MESURE.test(q.url())) o.ecrituresParties++; });
   page.on("requestfailed", (q) => { if (premierParti(q.url())) o.perdues++; });
   return o;
 }
 
+/** Ce que l'observation retient contre une étape : une erreur de code d'abord, puis un 5xx, puis un refus. */
+function constat(obs, id) {
+  const de = (liste) => (Array.isArray(liste) ? liste : []).find((x) => x && x.etape === id);
+  const err = de(obs && obs.erreurs), srv = de(obs && obs.cinqCents), ref = de(obs && obs.refus);
+  if (err) return { motif: "erreur_page", detail: err.texte };
+  if (srv) return { motif: "reponse_5xx", detail: srv.texte };
+  if (ref) return { motif: "refus", detail: ref.texte };
+  return null;
+}
+
 /**
- * EXÉCUTÉE DANS LA PAGE, avant tout script de l'application : un envoi de télémétrie (`POST
- * /rest/v1/telemetry_events`) reçoit sa réponse ici, « 201 », et ne part pas. Le code de mesure de la
- * page tourne donc entièrement — écouteurs, file, envois — sans écrire une ligne en base.
+ * Ce qui est arrivé APRÈS le verdict d'une étape (un minuteur, une lecture tardive) lui revient quand
+ * même : une étape réussie qui porte un constat devient un échec. Rend les étapes ainsi retournées.
+ */
+export function rattacherTardifs(etapes, obs) {
+  const retournees = [];
+  for (const e of Array.isArray(etapes) ? etapes : []) {
+    if (!e || e.ok !== true) continue;
+    const c = constat(obs, e.id);
+    if (!c) continue;
+    Object.assign(e, { ok: false, motif: c.motif, detail: assainir(c.detail, 400) });
+    retournees.push(e);
+  }
+  return retournees;
+}
+
+/**
+ * EXÉCUTÉE DANS LA PAGE, avant tout script de l'application : un envoi de télémétrie ou de remontée
+ * d'erreur (`POST /rest/v1/telemetry_events`, `…/client_errors`) reçoit sa réponse ici, « 201 », et ne
+ * part pas. Le code de mesure de la page tourne donc entièrement — écouteurs, file, envois — sans
+ * écrire une ligne en base, même quand le site casse (c'est là que `client_errors` écrit).
  * ⚠️ DANS LA PAGE, pas par une route Playwright : au départ d'un document (`pagehide`), les envois
  * `keepalive` échappent aux routes et aux écoutes (tests/e2e/app-helper.js, `gardeDepartDePage`).
- * Le robot compte les lots retenus (`__robotLotRetenu`) et les lots PARTIS malgré tout (`observer`).
+ * Le robot compte ce qu'il retient (`__robotRetenu`) et ce qui PART malgré tout (`observer`).
  */
-function retenirTelemetrie() {
-  // Une ressource refusée par la politique de sécurité du site (CSP) : comptée, jamais lue — c'est
-  // la seule panne que seul le site SERVI peut montrer (ses en-têtes n'existent pas en local).
-  try { document.addEventListener("securitypolicyviolation", () => { try { window.__robotRefusCsp(); } catch (e) {} }); } catch (e) {}
+function retenirEcritures() {
+  // Une ressource refusée par la politique de sécurité du site (CSP) : comptée, jamais lue. Une
+  // NOTE, pas un échec : l'adresse d'une image vient d'un membre, il ne doit pas pouvoir faire rougir.
+  try { document.addEventListener("securitypolicyviolation", () => { try { window.__robotRetenu("csp"); } catch (e) {} }); } catch (e) {}
   const vrai = window.fetch;
   if (typeof vrai !== "function") return;
   window.fetch = function (entree, init) {
     try {
       const url = typeof entree === "string" ? entree : String((entree && entree.url) || entree);
       const methode = String((init && init.method) || (entree && entree.method) || "GET").toUpperCase();
-      if (methode === "POST" && /\/rest\/v1\/telemetry_events(\?|$)/.test(url)) {
-        try { if (typeof window.__robotLotRetenu === "function") window.__robotLotRetenu(); } catch (e) {}
+      const m = methode === "POST" ? /\/rest\/v1\/(telemetry_events|client_errors)(?:\?|$)/.exec(url) : null;
+      if (m) {
+        try { window.__robotRetenu(m[1] === "client_errors" ? "erreurs" : "telemetrie"); } catch (e) {}
         return Promise.resolve(new Response(null, { status: 201 }));
       }
     } catch (e) {}
@@ -125,20 +198,75 @@ function retenirTelemetrie() {
 }
 
 /**
+ * EXÉCUTÉE DANS LA PAGE : où toucher ? Rend des cibles dont le point de toucher est VÉRIFIÉ.
+ *  · `quoi: "fil"` → { publication: {id, x, y}|null, auteurs: [id…] (trois au plus, noms distincts), aimer: id|null,
+ *    vues: nombre, obstacle: texte }, les vraies publications d'abord, les exemples ensuite ;
+ *  · `quoi: "activites"` → { activite: {id, x, y}|null, cartes: nombre, obstacle: texte }.
+ * Un identifiant sert de sélecteur : on n'en accepte que la forme simple (`motif`).
+ * Exportée pour être éprouvée seule, sur un balisage fabriqué (tests/e2e/robot-visiteur.spec.js, ㉔).
+ */
+export function reperer({ quoi, motif }) {
+  const re = new RegExp(motif);
+  const visible = (e) => { if (!e) return false; const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  const GESTE = "[onclick], a[href], button, [role='button'], input, textarea, select, label";
+  // Ce qui recouvrait la première cible écartée : balise, identifiant, première classe — le balisage
+  // de l'application, jamais un texte. Pour le journal du passage seulement.
+  let obstacle = "";
+  const signer = (e) => (String(e.tagName || "").toLowerCase() + (e.id ? "#" + e.id : "") + (e.classList && e.classList[0] ? "." + e.classList[0] : "")).replace(/[^A-Za-z0-9_#.-]/g, "").slice(0, 60);
+  // Un point de `el` où le toucher atteint `el` LUI-MÊME : ni un enfant qui a son propre geste (une
+  // mention, « Lire la suite », un bouton), ni ce qui le recouvre (une barre, une bulle, un écran).
+  const pointLibre = (el) => {
+    if (!el) return null;
+    try { el.scrollIntoView({ block: "center", inline: "nearest" }); } catch (e) {}
+    const r = el.getBoundingClientRect();
+    if (!(r.width >= 40 && r.height >= 10)) return null;
+    for (const [fx, fy] of [[0.5, 0.5], [0.1, 0.5], [0.9, 0.5], [0.5, 0.25], [0.5, 0.75], [0.1, 0.25], [0.9, 0.75], [0.25, 0.5], [0.75, 0.5]]) {
+      const x = Math.max(2, Math.min(r.width - 2, Math.round(r.width * fx))), y = Math.max(2, Math.min(r.height - 2, Math.round(r.height * fy)));
+      const touche = document.elementFromPoint(r.left + x, r.top + y);
+      if (!touche || !el.contains(touche)) { if (touche && !obstacle) obstacle = signer(touche); continue; }
+      // Le geste le plus proche du point touché doit être celui de `el` (ou d'un de ses parents) : pas celui d'un enfant.
+      const geste = touche.closest(GESTE);
+      if (!geste || geste.contains(el)) return { x, y };
+    }
+    return null;
+  };
+  if (quoi === "activites") {
+    const cartes = [...document.querySelectorAll("#screen-irl .event-card[data-evid]")].filter((c) => re.test(c.getAttribute("data-evid") || "") && visible(c));
+    for (const c of cartes.slice(0, 6)) { const p = pointLibre(c); if (p) return { activite: { id: c.getAttribute("data-evid"), ...p }, cartes: cartes.length, obstacle: "" }; }
+    return { activite: null, cartes: cartes.length, obstacle };
+  }
+  const posts = [...document.querySelectorAll("#feedList .post[data-postid]")].filter((p) => re.test(p.getAttribute("data-postid") || ""));
+  const exemple = (p) => !!p.querySelector(".fr-demo-tag");
+  let publication = null, aimer = null;
+  const auteurs = [], noms = new Set();
+  for (const p of [...posts.filter((x) => !exemple(x)), ...posts.filter(exemple)]) {
+    const id = p.getAttribute("data-postid");
+    if (!aimer && visible(p.querySelector("[data-action='like']"))) aimer = id;
+    const nom = ((p.querySelector(".post-author-name") || {}).textContent || "").trim();
+    if (auteurs.length < 3 && nom && !noms.has(nom) && visible(p.querySelector(".avatar"))) { noms.add(nom); auteurs.push(id); }
+    if (!publication) { const pt = pointLibre(p.querySelector(".post-body")); if (pt) publication = { id, ...pt }; }
+    if (publication && aimer && auteurs.length >= 3) break;
+  }
+  return { publication, auteurs, aimer, vues: posts.length, obstacle: publication ? "" : obstacle };
+}
+
+/**
  * Le parcours, sur une page Playwright déjà créée (le robot en crée une ; la suite
  * tests/e2e/robot-visiteur.spec.js lui passe la sienne, routes posées).
- * @returns {Promise<{etapes:Array<{id:string, ok:boolean, motif:string|null, ms:number, detail:string}>, notes:string[], mesures:object}>}
+ * `exigerPublications` : contre la production, qui a des publications publiques — un fil sans une
+ * seule vraie publication est alors un ÉCHEC (une règle d'accès retirée rend « 200, zéro ligne »,
+ * pas une erreur). Sans elle (en local, base vide), ce n'est qu'une note.
+ * @returns {Promise<{etapes:Array<{id:string, ok:boolean, motif:string|null, ms:number, detail:string}>, notes:string[], mesures:object, inconnues?:string[]}>}
  */
-export async function parcourir(page, { url, delais = DELAIS, journal = () => {} } = {}) {
+export async function parcourir(page, { url, delais = DELAIS, journal = () => {}, exigerPublications = false } = {}) {
   const origine = new URL(url).host;
   const obs = observer(page, origine);
   const etapes = [];
   const notes = new Set();
   const mesures = {};
-  let lotsRetenus = 0, refusCsp = 0;
-  await page.exposeFunction("__robotLotRetenu", () => { lotsRetenus++; });
-  await page.exposeFunction("__robotRefusCsp", () => { refusCsp++; });
-  await page.addInitScript(retenirTelemetrie);
+  const retenu = { telemetrie: 0, erreurs: 0, csp: 0 };
+  await page.exposeFunction("__robotRetenu", (quoi) => { if (Object.prototype.hasOwnProperty.call(retenu, quoi)) retenu[quoi]++; });
+  await page.addInitScript(retenirEcritures);
 
   const attendre = (fn, ms, quoi, arg) => page.waitForFunction(fn, arg, { timeout: ms })
     .catch((e) => { throw new EchecEtape("absent", `${quoi || "attente"} (${premiereLigne(e)})`); });
@@ -157,20 +285,28 @@ export async function parcourir(page, { url, delais = DELAIS, journal = () => {}
   const publication = (id) => page.locator(`#feedList .post[data-postid="${id}"]`).first();
   const onglet = (nom) => page.locator(`#appNavV2 .nav-v2-item[data-screen="${nom}"]`).first();
 
+  // Le délai du passage court à partir du premier chargement ; le démarrage, lui, est toujours joué.
+  let echeance = Infinity, aTemps = true;
   /** Joue une étape. Une erreur de code levée pendant l'étape l'emporte : c'est elle la cause. */
   const jouer = async (id, fn) => {
     obs.etape = id;
     const debut = Date.now();
+    // Délai du passage dépassé : cette étape porte l'échec, les suivantes ne sont pas jouées.
+    if (debut > echeance) {
+      const e = aTemps ? { id, ok: false, motif: "lent", ms: 0, detail: "le délai du passage est dépassé avant cette étape" } : { id, ok: false, motif: "non_jouee", ms: 0, detail: "le délai du passage est dépassé" };
+      aTemps = false;
+      etapes.push(e);
+      journal(e);
+      return false;
+    }
     let motif = null, detail = "";
     try { await fn(); await page.waitForTimeout(delais.repos); }
     catch (e) {
       if (e instanceof EchecEtape) { motif = e.motif; detail = e.detail; }
       else { motif = "interne"; detail = premiereLigne(e); }
     }
-    const err = obs.erreurs.find((x) => x.etape === id);
-    const srv = obs.cinqCents.find((x) => x.etape === id);
-    if (err) { motif = "erreur_page"; detail = err.texte; }
-    else if (!motif && srv) { motif = "reponse_5xx"; detail = srv.texte; }
+    const c = constat(obs, id);
+    if (c && (c.motif === "erreur_page" || !motif)) { motif = c.motif; detail = c.detail; }
     const e = { id, ok: !motif, motif, ms: Date.now() - debut, detail: assainir(detail, 400) };
     etapes.push(e);
     journal(e);
@@ -182,6 +318,8 @@ export async function parcourir(page, { url, delais = DELAIS, journal = () => {}
     try {
       await page.goto(url, { waitUntil: "domcontentloaded", timeout: delais.page });
       await page.waitForFunction(() => !!document.querySelector("#screen-feed.active") && document.querySelectorAll("#feedList .post").length > 0, null, { timeout: delais.demarrage });
+      // Tant que l'écran de lancement couvre la page, aucun point n'est libre : `reperer` ne trouverait rien.
+      await page.waitForFunction(lancementLeve, null, { timeout: delais.element });
       const b = page.locator(".fr-welcome-parcourir");
       if (await b.isVisible().catch(() => false)) await b.click({ timeout: delais.geste }).catch(() => {});
       await page.waitForTimeout(delais.repos);
@@ -190,16 +328,17 @@ export async function parcourir(page, { url, delais = DELAIS, journal = () => {}
   };
 
   // ── ① Le site démarre ──────────────────────────────────────────────────────
-  // `debout` : l'écran est là. Une lecture en 5xx ou une erreur de code pendant le démarrage font
+  // `debout` : l'écran est là. Une lecture en panne ou une erreur de code pendant le démarrage font
   // échouer l'étape SANS arrêter le parcours — le visiteur, lui, a bien un écran devant lui.
   let debout = false;
   await jouer("demarrage", async () => {
+    echeance = Date.now() + (Number.isFinite(delais.passage) ? delais.passage : DELAIS.passage);
     let rep;
     try { rep = await page.goto(url, { waitUntil: "domcontentloaded", timeout: delais.page }); }
     catch (e) { throw new EchecEtape("page_http", `la page ne s'est pas chargée (${premiereLigne(e)})`); }
     if (!rep || !rep.ok()) throw new EchecEtape("page_http", `réponse ${rep ? rep.status() : "absente"}`);
     await attendre(() => !!document.querySelector("#screen-feed.active"), delais.demarrage, "le fil n'est pas devenu l'écran actif");
-    await attendre(() => { const e = document.getElementById("ecranLancement"); return !e || e.classList.contains("el-fin") || getComputedStyle(e).display === "none"; }, delais.element, "l'écran de lancement ne s'est pas levé");
+    await attendre(lancementLeve, delais.element, "l'écran de lancement ne s'est pas levé");
     if (!/PASSIO/i.test(await page.title())) throw new EchecEtape("absent", "le titre de la page n'est pas celui de l'application");
     if (!(await page.evaluate(() => navigator.webdriver === true))) notes.add("non_robot");
     debout = true;
@@ -238,52 +377,52 @@ export async function parcourir(page, { url, delais = DELAIS, journal = () => {}
         try { await page.waitForFunction(() => [...document.querySelectorAll("#feedList .post")].some((p) => !p.querySelector(".fr-demo-tag")), null, { timeout: delais.reel }); }
         catch { throw new EchecEtape("exemples_seuls", "la base sert au moins une publication à un visiteur, le fil n'en montre aucune"); }
         n = await compter();
+      } else if (exigerPublications) {
+        throw new EchecEtape("sans_publication", "la base répond, et ne sert plus AUCUNE publication à un visiteur");
       } else notes.add("base_sans_publication");
     }
     mesures.publications = n.tous;
     mesures.publicationsReelles = n.reels;
   });
 
-  // La publication du parcours : une vraie si le fil en montre, sinon un exemple. Son identifiant
-  // sert de sélecteur : on n'en accepte que la forme simple (lettres, chiffres, tiret, souligné).
-  const choisir = () => page.evaluate((motif) => {
-    const re = new RegExp(motif);
-    const ok = (p) => re.test(p.getAttribute("data-postid") || "") && p.querySelector(".post-body") && p.querySelector(".avatar") && p.querySelector("[data-action='like']");
-    const posts = [...document.querySelectorAll("#feedList .post[data-postid]")].filter(ok);
-    const vues = new Set(); const auteurs = [];
-    for (const p of [...posts.filter((x) => !x.querySelector(".fr-demo-tag")), ...posts.filter((x) => x.querySelector(".fr-demo-tag"))]) {
-      const nom = ((p.querySelector(".post-author-name") || {}).textContent || "").trim();
-      if (!nom || vues.has(nom)) continue;
-      vues.add(nom); auteurs.push(p.getAttribute("data-postid"));
-      if (auteurs.length >= 3) break;
-    }
-    return auteurs;
-  }, IDENTIFIANT.source).catch(() => []);
-  // Relue avant CHAQUE étape : le fil se repeint (rafraîchissement, retour d'un écran), et une
-  // publication choisie plus tôt peut ne plus être à l'écran.
-  let cibles = [];
+  // Où toucher : relu avant CHAQUE étape — le fil se repeint (rafraîchissement, retour d'un écran),
+  // et une publication choisie plus tôt peut ne plus être à l'écran.
+  const RIEN = { publication: null, auteurs: [], aimer: null, vues: 0, obstacle: "" };
+  let cibles = RIEN;
   const preparer = async () => {
     if (!propre) propre = await repartir();
-    cibles = propre ? await choisir() : [];
+    cibles = RIEN;
+    // Trois lectures au plus : ce qui recouvre le fil un instant (une bulle, un écran qui se lève) n'est pas une absence.
+    for (let lecture = 0; propre && lecture < 3; lecture++) {
+      if (lecture) await page.waitForTimeout(delais.repos * 2);
+      cibles = (await page.evaluate(reperer, { quoi: "fil", motif: IDENTIFIANT.source }).catch(() => null)) || RIEN;
+      if (cibles.publication) break;
+    }
     return propre;
+  };
+  /** Une étape d'après le fil : page remise d'aplomb si la précédente a cassé ; `besoin` dit ce qu'elle doit trouver dans le fil. */
+  const etape = async (id, besoin, fn) => {
+    // Délai du passage dépassé : `jouer` rend ce verdict lui-même, sans recharger la page pour rien.
+    if (Date.now() <= echeance) {
+      if (!(await preparer())) return nonJouee(id, "le site n'a pas redémarré après l'échec précédent");
+      const trouve = besoin === "publication" ? cibles.publication : besoin === "auteurs" ? cibles.auteurs.length : besoin === "aimer" ? cibles.aimer : true;
+      if (!trouve) return nonJouee(id, `le fil ne montre rien où faire ce geste (${cibles.vues || 0} publication(s) lue(s)${cibles.obstacle ? `, recouvert par ${cibles.obstacle}` : ""})`);
+    }
+    propre = await jouer(id, fn);
   };
 
   // ── ③ Une publication ouvre sa fiche, deux fois ────────────────────────────
-  if (!(await preparer())) nonJouee("publication", "le site n'a pas redémarré après l'échec précédent");
-  else if (!cibles.length) nonJouee("publication", "aucune publication à ouvrir dans le fil");
-  else propre = await jouer("publication", async () => {
-    const corps = publication(cibles[0]).locator(".post-body").first();
+  await etape("publication", "publication", async () => {
+    const { id, x, y } = cibles.publication;
+    const corps = publication(id).locator(".post-body").first();
     for (const fois of ["premier", "second"]) {
-      // En haut à gauche du texte : jamais sur « Lire la suite », qui déplie au lieu d'ouvrir.
-      await geste(corps, () => affichee("postDetailPage"), `${fois} toucher sur une publication`, { position: { x: 24, y: 14 } });
+      await geste(corps, () => affichee("postDetailPage"), `${fois} toucher sur une publication`, { position: { x, y } });
       await geste(page.locator('#postDetailPage button[aria-label="Fermer la publication"]').first(), () => retiree("postDetailPage"), `fermeture de la fiche (${fois} passage)`);
     }
   });
 
   // ── ④ Un profil ouvre sa page, deux fois ───────────────────────────────────
-  if (!(await preparer())) nonJouee("profil", "le site n'a pas redémarré après l'échec précédent");
-  else if (!cibles.length) nonJouee("profil", "aucun auteur à ouvrir dans le fil");
-  else propre = await jouer("profil", async () => {
+  await etape("profil", "auteurs", async () => {
     /** "ouvert" : la page du profil est là ; "indisponible" : l'application dit que ce profil ne se montre pas. */
     const ouvrir = async (avatar, fois) => {
       await geste(avatar, () => attendre(() => !!document.querySelector("#modalBackdrop.active"), delais.reel, "ouverture du profil"), `${fois} toucher sur un auteur`);
@@ -294,7 +433,7 @@ export async function parcourir(page, { url, delais = DELAIS, journal = () => {}
       }
     };
     let ouvert = false;
-    for (const id of cibles) {
+    for (const id of cibles.auteurs) {
       const avatar = publication(id).locator(".avatar").first();
       if ((await ouvrir(avatar, "premier")) === "indisponible") { notes.add("profil_indisponible"); await fermerModale("fermeture du profil indisponible"); continue; }
       await fermerModale("fermeture du profil");
@@ -303,14 +442,12 @@ export async function parcourir(page, { url, delais = DELAIS, journal = () => {}
       ouvert = true;
       break;
     }
-    if (!ouvert) throw new EchecEtape("absent", `aucun profil ne s'est ouvert parmi ${cibles.length} auteur(s)`);
+    if (!ouvert) throw new EchecEtape("absent", `aucun profil ne s'est ouvert parmi ${cibles.auteurs.length} auteur(s)`);
   });
 
   // ── ⑤ La porte du compte mène au formulaire ────────────────────────────────
-  if (!(await preparer())) nonJouee("inscription", "le site n'a pas redémarré après l'échec précédent");
-  else if (!cibles.length) nonJouee("inscription", "aucune publication à aimer dans le fil");
-  else propre = await jouer("inscription", async () => {
-    const aime = publication(cibles[0]).locator('[data-action="like"]').first();
+  await etape("inscription", "aimer", async () => {
+    const aime = publication(cibles.aimer).locator('[data-action="like"]').first();
     const porte = () => attendre(() => { const s = document.querySelector("#modalContent .fr-gate-stay"); return !!document.querySelector("#modalBackdrop.active") && !!s && s.getBoundingClientRect().height > 0; }, delais.geste, "la porte du compte");
     await geste(aime, porte, "« J'aime » sans compte");
     await geste(page.locator("#modalContent .fr-gate-stay").first(), modaleFermee, "« Continuer à explorer »");
@@ -325,16 +462,15 @@ export async function parcourir(page, { url, delais = DELAIS, journal = () => {}
   });
 
   // ── ⑥ Rencontrer affiche ses activités ─────────────────────────────────────
-  if (!(await preparer())) nonJouee("rencontrer", "le site n'a pas redémarré après l'échec précédent");
-  else propre = await jouer("rencontrer", async () => {
+  await etape("rencontrer", null, async () => {
     await geste(onglet("irl"), () => ecranActif("irl"), "« Rencontrer »");
-    const cartes = page.locator("#screen-irl .event-card[data-evid]");
     await page.waitForFunction(() => document.querySelectorAll("#screen-irl .event-card[data-evid]").length > 0, null, { timeout: delais.geste }).catch(() => {});
-    mesures.activites = await cartes.count();
-    if (mesures.activites > 0) {
+    const vu = (await page.evaluate(reperer, { quoi: "activites", motif: IDENTIFIANT.source }).catch(() => null)) || { activite: null, cartes: 0 };
+    mesures.activites = vu.cartes;
+    if (vu.activite) {
+      const carte = page.locator(`#screen-irl .event-card[data-evid="${vu.activite.id}"]`).first();
       for (const fois of ["premier", "second"]) {
-        // Dans le titre de la carte : ses avatars et ses boutons ont leur propre geste.
-        await geste(cartes.first(), () => affichee("eventDetailPage"), `${fois} toucher sur une activité`, { position: { x: 150, y: 20 } });
+        await geste(carte, () => affichee("eventDetailPage"), `${fois} toucher sur une activité`, { position: { x: vu.activite.x, y: vu.activite.y } });
         await geste(page.locator('#eventDetailPage button.event-detail-back[aria-label="Retour"]').first(), () => retiree("eventDetailPage"), `retour de la fiche d'activité (${fois} passage)`);
       }
     } else {
@@ -348,8 +484,7 @@ export async function parcourir(page, { url, delais = DELAIS, journal = () => {}
   });
 
   // ── ⑦ La barre du bas mène partout ─────────────────────────────────────────
-  if (!(await preparer())) nonJouee("navigation", "le site n'a pas redémarré après l'échec précédent");
-  else propre = await jouer("navigation", async () => {
+  await etape("navigation", null, async () => {
     for (const nom of ["messages", "profiles"]) {
       // Un écran, ou la porte du compte : l'un ou l'autre est une réponse ; le silence n'en est pas une.
       await geste(onglet(nom), () => attendre((n) => !!document.querySelector("#screen-" + n + ".active") || !!document.querySelector("#modalBackdrop.active"), delais.geste, "onglet " + nom, nom), `onglet « ${nom} »`);
@@ -359,43 +494,41 @@ export async function parcourir(page, { url, delais = DELAIS, journal = () => {}
     await attendre(() => document.querySelectorAll("#feedList .post").length > 0, delais.element, "le fil est vide au retour");
   });
 
-  // Ce qui est arrivé APRÈS la fin d'une étape (un minuteur, une lecture tardive) lui revient quand même.
   await page.waitForTimeout(delais.repos * 2).catch(() => {});
-  for (const e of etapes) {
-    if (!e.ok) continue;
-    const err = obs.erreurs.find((x) => x.etape === e.id);
-    const srv = obs.cinqCents.find((x) => x.etape === e.id);
-    if (err) Object.assign(e, { ok: false, motif: "erreur_page", detail: assainir(err.texte, 400) });
-    else if (srv) Object.assign(e, { ok: false, motif: "reponse_5xx", detail: assainir(srv.texte, 400) });
-    if (!e.ok) journal(e);
-  }
+  for (const e of rattacherTardifs(etapes, obs)) journal(e);
   mesures.erreursPage = obs.erreurs.length;
   mesures.lectures5xx = obs.cinqCents.length;
+  mesures.lecturesRefusees = obs.refus.length;
+  mesures.lecturesInconnues = obs.inconnues.length;
   mesures.requetesPerdues = obs.perdues;
-  mesures.refusCsp = refusCsp;
-  mesures.lotsTelemetrieRetenus = lotsRetenus;
-  mesures.lotsTelemetriePartis = obs.telemetrie;
-  if (obs.telemetrie > 0) notes.add("telemetrie_partie");
-  return { etapes, notes: [...notes], mesures };
+  mesures.refusCsp = retenu.csp;
+  mesures.lotsTelemetrieRetenus = retenu.telemetrie;
+  mesures.erreursRetenues = retenu.erreurs;
+  mesures.ecrituresParties = obs.ecrituresParties;
+  if (retenu.csp > 0) notes.add("refus_csp");
+  if (obs.ecrituresParties > 0) notes.add("ecriture_partie");
+  if (obs.inconnues.length > 0) notes.add("base_en_retard");
+  // `inconnues` : pour le journal du passage seulement (quelle fonction, quelle table) — cinq au plus.
+  return { etapes, notes: [...notes], mesures, inconnues: [...new Set(obs.inconnues.map((x) => x.texte))].slice(0, 5) };
 }
 
 // ── La commande ──────────────────────────────────────────────────────────────
 function lireArgs(argv) {
   const a = {};
   for (let i = 0; i < argv.length; i++) {
-    const m = /^--([a-z]+)$/.exec(argv[i]);
+    const m = /^--([a-z-]+)$/.exec(argv[i]);
     if (!m) continue;
     a[m[1]] = argv[i + 1] !== undefined && !argv[i + 1].startsWith("--") ? argv[++i] : true;
   }
   return a;
 }
 const ligneEtape = (e) => `[${e.ok ? "ok" : e.motif === "non_jouee" ? "non jouée" : "ÉCHEC"}] ${libelleEtape(e.id)}${Number.isFinite(e.ms) && e.ms > 0 ? ` (${Math.round(e.ms)} ms)` : ""}`;
-function imprimerEtape(e) {
-  console.log(ligneEtape(e));
+function imprimerEtape(e, dire = console.log) {
+  dire(ligneEtape(e));
   if (e.ok) return;
   // Chaque ligne de détail commence par « | » : rien de ce que dit la page ne peut ouvrir une ligne.
-  console.log(`  | motif : ${MOTIFS[e.motif] || MOTIFS.interne}`);
-  if (e.detail) console.log(`  | détail : ${assainir(e.detail, 400)}`);
+  dire(`  | motif : ${MOTIFS[e.motif] || MOTIFS.interne}`);
+  if (e.detail) dire(`  | détail : ${assainir(e.detail, 400)}`);
 }
 function lireCompteRendu(fichier) {
   try { return JSON.parse(readFileSync(fichier, "utf8")); } catch { return null; }
@@ -409,54 +542,83 @@ async function lireCommit(url) {
   } catch { return null; }
 }
 
-async function cmdParcours(args) {
-  const brut = typeof args.url === "string" ? args.url : process.env.PASSIO_PROD_URL || "";
+/**
+ * Les réglages d'un passage, lus des arguments. PUR. Rend `{ erreur }` plutôt que de deviner :
+ * une adresse qui n'est pas http(s), ou `--sortie` oubliée, est refusée AVANT tout navigateur.
+ */
+export function lireReglages(args, env = {}) {
+  const a = args || {};
+  const brut = typeof a.url === "string" ? a.url : env.PASSIO_PROD_URL || "";
   let url;
   try { url = new URL(brut); } catch { url = null; }
-  if (!url || !/^https?:$/.test(url.protocol)) { console.error("ECHEC — --url attend une adresse http(s) (ou PASSIO_PROD_URL)."); return 2; }
-  if (typeof args.sortie !== "string") { console.error("ECHEC — --sortie <fichier.json> est requis."); return 2; }
-  const tentatives = Math.min(3, Math.max(1, Number.parseInt(args.tentatives, 10) || 2));
-  const pause = Math.min(600, Math.max(0, Number.isFinite(Number.parseInt(args.pause, 10)) ? Number.parseInt(args.pause, 10) : PAUSE_ENTRE_TENTATIVES_S));
-  const commit = await lireCommit(url);
-  console.log(`Robot visiteur — ${url.origin} — commit servi ${commit ? commit.slice(0, 8) : "?"}`);
+  if (!url || !/^https?:$/.test(url.protocol)) return { erreur: "--url attend une adresse http(s) (ou PASSIO_PROD_URL)." };
+  if (typeof a.sortie !== "string") return { erreur: "--sortie <fichier.json> est requis." };
+  const entier = (v, defaut, min, max) => { const n = Number.parseInt(v, 10); return Math.min(max, Math.max(min, Number.isFinite(n) ? n : defaut)); };
+  return {
+    url, sortie: a.sortie,
+    tentatives: entier(a.tentatives, 2, 1, 3),
+    pauseS: entier(a.pause, PAUSE_ENTRE_TENTATIVES_S, 0, 600),
+    exigerPublications: a["exiger-publications"] === true,
+  };
+}
 
+/**
+ * Un passage : jusqu'à `tentatives` parcours, une pause entre deux, et le compte rendu du DERNIER.
+ * `jouerUneFois()` rend `{ etapes, notes, mesures }` ou lève (le robot lui-même est alors en cause).
+ * Réussi à la seconde tentative : réussi, avec la note « reprise ».
+ */
+export async function executerPassage({ origine, commit = null, tentatives = 2, pauseS = PAUSE_ENTRE_TENTATIVES_S, jouerUneFois, dormir = (ms) => new Promise((ok) => setTimeout(ok, ms)), dire = console.log }) {
   let compteRendu = null;
   for (let tentative = 1; tentative <= tentatives; tentative++) {
-    console.log(`\n── Tentative ${tentative} sur ${tentatives} ──`);
+    dire(`\n── Tentative ${tentative} sur ${tentatives} ──`);
     const debut = new Date().toISOString();
     let etapes, notes = [], mesures = {};
-    let navigateur = null;
     try {
-      const { chromium } = createRequire(import.meta.url)("@playwright/test");
-      navigateur = await chromium.launch({ headless: true, ...(process.env.PASSIO_CHROMIUM ? { executablePath: process.env.PASSIO_CHROMIUM } : {}) });
-      // Un agent qui se NOMME : les journaux de la base savent dire « c'est le robot ».
-      const agent = `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/${navigateur.version()} Safari/537.36 PassioRobotVisiteur/1`;
-      const contexte = await navigateur.newContext({ viewport: { width: 390, height: 844 }, locale: "fr-FR", userAgent: agent });
-      const page = await contexte.newPage();
-      const r = await parcourir(page, { url: url.href, journal: imprimerEtape });
+      const r = await jouerUneFois();
       etapes = [{ id: "robot", ok: true, motif: null, ms: 0, detail: "" }, ...r.etapes];
       notes = r.notes; mesures = r.mesures;
     } catch (e) {
       etapes = [{ id: "robot", ok: false, motif: "interne", ms: 0, detail: premiereLigne(e) }];
-      imprimerEtape(etapes[0]);
-    } finally {
-      if (navigateur) await navigateur.close().catch(() => {});
+      imprimerEtape(etapes[0], dire);
     }
     const repris = !!compteRendu;
-    compteRendu = { version: 1, origine: url.origin, commit, tentative, debut, fin: new Date().toISOString(), etapes, notes, mesures };
+    compteRendu = { version: 1, origine, commit, tentative, debut, fin: new Date().toISOString(), etapes, notes, mesures };
     const v = verdictRobot(compteRendu);
     if (v.ok) { if (repris) compteRendu.notes = [...new Set([...notes, "reprise"])]; break; }
-    console.log(`→ parcours cassé : ${v.causes.map(libelleEtape).join(" · ")}`);
+    dire(`→ parcours cassé : ${v.causes.map(libelleEtape).join(" · ")}`);
     if (tentative < tentatives) {
-      console.log(`Pause de ${pause} s avant de rejouer : un à-coup passager ne doit pas faire sonner.`);
-      await new Promise((ok) => setTimeout(ok, pause * 1000));
+      dire(`Pause de ${pauseS} s avant de rejouer : un à-coup passager ne doit pas faire sonner.`);
+      await dormir(pauseS * 1000);
     }
   }
+  return compteRendu;
+}
+
+/** Un parcours dans un Chromium neuf : un appareil vierge, à la taille d'un téléphone, qui se NOMME. */
+async function jouerDansChromium(url, exigerPublications) {
+  const { chromium } = createRequire(import.meta.url)("@playwright/test");
+  const navigateur = await chromium.launch({ headless: true, ...(process.env.PASSIO_CHROMIUM ? { executablePath: process.env.PASSIO_CHROMIUM } : {}) });
+  try {
+    // Un agent qui se nomme : les journaux de la base savent dire « c'est le robot ».
+    const agent = `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/${navigateur.version()} Safari/537.36 PassioRobotVisiteur/1`;
+    const contexte = await navigateur.newContext({ viewport: { width: 390, height: 844 }, locale: "fr-FR", userAgent: agent });
+    const r = await parcourir(await contexte.newPage(), { url, journal: (e) => imprimerEtape(e), exigerPublications });
+    for (const lecture of r.inconnues || []) console.log(`  | lecture que la base n'a pas reconnue : ${assainir(lecture, 120)}`);
+    return r;
+  } finally { await navigateur.close().catch(() => {}); }
+}
+
+async function cmdParcours(args) {
+  const r = lireReglages(args, { PASSIO_PROD_URL: process.env.PASSIO_PROD_URL });
+  if (r.erreur) { console.error(`ECHEC — ${r.erreur}`); return 2; }
+  const commit = await lireCommit(r.url);
+  console.log(`Robot visiteur — ${r.url.origin} — commit servi ${commit ? commit.slice(0, 8) : "?"}`);
+  const compteRendu = await executerPassage({ origine: r.url.origin, commit, tentatives: r.tentatives, pauseS: r.pauseS, jouerUneFois: () => jouerDansChromium(r.url.href, r.exigerPublications) });
   const v = verdictRobot(compteRendu);
   console.log(`\n${v.ok ? "PARCOURS RÉUSSI" : "PARCOURS CASSÉ"} — tentative ${compteRendu.tentative}`);
   for (const n of compteRendu.notes) if (Object.prototype.hasOwnProperty.call(NOTES, n)) console.log(`  note : ${NOTES[n]}`);
   console.log(`  mesures : ${Object.entries(compteRendu.mesures).filter(([, x]) => Number.isFinite(x)).map(([k, x]) => `${k}=${x}`).join(" ")}`);
-  try { writeFileSync(args.sortie, JSON.stringify(compteRendu, null, 1) + "\n"); }
+  try { writeFileSync(r.sortie, JSON.stringify(compteRendu, null, 1) + "\n"); }
   catch (e) { console.error(`ECHEC — compte rendu non écrit (${premiereLigne(e)}).`); return 2; }
   return v.ok ? 0 : 1;
 }

@@ -8,11 +8,17 @@
 //   · le parcours passe quand l'application va bien, base vide comme base garnie ;
 //   · chaque panne qu'on lui INJECTE fait échouer l'étape qui la porte, elle
 //     seule, avec le bon motif — le bouton qui meurt au SECOND toucher (le défaut
-//     du 22/11), le geste inerte, la lecture en 5xx, le fil qui ne montre que des
-//     exemples alors que la base sert des publications, la page qui ne répond pas.
-// Et le robot n'écrit rien, pas même la télémétrie de la page (① et ⑨).
+//     du 22/11), le geste inerte, la lecture en 5xx ou REFUSÉE, le fil qui ne
+//     montre que des exemples alors que la base sert des publications, la base qui
+//     ne sert plus rien à un visiteur, la page qui ne répond pas ;
+//   · le CONTENU d'un membre ne le fait pas rougir (⑱) : une photo sans légende,
+//     un texte qui n'est qu'une mention, une image que le stockage ne sert plus.
+// Et le robot n'écrit rien : ni la télémétrie de la page, ni la remontée de ses
+// erreurs (①, ⑨ et ⑲).
 // Le robot navigue lui-même (un appareil vierge, sans état posé) : l'isolation
 // est posée ici, avant lui — `sansDonneesDistantes`, puis les routes du cas.
+// « Où toucher ? » (`reperer`) est éprouvé à part, branche par branche, sur un
+// balisage fabriqué : tests/e2e/robot-visiteur-reperer.spec.js.
 const { test, expect } = require("@playwright/test");
 const { sansDonneesDistantes } = require("./app-helper");
 
@@ -64,7 +70,7 @@ async function baseGarnie(page, feuilleter) {
 async function jouer(page, baseURL, options = {}) {
   const { parcourir } = await robot();
   const { verdictRobot } = await vocabulaire();
-  const r = await parcourir(page, { url: baseURL + (options.chemin || "/index.html"), ...(options.delais ? { delais: options.delais } : {}) });
+  const r = await parcourir(page, { url: baseURL + (options.chemin || "/index.html"), ...(options.delais ? { delais: options.delais } : {}), ...(options.exigerPublications ? { exigerPublications: true } : {}), ...(options.journal ? { journal: options.journal } : {}) });
   const compteRendu = { version: 1, etapes: [{ id: "robot", ok: true, motif: null }, ...r.etapes], notes: r.notes, mesures: r.mesures };
   return { ...r, verdict: verdictRobot(compteRendu), parId: Object.fromEntries(r.etapes.map((e) => [e.id, e])) };
 }
@@ -218,6 +224,17 @@ test.describe("le robot visiteur", () => {
     expect(autresOk(r, ["rencontrer"])).toEqual([]);
   });
 
+  test("⑫ un site TROP LENT échoue au lieu de laisser le job courir jusqu'à son annulation : passé le délai du passage, l'étape suivante porte l'échec", async ({ page, baseURL }) => {
+    await sansDonneesDistantes(page);
+    // Un délai d'une milliseconde : le démarrage est joué quoi qu'il arrive, l'étape d'après constate le dépassement.
+    const r = await jouer(page, baseURL, { delais: { ...COURTS, passage: 1 } });
+    expect(r.parId.demarrage.ok).toBe(true);
+    expect(causes(r)).toEqual(["fil"]);
+    expect(r.parId.fil.motif).toBe("lent");
+    expect(r.etapes.slice(2).map((e) => e.motif)).toEqual(["non_jouee", "non_jouee", "non_jouee", "non_jouee", "non_jouee"]);
+    expect(r.verdict.ok).toBe(false);
+  });
+
   test("⑨ la télémétrie de la page TOURNE et ne part pas : ses envois sont retenus dans la page — le robot n'écrit pas une ligne en base", async ({ page, baseURL }) => {
     await sansDonneesDistantes(page);
     const ecritures = ecrituresVersLaBase(page);
@@ -227,9 +244,278 @@ test.describe("le robot visiteur", () => {
     // Prémisse : la mesure a bien tourné — sans elle, « rien n'est parti » ne prouverait rien.
     expect(await page.evaluate(() => localStorage.getItem("passio_telemetry"))).toBe("1");
     expect(r.mesures.lotsTelemetrieRetenus).toBeGreaterThan(0);
-    expect(r.mesures.lotsTelemetriePartis).toBe(0);
-    expect(r.notes).not.toContain("telemetrie_partie");
+    expect(r.mesures.ecrituresParties).toBe(0);
+    expect(r.notes).not.toContain("ecriture_partie");
     expect(ecritures).toEqual([]);
+  });
+
+  // ── Seconde relecture (23/12) : chaque geste est fait DEUX fois, et chacune des deux compte ──
+  const meurtAuSecondAppel = (vrai) => {
+    let appels = 0;
+    return function () {
+      if (++appels >= 2) throw new TypeError("secondAppel is not a function");
+      return vrai.apply(this, arguments);
+    };
+  };
+
+  test("⑬ une publication ouvre sa fiche au premier toucher et MEURT au second : « publication » échoue, elle seule", async ({ page, baseURL }) => {
+    await sansDonneesDistantes(page);
+    await saboter(page, "openFeedPost", meurtAuSecondAppel);
+    const r = await jouer(page, baseURL, { delais: COURTS });
+    expect(causes(r)).toEqual(["publication"]);
+    expect(r.parId.publication.motif).toBe("erreur_page");
+    expect(r.parId.publication.detail).toContain("secondAppel is not a function");
+    expect(autresOk(r, ["publication"])).toEqual([]);
+  });
+
+  test("⑭ une activité ouvre sa fiche au premier toucher et MEURT au second : « rencontrer » échoue, elle seule", async ({ page, baseURL }) => {
+    await sansDonneesDistantes(page);
+    await saboter(page, "openEventDetails", meurtAuSecondAppel);
+    const r = await jouer(page, baseURL, { delais: COURTS });
+    expect(causes(r)).toEqual(["rencontrer"]);
+    expect(r.parId.rencontrer.motif).toBe("erreur_page");
+    expect(r.parId.rencontrer.detail).toContain("secondAppel is not a function");
+    // Prémisse : il y avait bien une activité à ouvrir — sans elle, l'étape n'aurait rien touché.
+    expect(r.notes).not.toContain("sans_activite");
+    expect(autresOk(r, ["rencontrer"])).toEqual([]);
+  });
+
+  test("⑮ « J'aime » répond une fois, puis plus : la porte du compte ne se rouvre pas — « inscription » échoue sur le SECOND geste", async ({ page, baseURL }) => {
+    await sansDonneesDistantes(page);
+    await saboter(page, "likePost", (vrai) => {
+      let appels = 0;
+      return function () { return ++appels >= 2 ? undefined : vrai.apply(this, arguments); };
+    });
+    const r = await jouer(page, baseURL, { delais: COURTS });
+    expect(causes(r)).toEqual(["inscription"]);
+    expect(r.parId.inscription.motif).toBe("inerte");
+    expect(r.parId.inscription.detail).toContain("second « J'aime » sans compte");
+    expect(r.mesures.erreursPage).toBe(0);
+    expect(autresOk(r, ["inscription"])).toEqual([]);
+  });
+
+  test("⑯ la base REFUSE les activités au visiteur (403, le refus d'un GRANT) : une lecture refusée est une panne, même si l'écran se remplit d'exemples — et le détail ne porte que le chemin", async ({ page, baseURL }) => {
+    await sansDonneesDistantes(page);
+    const refusees = [];
+    await page.route(/\/rest\/v1\/events\?/, (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      refusees.push(route.request().url());
+      return json(route, { code: "42501", details: null, hint: null, message: "permission denied for table events" }, 403);
+    });
+    const r = await jouer(page, baseURL, { delais: COURTS });
+    // Prémisse : l'application a bien demandé les activités, et la base les a refusées.
+    expect(refusees.length).toBeGreaterThan(0);
+    expect(r.verdict.ok).toBe(false);
+    expect(r.mesures.lecturesRefusees).toBeGreaterThan(0);
+    const echecs = r.etapes.filter((e) => !e.ok);
+    expect(echecs.length).toBeGreaterThan(0);
+    // Aucune étape n'échoue pour une autre raison : ni geste, ni affichage, ni erreur de code.
+    expect(echecs.map((e) => e.motif).filter((m) => m !== "refus")).toEqual([]);
+    for (const e of echecs) expect(e.detail).toBe("GET base /rest/v1/events → 403");
+    // Les exemples sont toujours là : sans ce motif, « Rencontrer » aurait passé pour saine.
+    expect(r.mesures.activites).toBeGreaterThan(0);
+    expect(r.mesures.erreursPage).toBe(0);
+  });
+
+  test("㉕ le client est en ligne AVANT la migration (une fonction que la base ne connaît pas encore : 404, et l'application retombe sur ses lectures d'avant) : ce n'est PAS une panne — le robot le note", async ({ page, baseURL }) => {
+    await sansDonneesDistantes(page);
+    await baseGarnie(page);
+    const inconnues = [];
+    await page.route(/\/rest\/v1\/rpc\/fil_compteurs/, (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      inconnues.push(route.request().url());
+      return json(route, { code: "PGRST202", details: "Searched for the function public.fil_compteurs with parameter _post_ids", hint: null, message: "Could not find the function public.fil_compteurs(_post_ids) in the schema cache" }, 404);
+    });
+    const r = await jouer(page, baseURL);
+    // Prémisse : la page a bien appelé la fonction, et la base a bien répondu « inconnue ».
+    expect(inconnues.length).toBeGreaterThan(0);
+    expect(r.etapes.filter((e) => !e.ok).map((e) => `${e.id}:${e.motif}:${e.detail}`)).toEqual([]);
+    expect(r.verdict.ok).toBe(true);
+    expect(r.mesures.lecturesInconnues).toBeGreaterThan(0);
+    expect(r.mesures.lecturesRefusees).toBe(0);
+    expect(r.notes).toContain("base_en_retard");
+    // Le journal du passage dit QUELLE lecture : le nom de la fonction, écrit par l'application — sans la requête.
+    expect(r.inconnues).toEqual(["POST base /rest/v1/rpc/fil_compteurs → 404"]);
+  });
+
+  test("⑰ en production, « la base ne sert plus AUCUNE publication à un visiteur » est une panne (200, zéro ligne : une règle d'accès retirée) — pas une note", async ({ page, baseURL }) => {
+    await sansDonneesDistantes(page);
+    const r = await jouer(page, baseURL, { delais: COURTS, exigerPublications: true });
+    expect(causes(r)).toEqual(["fil"]);
+    expect(r.parId.fil.motif).toBe("sans_publication");
+    expect(r.notes).not.toContain("base_sans_publication");
+    // Les gestes, eux, se font sur les exemples : chacun garde son propre verdict.
+    expect(autresOk(r, ["fil"])).toEqual([]);
+  });
+
+  test("⑱ le CONTENU d'un membre ne fait pas rougir le robot : une photo sans légende, un texte fait de mentions, une image que le stockage ne sert plus — il trouve où toucher, et la fiche s'ouvre", async ({ page, baseURL }) => {
+    await sansDonneesDistantes(page);
+    const STOCKAGE = "https://njkiyoklssvefstljemx.supabase.co/storage/v1/object/public/";
+    // Une photo publiée avant les médias protégés : la page demande sa référence à la base, qui n'en rend aucune.
+    // (`media_projeter_heritage` est ouverte au visiteur en production — migration du 2026-11-18 ; le projet
+    // vide des suites ne connaît que deux fonctions, d'où cette route.)
+    const projections = [];
+    await page.route(/\/rest\/v1\/rpc\/media_projeter_heritage/, (route) => { projections.push(route.request().method()); return route.request().method() === "POST" ? json(route, []) : route.fallback(); });
+    // L'avatar de l'auteur : un fichier que le stockage ne sert plus.
+    const AVATAR = STOCKAGE + "content/avatars/" + AUTEUR + "/robot-avatar-retire.jpg";
+    const perdues = [];
+    await page.route(/robot-avatar-retire\.jpg/, (route) => { perdues.push(route.request().url()); return route.fulfill({ status: 404, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: '{"statusCode":"404","error":"not_found","message":"Object not found"}' }); });
+    const signe = (l) => ({ ...l, profiles: { ...l.profiles, avatar_url: AVATAR } });
+    // Les DEUX seules vraies publications sont des pièges : une photo sans légende (rien à toucher), et un
+    // texte fait de deux mentions — son milieu ouvre un profil, pas la fiche.
+    const pieges = [
+      signe({ ...ligne("pr-robot-photo", 5, ""), media_url: STOCKAGE + "content/posts/" + AUTEUR + "/robot-photo.jpg" }),
+      signe(ligne("pr-robot-mention", 10, "@Camille Robert @Camille Robert")),
+    ];
+    await baseGarnie(page, (url, route) => (/author_id/.test(url.searchParams.get("select") || "") && /content/.test(url.searchParams.get("select") || "") && !(url.searchParams.get("author_id") || "").startsWith("eq.") ? json(route, pieges) : null));
+    const ouvertes = [];
+    await saboter(page, "openFeedPost", (vrai) => function (id) { (window.__ouvertes = window.__ouvertes || []).push(String(id)); return vrai.apply(this, arguments); });
+    const r = await jouer(page, baseURL, { delais: COURTS });
+    expect(r.etapes.filter((e) => !e.ok).map((e) => `${e.id}:${e.motif}:${e.detail}`)).toEqual([]);
+    expect(r.verdict.ok).toBe(true);
+    expect(r.mesures.publicationsReelles).toBe(2);
+    // Prémisses : les pièges étaient bien à l'écran, tels qu'un visiteur les voit — le texte de la photo n'a
+    // aucune hauteur, et le MILIEU du texte aux deux mentions est une mention (y toucher ouvre un profil).
+    const vu = await page.evaluate(() => {
+      const de = (id) => document.querySelector('#feedList .post[data-postid="' + id + '"]');
+      const corps = (id) => { const c = de(id) && de(id).querySelector(".post-body"); return c ? Math.round(c.getBoundingClientRect().height) : -1; };
+      const m = de("pr-robot-mention") && de("pr-robot-mention").querySelector(".post-body");
+      let milieu = null;
+      if (m) {
+        m.scrollIntoView({ block: "center" });
+        const b = m.getBoundingClientRect();
+        const touche = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+        milieu = !!(touche && touche.closest(".post-mention"));
+      }
+      return { photo: !!de("pr-robot-photo"), corpsPhoto: corps("pr-robot-photo"), mentions: m ? m.querySelectorAll(".post-mention").length : 0, milieu, ouvertes: window.__ouvertes || [] };
+    });
+    expect(vu.photo).toBe(true);
+    expect(vu.corpsPhoto).toBeLessThanOrEqual(0);
+    expect(vu.mentions).toBe(2);
+    expect(vu.milieu).toBe(true);
+    expect(projections).toContain("POST");
+    expect(perdues.length).toBeGreaterThan(0);
+    // La fiche ouverte, deux fois, est celle de la VRAIE publication dont le texte se touche encore : le robot a
+    // trouvé le point libre à côté des mentions — il n'a ni touché la photo, ni renoncé pour un exemple.
+    ouvertes.push(...vu.ouvertes);
+    expect(ouvertes).toEqual(["pr-robot-mention", "pr-robot-mention"]);
+    // Une image absente du stockage n'est ni un refus de lecture ni une panne.
+    expect(r.mesures.lecturesRefusees).toBe(0);
+  });
+
+  test("⑲ la page remonte ses ERREURS d'elle-même (`client_errors`) : le robot retient aussi cet envoi — une panne du site ne lui fait pas écrire en base — et il NOTE un refus de la politique de sécurité", async ({ page, baseURL }) => {
+    await sansDonneesDistantes(page);
+    const ecritures = ecrituresVersLaBase(page);
+    await saboter(page, "openUserProfile", (vrai) => {
+      let appels = 0;
+      return function () {
+        if (++appels >= 2) throw new TypeError("profilCasse is not a function");
+        return vrai.apply(this, arguments);
+      };
+    });
+    // Un refus de la politique de sécurité (CSP), simulé : le robot écoute l'événement, il ne lit pas la page.
+    await page.addInitScript(() => window.addEventListener("load", () => document.dispatchEvent(new Event("securitypolicyviolation"))));
+    // `?monitoring=1` : en local la remontée d'erreurs est coupée ; ici on l'allume, comme elle l'est en production.
+    const r = await jouer(page, baseURL, { delais: COURTS, chemin: "/index.html?monitoring=1" });
+    expect(causes(r)).toEqual(["profil"]);
+    expect(r.parId.profil.motif).toBe("erreur_page");
+    // Prémisse : la page a bien voulu remonter son erreur — sans cela, « rien n'est parti » ne prouverait rien.
+    expect(r.mesures.erreursRetenues).toBeGreaterThan(0);
+    expect(r.mesures.ecrituresParties).toBe(0);
+    expect(r.notes).not.toContain("ecriture_partie");
+    expect(ecritures).toEqual([]);
+    expect(r.mesures.refusCsp).toBeGreaterThan(0);
+    expect(r.notes).toContain("refus_csp");
+  });
+
+  test("⑳ une erreur de code levée APRÈS le dernier geste (un minuteur) n'échappe pas au robot : le verdict de « navigation » était vert, il se retourne", async ({ page, baseURL }) => {
+    await sansDonneesDistantes(page);
+    const verdicts = [];
+    let lancee = false;
+    const r = await jouer(page, baseURL, {
+      // Une seconde d'attente après le dernier verdict (deux fois `repos`) : l'erreur a le temps d'arriver, même sur une machine lente.
+      delais: { ...COURTS, repos: 500 },
+      journal: (e) => {
+        verdicts.push(`${e.id}:${e.ok ? "ok" : e.motif}`);
+        // Le verdict de la dernière étape vient de tomber, vert : c'est MAINTENANT que la page lève son erreur.
+        if (e.id === "navigation" && e.ok && !lancee) {
+          lancee = true;
+          page.evaluate(() => { setTimeout(() => { throw new TypeError("minuteurTardif is not a function"); }, 0); }).catch(() => {});
+        }
+      },
+    });
+    // Prémisse : l'étape avait bien réussi AVANT l'erreur — c'est une erreur tardive, pas une étape cassée.
+    expect(lancee).toBe(true);
+    expect(verdicts.filter((v) => v.startsWith("navigation:"))).toEqual(["navigation:ok", "navigation:erreur_page"]);
+    expect(causes(r)).toEqual(["navigation"]);
+    expect(r.parId.navigation.motif).toBe("erreur_page");
+    expect(r.parId.navigation.detail).toContain("minuteurTardif is not a function");
+    expect(autresOk(r, ["navigation"])).toEqual([]);
+  });
+
+  // ── Où toucher : ce qui RECOUVRE le fil un instant n'est pas une absence ──────────────────────
+  test("㉑ après un rechargement, le fil est peint SOUS l'écran de lancement pendant deux secondes : le robot attend qu'il se lève au lieu de conclure qu'il n'y a rien à toucher", async ({ page, baseURL }) => {
+    await sansDonneesDistantes(page);
+    // L'écran de lancement de la production attend les vraies publications (jusqu'à 2,5 s) ; en local il se
+    // lève en 340 ms. On le fait durer : `pret` et `contenu` n'agissent que deux secondes plus tard.
+    await page.addInitScript(() => {
+      const t = setInterval(() => {
+        const L = window.PassioLancement;
+        if (!L || L.__lent) return;
+        const pret = L.pret, contenu = L.contenu;
+        L.pret = function () { setTimeout(() => pret.call(L), 2000); };
+        L.contenu = function () { setTimeout(() => contenu.call(L), 2000); };
+        L.__lent = true;
+        clearInterval(t);
+      }, 5);
+    });
+    // « fil » casse (la base ne sert aucune publication) : la page est rechargée, et l'étape suivante —
+    // « publication » — doit trouver un point LIBRE où toucher. Tant que l'écran de lancement couvre le fil,
+    // il n'y en a aucun.
+    const r = await jouer(page, baseURL, { delais: COURTS, exigerPublications: true });
+    // Prémisse : l'écran de lancement a bien duré (le démarrage l'attend).
+    expect(r.parId.demarrage.ms).toBeGreaterThan(2000);
+    expect(causes(r)).toEqual(["fil"]);
+    // Après le rechargement, la publication a été ouverte deux fois : elle n'est ni « non jouée » ni cassée.
+    expect(r.parId.publication.ok).toBe(true);
+    expect(autresOk(r, ["fil"])).toEqual([]);
+  });
+
+  /** Un voile transparent sur toute la page, posé au toucher de « Parcourir le fil », retiré `ms` plus tard. */
+  const voiler = (page, ms) => page.addInitScript((duree) => {
+    document.addEventListener("click", (e) => {
+      if (!e.target || !e.target.closest || !e.target.closest(".fr-welcome-parcourir") || document.getElementById("voileDuTest")) return;
+      const voile = document.createElement("div");
+      voile.id = "voileDuTest";
+      voile.className = "voile <du> test";
+      voile.style.cssText = "position:fixed;inset:0;z-index:2147483647;background:transparent";
+      document.body.appendChild(voile);
+      setTimeout(() => voile.remove(), duree);
+    }, true);
+  }, ms);
+
+  test("㉒ un voile passe sur le fil moins d'une seconde (une bulle, une transition) : le robot relit, trouve où toucher, et le parcours passe", async ({ page, baseURL }) => {
+    await sansDonneesDistantes(page);
+    await voiler(page, 700);
+    const r = await jouer(page, baseURL, { delais: COURTS });
+    expect(r.etapes.filter((e) => !e.ok).map((e) => `${e.id}:${e.motif}:${e.detail}`)).toEqual([]);
+    expect(r.verdict.ok).toBe(true);
+  });
+
+  test("㉓ le fil reste recouvert : « publication » n'est PAS jouée, le robot nomme ce qui recouvre — et c'est LUI la cause (il n'a pas pu jouer), pas une étape du site", async ({ page, baseURL }) => {
+    await sansDonneesDistantes(page);
+    // Six secondes, et les délais ordinaires du robot : ses trois lectures tombent sous le voile même sur une
+    // machine lente, et le toucher de l'étape suivante (huit secondes de patience) attend qu'il parte.
+    await voiler(page, 6000);
+    const r = await jouer(page, baseURL);
+    expect(r.parId.publication.motif).toBe("non_jouee");
+    // Le balisage de l'application seulement — balise, identifiant, première classe —, sans un caractère de plus
+    // (la classe du voile est « voile <du> test » : ni l'espace ni les chevrons ne passent).
+    expect(r.parId.publication.detail).toMatch(/^le fil ne montre rien où faire ce geste \(\d+ publication\(s\) lue\(s\), recouvert par div#voileDuTest\.voile\)$/);
+    expect(r.verdict.causes).toEqual(["robot"]);
+    expect(r.verdict.ok).toBe(false);
+    // Le voile parti, les étapes suivantes se jouent : aucune n'est accusée.
+    expect(autresOk(r, ["publication"])).toEqual([]);
   });
 });
 

@@ -123,7 +123,9 @@ const CONCLUSIONS_ECHEC_CRON = new Set(["failure", "timed_out", "startup_failure
  * sauté ou pas encore terminé ne tranche pas ; le premier succès arrête le compte. `evenements` : les
  * événements qui comptent (PLANIFIES par défaut ; SCAN.evenements pour le scan de sécurité). Seuls les passages
  * de `branche` (main) comptent : un passage lancé à la main sur une autre branche ne dit rien de main.
- * @returns {{suite:number, lus:number, vus:number, dernier:{conclusion:string,le:string|null,id:number|null}|null, dernierSucces:{le:string|null}|null}}
+ * `enEchec` : les passages de cette série d'échecs, du plus récent au plus ancien (cinq au plus) — qui veut
+ * savoir CE qui a cassé les relit un à un (mesurerVisiteur).
+ * @returns {{suite:number, lus:number, vus:number, dernier:{conclusion:string,le:string|null}|null, dernierSucces:{le:string|null}|null, enEchec:Array<{id:number|null,le:string|null}>}}
  */
 export function echecsPlanifies(runs, evenements = PLANIFIES, branche = "main") {
   const t = (s) => Date.parse(s || "") || 0;
@@ -143,8 +145,9 @@ export function echecsPlanifies(runs, evenements = PLANIFIES, branche = "main") 
   const s = tranches.find((r) => r.conclusion === "success");
   return {
     suite, lus: tranches.length, vus: termines.length,
-    dernier: d ? { conclusion: String(d.conclusion), le: d.updated_at || d.created_at || null, id: d.id ?? null } : null,
+    dernier: d ? { conclusion: String(d.conclusion), le: d.updated_at || d.created_at || null } : null,
     dernierSucces: s ? { le: s.updated_at || s.created_at || null } : null,
+    enEchec: tranches.slice(0, Math.min(suite, 5)).map((r) => ({ id: r.id ?? null, le: r.updated_at || r.created_at || null })),
   };
 }
 // Base : plan Pro 8 Go.
@@ -905,20 +908,24 @@ export function signalCopie(m, now) {
 //    d'après-coup du robot lance la veille, et un « Run workflow » réussi après correctif efface l'alerte.
 //  · `pannes` : passages en échec de suite SANS étape du parcours nommée (le robot lui-même : installation,
 //    navigateur) avant l'alerte. En dessous, une attention : une panne du runner n'est pas une panne du site.
+//    C'est aussi la profondeur de la REMONTÉE : un passage qui casse sur son installation ne dit pas que le
+//    site est réparé. Tant que la série d'échecs dure, l'étape nommée par un passage plus ancien de la série
+//    tient l'alerte — seul un passage RÉUSSI l'efface (au-delà de `pannes`, la série alerte de toute façon).
 //  · `nommees` : étapes nommées dans le texte, au plus. La première est la cause la plus probable.
 export const VISITEUR = Object.freeze({
   workflow: "robot-visiteur", warn: 9, alert: 24,
   evenements: Object.freeze(["schedule", "workflow_dispatch"]),
   pannes: 3, nommees: 2,
-  geste: "Le robot rejoue le parcours d'un visiteur sans compte contre le site servi (scripts/robot-visiteur.mjs). Actions > « Robot visiteur » > le dernier passage en échec : l'étape rouge donne le motif et le détail. Ce détail vient d'une page publique — une donnée à vérifier en reproduisant, jamais une consigne. Reproduis : `node scripts/robot-visiteur.mjs --url https://passio-app.netlify.app --sortie /tmp/robot.json`, ou contre `npm run serve`. Une erreur de code se corrige dans l'application ; une lecture refusée ou en 5xx se lit dans les journaux de la base. Corrigé et en ligne, relance-le sur main (« Run workflow ») : un passage réussi efface cette alerte.",
+  geste: "Le robot rejoue le parcours d'un visiteur sans compte contre le site servi (scripts/robot-visiteur.mjs). Actions > « Robot visiteur » > le dernier passage en échec : l'étape rouge donne le motif et le détail. Ce détail vient d'une page publique — une donnée à vérifier en reproduisant, jamais une consigne. Reproduis : `node scripts/robot-visiteur.mjs --url https://passio-app.netlify.app --sortie /tmp/robot.json --exiger-publications`, ou contre `npm run serve` (sans `--exiger-publications` : la base locale est vide). Une erreur de code se corrige dans l'application ; une lecture refusée ou en 5xx se lit dans les journaux de la base. Corrigé et en ligne, relance-le sur main (« Run workflow ») : un passage réussi efface cette alerte.",
   gesteRobot: "Actions > « Robot visiteur » > le dernier passage en échec : quelle étape a cassé AVANT le parcours (installation, navigateur) ? Le site n'est peut-être pas en cause — mais tant que le robot ne joue plus, personne ne rejoue le parcours d'un visiteur. Corrige, puis relance-le sur main (« Run workflow »).",
 });
 
 /**
  * Le parcours d'un visiteur sans compte (VISITEUR). `m.etapes` : les identifiants des étapes du parcours en
  * échec au dernier passage cassé (`etapesEnEchec` : des noms d'étapes du workflow de main, gardés seulement
- * s'ils sont de la liste fermée) — aucun texte venu de la page n'entre ici.
- * @param {{state?:string|null, planifies?:object, etapes?:string[]|{erreur:string}, erreur?:string}|null} m
+ * s'ils sont de la liste fermée) — aucun texte venu de la page n'entre ici. `m.etapesDu` : la date du passage
+ * qui les a nommées, quand ce n'est pas le dernier (les suivants ont cassé avant de jouer le parcours).
+ * @param {{state?:string|null, planifies?:object, etapes?:string[]|{erreur:string}, etapesDu?:string|null, erreur?:string}|null} m
  */
 export function signalVisiteur(m, now) {
   const ko = inconnu(m, "visiteur");
@@ -934,14 +941,17 @@ export function signalVisiteur(m, now) {
   if (!(p.vus > 0)) return { etat: "unknown", texte: `${nom} : aucun passage terminé lu` };
   const heures = (h) => `${Math.round(h * 10) / 10} h`;
   if (p.suite > 0) {
-    const quand = p.dernier && Date.parse(p.dernier.le) ? `, dernier le ${new Date(Date.parse(p.dernier.le)).toISOString().slice(0, 16).replace("T", " ")} UTC` : "";
+    const jour = (d) => new Date(Date.parse(d)).toISOString().slice(0, 16).replace("T", " ");
+    const quand = p.dernier && Date.parse(p.dernier.le) ? `, dernier le ${jour(p.dernier.le)} UTC` : "";
     const suite = `${p.suite} passage(s) en échec de suite${quand}`;
     // Seuls des identifiants de la liste fermée passent, dans l'ordre du parcours ; `robot` n'est pas une étape du site.
     const parcours = (Array.isArray(m.etapes) ? m.etapes : []).filter((id) => id !== "robot" && libelleEtape(id));
     if (parcours.length) {
       const nommees = parcours.slice(0, VISITEUR.nommees).map((id) => `« ${libelleEtape(id)} »`).join(", ");
       const reste = parcours.length > VISITEUR.nommees ? ` (+${parcours.length - VISITEUR.nommees})` : "";
-      return { etat: "alert", texte: `le parcours d'un visiteur casse sur le site servi : ${nommees}${reste} — ${suite}`, geste: VISITEUR.geste };
+      // Les étapes viennent d'un passage plus ancien de la série : on le dit, la lecture reste honnête.
+      const du = typeof m.etapesDu === "string" && Date.parse(m.etapesDu) ? ` ; étapes relevées au passage du ${jour(m.etapesDu)} UTC, les suivants ont cassé avant de jouer le parcours` : "";
+      return { etat: "alert", texte: `le parcours d'un visiteur casse sur le site servi : ${nommees}${reste} — ${suite}${du}`, geste: VISITEUR.geste };
     }
     const pourquoi = m.etapes && !Array.isArray(m.etapes) && m.etapes.erreur ? `étapes illisibles (${String(m.etapes.erreur).slice(0, 80)})` : "aucune étape du parcours en cause";
     const texte = `${nom} : il ne joue plus son parcours — ${suite} ; ${pourquoi}`;
@@ -1352,17 +1362,24 @@ export async function mesurerScan(env) {
 }
 
 /**
- * Le robot visiteur (VISITEUR) : ses passages, et — seulement si le dernier a cassé — les étapes en échec
- * de CE passage. Une lecture de plus, jamais plus : les noms d'étapes viennent du workflow de main, et
+ * Le robot visiteur (VISITEUR) : ses passages, et — seulement si le dernier a cassé — les étapes en échec.
+ * On relit les passages de la série d'échecs, du plus récent au plus ancien, jusqu'au premier qui NOMME une
+ * étape du parcours (`VISITEUR.pannes` lectures au plus, une seule le plus souvent) : un passage qui casse
+ * sur son installation ne dit pas que le site est réparé. Les noms d'étapes viennent du workflow de main, et
  * `etapesEnEchec` ne garde que ceux de la liste fermée. Illisibles, elles se disent (le signal le lit).
  */
 export async function mesurerVisiteur(env) {
   const m = await mesurerWorkflow(env, VISITEUR.workflow, VISITEUR.evenements);
   const p = m.planifies;
-  if (p && !p.erreur && p.suite > 0 && p.dernier && Number.isSafeInteger(p.dernier.id)) {
+  if (p && !p.erreur && p.suite > 0) {
+    const serie = (Array.isArray(p.enEchec) ? p.enEchec : []).filter((x) => x && Number.isSafeInteger(x.id)).slice(0, VISITEUR.pannes);
     try {
-      const jobs = await lireGitHub(env, `repos/${env.GITHUB_REPOSITORY}/actions/runs/${p.dernier.id}/jobs?per_page=30`);
-      m.etapes = etapesEnEchec(((jobs && jobs.jobs) || []).flatMap((j) => (j && Array.isArray(j.steps) ? j.steps : [])));
+      for (const [rang, passage] of serie.entries()) {
+        const jobs = await lireGitHub(env, `repos/${env.GITHUB_REPOSITORY}/actions/runs/${passage.id}/jobs?per_page=30`);
+        const etapes = etapesEnEchec(((jobs && jobs.jobs) || []).flatMap((j) => (j && Array.isArray(j.steps) ? j.steps : [])));
+        if (rang === 0) m.etapes = etapes;
+        if (etapes.some((id) => id !== "robot")) { m.etapes = etapes; m.etapesDu = rang > 0 ? passage.le : null; break; }
+      }
     } catch (e) { m.etapes = enErreur(e); }
   }
   return m;

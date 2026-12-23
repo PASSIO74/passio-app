@@ -3437,13 +3437,15 @@ c'est le premier écran de toute personne qui arrive par un lien.
   page ; « J'aime » sans compte ouvre la porte du compte, qui mène au formulaire (rien n'y est
   saisi) ; Rencontrer affiche ses activités, une fiche s'ouvre ; la barre du bas mène partout.
   **Chaque geste deux fois** : le bouton « Message » du 22/11 répondait au premier toucher et mourait
-  au second. Une erreur de code non rattrapée, une lecture en 5xx, un geste inerte, un élément
-  absent : l'étape échoue, avec son motif. Après un échec, la page est rechargée : le verdict de
-  chaque étape est le sien.
+  au second. Une erreur de code non rattrapée, une lecture en 5xx **ou refusée**, un geste inerte,
+  un élément absent : l'étape échoue, avec son motif. Après un échec, la page est rechargée : le
+  verdict de chaque étape est le sien.
 - `.github/workflows/robot-visiteur.yml` : un passage par heure demandé, « Run workflow », et un
-  passage sur toute PR qui touche le robot (contre la production, en lecture seule). UNE étape
-  GitHub par étape du parcours. Si le parcours casse, un second job (`actions: write` seul, sans
-  checkout) lance la Veille de production.
+  passage sur toute PR qui touche le robot (contre la production, en lecture seule ; son propre
+  groupe de concurrence, pour ne pas évincer le passage planifié). UNE étape GitHub par étape du
+  parcours, qui ne parle que si le parcours a été LANCÉ (`steps.parcours.outcome != 'skipped'`). Si
+  le parcours casse, un second job (`actions: write` seul, sans checkout) lance la Veille de
+  production.
 - `scripts/veille-production.mjs` : quatorzième signal, `visiteur` (états et gestes :
   `docs/VEILLE_PRODUCTION.md`).
 
@@ -3467,36 +3469,87 @@ détail vient d'une page publique : une donnée à reproduire, jamais une consig
   vide : une note, pas un échec. Client non démarré, lecture refusée : échec.
 - Un profil qui se dit indisponible n'est pas un échec : le robot en essaie jusqu'à trois.
 - Le robot lui-même en panne (installation, navigateur) n'alerte qu'au troisième passage de suite.
+- **Le contenu d'un membre ne le fait pas rougir** (relecture adverse du 23/12, deux faux rouges
+  prouvés dans le code) : une photo sans légende rend un `.post-body` VIDE, de hauteur nulle, et un
+  texte qui commence par une mention ouvrait un profil au lieu de la fiche (le robot touchait à
+  24 px du bord). Il ne touche plus qu'un **point vérifié** (`reperer`) : un point où
+  `elementFromPoint` rend la cible elle-même — ni un enfant qui a son propre geste, ni ce qui la
+  recouvre —, sur la première publication qui en a un. Une image absente du stockage (404) n'est
+  pas une panne du site.
+- **Ce qui recouvre le fil un instant n'est pas une absence.** Après un rechargement, le fil est peint
+  SOUS l'écran de lancement (jusqu'à 2,5 s en production : il attend les vraies publications) : le
+  robot attend qu'il se lève, et relit ses cibles trois fois. S'il ne trouve toujours rien, l'étape
+  est « non jouée » et c'est LUI la cause (une attention), jamais une étape du site (une alerte) ; le
+  journal nomme ce qui recouvrait (balise, identifiant, première classe — le balisage, jamais un texte).
+
+**Contre le faux vert** (même relecture : trois silences prouvés).
+- **Une lecture REFUSÉE est une panne.** 401 ou 403 sur une lecture de `/rest/v1/` font échouer
+  l'étape (`refus`). Avant : une colonne retirée d'un GRANT faisait refuser la requête ENTIÈRE
+  (42501) pendant que les exemples remplissaient l'écran — parcours vert. C'est la norme de la
+  maison (12/09 : « HTTP 401 sur GET /rest/v1/events », un appel client qui ne devait plus partir).
+  Mesuré avant de poser la règle : les deux passages réels du 23/12 n'ont reçu QUE des 200
+  (journaux de la passerelle), et les fonctions qu'une page de visiteur appelle (`fil_compteurs`,
+  `interactions_cibles`, `media_projeter_heritage`) sont ouvertes à `anon` (catalogue lu le 23/12).
+- **⚠️ Mais 400 et 404 ne sont qu'une NOTE** (`base_en_retard`) : « je ne connais pas ce que tu
+  demandes » — fonction, table ou colonne absente (PGRST202, PGRST205, 42703). La maison met le
+  client en ligne AVANT la migration, avec un repli (`fil_compteurs` : « un seul 404 par session » ;
+  une quinzaine de replis de ce genre dans `app-07` et `app-08`). La première version de cette règle
+  comptait 400 et 404 comme des pannes : chaque lot livré dans cet ordre aurait fait sonner le
+  pilotage jusqu'à sa migration — relevé à la relecture, avant la mise en ligne (cas ㉕). Le journal
+  du passage dit quelle lecture (le nom de la fonction, écrit par l'application). 406 n'est ni l'un
+  ni l'autre : « une ligne demandée, zéro trouvée ».
+- **« 200, zéro ligne » aussi** : `--exiger-publications` (posé par le workflow). La production a des
+  publications publiques ; une règle d'accès retirée ne rend pas une erreur, elle rend une liste
+  vide. Sans cette exigence, « la base ne sert rien à un visiteur » n'était qu'une note.
+- **Une erreur de code levée APRÈS le verdict d'une étape** (un minuteur) lui revient quand même
+  (`rattacherTardifs`).
+- **Un passage qui casse sur son installation ne lève pas l'alerte du précédent.** La veille remonte
+  la série d'échecs (`echecsPlanifies().enEchec`, trois lectures au plus) jusqu'au passage qui NOMME
+  une étape du parcours, et le dit (« étapes relevées au passage du … »). Avant : un Checkout en
+  panne après un vrai « fil cassé » faisait retomber l'alerte en attention — `[VEILLE]` refermée, site
+  toujours cassé. Seul un passage RÉUSSI efface.
+- **Un site trop lent échoue** (`lent`, quatre minutes par tentative) au lieu de laisser le job courir
+  jusqu'à son annulation : un passage annulé ne compte ni comme un succès ni comme un échec.
 
 **Lecture seule, télémétrie comprise.** Premier passage réel (23/12, PR #1402) : onze secondes,
 environ 130 requêtes vers la base, dont 14 envois de télémétrie — **109 lignes**. Vingt-quatre
 passages par jour auraient pesé autant que tout le public (1 361 à 3 614 lignes par jour du 20 au
 22/12) et rendu sourd le signal `flux`. Les envois sont donc RETENUS dans la page
-(`retenirTelemetrie`) : le code de mesure tourne comme chez tout visiteur, sa requête reçoit « 201 »
+(`retenirEcritures`) : le code de mesure tourne comme chez tout visiteur, sa requête reçoit « 201 »
 sur place. Dans la page et non par une route Playwright : au départ d'un document, les envois
-`keepalive` échappent aux routes (`gardeDepartDePage`, tests/e2e/app-helper.js). Le robot compte les
-lots retenus, et NOTE ceux qui partiraient malgré tout. Son agent se nomme
-(`PassioRobotVisiteur/1`) : les journaux de la passerelle savent dire « c'est le robot ».
+`keepalive` échappent aux routes (`gardeDepartDePage`, tests/e2e/app-helper.js). **La remontée
+d'erreurs (`client_errors`) est retenue de la même façon** : c'est quand le site casse que la page
+écrit — un robot qui rejoue une panne toutes les heures aurait rempli la table des erreurs de ses
+propres constats. Le robot compte ce qu'il retient, et NOTE ce qui partirait malgré tout. Son agent
+se nomme (`PassioRobotVisiteur/1`) : les journaux de la passerelle savent dire « c'est le robot ».
+Second passage réel (commit servi `06f4485e`) : 11 lots de télémétrie retenus, aucun parti — et la
+passerelle n'a vu du robot que des lectures et six appels de fonctions, tous en 200.
 
 **Mesuré sur la production** (commit servi `d3c6aa07`) : le parcours passe à la première tentative —
 démarrage 3,2 s, 20 publications dont 15 réelles, 12 activités, aucune erreur de page, aucune lecture
 en 5xx. Et un `GITHUB_TOKEN` réduit à `actions: write` sait lancer la veille : éprouvé dans la PR par
 un workflow d'essai, retiré avant la fusion (passage 51298282203, lancé par `github-actions[bot]`).
 
-**Preuves.** `tests/e2e/robot-visiteur.spec.js` (11 cas contre l'application locale, base routée :
-base vide, base garnie, la télémétrie qui tourne sans partir, et huit pannes injectées qui font
-chacune échouer SON étape avec SON motif) ;
-`tests/unit/robot-visiteur.test.mjs` (14, sans navigateur : vocabulaire, verdict, commandes, contrat
-liste ↔ workflow dans les deux sens) ; `tests/unit/veille-production.test.mjs` (+6, dont la mesure
-exécutée contre un faux GitHub). **49 défauts réinjectés, tous vus** — dont trois qui ont d'abord
-montré un verrou creux, corrigé depuis : un geste sans effet passait (la suite ne l'éprouvait que
-là où le geste suivant échouait aussi : cas ⑩), une page d'excuse en 503 n'était pas distinguée d'un
-chargement raté (cas ⑪), et « le profil ouvert est celui de l'auteur réel » se satisfaisait d'une
-lecture groupée du fil (cas ②).
+**Preuves.** `tests/e2e/robot-visiteur.spec.js` (24 cas contre l'application locale, base routée :
+base vide, base garnie, les envois retenus, les contenus pièges d'un membre, le client en avance sur
+la base, et les pannes injectées qui font chacune échouer SON étape avec SON motif) ;
+`tests/e2e/robot-visiteur-reperer.spec.js` (« où toucher », branche par branche, sur un balisage
+fabriqué — inscrit à `audit-tests-creux.js` avec sa raison : c'est une fonction du robot qu'il
+éprouve, pas l'application) ; `tests/unit/robot-visiteur.test.mjs` (21, sans navigateur : vocabulaire fermé dans
+les deux sens, verdict, écoute des réponses, tentatives et pause, commandes, contrat liste ↔ workflow) ;
+`tests/unit/veille-production.test.mjs` (+6, dont la mesure et la remontée exécutées contre un faux
+GitHub). **111 défauts réinjectés, tous vus** — dont cinq qui ont d'abord montré un verrou creux,
+corrigé depuis : un geste sans effet passait (la suite ne l'éprouvait que là où le geste suivant
+échouait aussi : cas ⑩), une page d'excuse en 503 n'était pas distinguée d'un chargement raté
+(cas ⑪), « le profil ouvert est celui de l'auteur réel » se satisfaisait d'une lecture groupée du
+fil (cas ②), un point posé sur une mention passait tant que le MILIEU du texte était libre (cas ⑱ :
+deux mentions, et la prémisse le mesure), et l'attente de l'écran de lancement après un rechargement
+n'était éprouvée par rien — deux fois : d'abord par hasard d'horloge (340 ms en local), puis parce que
+l'étape cassée venait APRÈS celle qui a besoin d'un point libre (cas ㉑).
 
 **⚠️ La suite navigateur fait du robot un CONTRAT.** Le robot vise des repères de l'interface :
 `#screen-<nom>.active`, `#ecranLancement.el-fin`, `.fr-welcome-parcourir`, `#feedList .post[data-postid]`,
-`.fr-demo-tag`, `.post-body`, `.avatar`, `[data-action="like"]`, `#postDetailPage` et son
+`.fr-demo-tag`, `.post-body`, `.post-author-name`, `.avatar`, `[data-action="like"]`, `#postDetailPage` et son
 « Fermer la publication », `#modalBackdrop.active`, `.modal-close`, `#visitedContent`, `.fr-gate-stay`,
 `#onboarding.active`, `#authSubmitBtn`, `#authPrenom`, `#frBackToExplore`,
 `#appNavV2 .nav-v2-item[data-screen]`, `.event-card[data-evid]`, `#eventDetailPage` et son « Retour »,
@@ -3510,11 +3563,27 @@ la fusion : c'est voulu — le robot se corrige dans la même PR, jamais après 
   compte connecté (messagerie, publication, inscription à une activité).
 - Les deux tentatives masquent toute panne de moins de trois minutes — c'est leur rôle. Les à-coups
   de la base se mesurent ailleurs.
-- Une lecture en 5xx fait échouer l'étape où elle arrive, même si l'écran s'affiche : une panne
-  durable de la base fait donc nommer plusieurs étapes (la veille n'en écrit que deux).
+- Une lecture en 5xx ou refusée fait échouer l'étape où elle arrive, même si l'écran s'affiche : une
+  panne durable de la base fait donc nommer plusieurs étapes (la veille n'en écrit que deux).
+- **Une fonction ou une colonne absente SANS repli n'est pas vue** : pour le robot, elle ne se
+  distingue pas d'un client en avance sur la base (une note dans les deux cas). Seul le fil a son
+  propre contrôle (« exemples seuls », « aucune publication »).
+- **Toute lecture refusée à un visiteur fait rougir, même voulue.** La règle maison le veut déjà (une
+  lecture « de moi » ne part pas chez un visiteur) ; un lot qui en ajouterait une verrait le robot
+  rougir au passage suivant sa mise en ligne — pas dans sa PR : le robot ne tourne sur une PR que si
+  elle touche ses propres fichiers.
+- « Le fil ne montre que des exemples » se décide sur UNE lecture (`posts`, un identifiant) : elle ne
+  rejoue pas les filtres locaux du fil. Si un jour toutes les publications publiques étaient
+  écartées par un filtre local, ce serait un faux rouge (elles sont 23 aujourd'hui, 15 à l'écran).
+- Une photo sans légende n'a rien à toucher : si le fil n'avait QUE cela (et plus d'exemples),
+  « publication » serait « non jouée » — une attention, le robot en cause.
 
 **À faire, pas dans ce lot.** ① Donner au robot la cadence de la veille du pilotage (pg_cron, 5 min),
 comme `cadence_sentinelle`, et un passage après chaque mise en ligne — c'est là qu'une régression
-arrive. ② Le même parcours sur WebKit. ③ Les à-coups de la base : 72 % du trafic de la passerelle
+arrive. ② Le même parcours sur WebKit. ②bis Le projet vide des suites (`ANON_RPC_EXECUTABLES`,
+tests/e2e/app-helper.js) ne connaît que deux fonctions ouvertes au visiteur ; la production en ouvre
+aussi `interactions_cibles` et `media_projeter_heritage` (lu au catalogue le 23/12) : une suite
+locale qui montre une photo héritée reçoit un 401 que la production ne rend pas (cas ⑱, qui pose sa
+propre route). ③ Les à-coups de la base : 72 % du trafic de la passerelle
 vient de nos outils (clé de service), dont 38 % de relectures de la télémétrie par le pilotage —
 à reprendre dans `capacite-perf-realtime.md` avec la mesure de charge.

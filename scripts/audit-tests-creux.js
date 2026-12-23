@@ -117,6 +117,20 @@ const ARTEFACTS = new Set([
   // dans le panneau — ce que le testeur du 2026-09-02 décrivait comme « l'écran
   // se fige ». Éprouvé par mutation.
   "ios-zones-sures.spec.js",
+
+  // « Où toucher ? » du robot visiteur (2026-12-23). Ce spec n'éprouve PAS
+  // l'application : il éprouve `reperer`, la fonction de
+  // `scripts/robot-visiteur.mjs` qui choisit le point où le robot touche une
+  // publication ou une activité. Elle s'exécute dans une page et décide d'après
+  // la géométrie réelle du rendu (`elementFromPoint`) — un banc Node ne sait pas
+  // la produire, et la vraie application ne montre pas chaque branche à la
+  // demande (un texte entièrement couvert par un lien, un identifiant hostile,
+  // un voile nommé). D'où le balisage fabriqué, une branche après l'autre.
+  // La règle TCI-05 ci-dessus reste vraie : ce balisage ne prouve rien de
+  // l'APPLICATION, et rien ici ne le prétend — elle est éprouvée par
+  // `robot-visiteur.spec.js`, contre le vrai fil. Éprouvé par mutation (onze
+  // défauts réinjectés dans `reperer`, tous vus).
+  "robot-visiteur-reperer.spec.js",
 ]);
 
 // ── 2. Ce que chaque spec touche réellement ─────────────────────────────────

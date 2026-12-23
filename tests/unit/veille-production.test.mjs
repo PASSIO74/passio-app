@@ -274,13 +274,18 @@ test("crons (2026-11-12) : echecsPlanifies compte les passages PLANIFIÉS en éc
   const T = Date.parse("2026-11-12T12:00:00Z");
   let id = 100;
   const run = (event, conclusion, h, status = "completed", extra = {}) => ({ id: id++, event, head_branch: "main", status, conclusion, created_at: new Date(T - h * H).toISOString(), updated_at: new Date(T - h * H + 60e3).toISOString(), ...extra });
-  const vide = { suite: 0, lus: 0, vus: 0, dernier: null, dernierSucces: null };
+  const vide = { suite: 0, lus: 0, vus: 0, dernier: null, dernierSucces: null, enEchec: [] };
   assert.deepEqual(echecsPlanifies([]), vide);
   assert.deepEqual(echecsPlanifies(null), vide);
   // Dans le désordre : le tri est fait ici.
   const deux = echecsPlanifies([run("schedule", "success", 30), run("schedule", "failure", 2), run("schedule", "failure", 10)]);
   assert.deepEqual([deux.suite, deux.lus, deux.vus, deux.dernier.conclusion], [2, 3, 3, "failure"]);
   assert.equal(deux.dernierSucces.le, new Date(T - 30 * H + 60e3).toISOString());
+  // La série des passages cassés, du plus récent au plus ancien — le succès qui l'arrête n'en est pas.
+  // Mutation : `tranches.slice(0, suite)` → `tranches` → le succès d'il y a 30 h entre dans la série → rougit.
+  assert.deepEqual(deux.enEchec, [{ id: 101, le: new Date(T - 2 * H + 60e3).toISOString() }, { id: 102, le: new Date(T - 10 * H + 60e3).toISOString() }]);
+  assert.deepEqual(echecsPlanifies([run("schedule", "success", 1), run("schedule", "failure", 5)]).enEchec, [], "le dernier passage a réussi : aucune série en cours");
+  assert.equal(echecsPlanifies(Array.from({ length: 9 }, (_, k) => run("schedule", "failure", 1 + k))).enEchec.length, 5, "cinq au plus");
   // Un succès entre deux échecs : le compte s'arrête au premier succès.
   assert.equal(echecsPlanifies([run("schedule", "failure", 1), run("schedule", "success", 5), run("schedule", "failure", 9)]).suite, 1);
   // Les PR, les relances à la main, les passages annulés, sautés ou en cours ne tranchent pas.
@@ -659,7 +664,7 @@ test("verdictVeille : des ATTENTION seules n'ouvrent pas d'issue ; une ALERTE do
     battement: { ligne: { created_at: new Date(now - 5 * 60e3).toISOString(), properties: { lectures: { sante: "ok", signalements: "ok", github: "ok", parcours: "ok" } } }, n24: 96 },
     code: { defauts: [], sansNom: 0, sansNomDernier: null },
     fonctions: { total: 96, n500: 0, nRelais: 2, nRefus: 0, sansReponse: 0, dernier500: null, taches: [] },
-    visiteur: { state: "active", dernierRunFin: new Date(now - H).toISOString(), planifies: { suite: 0, lus: 3, vus: 3, dernier: { conclusion: "success", le: new Date(now - H).toISOString(), id: 3 }, dernierSucces: { le: new Date(now - H).toISOString() } } },
+    visiteur: { state: "active", dernierRunFin: new Date(now - H).toISOString(), planifies: { suite: 0, lus: 3, vus: 3, dernier: { conclusion: "success", le: new Date(now - H).toISOString() }, dernierSucces: { le: new Date(now - H).toISOString() }, enEchec: [] } },
     copie: { egales: true, compares: 3358, manquants: [], enTrop: [], differents: [], retard: [], avance: [] },
   };
   const vert = verdictVeille(base, now);
@@ -1364,12 +1369,13 @@ test("copie de test : la mesure lit les DEUX projets — la structure et le jour
 });
 
 // ── Le ROBOT VISITEUR (2026-12-23) ───────────────────────────────────────────
-const passagesVisiteur = (now, { suite = 0, succes = 1, vus = 5, id = 77 } = {}) => ({
+const passagesVisiteur = (now, { suite = 0, succes = 1, vus = 5 } = {}) => ({
   state: "active", dernierRunFin: new Date(now - H).toISOString(),
   planifies: {
     suite, lus: vus, vus,
-    dernier: { conclusion: suite ? "failure" : "success", le: new Date(now - 0.5 * H).toISOString(), id },
+    dernier: { conclusion: suite ? "failure" : "success", le: new Date(now - 0.5 * H).toISOString() },
     dernierSucces: succes == null ? null : { le: new Date(now - succes * H).toISOString() },
+    enEchec: Array.from({ length: Math.min(suite, 5) }, (_, k) => ({ id: 77 - k, le: new Date(now - (0.5 + k) * H).toISOString() })),
   },
 });
 
@@ -1391,9 +1397,19 @@ test("visiteur : UNE étape du parcours en échec est une ALERTE dès le premier
   assert.equal(mixte.etat, "alert");
   assert.match(mixte.texte, /« La barre du bas mène partout »/);
   assert.doesNotMatch(mixte.texte, /Le robot a joué/);
+  // Les étapes viennent d'un passage PLUS ANCIEN de la série (les suivants ont cassé avant de jouer) : l'alerte
+  // tient, et elle dit d'où elle tient ses étapes. Une date fabriquée n'entre pas dans le texte.
+  // Mutation : la mention `etapesDu` retirée → on lirait « dernier le 11:30 » comme la date du constat → rougit.
+  const ancien = signalVisiteur({ ...passagesVisiteur(now, { suite: 2 }), etapes: ["fil"], etapesDu: "2026-12-23T10:30:00Z" }, now);
+  assert.equal(ancien.etat, "alert", ancien.texte);
+  assert.equal(ancien.texte, "le parcours d'un visiteur casse sur le site servi : « Le fil affiche des publications » — 2 passage(s) en échec de suite, dernier le 2026-12-23 11:30 UTC ; étapes relevées au passage du 2026-12-23 10:30 UTC, les suivants ont cassé avant de jouer le parcours");
+  for (const faux of ["hier <b>soir</b>", 12, { le: "2026-12-23T10:30:00Z" }, null]) {
+    const t = signalVisiteur({ ...passagesVisiteur(now, { suite: 2 }), etapes: ["fil"], etapesDu: faux }, now).texte;
+    assert.doesNotMatch(t, /étapes relevées|<b>/, JSON.stringify(faux));
+  }
   // La ligne tient dans le tableau du pilotage (400 caractères), même au pire.
-  const pire = signalVisiteur({ ...passagesVisiteur(now, { suite: 999 }), etapes: ETAPES.map((e) => e.id) }, now);
-  assert.ok(pire.texte.length < 300, String(pire.texte.length));
+  const pire = signalVisiteur({ ...passagesVisiteur(now, { suite: 999 }), etapes: ETAPES.map((e) => e.id), etapesDu: "2026-12-23T10:30:00Z" }, now);
+  assert.ok(pire.texte.length < 400, String(pire.texte.length));
 });
 
 test("visiteur : le robot en panne (aucune étape du parcours en cause) n'est qu'une ATTENTION, et une ALERTE au troisième passage de suite — avec SON geste", () => {
@@ -1441,7 +1457,7 @@ test("visiteur : sans échec — frais = ok ; 10 h = ATTENTION ; 30 h = ALERTE ;
   assert.equal(signalVisiteur({ state: "active", planifies: { erreur: "HTTP 403" } }, now).etat, "unknown");
   assert.equal(signalVisiteur(undefined, now).etat, "unknown");
   assert.equal(signalVisiteur({ erreur: "HTTP 404 sur api.github.com/repos/P/p/actions/workflows/robot-visiteur.yml" }, now).etat, "unknown");
-  const illisible = signalVisiteur({ state: "active", planifies: { suite: 0, lus: 1, vus: 1, dernier: { conclusion: "success", le: "hier", id: 1 }, dernierSucces: { le: "hier" } } }, now);
+  const illisible = signalVisiteur({ state: "active", planifies: { suite: 0, lus: 1, vus: 1, dernier: { conclusion: "success", le: "hier" }, dernierSucces: { le: "hier" }, enEchec: [] } }, now);
   assert.equal(illisible.etat, "unknown", illisible.texte);
 });
 
@@ -1471,21 +1487,24 @@ test("visiteur : SEULS les identifiants de la liste fermée entrent dans une [VE
   }
 });
 
-test("visiteur : la mesure EXÉCUTÉE contre un faux GitHub — passages planifiés ET manuels de main ; les étapes ne sont lues QUE si le dernier passage a cassé, et par l'identifiant de CE passage", async () => {
+test("visiteur : la mesure EXÉCUTÉE contre un faux GitHub — passages planifiés ET manuels de main ; les étapes ne sont lues QUE si le dernier passage a cassé ; un passage qui casse sur son INSTALLATION ne lève pas l'alerte du précédent", async () => {
   // Mutations : `mesurerVisiteur` lit toujours les étapes → une lecture de plus à chaque passage → rougit ;
-  // `VISITEUR.evenements` remplacé par les seuls planifiés → le passage manuel réussi ne compte plus → rougit.
+  // `VISITEUR.evenements` remplacé par les seuls planifiés → le passage manuel réussi ne compte plus → rougit ;
+  // la remontée retirée (seul le dernier passage est lu) → l'alerte retombe en attention alors que rien n'a réussi → rougit.
   const now = Date.now();
   const il_y_a = (h) => new Date(now - h * H).toISOString();
   const run = (id, event, conclusion, h, branche = "main") => ({ id, event, head_branch: branche, status: "completed", conclusion, created_at: il_y_a(h), updated_at: il_y_a(h - 0.1) });
   let tous = [run(4, "pull_request", "failure", 0.2, "feat/robot"), run(3, "schedule", "success", 1), run(2, "schedule", "failure", 3), run(1, "schedule", "success", 5)];
   let jobs = { jobs: [] };
+  const jobsDe = new Map();
   let refuserJobs = false;
   const demandes = [];
   const avant = globalThis.fetch;
   globalThis.fetch = async (url) => {
     const u = new URL(url);
     demandes.push(u.pathname.replace(/^\/repos\/P\/p\/actions\//, "") + u.search);
-    if (/\/runs\/\d+\/jobs$/.test(u.pathname)) return refuserJobs ? new Response("{}", { status: 403 }) : new Response(JSON.stringify(jobs), { status: 200 });
+    const passage = /\/runs\/(\d+)\/jobs$/.exec(u.pathname);
+    if (passage) return refuserJobs ? new Response("{}", { status: 403 }) : new Response(JSON.stringify(jobsDe.get(Number(passage[1])) || jobs), { status: 200 });
     if (/\/runs$/.test(u.pathname)) {
       const ev = u.searchParams.get("event"), br = u.searchParams.get("branch");
       return new Response(JSON.stringify({ workflow_runs: tous.filter((r) => (!ev || r.event === ev) && (!br || r.head_branch === br)) }), { status: 200 });
@@ -1525,8 +1544,46 @@ test("visiteur : la mesure EXÉCUTÉE contre un faux GitHub — passages planifi
     assert.equal(signalVisiteur(await mesurerVisiteur(env), now).etat, "alert", "un passage vert sur une autre branche ne dit rien de main");
     tous = [run(12, "workflow_dispatch", "success", 0.05), ...tous];
     assert.equal(signalVisiteur(await mesurerVisiteur(env), now).etat, "ok", "un passage manuel réussi sur main efface l'alerte");
+    // ── La REMONTÉE. Le passage 20 casse sur « Le fil… » ; le 21, lui, casse sur son installation (aucune étape
+    // du parcours, les verdicts sont sautés). Le site n'a RIEN prouvé depuis : l'alerte tient, avec les étapes
+    // du 20, et elle dit de quel passage elles viennent. Deux lectures d'étapes : le 21, puis le 20.
+    const installation = { jobs: [{ steps: [{ name: "Installer les dépendances", conclusion: "failure" }, { name: "Le site démarre", conclusion: "skipped" }] }] };
+    const filCasse = { jobs: [{ steps: [{ name: "Le fil affiche des publications", conclusion: "failure" }] }] };
+    tous = [run(21, "schedule", "failure", 0.02), run(20, "workflow_dispatch", "failure", 0.04), ...tous];
+    jobsDe.set(21, installation).set(20, filCasse);
+    demandes.length = 0;
+    const tenue = await mesurerVisiteur(env);
+    assert.deepEqual(demandes.slice(-2), ["runs/21/jobs?per_page=30", "runs/20/jobs?per_page=30"]);
+    assert.deepEqual(tenue.etapes, ["fil"]);
+    assert.equal(tenue.etapesDu, tous[1].updated_at);
+    const st = signalVisiteur(tenue, now);
+    assert.equal(st.etat, "alert", st.texte);
+    assert.match(st.texte, /« Le fil affiche des publications » — 2 passage\(s\) en échec de suite.* ; étapes relevées au passage du /);
+    assert.equal(st.geste, VISITEUR.geste);
+    // Le dernier passage nomme lui-même ses étapes : une seule lecture, pas de mention.
+    jobsDe.set(21, filCasse);
+    demandes.length = 0;
+    const directe = await mesurerVisiteur(env);
+    assert.deepEqual(demandes.slice(-1), ["runs/21/jobs?per_page=30"]);
+    assert.equal(demandes.filter((d) => /\/jobs/.test(d)).length, 1);
+    assert.equal(directe.etapesDu, null);
+    assert.doesNotMatch(signalVisiteur(directe, now).texte, /étapes relevées/);
+    // Aucun passage de la série ne nomme d'étape du parcours : on ne remonte pas au-delà de `pannes` lectures,
+    // et le signal reste celui du robot en panne (attention, puis alerte au troisième).
+    tous = [run(24, "schedule", "failure", 0.004), run(23, "schedule", "failure", 0.006), run(22, "schedule", "failure", 0.008), ...tous];
+    for (const id of [20, 21, 22, 23, 24]) jobsDe.set(id, installation);
+    demandes.length = 0;
+    const panne = await mesurerVisiteur(env);
+    assert.deepEqual(demandes.filter((d) => /\/jobs/.test(d)), ["runs/24/jobs?per_page=30", "runs/23/jobs?per_page=30", "runs/22/jobs?per_page=30"], "trois lectures au plus");
+    assert.deepEqual(panne.etapes, []);
+    assert.equal(panne.etapesDu, undefined);
+    const sp = signalVisiteur(panne, now);
+    assert.deepEqual([sp.etat, sp.geste], ["alert", VISITEUR.gesteRobot], sp.texte);
+    // Un passage réussi efface tout — c'est la SEULE chose qui efface.
+    tous = [run(25, "schedule", "success", 0.002), ...tous];
+    assert.equal(signalVisiteur(await mesurerVisiteur(env), now).etat, "ok");
     // La lecture des étapes refusée : la mesure tient, les étapes se disent illisibles — une attention, jamais « ok ».
-    tous = [run(13, "schedule", "failure", 0.01), ...tous];
+    tous = [run(26, "schedule", "failure", 0.001), ...tous];
     refuserJobs = true;
     const sansEtapes = await mesurerVisiteur(env);
     assert.match(String(sansEtapes.etapes && sansEtapes.etapes.erreur), /HTTP 403/);

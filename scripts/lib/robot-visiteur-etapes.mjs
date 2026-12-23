@@ -38,10 +38,13 @@ export const MOTIFS = Object.freeze({
   page_http: "la page d'accueil n'a pas répondu correctement",
   erreur_page: "une erreur de code s'est levée dans la page",
   reponse_5xx: "une lecture a reçu une erreur du serveur",
+  refus: "la base a refusé une lecture au visiteur",
   absent: "ce qui devait s'afficher n'est pas apparu",
   inerte: "le geste n'a rien produit",
   lecture: "la base n'a pas répondu à la lecture",
   exemples_seuls: "le fil ne montre que des exemples alors que la base sert des publications",
+  sans_publication: "la base ne sert plus aucune publication à un visiteur",
+  lent: "le parcours a dépassé son délai : le site répond trop lentement",
   interne: "le robot n'a pas pu jouer cette étape",
   non_jouee: "une étape précédente a arrêté le parcours",
 });
@@ -53,7 +56,9 @@ export const NOTES = Object.freeze({
   profil_indisponible: "un profil au moins s'est dit indisponible, un autre a été ouvert",
   sans_activite: "aucune activité à l'écran Rencontrer : la fiche d'une activité n'a pas été ouverte",
   non_robot: "ce navigateur ne s'annonce pas comme un robot : s'il émettait de la télémétrie, elle compterait dans l'audience",
-  telemetrie_partie: "des envois de télémétrie sont partis vers la base : le robot devait les retenir",
+  refus_csp: "la politique de sécurité du site a refusé au moins une ressource pendant le parcours",
+  base_en_retard: "la base n'a pas reconnu au moins une lecture (fonction, table ou colonne absente) : un client en avance sur la base, ou une migration en attente",
+  ecriture_partie: "un envoi de mesure est parti vers la base : le robot devait le retenir",
 });
 
 const PAR_ID = new Map(ETAPES.map((e) => [e.id, e]));

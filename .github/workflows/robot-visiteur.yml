@@ -20,11 +20,22 @@ name: Robot visiteur
 # confronte dans les deux sens.
 #
 # ⚠️ LECTURE SEULE. Aucun secret, aucun compte, aucune écriture : un visiteur
-# n'a aucun droit d'écriture, et le robot ne remplit aucun formulaire. Sa seule
-# trace est la télémétrie de tout visiteur, classée `robot` (hors audience).
+# n'a aucun droit d'écriture, et le robot ne remplit aucun formulaire. Même la
+# télémétrie et la remontée d'erreurs de la page sont RETENUES dans la page
+# (109 lignes de télémétrie au premier passage réel : le robot aurait pesé
+# autant que le public, et rendu sourd le signal `flux` de la veille).
 #
 # ⚠️ DEUX TENTATIVES, À TROIS MINUTES D'ÉCART, dans le script : un à-coup de la
 # base (une à deux minutes, mesuré le 23/12) ne fait pas rougir un passage.
+#
+# ⚠️ LES VERDICTS NE PARLENT QUE SI LE PARCOURS A ÉTÉ LANCÉ
+# (`steps.parcours.outcome != 'skipped'`). Avec un simple `always()`, un
+# Checkout en panne faisait échouer les HUIT verdicts — « compte rendu absent » —
+# et la veille aurait accusé le site d'une panne du runner.
+#
+# ⚠️ `--exiger-publications` : la production a des publications publiques. Une
+# règle d'accès retirée rend « 200, zéro ligne », pas une erreur ; sans cette
+# exigence, le fil d'exemples aurait fait passer le parcours.
 #
 # ⚠️ « TOUTES LES HEURES » EST UNE DEMANDE : GitHub sert un cron quand il a de
 # la place (écarts de plusieurs heures, voir disponibilite.yml). Quand le
@@ -44,8 +55,10 @@ on:
       - "scripts/robot-visiteur.mjs"
       - "scripts/lib/robot-visiteur-etapes.mjs"
 
+# Un passage de PR a son propre groupe : GitHub ne garde qu'UN run en attente par groupe, et un
+# passage de PR aurait pu évincer le passage planifié qui attendait son tour.
 concurrency:
-  group: robot-visiteur
+  group: ${{ github.event_name == 'pull_request' && format('robot-visiteur-pr-{0}', github.event.pull_request.number) || 'robot-visiteur' }}
   cancel-in-progress: false
 
 permissions:
@@ -58,7 +71,10 @@ jobs:
   parcours:
     name: Parcours d'un visiteur
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Deux tentatives bornées à quatre minutes chacune (DELAIS.passage), trois minutes de pause,
+    # l'installation : une douzaine de minutes au pire. Un job qui dépasse finit « annulé », et un
+    # passage annulé ne compte ni comme un succès ni comme un échec — d'où la marge.
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -77,47 +93,57 @@ jobs:
       - name: Installer Chromium
         run: npx playwright install --with-deps chromium
 
+      # Le détail d'une étape en échec vient d'une page publique. setup-node pose trois lecteurs
+      # d'annotations (« problem matchers ») : sans eux, aucune ligne du journal ne peut devenir une
+      # annotation du passage, quoi que la page y ait mis.
+      - name: Retirer les lecteurs d'annotations
+        run: |
+          echo "::remove-matcher owner=tsc::"
+          echo "::remove-matcher owner=eslint-stylish::"
+          echo "::remove-matcher owner=eslint-compact::"
+
       # `continue-on-error` : ce sont les étapes de verdict, plus bas, qui décident — une par étape
       # du parcours. Le code de sortie du script ne sert qu'à qui le lance à la main.
       - name: Rejouer le parcours
+        id: parcours
         continue-on-error: true
-        run: node scripts/robot-visiteur.mjs --url "${PASSIO_PROD_URL}" --sortie "${RUNNER_TEMP}/robot-visiteur.json"
+        run: node scripts/robot-visiteur.mjs --url "${PASSIO_PROD_URL}" --sortie "${RUNNER_TEMP}/robot-visiteur.json" --exiger-publications
 
       - name: Résumé du passage
-        if: always()
+        if: always() && steps.parcours.outcome != 'skipped'
         run: node scripts/robot-visiteur.mjs --resume "${RUNNER_TEMP}/robot-visiteur.json" >> "${GITHUB_STEP_SUMMARY}"
 
       # ── Les étapes du parcours : leur NOM est lu par la veille (voir l'en-tête) ──
       - name: Le robot a joué le parcours
-        if: always()
+        if: always() && steps.parcours.outcome != 'skipped'
         run: node scripts/robot-visiteur.mjs --verdict "${RUNNER_TEMP}/robot-visiteur.json" --etape robot
 
       - name: Le site démarre
-        if: always()
+        if: always() && steps.parcours.outcome != 'skipped'
         run: node scripts/robot-visiteur.mjs --verdict "${RUNNER_TEMP}/robot-visiteur.json" --etape demarrage
 
       - name: Le fil affiche des publications
-        if: always()
+        if: always() && steps.parcours.outcome != 'skipped'
         run: node scripts/robot-visiteur.mjs --verdict "${RUNNER_TEMP}/robot-visiteur.json" --etape fil
 
       - name: Une publication ouvre sa fiche deux fois
-        if: always()
+        if: always() && steps.parcours.outcome != 'skipped'
         run: node scripts/robot-visiteur.mjs --verdict "${RUNNER_TEMP}/robot-visiteur.json" --etape publication
 
       - name: Un profil ouvre sa page deux fois
-        if: always()
+        if: always() && steps.parcours.outcome != 'skipped'
         run: node scripts/robot-visiteur.mjs --verdict "${RUNNER_TEMP}/robot-visiteur.json" --etape profil
 
       - name: La porte du compte mène au formulaire
-        if: always()
+        if: always() && steps.parcours.outcome != 'skipped'
         run: node scripts/robot-visiteur.mjs --verdict "${RUNNER_TEMP}/robot-visiteur.json" --etape inscription
 
       - name: Rencontrer affiche ses activités
-        if: always()
+        if: always() && steps.parcours.outcome != 'skipped'
         run: node scripts/robot-visiteur.mjs --verdict "${RUNNER_TEMP}/robot-visiteur.json" --etape rencontrer
 
       - name: La barre du bas mène partout
-        if: always()
+        if: always() && steps.parcours.outcome != 'skipped'
         run: node scripts/robot-visiteur.mjs --verdict "${RUNNER_TEMP}/robot-visiteur.json" --etape navigation
 
   veille:
