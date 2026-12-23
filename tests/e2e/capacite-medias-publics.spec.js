@@ -82,11 +82,12 @@ for (const geste of ["défilement animé", "balayage rapide"]) {
       const cartes = document.querySelectorAll("#reelsList .reel-item");
       if (geste === "défilement animé") cartes[18].scrollIntoView({ behavior: "smooth" });
       else {
-        // Une autre bobine traverse l'écran à chaque image. L'observateur
-        // réel voit les passages, même quand les animations sont coupées.
+        // Une carte par image. Au milieu, la position se répète une fois,
+        // comme lors d'une saccade, sans que le geste soit terminé.
         for (let i = 1; i <= 18; i++) {
           await new Promise(resolve => requestAnimationFrame(resolve));
           cartes[i].scrollIntoView({ behavior: "instant" });
+          if (i === 9) await new Promise(resolve => requestAnimationFrame(resolve));
         }
       }
     }, geste);

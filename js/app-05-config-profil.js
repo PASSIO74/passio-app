@@ -4007,12 +4007,15 @@ function setupReelsObserver() {
   const list = document.getElementById("reelsList");
   let interrompu = false, passage = 0;
   // En défilement rapide plusieurs cartes franchissent 60 % sans s'arrêter.
-  // Attendre une image stable avant de charger une vidéo et l'affiche suivante.
-  function activerApresGeste(carte, idx, version, position) {
+  // Une image stable suffit pour la voisine. Sur un saut de plusieurs cartes,
+  // une position répétée pendant l'inertie ne doit pas déclencher une lecture.
+  function activerApresGeste(carte, idx, version, position, dejaStable = false) {
     requestAnimationFrame(() => {
       if (!reelsState.open || reelsState.observer !== observer || version !== passage) return;
-      if (list.scrollTop !== position) {
-        activerApresGeste(carte, idx, version, list.scrollTop);
+      const haut = list.scrollTop;
+      const stable = haut === position;
+      if (!stable || (!dejaStable && Math.abs(idx - reelsState.current) > 1)) {
+        activerApresGeste(carte, idx, version, haut, stable);
         return;
       }
       const zone = list.getBoundingClientRect(), rect = carte.getBoundingClientRect();
