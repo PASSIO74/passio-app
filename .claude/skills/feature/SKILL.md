@@ -6,7 +6,7 @@ description: "Développe une nouvelle fonctionnalité ou un écran de A à Z : a
 # /feature — Nouvelle fonctionnalité PASSIO
 
 ## Où mettre le code (ordre de chargement = dépendances par hoisting, NE PAS réordonner)
-- 01=diag/seed · 02=state/utils/goTo/helpers · 03=posts/carnets/CDV · 04=commentaires/conversations · 05=config/profils/reels/appels · 06=profil principal/studio/partage · 07=IA/explore/IRL · 08=modals/boot/client Supabase · 09=PWA/emoji/pièces jointes.
+- 01=diag/seed · 02=state/utils/goTo/helpers · 03=posts/carnets/CDV · 04=commentaires/conversations · 05=config/profils/reels/appels · 06=profil principal/studio/partage · 07=IA/explore/IRL · 08=modals/boot/client Supabase · 09=PWA/emoji/pièces jointes. 02, 07 et 08 sont coupés en morceaux (`app-08b-stories.js`…) : qui est où, `docs/ARCHITECTURE.md`.
 - Markup dans `index.html` (`#screen-<nom>` ou modal). Styles en fin de `styles.css`.
 - ⚠️ Fonctions globales (scripts classiques, pas de modules). Un nom déjà pris est écrasé en silence → `npm run audit:globals` AVANT de committer. Ne pas nommer un Set d'état comme une fonction.
 
