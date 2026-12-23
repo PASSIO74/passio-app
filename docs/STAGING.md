@@ -10,7 +10,7 @@
 | région / PG | eu-west-1 / 17.6 | eu-west-1 / 17.6 |
 | structure | — | **identique à la production** : remise à niveau le 2026-12-22, 3 361 éléments comparés, aucun écart. La veille de production la recompare à chaque passage (§ ci-dessous) |
 | données | réelles | **aucune donnée personnelle** : `passions`, `passion_relations`, `access_policies` seulement (`npm run restaurer -- --tables passions,passion_relations,access_policies`) ; les comptes qui y vivent sont ceux des bancs, purgés par `npm run purge:e2e:rest` |
-| Edge Functions | 4 déployées | **aucune** (à déployer avec `supabase functions deploy --project-ref fcksxofaelcdmmifnwjo` quand un banc en aura besoin) |
+| Edge Functions | 8, déployées à chaque push sur `main` | **les mêmes**, envoyées juste avant elle par le job « La copie de test d'abord » d'`edge-functions.yml` (§ ci-dessous). Leurs clés extérieures (Stripe, IA, push) se posent à part, projet par projet |
 | réglages auth | confirmation d'e-mail, captcha, mot de passe 8 | défaut Supabase — le banc de comptes n'y passe pas (`generate_link` + `verifyOtp`) |
 | coût | plan Pro | second projet : calcul facturé ; `POST /v1/projects/<ref>/pause` le remet en pause |
 
@@ -30,6 +30,16 @@ Une migration appliquée à la production sans la copie la fait dériver, et ses
 - Une tâche planifiée qui **appelle un projet** ne vit que sur la production : elle n'est jamais recopiée, et sa présence ici serait une anomalie.
 
 Le pourquoi, les pièges et les preuves : `docs/journal/serveur-securite-base.md`, fiche « LA COPIE DE TEST ».
+
+## Les fonctions serveur passent par elle
+
+À chaque push sur `main` qui touche une fonction, `edge-functions.yml` l'envoie **d'abord sur la copie**, y éprouve tout ce qu'elle sert (CORS, porte d'authentification, porte de Stripe, version servie), puis déploie en production. La sélection lit ce que la copie sert : une fonction qu'elle a manquée y repart au push suivant.
+
+- **Refusée** : la fonction répond autre chose que son contrat, ou la plateforme dit que son code ne démarre pas, trois fois de suite. La production garde sa version de **cette** fonction et reçoit les autres. Le run est rouge, et le reste tant que la copie la refuse.
+- **Pas éprouvée** : la copie ne répond pas ou répond une erreur 5xx, un objet de base y manque, l'envoi est refusé. C'est dit sur la page du run, et rien n'attend.
+- **En urgence** : « Run workflow » → `production` ne passe pas par la copie (il attend la fin d'un passage en cours).
+
+Script : `scripts/fonctions-copie-d-abord.mjs`. Banc : `tests/unit/fonctions-copie-d-abord.test.mjs`.
 
 ## Comment le client vise un projet
 
@@ -69,11 +79,6 @@ Le staging partage les quotas de l'**organisation** Supabase avec la production.
 
 Verrou : `tests/unit/comptes-persistants.test.mjs` — trois passages CI simulés sur un faux Supabase, le deuxième et les suivants à **0 compte créé** ; 96 figurants repris sans création ; les seuls jetables sont inscrits avec leur raison, et aucune suite ni module de banc ne crée de compte en direct. Banc réel depuis le poste : `node scripts/banc-comptes-persistants.mjs` (deux passages des suites sans `PASSIO_E2E_MULTI`, aucune purge par motif) — mesuré le 23/11 : 8 comptes amorcés, puis 0 créé et 8 réutilisés, 4/4 verts les deux fois.
 
-## Ce qui reste (lot suivant, `.github` donc contre-revue)
+## Ce qui vise déjà la copie
 
-- `deploy.yml` : faire tourner les suites `prod` **sur le staging** (secrets `STAGING_SERVICE_ROLE_KEY`, variables d'URL/anon), et ne garder sur la production que `authz-critical` comme barrière de déploiement — ou rien.
-- `sentinelle-distante.yml` (le canari toutes les 4 h) : sur le staging.
-- Aperçus de PR construits avec la cible staging.
-- Déployer les 4 Edge Functions sur le staging quand `suppression-compte` (delete-account) y tournera.
-
-Tant que ce lot n'est pas fusionné, la CI écrit toujours en production : ce document décrit la **capacité**, pas l'état de la chaîne.
+Les suites à comptes réels de `deploy.yml` (la production ne garde que la barrière `authz-critical`, sur `main`), le canari de `sentinelle-distante.yml`, les aperçus de PR, et les fonctions serveur (2026-12-23).
