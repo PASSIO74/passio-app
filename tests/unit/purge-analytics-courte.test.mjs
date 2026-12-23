@@ -168,6 +168,9 @@ test("⑥ aucun autre lecteur (une HEURISTIQUE, dite comme telle : elle attrape 
     // PR #753 (ouverte le 07/11) : le plafond passe en SQL, `plafond_consommer` — sa fenêtre est vérifiée ci-dessous.
     "migrations/migration_securite_lot1_2026-11-06.sql": "plafond_consommer : relit la dernière heure",
     "migrations/migration_pilotage_veille_secret_2026-11-16.sql": "edge_disponible est une configuration Vault ; aucune lecture des événements analytics edge_*",
+    // Signal `lenteur` (23/12) : `edge_logs` est le NOM D'UNE SOURCE des journaux de la passerelle (ClickHouse, lue par
+    // l'API de gestion), pas une ligne `edge_*` d'analytics_events — la purge de 2 h ne la concerne pas.
+    "scripts/veille-production.mjs": "edge_logs est la source des journaux de la passerelle ; aucune lecture des événements analytics edge_*",
   };
   const NOTE = {
     "supabase/functions/_shared/reception.js": "la définition de EVT_ENVOI",
@@ -190,6 +193,23 @@ test("⑥ aucun autre lecteur (une HEURISTIQUE, dite comme telle : elle attrape 
   const cronSecret = lignesCode("migrations/migration_pilotage_veille_secret_2026-11-16.sql").join("\n");
   assert.doesNotMatch(cronSecret, /\banalytics_events\b/i);
   for (const mention of cronSecret.matchAll(/\bedge_[a-z_]+/g)) assert.equal(mention[0], "edge_disponible");
+  // Même garde pour la veille : sa seule mention est le nom de la source de journaux, entre apostrophes dans du SQL ClickHouse.
+  const veille = lignesCode("scripts/veille-production.mjs").join("\n");
+  // Chaque occurrence de `edge` suivie d'un tiret bas — même échappé (`edge\_%`) — ou d'un joker (`edge%`) doit être
+  // exactement le nom de la source, entre apostrophes : `'edge_'`, `like 'edge\_%'`, `starts_with(event, 'edge_')`
+  // ne passent pas. (La première garde coupait sur `edge_` et ne voyait pas l'antislash : relevé en relecture.)
+  // La coupe IGNORE LA CASSE : `ilike 'EDGE\_%'` lit les mêmes lignes. Elle y était sensible, et la forme en
+  // majuscules de la liste ci-dessous passait par `.toLowerCase()` avant d'être éprouvée — elle redisait la
+  // première et ne prouvait rien (relevé à la quatrième relecture).
+  const COUPE = /edge(?=\\*_|%)/i;
+  const garde = (code) => code.split(COUPE).slice(1).filter((suite) => !suite.startsWith("_logs'"));
+  assert.ok(veille.split(COUPE).length >= 2, "la veille ne nomme plus `edge_logs` : retirer son inscription de ce verrou");
+  assert.deepEqual(garde(veille).map((x) => "edge" + x.slice(0, 24).replace(/\s+/g, " ")), [], "seule la source `'edge_logs'` est permise dans la veille");
+  // La garde elle-même est éprouvée : chacune de ces formes d'une lecture des événements `edge_*` la fait rougir.
+  for (const lecture of ["event like 'edge\\_%'", "event like 'edge_%'", "event like 'edge%'", "starts_with(event, 'edge_')", "event = 'edge_plafond'", "event ilike 'EDGE\\_%'"]) {
+    assert.equal(garde(veille + "\n" + lecture).length, 1, lecture + " devrait être refusée");
+  }
+  assert.match(veille, /from logs\s+where source = 'edge_logs'/, "`edge_logs` reste un nom de source dans la requête des journaux");
   assert.ok(nommentNote.includes("supabase/functions/pilotage/index.ts"));
 
   // Les écrivains n'écrivent que : chaque mention est l'import, ou `event: EVT_ENVOI` dans un `.insert(`.
