@@ -36,10 +36,12 @@ const JOBS_COPIE = new Map([
 ]);
 const MINUTE = 60_000, MARGE_SONDE = 15_000;
 
-/** true = CI présente ou attendue, false = aucune détectée, null = observation impossible. */
-export function sonderCi(lire = (route) => execFileSync("gh", ["api", route], {
+const lireGithub = route => execFileSync("gh", ["api", route], {
   encoding: "utf8", timeout: 10_000, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 26,
-})) {
+});
+
+/** true = CI présente ou attendue, false = aucune détectée, null = observation impossible. */
+export function sonderCi(lire = lireGithub) {
   function liste(route, champ) {
     const r = JSON.parse(lire("repos/PASSIO74/passio-app/actions/runs" + route));
     // Un résultat tronqué ou de forme inattendue ne prouve pas l'absence de concurrence.
@@ -47,7 +49,7 @@ export function sonderCi(lire = (route) => execFileSync("gh", ["api", route], {
     return r[champ];
   }
   try {
-    for (const statut of ["queued", "pending", "waiting", "requested", "in_progress"]) {
+    for (const statut of ["requested", "pending", "waiting", "queued", "in_progress"]) {
       for (const run of liste(`?status=${statut}&per_page=100`, "workflow_runs")) {
         if (typeof run.path !== "string" || !run.path || !Number.isSafeInteger(run.id)) return null;
         const job = JOBS_COPIE.get(run.path);
@@ -65,7 +67,44 @@ export function sonderCi(lire = (route) => execFileSync("gh", ["api", route], {
 
 function observer(sonde) {
   const quand = Date.now(), occupee = sonde(), fin = Date.now();
-  return { quand, fin, occupee: fin < quand || fin - quand > MARGE_SONDE ? null : occupee };
+  return { quand, fin, occupee: occupee !== true && (fin < quand || fin - quand > MARGE_SONDE) ? null : occupee };
+}
+
+// Une sentinelle peut durer moins d'une minute. Recouper les sondes avec
+// l'historique des jobs (toutes les tentatives), une fois le banc arrêté.
+// Les heures GitHub sont à la seconde, d'où la marge aux deux bornes.
+export function historiqueCopie(debut, fin, lire = lireGithub) {
+  const creneaux = [], api = "repos/PASSIO74/passio-app/actions/";
+  if (!(Number.isFinite(debut) && Number.isFinite(fin) && fin > debut)) return null;
+  try {
+    for (const [chemin, prefixe] of JOBS_COPIE) {
+      const r = JSON.parse(lire(api + "workflows/" + path.basename(chemin) + "/runs?per_page=100"));
+      if (!Number.isSafeInteger(r.total_count) || !Array.isArray(r.workflow_runs) ||
+          r.workflow_runs.length > r.total_count ||
+          (r.total_count > r.workflow_runs.length &&
+            !r.workflow_runs.some(run => Date.parse(run.created_at) < debut - 1000))) return null;
+      for (const run of r.workflow_runs) {
+        const a = Date.parse(run.created_at), b = Date.parse(run.updated_at);
+        if (run.path !== chemin || !Number.isSafeInteger(run.id) || !Number.isFinite(a) || !(b >= a)) return null;
+        if (a > fin + 1000 || (run.status === "completed" && b < debut - 1000)) continue;
+        const jobs = JSON.parse(lire(api + "runs/" + run.id + "/jobs?filter=all&per_page=100"));
+        if (!Array.isArray(jobs.jobs) || jobs.total_count !== jobs.jobs.length) return null;
+        // GitHub annule les déploiements en file remplacés par un commit
+        // plus récent. Si aucune tentative n'a créé de job, rien n'a tourné.
+        if (run.status === "completed" && run.conclusion === "cancelled" && jobs.total_count === 0) continue;
+        const candidats = jobs.jobs.filter(j => j.name.startsWith(prefixe));
+        if (!candidats.length) return null;
+        for (const job of candidats) {
+          if (job.conclusion === "skipped") continue;
+          const d = Date.parse(job.started_at);
+          const f = job.status === "completed" ? Date.parse(job.completed_at) : Infinity;
+          if (!Number.isFinite(d) || !(f >= d)) return null;
+          creneaux.push({ debut: d - 1000, fin: f + 1000 });
+        }
+      }
+    }
+    return creneaux;
+  } catch { return null; }
 }
 
 export async function attendreCopie(sonde, dire, pause = 20_000) {
@@ -81,7 +120,7 @@ export async function attendreCopie(sonde, dire, pause = 20_000) {
 }
 
 /** Seul un false explicite autorise le bilan à retenir ce palier. Le lanceur joue une seule page par taille. */
-export function paliersPartages(rapport, vues) {
+export function paliersPartages(rapport, vues, historique = []) {
   const out = {}, phases = rapport.phases || [];
   phases.forEach((p, i) => {
     if (p.phase !== "mesure") return;
@@ -98,8 +137,9 @@ export function paliersPartages(rapport, vues) {
     const apres = vues.findIndex(v => v.quand >= fin);
     if (avant < 0 || apres <= avant) return;
     const cadre = vues.slice(avant, apres + 1);
-    if (cadre.some(v => v.occupee === true)) out[p.palier] = true;
-    else if (cadre.every((v, j) => v.occupee === false && (!j ||
+    if (cadre.some(v => v.occupee === true) ||
+        historique?.some(h => h.debut <= fin && h.fin >= debut)) out[p.palier] = true;
+    else if (historique && cadre.every((v, j) => v.occupee === false && (!j ||
         (v.quand > cadre[j - 1].quand && v.quand - cadre[j - 1].quand <= MINUTE + MARGE_SONDE)))) {
       out[p.palier] = false;
     }
@@ -124,7 +164,7 @@ export function bilan(rapport, partages = {}) {
   if (!(rapport.paliers || []).length) l.push("Aucun palier mesuré.");
   const liste = new Intl.ListFormat("fr").format(retenus.map(String));
   l.push("", retenus.length ? `Essais réussis sans concurrence CI observée à ${liste} personnes.` : "Aucun palier retenu.");
-  l.push("La veille par minute ne détecte ni les essais manuels ni toutes les suites courtes entre deux contrôles.");
+  l.push("La veille et l’historique GitHub ne détectent pas les essais manuels. Les coordonner séparément.");
   if (rapport.erreur) l.push(`Arrêt avant la fin — ${rapport.erreur}`);
   l.push(rapport.nettoyage?.ok ? "Le banc signale un nettoyage réussi." : "⚠️ Nettoyage incomplet. Garder le fichier .manifest.json.");
   return l.join("\n") + "\n";
@@ -137,7 +177,7 @@ function lancer(args) {
   });
 }
 
-export async function mesurer(nom, paliers, { sonde = sonderCi, lancerBanc = lancer, dire = console.log } = {}) {
+export async function mesurer(nom, paliers, { sonde = sonderCi, historique = historiqueCopie, lancerBanc = lancer, dire = console.log } = {}) {
   // Ne jamais relire le résultat d'un autre lancement dans la même minute.
   if ([".json", "-essai.json", ".txt"].some(suffixe => fs.existsSync(nom + suffixe)))
     throw new Error("Un bilan existe déjà à cet emplacement. Conserve-le et relance à la minute suivante.");
@@ -155,10 +195,12 @@ export async function mesurer(nom, paliers, { sonde = sonderCi, lancerBanc = lan
     code = await lancerBanc(["--paliers", paliers, "--pages", "20", "--duree", "90", "--executer", "--sortie", nom + ".json"]);
   } finally { clearInterval(veilleur); }
   regarder();
-  const rapport = JSON.parse(fs.readFileSync(nom + ".json", "utf8"));
-  if (code && !rapport.erreur && !rapport.paliers?.some(p => p.verdict?.ok === false))
+  let rapport;
+  try { rapport = JSON.parse(fs.readFileSync(nom + ".json", "utf8")); }
+  catch { throw new Error("Rapport absent ou illisible. Vérifier la copie et conserver le fichier .manifest.json."); }
+  if (code && !rapport.erreur && !(code === 1 && rapport.paliers?.some(p => p.verdict?.ok === false)))
     rapport.erreur = "Le banc de charge a quitté sans confirmer la fin du passage.";
-  const partages = paliersPartages(rapport, vues);
+  const partages = paliersPartages(rapport, vues, historique(vues[0].quand, vues.at(-1).fin));
   // Un palier dégradé reste un résultat exploitable. Une observation manquante
   // ou un nettoyage incertain ne doit pas faire passer le lanceur au vert.
   const incomplet = Boolean(rapport.erreur || !rapport.nettoyage?.ok || !rapport.paliers?.length ||
