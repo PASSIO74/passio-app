@@ -126,6 +126,19 @@ test("visiteur, bienvenue en retard : ne pas dévoiler un fil qui va se décaler
   expect(await page.locator("#ecranLancement.el-fin").count()).toBe(1);
 });
 
+test("visiteur, décodage impossible : conserver la borne de sortie", async ({ page }) => {
+  await filInvite(page);
+  await page.evaluate(() => {
+    document.getElementById("photo").decode = () => Promise.reject(new Error("photo illisible"));
+    const e = window.PassioLancement;
+    e.attendre(); e.pret(); e.contenu(new Set(["reelle_1"]));
+  });
+  await page.clock.runFor(320);
+  expect(await page.locator("#ecranLancement.el-fin").count()).toBe(0);
+  await page.clock.runFor(30);
+  expect(await page.locator("#ecranLancement.el-fin").count()).toBe(1);
+});
+
 test("① visiteur : se lève sur le fil en place, carte de bienvenue comprise", async ({ page }) => {
   await temoin(page);
   await bootVisiteur(page);

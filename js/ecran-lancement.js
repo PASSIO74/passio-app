@@ -54,8 +54,17 @@
     return carte.querySelector(".post-media img");
   }
   function verifierAuRendu() {
+    if (leve || quitte || !photo || !photo.complete || photo.naturalWidth <= 1) return;
+    var src = photo.currentSrc;
+    // Une image chargée peut encore être en décodage. Si l'API est absente,
+    // échoue ou tarde, le minuteur de secours reste maître de la sortie.
+    if (!src || typeof photo.decode !== "function") return;
+    photo.decode().then(function () { verifierApresDecodage(src); }, function () {});
+  }
+  function verifierApresDecodage(src) {
     requestAnimationFrame(function () {
       if (leve || quitte || document.hidden || !photo || !photo.complete || photo.naturalWidth <= 1) return;
+      if (photo.currentSrc !== src) return;
       if (!window.PassioFirstRun || !window.PassioFirstRun.estVisiteur() || photoDuFil() !== photo) return;
       if (!document.documentElement.classList.contains("passio-ui-v2") ||
           !document.getElementById("frWelcome") || document.querySelector("#landing.active, #feedSkeleton")) return;
