@@ -1,0 +1,135 @@
+name: Robot visiteur
+
+# ═══════════════════════════════════════════════════════════════════════════
+# LE PARCOURS D'UN VISITEUR SANS COMPTE, REJOUÉ CONTRE LE SITE SERVI (2026-12-23)
+#
+# La sonde de disponibilité fait deux `curl` ; les suites navigateur tournent sur
+# un serveur local, base coupée. Rien ne chargeait le site SERVI dans un vrai
+# navigateur — et les erreurs d'un visiteur ne sonnent nulle part (pas d'identité
+# serveur, donc pas de preuve). Ce workflow joue scripts/robot-visiteur.mjs :
+# ouvrir le site, le fil, une publication, un profil, la porte du compte et son
+# formulaire, Rencontrer, la barre du bas — chaque geste DEUX fois.
+#
+# ⚠️ UNE ÉTAPE GITHUB PAR ÉTAPE DU PARCOURS, ET LEUR NOM EST UN CONTRAT. La
+# veille (signal `visiteur`, scripts/veille-production.mjs) lit le NOM des étapes
+# en échec par l'API et n'en garde que ceux de la liste fermée
+# (scripts/lib/robot-visiteur-etapes.mjs) : c'est ce qui lui permet de dire
+# « le fil n'affiche plus de publications » sans qu'aucun texte venu de la page
+# n'entre dans une issue. Renommer une étape ici sans la liste (ou l'inverse)
+# rend l'alerte muette sur ce point : tests/unit/robot-visiteur.test.mjs les
+# confronte dans les deux sens.
+#
+# ⚠️ LECTURE SEULE. Aucun secret, aucun compte, aucune écriture : un visiteur
+# n'a aucun droit d'écriture, et le robot ne remplit aucun formulaire. Sa seule
+# trace est la télémétrie de tout visiteur, classée `robot` (hors audience).
+#
+# ⚠️ DEUX TENTATIVES, À TROIS MINUTES D'ÉCART, dans le script : un à-coup de la
+# base (une à deux minutes, mesuré le 23/12) ne fait pas rougir un passage.
+#
+# ⚠️ « TOUTES LES HEURES » EST UNE DEMANDE : GitHub sert un cron quand il a de
+# la place (écarts de plusieurs heures, voir disponibilite.yml). Quand le
+# parcours casse, le job `veille` lance tout de suite un passage de la Veille de
+# production — c'est elle qui ouvre la [VEILLE], donc le « Régler » du pilotage.
+# `workflow_dispatch` est l'un des deux événements qu'un GITHUB_TOKEN a le droit
+# de produire ; ce job n'a que ce droit, et ne lit ni le dépôt ni la page.
+# ═══════════════════════════════════════════════════════════════════════════
+
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/robot-visiteur.yml"
+      - "scripts/robot-visiteur.mjs"
+      - "scripts/lib/robot-visiteur-etapes.mjs"
+
+concurrency:
+  group: robot-visiteur
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  PASSIO_PROD_URL: https://passio-app.netlify.app
+
+jobs:
+  parcours:
+    name: Parcours d'un visiteur
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Installer les dépendances
+        run: npm ci --ignore-scripts
+
+      - name: Installer Chromium
+        run: npx playwright install --with-deps chromium
+
+      # `continue-on-error` : ce sont les étapes de verdict, plus bas, qui décident — une par étape
+      # du parcours. Le code de sortie du script ne sert qu'à qui le lance à la main.
+      - name: Rejouer le parcours
+        continue-on-error: true
+        run: node scripts/robot-visiteur.mjs --url "${PASSIO_PROD_URL}" --sortie "${RUNNER_TEMP}/robot-visiteur.json"
+
+      - name: Résumé du passage
+        if: always()
+        run: node scripts/robot-visiteur.mjs --resume "${RUNNER_TEMP}/robot-visiteur.json" >> "${GITHUB_STEP_SUMMARY}"
+
+      # ── Les étapes du parcours : leur NOM est lu par la veille (voir l'en-tête) ──
+      - name: Le robot a joué le parcours
+        if: always()
+        run: node scripts/robot-visiteur.mjs --verdict "${RUNNER_TEMP}/robot-visiteur.json" --etape robot
+
+      - name: Le site démarre
+        if: always()
+        run: node scripts/robot-visiteur.mjs --verdict "${RUNNER_TEMP}/robot-visiteur.json" --etape demarrage
+
+      - name: Le fil affiche des publications
+        if: always()
+        run: node scripts/robot-visiteur.mjs --verdict "${RUNNER_TEMP}/robot-visiteur.json" --etape fil
+
+      - name: Une publication ouvre sa fiche deux fois
+        if: always()
+        run: node scripts/robot-visiteur.mjs --verdict "${RUNNER_TEMP}/robot-visiteur.json" --etape publication
+
+      - name: Un profil ouvre sa page deux fois
+        if: always()
+        run: node scripts/robot-visiteur.mjs --verdict "${RUNNER_TEMP}/robot-visiteur.json" --etape profil
+
+      - name: La porte du compte mène au formulaire
+        if: always()
+        run: node scripts/robot-visiteur.mjs --verdict "${RUNNER_TEMP}/robot-visiteur.json" --etape inscription
+
+      - name: Rencontrer affiche ses activités
+        if: always()
+        run: node scripts/robot-visiteur.mjs --verdict "${RUNNER_TEMP}/robot-visiteur.json" --etape rencontrer
+
+      - name: La barre du bas mène partout
+        if: always()
+        run: node scripts/robot-visiteur.mjs --verdict "${RUNNER_TEMP}/robot-visiteur.json" --etape navigation
+
+  veille:
+    name: Prévenir la veille
+    needs: parcours
+    if: failure() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Lancer un passage de la veille
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run veille-production.yml --repo "${GITHUB_REPOSITORY}" --ref main

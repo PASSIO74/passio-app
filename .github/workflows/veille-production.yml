@@ -41,6 +41,7 @@ on:
       - ".github/workflows/veille-production.yml"
       - "scripts/veille-production.mjs"
       - "scripts/lib/parite-schema.mjs"
+      - "scripts/lib/robot-visiteur-etapes.mjs"
       - "tests/unit/veille-production.test.mjs"
       - "tests/unit/parite-schema.test.mjs"
 

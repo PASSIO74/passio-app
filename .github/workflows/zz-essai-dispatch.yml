@@ -1,0 +1,30 @@
+name: Essai du lancement de la veille
+
+# ═══════════════════════════════════════════════════════════════════════════
+# TEMPORAIRE — PR du robot visiteur (2026-12-23). RETIRÉ AVANT LA FUSION.
+# Le job `veille` de robot-visiteur.yml lance la Veille de production avec le
+# jeton du run quand le parcours casse. Ce fichier éprouve ce geste, et lui
+# seul : un GITHUB_TOKEN réduit à `actions: write` sait-il produire un
+# `workflow_dispatch` ? Effet : un passage ordinaire de la veille sur main.
+# ═══════════════════════════════════════════════════════════════════════════
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/zz-essai-dispatch.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  essai:
+    name: Lancer la veille avec le jeton du run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Lancer un passage de la veille
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run veille-production.yml --repo "${GITHUB_REPOSITORY}" --ref main
