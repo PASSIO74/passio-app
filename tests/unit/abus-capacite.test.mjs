@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { verifierPublicationLue } from "../../scripts/charge-realiste.mjs";
+import { lireSource } from "../../scripts/lib/sources-app.cjs";
 test("sans CDC : publication prouvée par lecture après écriture, refus et absence restent rouges", async () => {
   const appels = [];
   const r = await verifierPublicationLue("p", async () => appels.push("ecrire"),
@@ -14,7 +15,7 @@ test("sans CDC : publication prouvée par lecture après écriture, refus et abs
   await assert.rejects(verifierPublicationLue("p", async () => { throw Error("REFUS"); },
     async () => { throw Error("LECTURE_INTERDITE"); }), /REFUS/);
 });
-const source = readFileSync(new URL("../../js/app-02-state-utils.js", import.meta.url), "utf8");
+const source = lireSource("js/app-02-state-utils.js");
 const debut = source.indexOf("const RECUL_ERREUR_MAX_MS");
 const fin = source.indexOf("window.reculSurErreur = reculSurErreur;", debut);
 const { reculSurErreur } = runInNewContext(source.slice(debut, fin) + ";({ reculSurErreur });");
@@ -25,7 +26,7 @@ test("panne : recul exponentiel borné, jitter aux deux extrêmes et entrées in
   assert.equal(reculSurErreur(60000, 20, 1), 720000);
   assert.equal(reculSurErreur(NaN, NaN, NaN), 2000);
 });
-const app = readFileSync(new URL("../../js/app-08-ui-modals-tour.js", import.meta.url), "utf8");
+const app = lireSource("js/app-08-ui-modals-tour.js");
 const recherche = app.slice(app.indexOf("var RECHERCHE_PERSONNES_MIN"), app.indexOf("async function supaSearchUsers"));
 const { recherchePersonnesAssezLongue } = runInNewContext(recherche + ";({recherchePersonnesAssezLongue});",
   { plierRecherche: s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase() });

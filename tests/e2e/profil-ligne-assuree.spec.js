@@ -36,12 +36,11 @@
 //      la branche d'adoption — c'est le câblage, qu'aucun test de fonction ne
 //      voit, et sa suppression laisserait ① ② ③ verts.
 // ═══════════════════════════════════════════════════════════════════════════
-const fs = require("fs");
-const path = require("path");
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 
-const SOURCE_APP08 = path.join(__dirname, "..", "..", "js", "app-08-ui-modals-tour.js");
+const SOURCE_APP08 = "js/app-08-ui-modals-tour.js";
 
 /**
  * Remplace `supa.from` par un compteur d'écritures sur `profiles`, et remet le
@@ -124,7 +123,7 @@ test.describe("Profil — la ligne prouvée par une lecture ne se réinsère pas
   });
 
   test("④ contrat de source : la marque suit le select et précède l'adoption", async () => {
-    const src = fs.readFileSync(SOURCE_APP08, "utf8");
+    const src = lireSource(SOURCE_APP08);
 
     // Le seul point de déclaration : deux `function _marquerProfilAssure`
     // top-level se remplaceraient en silence (17 scripts partagent `window`).

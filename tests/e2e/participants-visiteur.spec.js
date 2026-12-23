@@ -48,12 +48,11 @@
 //   ⑥ appareil SANS compte → `supaLoadEventRatings` et `supaFirstWaitlisted`
 //      (ouvrir la fiche d'une rencontre) ne demandent rien non plus.
 // ═══════════════════════════════════════════════════════════════════════════
-const fs = require("fs");
-const path = require("path");
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 
-const SOURCE_APP08 = path.join(__dirname, "..", "..", "js", "app-08-ui-modals-tour.js");
+const SOURCE_APP08 = "js/app-08-ui-modals-tour.js";
 
 // Un uuid Supabase : la SEULE forme qui prouve un compte. `getMyUserId()`
 // fabrique un `u_<aléatoire>` pour tout visiteur — c'est ce que `bootOnboarded`
@@ -120,7 +119,7 @@ const compter = (page) => page.evaluate(() =>
 
 test.describe("event_attendees : une lecture réservée aux comptes", () => {
   test("⓪ source — les quatre lectures sont gardées, et aucune ne jette son { error }", () => {
-    const src = fs.readFileSync(SOURCE_APP08, "utf8");
+    const src = lireSource(SOURCE_APP08);
     // Depuis R24 (2026-11-03), `supaLoadEvents` lit les participants par
     // `supaLireParticipants`, qu'emprunte aussi la promotion sans nom : la garde
     // est vérifiée là où la table est LUE, et le câblage à part — une garde dans

@@ -20,7 +20,6 @@ set -euo pipefail
 
 RACINE="$(cd "$(dirname "$0")/../.." && pwd)"
 MIGRATION="$RACINE/migrations/migration_ouverture_publique_2026-09-11.sql"
-APP08="$RACINE/js/app-08-ui-modals-tour.js"
 PGBIN="$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | tail -1 || true)"
 [ -n "$PGBIN" ] && PATH="$PGBIN:$PATH"
 
@@ -309,13 +308,13 @@ echo "── ⓪ COHÉRENCE CLIENT ↔ MIGRATION : la liste des colonnes publiqu
 # client demande une colonne que PostgREST refuse — et refuse alors TOUTE la
 # requête : plus aucune rencontre pour aucun visiteur.
 cols_client="$(node -e '
-  const s = require("fs").readFileSync(process.argv[1], "utf8");
+  const s = require(process.argv[1]).lireSource("js/app-08-ui-modals-tour.js");
   const m = s.match(/const _EVENT_COLS_PUBLIC = \[([\s\S]*?)\]\.join/);
   if (!m) { console.log("INTROUVABLE"); process.exit(0); }
   // `visibilite` est accordée par une migration POSTÉRIEURE
   // (migration_activites_privees_2026-11-26.sql, son banc le compare) : hors de ce GRANT-ci.
   console.log(m[1].replace(/["\s]/g, "").split(",").filter((c) => c && c !== "visibilite").sort().join(","));
-' "$APP08")"
+' "$RACINE/scripts/lib/sources-app.cjs")"
 cols_grant="$(awk '/^grant select \($/{f=1;next} f&&/^\) on public.events to anon;/{f=0} f' "$MIGRATION" \
   | tr -d ' \n' | tr ',' '\n' | grep -v '^$' | sort | paste -sd, -)"
 verifier "_EVENT_COLS_PUBLIC (client) == GRANT anon (migration), sans conv_id" "$cols_grant" "$cols_client"

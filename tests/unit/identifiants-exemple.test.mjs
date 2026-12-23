@@ -23,6 +23,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 import { EXPRESSION_EXEMPLE } from "../../supabase/functions/_shared/purge-compte.js";
+import { lireSource } from "../../scripts/lib/sources-app.cjs";
 
 const MIGRATION = "migrations/migration_publications_supprimees_2026-11-04.sql";
 const sql = fs.readFileSync(MIGRATION, "utf8");
@@ -77,7 +78,7 @@ function bobinesExemple() {
 }
 /** `uid()` d'app-02, prise à la SOURCE (si elle change, ce test la suit). */
 function uidDuClient() {
-  const src = fs.readFileSync("js/app-02-state-utils.js", "utf8");
+  const src = lireSource("js/app-02-state-utils.js");
   const m = src.match(/function uid\(\) \{[^\n]*\}/);
   assert.ok(m, "function uid() introuvable dans app-02");
   return vm.runInNewContext("(" + m[0] + ")", { Math, Date });
@@ -100,7 +101,7 @@ test("② aucun identifiant de contenu RÉEL n'est un exemple — uid(), bobines
   const uid = uidDuClient();
   // Les générateurs, vérifiés à la SOURCE : ce test échantillonne ce que le client fabrique vraiment.
   const sources = ["js/app-03-posts-vlogs.js", "js/app-04-comments-shop.js", "js/app-05-config-profil.js", "js/app-07-ia-explore-irl.js", "js/app-08-ui-modals-tour.js"]
-    .map((f) => fs.readFileSync(f, "utf8")).join("\n");
+    .map((f) => lireSource(f)).join("\n");
   assert.match(sources, /id: "reel_" \+ uid\(\)/, "bobine réelle : \"reel_\" + uid()");
   assert.match(sources, /"post_" \+ Date\.now\(\) \+ "_" \+ Math\.random\(\)\.toString\(36\)\.substr\(2, 9\)/, "partage : post_<ms>_<9>");
   assert.match(sources, /"ec_" \+ uid\(\)/, "commentaire d'activité : ec_ + uid()");

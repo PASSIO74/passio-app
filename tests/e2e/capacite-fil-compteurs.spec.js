@@ -1,5 +1,6 @@
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 
 // ═══════════════════════════════════════════════════════════════════════════
 // FIL : compteurs exacts, mon like, deux aperçus — en UNE lecture (2026-09-21)
@@ -366,7 +367,7 @@ test("les signatures de rendu du fil citent l'autorité du compte, pas la longue
   // Mesuré à la SOURCE : un rendu dont la signature ne bougerait qu'avec la
   // longueur de `comments` (deux aperçus, constante) ignorerait un nouveau total.
   const fs = require("fs");
-  const src = fs.readFileSync(require("path").join(__dirname, "..", "..", "js", "app-02-state-utils.js"), "utf8");
+  const src = lireSource("js/app-02-state-utils.js");
   // Hors définition : les quatre LECTEURS (deux signatures, carte, ranking).
   const occurrences = src.split("nbCommentairesPost(p)").length - 1 - src.split("function nbCommentairesPost(p)").length + 1;
   expect(occurrences).toBeGreaterThanOrEqual(4);
@@ -379,7 +380,7 @@ test("les signatures de rendu du fil citent l'autorité du compte, pas la longue
     expect(sansRepli, fn + " ne doit pas compter la liste").not.toMatch(/\(p\.comments \|\| \[\]\)\.length/);
   }
   // Le filet du fil (app-08) décide de repeindre sur SA signature : elle aussi.
-  const src8 = fs.readFileSync(require("path").join(__dirname, "..", "..", "js", "app-08-ui-modals-tour.js"), "utf8");
+  const src8 = lireSource("js/app-08-ui-modals-tour.js");
   const sig = src8.slice(src8.indexOf("function _feedPostsSig"), src8.indexOf("function _feedPostsSig") + 700);
   expect(sig).toContain("nbCommentairesPost(p)");
   expect(sig).not.toContain("(p.comments || []).length)");

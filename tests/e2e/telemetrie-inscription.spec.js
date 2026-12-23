@@ -28,14 +28,13 @@
 //
 // Chaque cas nomme la MUTATION qui le rend rouge (éprouvées à l'écriture).
 // ═══════════════════════════════════════════════════════════════════════════
-const fs = require("fs");
-const path = require("path");
 const { test, expect } = require("@playwright/test");
 const { GATE_TOKEN, GATE_KEY } = require("./gate-helper");
 const { sansDonneesDistantes } = require("./app-helper");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 
-const SOURCE_APP02 = path.join(__dirname, "..", "..", "js", "app-02-state-utils.js");
-const SOURCE_APP08 = path.join(__dirname, "..", "..", "js", "app-08-ui-modals-tour.js");
+const SOURCE_APP02 = "js/app-02-state-utils.js";
+const SOURCE_APP08 = "js/app-08-ui-modals-tour.js";
 
 // Ouvre l'écran d'auth réel (landing → « Créer un compte »), pose les doubles
 // `supa.auth` et la capture de `tel.action` / `tel.flush`.
@@ -561,7 +560,7 @@ test.describe("Télémétrie — inscription, confirmation, connexion", () => {
   // MUTATION : retirer l'un des deux appels (boot ou SIGNED_IN) → rouge. Sans
   // ce cas, la fonction pourrait rester vivante et n'être appelée par PERSONNE.
   test("⑦ contrat de source : signalerInscriptionConfirmee est câblée au boot ET au SIGNED_IN, le marqueur posé à « compte créé »", async () => {
-    const app08 = fs.readFileSync(SOURCE_APP08, "utf8");
+    const app08 = lireSource(SOURCE_APP08);
     // Les APPELS (`…(session);`), pas la déclaration (`…(session) {`).
     expect((app08.match(/signalerInscriptionConfirmee\(session\);/g) || []).length).toBe(2);
     expect(app08).toMatch(/^function signalerInscriptionConfirmee\(session\) \{/m);
@@ -575,7 +574,7 @@ test.describe("Télémétrie — inscription, confirmation, connexion", () => {
     expect(appels[0]).toBeGreaterThan(iBoot);
     expect(appels[1]).toBeGreaterThan(iHandler);
 
-    const app02 = fs.readFileSync(SOURCE_APP02, "utf8");
+    const app02 = lireSource(SOURCE_APP02);
     expect(app02).toMatch(/localStorage\.setItem\("passio_signup_pending", String\(Date\.now\(\)\)\)/);
     // Le marqueur n'est PAS de portée compte : il doit SURVIVRE à la purge
     // d'adoption qui précède le premier boot avec session.
@@ -1071,7 +1070,7 @@ test.describe("Télémétrie — inscription, confirmation, connexion", () => {
   // pourrait rester vivante et n'être appelée par PERSONNE — ou une septième
   // porte naître avec un `kind` hors liste, que le filtre rendrait « autre ».
   test("⑬ contrat de source : les six portes appellent signalerExceptionAuth, chacune sous son nom, et « pas de connexion » ne se dit plus sans condition", async () => {
-    const app02 = fs.readFileSync(SOURCE_APP02, "utf8");
+    const app02 = lireSource(SOURCE_APP02);
     // Les APPELS (`…(x, e)`), pas la déclaration (`function …(kind, e) {`).
     const appels = [...app02.matchAll(/(?<!function )signalerExceptionAuth\(([^,()]+), e\)/g)].map((m) => m[1].trim());
     expect(appels.slice().sort()).toEqual(['"apple"', '"google"', '"recover"', '"resend"', '"reset"', "_mode"]);

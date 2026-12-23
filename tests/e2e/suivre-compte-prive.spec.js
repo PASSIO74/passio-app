@@ -26,6 +26,7 @@
 // garde `ouverture-publique` ⑦ vert.
 // ═══════════════════════════════════════════════════════════════════════════
 const { test, expect } = require("@playwright/test");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 const { bootOnboarded } = require("./app-helper");
 
 // Pose le profil visité que `_ciblePrivee` consulte, et un bouton de la surface
@@ -251,9 +252,9 @@ test("⑪ les CINQ surfaces posent l'aide et l'aspect d'état dès le PREMIER re
   // ⚠️ ON COMPTE LES OCCURRENCES : app-07 porte DEUX gabarits (`#pexCreators` et
   // les suggestions de Rencontrer), et un `toContain` resterait vert si l'un des
   // deux perdait l'appel.
-  const attendu = { "/js/app-06-reels-partage.js": 1, "/js/app-07-ia-explore-irl.js": 2 };
+  const attendu = { "js/app-06-reels-partage.js": 1, "js/app-07-ia-explore-irl.js": 2 };
   for (const [f, n] of Object.entries(attendu)) {
-    const src = await page.request.get(f).then((x) => x.text());
+    const src = lireSource(f);
     expect((src.match(/attrsBoutonSuivi\(u\.id\)/g) || []).length, f).toBe(n);
   }
   // ⚠️ LA CINQUIÈME SURFACE (overlay d'un live) ne peut pas prendre le helper

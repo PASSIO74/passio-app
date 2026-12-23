@@ -37,9 +37,10 @@ const { test, expect } = require("@playwright/test");
 const fs = require("fs");
 const path = require("path");
 const { bootOnboarded } = require("./app-helper");
+const { lireSource, lotDe } = require("../../scripts/lib/sources-app.cjs");
 
 const RACINE = path.join(__dirname, "..", "..");
-const lire = (f) => fs.readFileSync(path.join(RACINE, f), "utf8");
+const lire = lireSource;
 
 // ⚠️ UNE TRANCHE PRISE SUR UN NOMBRE MAGIQUE CESSE DE COUVRIR SA FONCTION DÈS
 // QU'ELLE GRANDIT, sans un rouge : `slice(i, i + 2600)` s'arrêtait à UN
@@ -227,7 +228,7 @@ test.describe("Capacité — la connexion temps réel est réservée aux comptes
           const m = /^(?:async )?function (\w+)/.exec(lignes[j]);
           if (m) { fn = m[1]; break; }
         }
-        trouvees[`${f}:${fn}`] = true;
+        trouvees[`${lotDe(f)}:${fn}`] = true;
       });
     }
     const inconnues = Object.keys(trouvees).filter((k) => !PORTES[k]).sort();

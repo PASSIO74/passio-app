@@ -22,6 +22,7 @@ const fs = require("fs");
 const path = require("path");
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded, sansDonneesDistantes } = require("./app-helper");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 
 // Position d'appareil de référence : Annecy, loin du repli Paris (48.8566,
 // 2.3522) pour qu'aucun test ne puisse passer par coïncidence avec le fallback.
@@ -271,7 +272,7 @@ test.describe("Trust & Safety — garde de la proposition IRL", () => {
     // forçable cote serveur, aucun CTA produit ne doit s'y fier comme a une
     // permission. Ce test garde l'avertissement dans le code : le supprimer,
     // c'est perdre la seule chose qui empêche le prochain lecteur de s'y fier.
-    const src = fs.readFileSync(path.join(__dirname, "..", "..", "js", "app-07-ia-explore-irl.js"), "utf8");
+    const src = lireSource("js/app-07-ia-explore-irl.js");
     expect(src).toContain("N'EST PAS UNE FRONTIÈRE DE SÉCURITÉ");
     expect(src).toContain("#136");
   });

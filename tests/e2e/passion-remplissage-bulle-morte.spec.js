@@ -30,7 +30,6 @@
 // cette passion-là le PROMEUT (le marqueur tombe) au lieu de ne rien faire.
 // Un compte qui n'a QUE son remplissage garde sa bulle : le repli est intact.
 // ══════════════════════════════════════════════════════════════════════════
-const fs = require("fs");
 const path = require("path");
 const { test, expect } = require("@playwright/test");
 const { armerPlafondPassions } = require("./app-helper");
@@ -40,9 +39,10 @@ const { armerPlafondPassions } = require("./app-helper");
 // `lancement-gratuit.spec.js`.
 test.beforeEach(async ({ page }) => { await armerPlafondPassions(page); });
 const { bootOnboarded } = require("./app-helper");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 
 const RACINE = path.join(__dirname, "..", "..");
-const lire = (f) => fs.readFileSync(path.join(RACINE, "js", f), "utf8");
+const lire = (f) => lireSource("js/" + f);
 
 // L'état de la capture, transposé sur des identifiants du socle embarqué
 // (« metallerie » et « glisse-wakeboard » sont absents du référentiel livré) :

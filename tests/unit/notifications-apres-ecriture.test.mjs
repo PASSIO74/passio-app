@@ -18,6 +18,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { lireSource, lotDe } from "../../scripts/lib/sources-app.cjs";
 
 const RACINE = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const GENRES_PROUVES = new Set(["like", "comment", "event_join", "event_comment", "event_feedback", "event_invite",
@@ -41,7 +42,7 @@ function appelsDirects() {
     const lignes = readFileSync(join(dir, f), "utf8").split(/\r?\n/);
     lignes.forEach((l, i) => {
       for (const m of l.matchAll(/(supaInsertNotif|_pousserPushNotif)\(\s*[^,()]+,\s*"([a-z_]+)"/g)) {
-        if (GENRES_PROUVES.has(m[2])) out.push({ fichier: f, appel: m[1], genre: m[2], ligne: i + 1, avant: lignes.slice(Math.max(0, i - 20), i + 1).join("\n") });
+        if (GENRES_PROUVES.has(m[2])) out.push({ fichier: lotDe(f), appel: m[1], genre: m[2], ligne: i + 1, avant: lignes.slice(Math.max(0, i - 20), i + 1).join("\n") });
       }
     });
   }
@@ -65,7 +66,7 @@ test("le motif PREREQUIS-CLIENT de la migration est porté par le client", () =>
   const sql = readFileSync(join(RACINE, "migrations", "migration_notifications_preuve_evenement_2026-11-13.sql"), "utf8");
   const motif = (sql.match(/^-- PREREQUIS-CLIENT: (\S+)$/m) || [])[1];
   assert.equal(motif, "notifications:apres-ecriture");
-  assert.ok(readFileSync(join(RACINE, "js", "app-08-ui-modals-tour.js"), "utf8").includes('"' + motif + '"'));
+  assert.ok(lireSource("js/app-08-ui-modals-tour.js").includes('"' + motif + '"'));
 });
 
 test("la file des commentaires notifie à la CONFIRMATION de l'envoi", () => {

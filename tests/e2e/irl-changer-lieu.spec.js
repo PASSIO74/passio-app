@@ -16,8 +16,8 @@
 //   ⑤ les villes récentes sont une donnée de compte (purgée avec lui).
 // ============================================================================
 const { test, expect } = require("@playwright/test");
-const fs = require("fs");
 const { bootOnboarded } = require("./app-helper");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 
 async function boot(page) {
   await page.addInitScript(() => {
@@ -129,7 +129,7 @@ test.describe("Rencontrer — changer de lieu simplement", () => {
   });
 
   test("⑤ les villes récentes sont purgées avec le compte", async () => {
-    const a2 = fs.readFileSync("js/app-02-state-utils.js", "utf8");
+    const a2 = lireSource("js/app-02-state-utils.js");
     const debut = a2.indexOf("var ACCOUNT_SCOPED_KEYS");
     const cles = a2.slice(debut, a2.indexOf("];", debut));
     expect(cles).toContain('"passio_irl_villes_recentes_v1"');

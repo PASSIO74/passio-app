@@ -25,13 +25,11 @@
 // Ces cas mesurent un VRAI démarrage, pas la fonction : le câblage
 // `boot → initApp → launchTourSafe` doit rester couvert.
 // ══════════════════════════════════════════════════════════════════════════
-const fs = require("fs");
-const path = require("path");
 const { test, expect } = require("@playwright/test");
 const { onboardedState, bootOnboarded } = require("./app-helper");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 
-const SRC_TOUR = fs.readFileSync(
-  path.join(__dirname, "..", "..", "js", "app-08-ui-modals-tour.js"), "utf8");
+const SRC_TOUR = lireSource("js/app-08-ui-modals-tour.js");
 
 // L'état exact que laisse `adopterCompteConnecte` + rechargement : onboardé
 // (boot le pose dès qu'une session existe) et SANS `tourSeen`.

@@ -36,12 +36,11 @@
 //   ④ compte réel → l'envoi part, l'upsert porte l'uuid, et le beacon émet :
 //      le correctif ne ferme pas la porte à ceux qui y ont droit.
 // ═══════════════════════════════════════════════════════════════════════════
-const fs = require("fs");
-const path = require("path");
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 
-const SOURCE_APP02 = path.join(__dirname, "..", "..", "js", "app-02-state-utils.js");
+const SOURCE_APP02 = "js/app-02-state-utils.js";
 
 // Un uuid Supabase : la SEULE forme qui prouve un compte. `getMyUserId()`
 // fabrique un `u_<aléatoire>` pour tout visiteur — c'est ce que `bootOnboarded`
@@ -118,7 +117,7 @@ const clesFile = (page) => page.evaluate(() => {
 
 test.describe("user_state : l'état ne part qu'avec un compte", () => {
   test("⓪ source — une seule autorité, et les quatre chemins d'écriture passent par elle", () => {
-    const src = fs.readFileSync(SOURCE_APP02, "utf8");
+    const src = lireSource(SOURCE_APP02);
     const autorite = corpsDeFonction(src, "_uidEstUnCompte");
     expect(autorite, "l'autorité existe").not.toBe("");
     expect(autorite.includes("RE_UID_COMPTE.test("),

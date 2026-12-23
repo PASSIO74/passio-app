@@ -199,7 +199,7 @@ verifier "la liste EXPLICITE du client, elle, passe"         "Sortie photo" \
   "$(lecture "" "select title from (select $COLS_PUBLIC from public.events where id='ev1') t;")"
 # ④ ter — les deux listes doivent rester la MÊME. Un ajout de colonne fait ici
 # et pas là-bas (ou l'inverse) rendrait ce banc vert sur un client cassé.
-CLIENT_COLS="$(sed -n '/_EVENT_COLS_PUBLIC = \[/,/\].join/p' "$RACINE/js/app-08-ui-modals-tour.js" \
+CLIENT_COLS="$(cat "$RACINE"/js/app-08*.js | sed -n '/_EVENT_COLS_PUBLIC = \[/,/\].join/p' \
   | grep -o '"[a-z_]*"' | tr -d '"' | grep -vx visibilite | paste -sd, -)"
 # `visibilite` (2026-11-26) est accordée par `migration_activites_privees_2026-11-26.sql`,
 # une migration POSTÉRIEURE à celle-ci, dont le banc mesure la lecture par anon.

@@ -23,6 +23,7 @@
 //   ⑤ le démarrage qui trouve une session écoute bien la fin de session (câblage).
 // ═════════════════════════════════════════════════════════════════════
 const { test, expect } = require("@playwright/test");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 const { bootOnboarded } = require("./app-helper");
 
 const UID = "5d2c8e1a-7b3f-4c6d-9e0a-1f2b3c4d5e6f";
@@ -128,8 +129,8 @@ test.describe("session : une fin de session ailleurs ne détruit rien ici", () =
     expect(r.ecran, "puis l'écran de connexion s'ouvre").toEqual(["signin"]);
   });
 
-  test("⑤ le démarrage qui trouve une session écoute la fin de session (câblage, à la source)", async ({ page }) => {
-    const src = await page.request.get("/js/app-08-ui-modals-tour.js").then((r) => r.text());
+  test("⑤ le démarrage qui trouve une session écoute la fin de session (câblage, à la source)", () => {
+    const src = lireSource("js/app-08-ui-modals-tour.js");
     const debut = src.indexOf("async function boot()");
     const branche = src.indexOf("if (session?.user && (!_authIntent || _recuperationEnCours)) {", debut);
     const retour = src.indexOf("        return;\n      }\n    }\n  } catch(e) { /* pas de session */ }", branche);

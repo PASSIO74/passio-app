@@ -46,8 +46,8 @@
 // par affirmer n'importe quoi.
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { readFileSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
+import { lireSource } from "./lib/sources-app.cjs";
 
 // ⚠️ NE JAMAIS APPELER CETTE CONSTANTE `URL` : elle MASQUERAIT le constructeur
 // global du même nom, et `new URL(...)` plus bas lèverait « URL is not a
@@ -65,8 +65,8 @@ const SERVICE = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
 // évite qu'un contrôle mesure une clé DIFFÉRENTE de celle du produit.
 function anonDuProduit() {
   try {
-    const src = readFileSync(new URL("../js/app-08-ui-modals-tour.js", import.meta.url), "utf8");
-    const m = src.match(/const SUPABASE_KEY = "([^"]+)"/);
+    const src = lireSource("js/app-08-ui-modals-tour.js");
+    const m = src.match(/const SUPABASE_KEY = [^"\n]*"([^"]+)"/);
     return m ? m[1] : "";
   } catch (e) { return ""; }
 }

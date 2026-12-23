@@ -88,9 +88,9 @@ fs.writeFileSync(sortie, (${fauxPage.toString()})(fs.readFileSync(entree, "utf8"
 let arbre;
 before(() => {
   arbre = fs.mkdtempSync(path.join(os.tmpdir(), "passio-integrite-"));
-  fs.mkdirSync(path.join(arbre, "scripts"));
+  fs.mkdirSync(path.join(arbre, "scripts", "lib"), { recursive: true });
   for (const d of ["js", "data"]) fs.cpSync(path.join(RACINE, d), path.join(arbre, d), { recursive: true });
-  for (const f of ["index.html", "styles.css", "sw.js", "scripts/build.js"]) fs.copyFileSync(path.join(RACINE, f), path.join(arbre, f));
+  for (const f of ["index.html", "styles.css", "sw.js", "scripts/build.js", "scripts/lib/sources-app.cjs"]) fs.copyFileSync(path.join(RACINE, f), path.join(arbre, f));
   for (const [nom, bin, source] of [["terser", "terser", FAUX_TERSER], ["clean-css-cli", "cleancss", FAUX_CLEANCSS]]) {
     const paquet = path.join(arbre, "node_modules", nom);
     fs.mkdirSync(path.join(paquet, "bin"), { recursive: true });

@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { lireSource } from "../../scripts/lib/sources-app.cjs";
 
-const source = readFileSync(new URL('../../js/app-02-state-utils.js', import.meta.url), 'utf8');
+const source = lireSource("js/app-02-state-utils.js");
 const code = source.slice(source.indexOf('// PRIVATE MEDIA CLIENT v1'), source.indexOf('// END PRIVATE MEDIA CLIENT v1'));
 const A = '00000000-0000-4000-8000-000000000001', B = '00000000-0000-4000-8000-000000000002';
 const reference = `https://media.passio.invalid/private-media/posts/source/${A}/original`;
@@ -127,7 +127,7 @@ test('LRU images borne 32MiB/24 objets, quatre telechargements de front et jamai
   f.api.invalider(); assert.equal(f.api.etat().imageBytes,0);
 });
 
-const uploadSource=readFileSync(new URL('../../js/app-08-ui-modals-tour.js',import.meta.url),'utf8');
+const uploadSource=lireSource("js/app-08-ui-modals-tour.js");
 const uploadCode=uploadSource.slice(uploadSource.indexOf('// PRIVATE MEDIA UPLOAD v1'),uploadSource.indexOf('// END PRIVATE MEDIA UPLOAD v1'));
 const publishCode=uploadSource.slice(uploadSource.indexOf('async function _publierAvecEssais('),uploadSource.indexOf('// Redimensionne une image base64 AVANT upload'));
 const storyCode=uploadSource.slice(uploadSource.indexOf('async function _envoyerStory('),uploadSource.indexOf('async function supaLoadStories('));
@@ -379,7 +379,7 @@ test('annulation fournisseur sans fin : refus client immediat et file images lib
 });
 
 test('vrai listener du demarrage connecte : SIGNED_OUT et changement de compte revoquent avant tout differe',async()=>{
-  const bootSource=readFileSync(new URL('../../js/app-08-ui-modals-tour.js',import.meta.url),'utf8');
+  const bootSource=lireSource("js/app-08-ui-modals-tour.js");
   const start=bootSource.indexOf('function _ecouterFinDeSession()');
   const listener=bootSource.slice(start,bootSource.indexOf('// Le bandeau vit',start));
   for(const [event,session] of [['SIGNED_OUT',null],['SIGNED_IN',{user:{id:B}}]]) {

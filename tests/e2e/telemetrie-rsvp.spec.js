@@ -18,12 +18,11 @@
 // rien ne part en production. `?telemetry=1` est OBLIGATOIRE : sans lui
 // `flowStart` rend null et le banc mesurerait le vide.
 // ═══════════════════════════════════════════════════════════════════════════
-const fs = require("fs");
-const path = require("path");
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 
-const SOURCE_APP07 = path.join(__dirname, "..", "..", "js", "app-07-ia-explore-irl.js");
+const SOURCE_APP07 = "js/app-07-ia-explore-irl.js";
 
 async function bootRsvp(page) {
   await bootOnboarded(page, null, 1, { query: "?telemetry=1" });
@@ -199,7 +198,7 @@ test.describe("Télémétrie — flow RSVP réglé au verdict", () => {
   });
 
   test("⑦ contrat de source : un seul flowStart RSVP, dans setEventRsvp, gardé par _supaReal", async () => {
-    const src = fs.readFileSync(SOURCE_APP07, "utf8");
+    const src = lireSource(SOURCE_APP07);
     const starts = src.match(/tel\.flowStart\(rsvp \? "event_join" : "event_leave"/g) || [];
     expect(starts).toHaveLength(1);
     expect(src).not.toMatch(/tel\.flowStart\(cur \? "event_leave" : "event_join"/);

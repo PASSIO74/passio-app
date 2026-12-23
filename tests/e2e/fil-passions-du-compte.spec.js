@@ -15,6 +15,7 @@
 // ses intérêts libres : il n'a pas de compte.
 // ══════════════════════════════════════════════════════════════════════════
 const { test, expect } = require("@playwright/test");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 const { armerPlafondPassions } = require("./app-helper");
 // LANCEMENT GRATUIT (2026-11-01) : le plafond de passions est LEVÉ par défaut
 // (`PLAFOND_PASSIONS_EN_VIGUEUR`, app-06). Cette suite éprouve le plafond : elle
@@ -278,7 +279,7 @@ test("⑥ l'onboarding V2 crée UNE passion du compte PAR choix, et n'en laisse 
 
 test("⑦ câblage à la SOURCE : la borne est dans setFeedPassions, restoreFeedPassions la persiste, le rejeu réseau la rejoue", async ({ page }) => {
   await boot(page);
-  const src02 = await page.evaluate(async () => (await fetch("/js/app-02-state-utils.js")).text());
+  const src02 = lireSource("js/app-02-state-utils.js");
   const src06 = await page.evaluate(async () => (await fetch("/js/app-06-reels-partage.js")).text());
   const srcFr = await page.evaluate(async () => (await fetch("/js/first-run.js")).text());
   // ① la borne vit dans le corps de setFeedPassions

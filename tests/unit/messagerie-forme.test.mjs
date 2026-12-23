@@ -2,8 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
+import { lireSource } from "../../scripts/lib/sources-app.cjs";
 const a4 = readFileSync(new URL('../../js/app-04-comments-shop.js', import.meta.url), 'utf8');
-const a8 = readFileSync(new URL('../../js/app-08-ui-modals-tour.js', import.meta.url), 'utf8');
+const a8 = lireSource("js/app-08-ui-modals-tour.js");
 function context(rows = []) {
   const ctx = vm.createContext({ console, MY_UID: 'moi', window: {}, _diag() {},
     _compteAuthReel: () => true, supaTs: (s) => Date.parse(s), MSG_LECTURE_MAX: 100, MSG_PAGE_LECTURE: 50,

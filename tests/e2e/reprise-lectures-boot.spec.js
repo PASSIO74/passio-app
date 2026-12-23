@@ -49,8 +49,9 @@ const fs = require("fs");
 const path = require("path");
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 
-const SOURCE_APP02 = path.join(__dirname, "..", "..", "js", "app-02-state-utils.js");
+const SOURCE_APP02 = "js/app-02-state-utils.js";
 const SOURCE_TELEMETRIE = path.join(__dirname, "..", "..", "js", "telemetry.js");
 
 // Identifiant que personne n'écrira jamais : il ne doit exister ni dans le socle
@@ -597,7 +598,7 @@ test.describe("Reprise des lectures de démarrage après coupure réseau", () =>
   });
 
   test("⑪ quater contrat de source : la déconnexion ANNONCE le rechargement avant son premier appel réseau", async () => {
-    const src = fs.readFileSync(SOURCE_APP02, "utf8");
+    const src = lireSource(SOURCE_APP02);
     const i = src.indexOf("async function doLogout(intention)");
     expect(i, "doLogout est introuvable dans app-02").toBeGreaterThan(-1);
     const corps = src.slice(i);
@@ -626,7 +627,7 @@ test.describe("Reprise des lectures de démarrage après coupure réseau", () =>
   });
 
   test("⑫ contrat de source : le câblage existe aux deux points de lecture", async () => {
-    const src = fs.readFileSync(SOURCE_APP02, "utf8");
+    const src = lireSource(SOURCE_APP02);
     // Sans ce cas, le moteur pourrait rester vivant et n'être appelé par
     // PERSONNE — la suite entière resterait verte. Faute déjà commise sur
     // « Gérer mes passions » (2026-09-03) et sur le nom d'utilisateur.

@@ -17,8 +17,9 @@
 // relevée au canal ① le 2026-09-21).
 // ═══════════════════════════════════════════════════════════════════════════
 import { chromium } from "@playwright/test";
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { writeFileSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { lireSource } from "./lib/sources-app.cjs";
 
 const CDN = "https://passio-app.netlify.app/media/content/";
 const PHOTOS_PROD = [
@@ -43,10 +44,10 @@ const cibles = (urls.length ? urls : PHOTOS_PROD).map(u => (u.startsWith("http")
 
 // La fonction du PRODUIT, telle quelle : on découpe app-08 entre le début du
 // bloc et `supaUploadMedia`, et app-02 pour la constante de largeur.
-const app08 = readFileSync(new URL("../js/app-08-ui-modals-tour.js", import.meta.url), "utf8");
+const app08 = lireSource("js/app-08-ui-modals-tour.js");
 const debut = app08.indexOf("const IMAGE_LEGERE_QUALITE_WEBP"), fin = app08.indexOf("// Fonction d'upload média vers Supabase Storage", debut);
 if (debut < 0 || fin < 0) throw new Error("bloc _imageLegerePourFil introuvable dans app-08");
-const app02 = readFileSync(new URL("../js/app-02-state-utils.js", import.meta.url), "utf8");
+const app02 = lireSource("js/app-02-state-utils.js");
 const largeur = app02.match(/const IMAGE_LEGERE_LARGEUR = (\d+);/);
 if (!largeur) throw new Error("IMAGE_LEGERE_LARGEUR introuvable dans app-02");
 const sourceProduit = `const IMAGE_LEGERE_LARGEUR = ${largeur[1]};\n` + app08.slice(debut, fin);

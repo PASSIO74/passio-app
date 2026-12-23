@@ -16,12 +16,12 @@
 // 19/09, un cas ① qui restait vert sur le défaut qu'il devait fermer.
 // ════════════════════════════════════════════════════════════════════════════
 const { test, expect } = require("@playwright/test");
-const fs = require("fs");
 const path = require("path");
 const { bootOnboarded } = require("./app-helper");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 
 const RACINE = path.join(__dirname, "..", "..");
-const lire = (f) => fs.readFileSync(path.join(RACINE, f), "utf8");
+const lire = lireSource;
 
 
 // ⚠️ LE DÉMARRAGE APPELLE `supaRefreshVideoLives` UNE FOIS, ET C'EST INVISIBLE

@@ -17,6 +17,7 @@ const { test, expect } = require("@playwright/test");
 const fs = require("fs");
 const path = require("path");
 const { bootOnboarded } = require("./app-helper");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 
 // `?telemetry=1` : seul opt-in local — sans lui les hooks (dont celui de
 // `fetch`) ne sont pas installés ; on mesurerait le vide en se croyant vert.
@@ -114,8 +115,8 @@ test.describe("Rechargement imminent : bruit transitoire, pas un défaut", () =>
   });
 
   test("④ le câblage, à la source", async () => {
-    const app02 = fs.readFileSync(path.join(__dirname, "../../js/app-02-state-utils.js"), "utf8");
-    const app08 = fs.readFileSync(path.join(__dirname, "../../js/app-08-ui-modals-tour.js"), "utf8");
+    const app02 = lireSource("js/app-02-state-utils.js");
+    const app08 = lireSource("js/app-08-ui-modals-tour.js");
     const tel = fs.readFileSync(path.join(__dirname, "../../js/telemetry.js"), "utf8");
     const corps = app02.slice(app02.indexOf("async function doLogout("));
     // En début de ligne, hors commentaire : une ligne `// annoncerRechargement();`

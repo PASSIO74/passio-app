@@ -31,6 +31,7 @@ const { test, expect } = require("@playwright/test");
 const fs = require("fs");
 const path = require("path");
 const { bootOnboarded } = require("./app-helper");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 
 const RACINE = path.join(__dirname, "..", "..");
 const COMPTE = "7c6b5a49-3827-4165-9473-2b1a0f9e8d7c";
@@ -301,7 +302,7 @@ test.describe("R25 — ajouts et notifications poussés sur user:<moi>", () => {
 
   test("⑥ le contrat serveur ↔ client : mêmes événements, colonnes lues ⊂ colonnes poussées, jamais « INSERT »", async () => {
     const sql = fs.readFileSync(path.join(RACINE, "migrations/migration_realtime_diffusion_privee_2026-11-03.sql"), "utf8");
-    const app08 = fs.readFileSync(path.join(RACINE, "js/app-08-ui-modals-tour.js"), "utf8");
+    const app08 = lireSource("js/app-08-ui-modals-tour.js");
     // Le corps d'une fonction SQL du lot, sans les commentaires de l'en-tête.
     const corps = (nom) => {
       const i = sql.indexOf(`create or replace function public.${nom}()`);

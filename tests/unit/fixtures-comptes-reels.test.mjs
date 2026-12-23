@@ -22,7 +22,7 @@ function fixture(reponses=[{uid:UID,token:'session-synthetique'}]){
     },signInWithPassword:async()=>{throw new Error('REPLI_MOT_DE_PASSE_NON_PREVU');}}}});
   const contexte=vm.createContext({module:{exports:{}},__dirname:path.dirname(fichier),
     process:{env:{SUPABASE_URL:'https://synthetique.invalid',SUPABASE_SERVICE_ROLE_KEY:'admin-synthetique'}},
-    require:n=>n==='node:fs'?{existsSync:()=>false,readFileSync:()=>{throw new Error('LECTURE_HORS_FIXTURE');}}:n==='node:path'?path:(()=>{throw new Error('MODULE_HORS_FIXTURE');})(),
+    require:n=>n==='node:fs'?{existsSync:()=>false,readFileSync:()=>{throw new Error('LECTURE_HORS_FIXTURE');}}:n==='node:path'?path:n==='../../scripts/lib/sources-app.cjs'?{lireSource:()=>{throw new Error('LECTURE_HORS_FIXTURE');}}:(()=>{throw new Error('MODULE_HORS_FIXTURE');})(),
     setTimeout:(fn,ms)=>{attentes.push(ms);queueMicrotask(fn);return 0;},
     fetch:async(url,options)=>{
       assert.equal(options.method,'POST');

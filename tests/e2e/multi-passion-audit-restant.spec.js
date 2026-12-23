@@ -10,6 +10,7 @@
 //      voir ni les retirer : l'onboarding en pose jusqu'à 7 dans le filtre mais
 //      ne crée qu'un seul profil, et le rail ne dessinait que les profils.
 const { test, expect } = require("@playwright/test");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 const { bootOnboarded } = require("./app-helper");
 const { bootVisiteur } = require("./first-run-helper");
 
@@ -103,10 +104,7 @@ test("② le formulaire ne promet plus de modération humaine", async ({ page })
   }
   // Le contrôle qui compte, quel que soit le point d'entrée : plus aucune
   // promesse de revue humaine dans le code de l'application.
-  const source = await page.evaluate(async () => {
-    const r = await fetch("/js/app-02-state-utils.js");
-    return await r.text();
-  });
+  const source = lireSource("js/app-02-state-utils.js");
   expect(source).not.toContain("Ta demande sera examinée sous 48h");
   expect(source).not.toContain("Tu seras notifié quand elle sera examinée");
 });

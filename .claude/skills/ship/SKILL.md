@@ -24,7 +24,7 @@ Objectif : aller au bout de la chaîne coder → tester → committer → pousse
    ```
    node scripts/build.js dist/index.html
    ```
-   Vérifier qu'il ne râle pas sur le nombre de fichiers app (exactement 9 entre les marqueurs BUILD:APP).
+   Vérifier qu'il ne râle pas sur les lots de l'app (exactement 9, dans l'ordre, entre les marqueurs BUILD:APP).
 
 5. **Commit** — message conventionnel (`fix(scope):`, `feat(scope):`, `test(scope):`…), **jamais** un message commençant par « auto: » (le hook `.git/hooks/commit-msg` le refuse). Multi-lignes → `git commit -F <fichier>` (jamais la here-string `@'…'@`). Terminer le message par la ligne Co-Authored-By habituelle.
 

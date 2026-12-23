@@ -39,12 +39,12 @@
 // Fiche : `docs/journal/capacite-perf-realtime.md`, « 📴 ».
 // ═══════════════════════════════════════════════════════════════════════════
 const { test, expect } = require("@playwright/test");
-const fs = require("fs");
 const path = require("path");
 const { bootOnboarded } = require("./app-helper");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 
 const RACINE = path.join(__dirname, "..", "..");
-const lire = (f) => fs.readFileSync(path.join(RACINE, f), "utf8");
+const lire = lireSource;
 // ⚠️ Le nom de la liaison CDC n'est jamais écrit en toutes lettres ici : la gate
 // `audit:realtime` lit le texte des suites et prendrait une assertion pour une
 // souscription (son piège du fantôme).

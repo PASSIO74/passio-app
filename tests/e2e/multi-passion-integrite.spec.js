@@ -29,6 +29,7 @@
 // portaient sur le RÉSULTAT sont conservées mot pour mot, et deux d'entre elles
 // sont renforcées.
 const { test, expect } = require("@playwright/test");
+const { fichiersApp } = require("../../scripts/lib/sources-app.cjs");
 const { bootOnboarded } = require("./app-helper");
 const { installerFauxProfiles } = require("./faux-profiles");
 
@@ -331,9 +332,7 @@ test("⑩ aucun fichier de production n'appelle `supaUpsertProfile`", async ({ p
   // étroit. Les commentaires sont retirés — ils racontent légitimement
   // l'histoire du défaut corrigé.
   const FICHIERS = [
-    "/js/app-01-diag-seed.js", "/js/app-02-state-utils.js", "/js/app-03-posts-vlogs.js",
-    "/js/app-04-comments-shop.js", "/js/app-05-config-profil.js", "/js/app-06-reels-partage.js",
-    "/js/app-07-ia-explore-irl.js", "/js/app-08-ui-modals-tour.js", "/js/app-09-boot-pwa.js",
+    ...fichiersApp().map((f) => "/" + f),
     "/js/emoji-misc.js", "/js/ui-v6-composer.js", "/js/ui-v6b-profil.js", "/js/ui-v7-lot.js",
     "/js/ui-v8-passions.js",
   ];

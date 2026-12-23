@@ -12,8 +12,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
+import { lireSource } from "../../scripts/lib/sources-app.cjs";
 
-const app02 = fs.readFileSync("js/app-02-state-utils.js", "utf8");
+const app02 = lireSource("js/app-02-state-utils.js");
 const debut = app02.indexOf("var FILTRE_CONTENUS_MOTS");
 const fin = app02.indexOf("var MESSAGE_CONTENU_INTERDIT");
 assert.ok(debut > 0 && fin > debut, "le bloc du filtre est introuvable dans app-02");
@@ -55,9 +56,9 @@ test("④ les points de publication refusent, les afficheurs masquent", () => {
   assert.match(corps(app04, "enregistrerTextePublication"), /contientInterdit\(texte\)/);
   assert.match(corps(app04, "editCommentEntry"), /contientInterdit\(v\)/);
   assert.match(corps(fs.readFileSync("js/emoji-misc.js", "utf8"), "_submitReply"), /contientInterdit\(text\)/);
-  assert.match(corps(fs.readFileSync("js/app-07-ia-explore-irl.js", "utf8"), "addEventComment"), /contientInterdit\(text\)/);
+  assert.match(corps(lireSource("js/app-07-ia-explore-irl.js"), "addEventComment"), /contientInterdit\(text\)/);
   assert.match(fs.readFileSync("js/app-05-config-profil.js", "utf8"), /reelCommentInput[\s\S]{0,400}contientInterdit\(text\)/);
-  const app07 = fs.readFileSync("js/app-07-ia-explore-irl.js", "utf8"), app08 = fs.readFileSync("js/app-08-ui-modals-tour.js", "utf8");
+  const app07 = lireSource("js/app-07-ia-explore-irl.js"), app08 = lireSource("js/app-08-ui-modals-tour.js");
   assert.match(app07, /contientInterdit\(title\)\) erreur\("evTitle"/);
   assert.match(app07, /contientInterdit\(desc\)\) erreur\("evDesc"/);
   assert.match(app06, /editBio[\s\S]{0,120}contientInterdit\(bio\)/);

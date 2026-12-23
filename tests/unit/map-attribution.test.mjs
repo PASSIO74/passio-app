@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { lireSource } from "../../scripts/lib/sources-app.cjs";
 
 const code = fs.readFileSync("js/map-loader.js", "utf8").split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n");
 
@@ -16,7 +17,7 @@ test("l'obligation ODbL reste tenue, par un texte constant", () => {
 });
 
 test("le libellé de lieu d'un popup est échappé", () => {
-  const src = fs.readFileSync("js/app-07-ia-explore-irl.js", "utf8");
+  const src = lireSource("js/app-07-ia-explore-irl.js");
   assert.match(src, /\$\{escapeHtml\(locLabel\)\}/);
   assert.doesNotMatch(src, />\$\{locLabel\}</);
 });

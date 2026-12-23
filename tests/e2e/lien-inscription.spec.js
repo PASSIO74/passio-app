@@ -16,14 +16,14 @@
 // On mesure ce qui PART (route `telemetry_events`), jamais l'intention.
 // ═══════════════════════════════════════════════════════════════════════════
 const { test, expect } = require("@playwright/test");
-const fs = require("fs");
 const path = require("path");
 const { sansDonneesDistantes } = require("./app-helper");
 const { GATE_TOKEN, GATE_KEY } = require("./gate-helper");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 
 const LIEN = "lk_essai_inscription1";
 const RACINE = path.join(__dirname, "..", "..");
-const lire = (f) => fs.readFileSync(path.join(RACINE, f), "utf8");
+const lire = lireSource;
 
 async function preparer(page, { query, memoire } = {}) {
   await page.addInitScript(([k, t, mem]) => {

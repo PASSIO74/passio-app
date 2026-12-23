@@ -2,7 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-const client=readFileSync(new URL('../../js/app-08-ui-modals-tour.js',import.meta.url),'utf8');
+import { lireSource } from "../../scripts/lib/sources-app.cjs";
+const client=lireSource("js/app-08-ui-modals-tour.js");
 const sql=readFileSync(new URL('../../migrations/migration_realtime_budget_2026-11-16.sql',import.meta.url),'utf8');
 function extraire(name){
  const re=new RegExp('^(?:async )?function '+name+'\\(', 'gm');

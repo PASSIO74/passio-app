@@ -104,9 +104,9 @@ function construire(arbre, sortie) {
 
 function construireArtefacts() {
   const arbre = fs.mkdtempSync(path.join(os.tmpdir(), "passio-app-scripts-"));
-  fs.mkdirSync(path.join(arbre, "scripts"));
+  fs.mkdirSync(path.join(arbre, "scripts", "lib"), { recursive: true });
   for (const d of ["js", "data"]) fs.cpSync(path.join(RACINE, d), path.join(arbre, d), { recursive: true });
-  for (const f of ["index.html", "styles.css", "sw.js", "manifest.json", "icon-192.png", "icon-512.png", "scripts/build.js"]) {
+  for (const f of ["index.html", "styles.css", "sw.js", "manifest.json", "icon-192.png", "icon-512.png", "scripts/build.js", "scripts/lib/sources-app.cjs"]) {
     fs.copyFileSync(path.join(RACINE, f), path.join(arbre, f));
   }
   const a = path.join(arbre, "dist-a");

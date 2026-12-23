@@ -18,10 +18,10 @@
 //      du compte ait parlé ;
 //   ⑤ le CÂBLAGE : `boot` applique, `switchAuthTab` peint la ligne.
 const { test, expect } = require("@playwright/test");
-const fs = require("fs");
 const path = require("path");
 const { bootOnboarded, sansDonneesDistantes } = require("./app-helper");
 const { bootVisiteur, GATE_TOKEN, GATE_KEY } = require("./first-run-helper");
+const { lireSource } = require("../../scripts/lib/sources-app.cjs");
 
 // Identifiant FICTIF, mesuré absent de `profiles` en production le 2026-10-04.
 // La première rédaction utilisait celui d'un VRAI compte : en CI le vrai SDK se
@@ -30,7 +30,7 @@ const { bootVisiteur, GATE_TOKEN, GATE_KEY } = require("./first-run-helper");
 const INVITANT = "1a7e1a7e-0000-4000-8000-0000000c0de1";
 const MOI = "9d3f1c2a-1b2c-4d5e-8f90-a1b2c3d4e5f6";
 const RACINE = path.join(__dirname, "..", "..");
-const lire = (f) => fs.readFileSync(path.join(RACINE, f), "utf8");
+const lire = lireSource;
 
 // Corps d'une fonction déclarée `function nom(` / `async function nom(`, jusqu'à
 // son accolade fermante — jamais une tranche de taille fixe.
