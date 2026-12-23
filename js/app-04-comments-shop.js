@@ -5060,7 +5060,9 @@ async function openUserProfile(authorId, source) {
     }
   }
 
-  // Chercher dans Supabase si non trouvé localement
+  // La recherche distante demande déjà toutes les colonnes de la fiche.
+  // Garder sa réponse pour cette seule ouverture, y compris par pseudo.
+  let profilLu = null;
   if (!user && typeof supa !== "undefined" && supa) {
     try {
       // D'abord, chercher par ID
@@ -5080,6 +5082,7 @@ async function openUserProfile(authorId, source) {
 
       if (data && data.length > 0) {
         const profile = data[0];
+        profilLu = profile;
         user = { id: profile.id, handle: profile.handle, name: profile.username || "Passionné", profileEmoji: profile.emoji || "✨", avatar: profile.color || "#8b5cf6", passion: profile.passion_id || "", passions: Array.isArray(profile.passions) ? ((typeof passionsPubliques === "function") ? passionsPubliques(profile.passions) : profile.passions) : undefined, bio: profile.bio || "", photoUrl: profile.avatar_url || null, coverUrl: profile.cover_url || null, isPrivate: !!profile.is_private, rsLinks: Array.isArray(profile.rs_links) ? profile.rs_links : [] };
         try { cacheRemoteProfile(profile); } catch(e) {}
         // Profil RÉEL : `distant` — sinon `_estConvDemo` le prendrait pour un
@@ -5121,17 +5124,18 @@ async function openUserProfile(authorId, source) {
   // Verrou : tests/e2e/profil-visite-identifiant-hostile.spec.js.
   if (user.id && user.id !== authorId) authorId = user.id;
 
-  // 🔄 Charger le profil COMPLET depuis Supabase (toujours, même si user déjà
-  // trouvé en local) : passions enrichies (bio/photos), couverture, réseaux
-  // sociaux, mode privé — pour reproduire le MÊME visuel que « mon profil ».
+  // Un profil trouvé en local ou une réponse partielle exige une lecture
+  // fraîche, notamment pour savoir si le compte est désormais privé.
   let userPassions = [];
   const _profileId = user.id || authorId;
   if (typeof supa !== "undefined" && supa && _profileId) {
     try {
-      const { data } = await supa.from("profiles")
+      const complet = profilLu && profilLu.id === _profileId && typeof profilLu.is_private === "boolean"
+        && VISITED_PROFILE_COLS.split(",").every(c => Object.prototype.hasOwnProperty.call(profilLu, c));
+      const data = complet ? profilLu : (await supa.from("profiles")
         .select(VISITED_PROFILE_COLS)
         .eq("id", _profileId)
-        .maybeSingle();
+        .maybeSingle()).data;
       if (data) {
         // Passions ARCHIVÉES retirées ici : publiées pour ne pas être perdues,
         // jamais montrées à un visiteur (cf. `passionsPubliques`, app-02).
