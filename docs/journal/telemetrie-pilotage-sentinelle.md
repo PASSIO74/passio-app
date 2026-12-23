@@ -72,6 +72,7 @@
 - 📣 DIRECTION COMMERCIALE — LA NOTE D'INCIDENT FAISAIT TOMBER LE PASSAGE : 500 chaque jour à 10 h (2026-12-21)
 - 🔔 LE PETIT EFFECTIF — UNE PANNE QUE SUBIT UNE SEULE PERSONNE SONNE AUSSI : `code` ET `fonctions` DANS LA VEILLE (2026-12-22)
 - 🤖 LE ROBOT VISITEUR — LE PARCOURS D'UN VISITEUR SANS COMPTE, REJOUÉ CONTRE LE SITE SERVI : `visiteur` DANS LA VEILLE (2026-12-23)
+- 🐢 LA LENTEUR DE LA BASE — ELLE CALAIT TOUS LES JOURS ET RIEN NE SONNAIT : `lenteur` DANS LA VEILLE (2026-12-23)
 
 ## 🤖 SENTINELLE AUTONOME — la chaîne tourne dans GitHub, et voici COMMENT ELLE MEURT (2026-09-09)
 
@@ -3616,3 +3617,70 @@ locale qui montre une photo héritée reçoit un 401 que la production ne rend p
 propre route). ③ Les à-coups de la base : 72 % du trafic de la passerelle
 vient de nos outils (clé de service), dont 38 % de relectures de la télémétrie par le pilotage —
 à reprendre dans `capacite-perf-realtime.md` avec la mesure de charge.
+
+## 🐢 LA LENTEUR DE LA BASE — ELLE CALAIT TOUS LES JOURS ET RIEN NE SONNAIT : `lenteur` DANS LA VEILLE (2026-12-23)
+
+**Le constat.** La fiche 🫨 de `capacite-perf-realtime.md` décrivait dix minutes lentes en 24 h et se
+demandait si le phénomène tenait à l'après-midi du 22/12. Mesuré depuis, à la passerelle de
+production : **il est quotidien.** Minutes où trois réponses au moins dépassent 3 s, par jour UTC :
+18 le 17/12 (huit d'affilée à partir de 16:51, des réponses jusqu'à 99 s), 3 le 18, 6 le 19, 7 le 20,
+3 le 21, 10 du 22 à 12:45 au 23 à 12:45. Aucun jour à zéro, et **personne n'a été prévenu** : `api` ne
+compte que les réponses ≥ 500 et les refus, `visiteur` rejoue deux fois à trois minutes d'écart
+(un à-coup d'une minute ne le fait pas rougir, c'est voulu), et l'alerte « Lenteur » du tableau de bord
+local (`evaluerLenteur`, `dashboard/server/alerts.js`) ne vit que quand le poste tourne.
+La cause a été mesurée le même jour par une autre session : la base tournait sur la plus petite
+machine de Supabase (408 Mo de mémoire, l'échange à 70 %). Les deux bases sont passées en Small à
+15:28 (copie) et 15:33:37 UTC (production). Ce signal est ce qui dira si cela a suffi — et ce qui
+sonnera si cela revient.
+
+**Ce que fait le lot.** Un quinzième signal, `lenteur` (`signalLenteur`, `LENTEUR`) : sur 24 h, le
+nombre de minutes lentes, les réponses lentes qu'elles portent, la pire, l'heure de la dernière.
+Une minute lente = **trois réponses de 3 s ou plus dans la même minute**, sur `/rest/v1/` et
+`/auth/v1/`. Une attention dès la première, une alerte à dix. `lireJournaux` est un nouveau lecteur :
+le point d'accès `analytics/endpoints/logs` de l'API de gestion, avec le jeton que la veille porte
+déjà, SELECT seul, 24 h au plus, des agrégats.
+
+**⚠️ POURQUOI LE JOURNAL DE LA PASSERELLE, ET PAS LA TÉLÉMÉTRIE.** Les deux ont été mesurés. La
+télémétrie (`type = 'api'`, `status = 'slow'`, code 2xx, 3 s et plus, public seulement) retrouve 8 des
+10 minutes lentes du 22-23/12 et 11 des 18 du 17/12 (524 réponses lentes ce jour-là), plus deux minutes
+que la passerelle ne compte pas : elle voit à peu près juste.
+Mais **un appareil écrit ce qu'il veut dans `telemetry_events`** (la clé est publique), et avec un seul
+compte en ligne — le cas de presque toutes les minutes mesurées — rien ne distingue une base lente de
+la mauvaise connexion d'un téléphone. Exiger deux appareils aurait rendu le signal aveugle ; ne pas
+l'exiger le rendait fabricable. La durée de la passerelle est mesurée par le serveur.
+
+**⚠️ PAS DE SIGNAL « MÉMOIRE », ET C'EST UN CHOIX.** La mémoire et l'échange de la machine se lisent
+sur `…/customer/v1/privileged/metrics`, qui demande la **clé de service**. Cette veille ne la porte
+jamais (son en-tête le dit, et `audit-cle-production` tient la clé hors de portée d'une pull request) :
+la lire par l'API de gestion à chaque passage aurait contourné cette règle sans que la gate le voie.
+La mesure de la machine reste un geste humain (Supabase > Reports > Database), que le texte de
+l'attention et le geste de l'alerte désignent. Une clé par usage (plan « grande échelle ») changerait
+la donne.
+
+**Cinq pièges du lecteur de journaux.**
+1. **Un 200 avec un champ `error`.** L'API répond 200 quand elle refuse une requête, avec `result`
+   vide. Sans lire `error`, une requête cassée rend « aucune ligne », donc « aucune minute lente ».
+2. **Zéro n'est pas le calme.** Un journal vide sur 24 h, ou dont la dernière requête date de plus de
+   deux heures, est illisible — sur la production, la veille du pilotage seule y écrit toutes les
+   minutes. La requête rend donc aussi le total des requêtes lues et la dernière minute vue.
+3. **L'époque Unix.** Sans minute lente, `maxIf(minute, …)` rend `1970-01-01 00:00:00`. La date n'est
+   lue que s'il y a des minutes lentes, et elle est toujours REFAITE à partir de l'instant relu :
+   rien de ce que rend le journal n'est recopié dans une issue publique.
+4. **24 h pile.** L'API arrondit les bornes à la minute et refuse au-delà de 24 h : la mesure demande
+   24 h moins une minute.
+5. **`logs.all` n'existe plus** (retiré par Supabase le 23/09/2026). Le point d'accès est
+   `analytics/endpoints/logs`, en SQL ClickHouse — le même moteur que l'outil `query_logs` du
+   connecteur, avec lequel la requête a été éprouvée telle quelle sur la production : 10 minutes,
+   186 réponses lentes, la pire à 14,3 s sur la fenêtre du 22-23/12 ; 0 sur une fenêtre calme.
+
+**Ce qui n'est PAS fait.** ① La mémoire de la machine (voir plus haut). ② Les fonctions Edge et le
+stockage : hors des chemins comptés, exprès. ③ La cadence : la veille passe quand GitHub sert son
+cron, une alerte de lenteur arrive donc avec une à cinq heures de retard — c'est une mesure de
+tendance, pas une sirène. ④ L'« après » du passage en Small : à relire le 24/12, et à écrire dans la
+fiche 🫨.
+
+**Verrous.** `tests/unit/veille-production.test.mjs`, sept cas de plus (64) : les seuils et les
+chiffres réels du 22-23/12 ; zéro minute lente ne vaut « ok » que si le journal a été lu ; rien du
+journal n'est recopié ; la requête (SELECT seul, seuils, chemins, agrégats) ; la mesure exécutée contre
+une fausse API (porte, jeton, fenêtre, nombres en chaînes, 200 avec `error`, refus HTTP) ; les refus de
+`lireJournaux` avant tout appel ; le câblage dans `mesurer()`.

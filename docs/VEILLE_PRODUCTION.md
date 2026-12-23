@@ -40,6 +40,7 @@ Les seuils sont **calibrés sur la desserte réelle de GitHub** : un cron « tou
 ### Lectures
 
 - **API de gestion Supabase** (`POST https://api.supabase.com/v1/projects/<ref>/database/query`, jeton `SUPABASE_ACCESS_TOKEN`) : **SELECT seulement**. `estSelectSeul()` refuse toute autre forme avant l'envoi : ordre qui ne commence pas par `select`/`with` (`set role`, `lock table`, `show`, `values`…), mot DML/DDL, deux ordres séparés par `;` (contrôlé sur la chaîne brute), et tout commentaire `--` ou `/* */` (aucune requête du script n'en porte ; en retirer masquait un `;` que PostgreSQL exécute). Les requêtes du script y sont éprouvées au chargement. ADR-012 n'est pas contredit : rien n'est écrit depuis la CI.
+- **Journaux de la passerelle** (`GET https://api.supabase.com/v1/projects/<ref>/analytics/endpoints/logs`, même jeton) : du SQL ClickHouse, **SELECT seulement** (la même garde `estSelectSeul()`), sur une fenêtre de **24 h au plus**, et des **agrégats** seulement — aucune ligne de journal ne sort (une ligne porte une adresse IP, un chemin, un agent). L'API répond 200 **avec un champ `error`** quand elle refuse la requête : `lireJournaux()` le lit, sinon une requête cassée vaudrait « aucune minute lente ». La lecture porte un délai de 45 s.
 - **PostgREST** avec la clé **anon** (publique, lue dans `js/app-08-ui-modals-tour.js` par le workflow, jamais recopiée dans un fichier YAML).
 - **API GitHub** avec `github.token` (runs, commits, état des workflows — d'où `actions: read` dans les permissions : sans elle, ces lectures répondent 403 et deux signaux seraient muets à chaque passage) et `SENTINELLE_TOKEN` (uniquement `GET /user`, pour lire sa date d'expiration).
 - **`https://passio-app.netlify.app/release.json`** : le commit réellement servi.
@@ -145,3 +146,19 @@ La veille Supabase (pg_cron, 5 min) écrit à la fin de chaque passage utile un 
 - **Effacer l'alerte** : corrigé et en ligne, « Run workflow » sur `main` ; un passage réussi (planifié ou manuel) remet le signal à `ok` — c'est la SEULE chose qui l'efface.
 - **Ce qui fait échouer une étape** : une erreur de code dans la page, une lecture en 5xx ou REFUSÉE par la base (401 ou 403 sur `/rest/v1/` ; 400 et 404 — une fonction ou une colonne que la base n'a pas encore — ne sont qu'une note : le client part en ligne avant la migration), un geste sans effet, un élément absent, un fil sans une seule vraie publication (`--exiger-publications`), une page figée, une tentative qui dépasse quatre minutes avant sa dernière étape. Seules les demandes du CODE de l'application sont écoutées (`fetch`, `xhr`) : l'adresse d'une image vient d'un membre.
 - **Reproduire** : `node scripts/robot-visiteur.mjs --url https://passio-app.netlify.app --sortie /tmp/robot.json --exiger-publications`, ou contre `npm run serve` (sans `--exiger-publications` : la base locale est vide). Fiche : `docs/journal/telemetrie-pilotage-sentinelle.md`, « 🤖 LE ROBOT VISITEUR ».
+
+## Quinzième signal : la lenteur de la base (2026-12-23)
+
+`lenteur` compte les **minutes lentes** de la base sur 24 h, dans le journal de la passerelle : une minute où **trois réponses au moins** ont mis **3 s ou plus**, sur les chemins que sert la base (`/rest/v1/`, `/auth/v1/`). C'est une durée mesurée côté serveur. Pas la télémétrie : un appareil écrit ce qu'il veut dans `telemetry_events`, et la mauvaise connexion d'un seul téléphone y ressemble à une base lente.
+
+| État | Quand | Ce qui se passe |
+|---|---|---|
+| `ok` | aucune minute lente en 24 h, journal lu | rien |
+| `warn` | 1 à 9 minutes lentes | ligne du `[TABLEAU]` : le nombre, la pire réponse, l'heure de la dernière, et où regarder |
+| `alert` | 10 minutes lentes ou plus | `[VEILLE]`, « Régler » — le geste commence par la machine, pas par le code |
+| `unknown` | journal vide sur 24 h, muet depuis plus de 2 h, requête refusée, réponse illisible | rien ne s'ouvre ; jamais « ok » |
+
+- **Pourquoi ces seuils** : mesuré à la passerelle du 17 au 23/12, sur la plus petite machine de Supabase — 18 minutes lentes le 17 (huit d'affilée à partir de 16:51 UTC, des réponses jusqu'à 99 s), 3 le 18, 6 le 19, 7 le 20, 3 le 21, 10 du 22 à 12:45 au 23 à 12:45. La veille aurait été en attention chaque jour et en alerte deux fois ; personne n'a été prévenu.
+- **Ce que l'alerte demande** : la machine d'abord — Supabase > Reports > Database à l'heure de la dernière minute lente (mémoire, échange, processeur, disque). Mémoire ou échange saturés : c'est la taille de la machine, une décision de Benjamin, pas une PR. Pas de diagnostic lourd sur la production pendant un épisode (les conseils et la page « performance des requêtes » coûtent chacun une requête de 12 à 13 s).
+- **Ce que le signal ne voit pas** : une lenteur de moins de trois réponses dans la minute (une nuit sans trafic), les fonctions Edge et le stockage (un envoi de média long n'est pas une base lente), et la CAUSE — il dit que la base a calé, pas pourquoi. La mémoire de la machine n'est pas lue : son point d'accès demande la clé de service, que cette veille ne porte jamais.
+- **Reproduire la mesure** : la requête `JOURNAUX.lenteur` se colle telle quelle dans l'explorateur de journaux de Supabase, ou dans l'outil `query_logs` du connecteur, sur une fenêtre de 24 h. Fiche : `docs/journal/telemetrie-pilotage-sentinelle.md`, « 🐢 LA LENTEUR DE LA BASE ».

@@ -10,7 +10,8 @@
 // ressemble au calme. Ce script est l'œil qui regarde ce que le silence cache.
 //
 // ⚠️ IL NE CORRIGE RIEN ET N'ÉCRIT NULLE PART. Il lit (API de gestion Supabase
-// en SELECT SEULEMENT — des agrégats —, PostgREST avec la clé anon PUBLIQUE,
+// en SELECT SEULEMENT — des agrégats, sur la base et, depuis le 2026-12-23, sur
+// les journaux de la passerelle —, PostgREST avec la clé anon PUBLIQUE,
 // API GitHub, release.json de prod ; jamais la clé service_role), assemble des
 // MESURES, et `verdictVeille()` — fonction PURE, testée seule — les transforme
 // en signaux `ok | warn | alert | unknown`. Le workflow
@@ -972,6 +973,64 @@ export function signalVisiteur(m, now) {
   return { etat: "ok", texte: `parcours d'un visiteur rejoué sans casse il y a ${heures(age)}` };
 }
 
+// ── La LENTEUR de la base (2026-12-23) ───────────────────────────────────────
+// Mesuré du 17 au 23/12 dans les journaux de la passerelle : la base cale par à-coups d'une à huit minutes,
+// TOUS LES JOURS (de 3 à 18 minutes lentes par jour, des réponses jusqu'à 99 s le 17/12 à 16:52 UTC), et rien
+// ne sonnait — `api` ne compte que les réponses ≥ 500 et les refus, `visiteur` rejoue deux fois à trois minutes
+// d'écart et ne mesure pas la lenteur. Fiche 🫨 de docs/journal/capacite-perf-realtime.md.
+//  · La source est le JOURNAL DE LA PASSERELLE (une durée mesurée côté serveur), lu par l'API de gestion avec
+//    le jeton que la veille porte déjà. PAS la télémétrie : un appareil écrit ce qu'il veut dans
+//    `telemetry_events`, et la mauvaise connexion d'un seul téléphone y ressemble à une base lente.
+//  · Une MINUTE LENTE = `parMinute` réponses d'au moins `seuilMs` dans la même minute, sur les chemins que
+//    sert la base (`/rest/v1/`, `/auth/v1/`). Un envoi de média ou une requête malchanceuse n'en est pas une.
+//  · `warn` / `alert` : minutes lentes sur `fenetreH` heures. Avec ces seuils, la veille aurait été en
+//    attention chaque jour de la semaine mesurée, et en alerte le 17 (18 minutes) et le 22-23 (10).
+//  · `retardMaxH` : au-delà, c'est le journal qui est vide ou en retard — illisible, jamais « calme ».
+export const LENTEUR = Object.freeze({
+  seuilMs: 3000, parMinute: 3, fenetreH: 24, warn: 1, alert: 10, retardMaxH: 2,
+  ou: "Supabase > Reports > Database à cette heure-là (mémoire, échange, processeur, disque)",
+  geste: "La base met plus de 3 s à répondre, plusieurs fois dans la même minute. Ce n'est pas forcément du code : regarde d'abord la machine — Supabase > Reports > Database à l'heure de la dernière minute lente (mémoire, échange, processeur, disque), et la fiche 🫨 de docs/journal/capacite-perf-realtime.md. Mémoire ou échange saturés : c'est la taille de la machine (Settings > Compute and Disk), une décision de Benjamin, pas une PR. Sinon, cherche dans les journaux Postgres ce qui tournait à ces minutes (requête longue, tâche planifiée, migration). ⚠️ Pas de diagnostic lourd sur la production pendant un épisode : les conseils (linter) et la page « performance des requêtes » coûtent chacun une requête de 12 à 13 s.",
+});
+
+/** L'instant d'une minute rendue par le journal (`AAAA-MM-JJ HH:MM:SS`, UTC) ; NaN pour toute autre forme. */
+function instantJournal(s) {
+  const m = typeof s === "string" ? /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.\d+)?Z?$/.exec(s) : null;
+  return m ? Date.parse(`${m[1]}T${m[2]}Z`) : NaN;
+}
+
+/**
+ * La base cale-t-elle ? (LENTEUR). `m` = des COMPTAGES rendus par le journal de la passerelle sur `fenetreH`
+ * heures : `minutes` lentes, `appels` lents dans ces minutes, `pireMs`, `derniere` minute lente, `requetes`
+ * lues en tout, `derniereVue` (la dernière minute où le journal a vu passer une requête).
+ * ⚠️ ZÉRO MINUTE LENTE NE VAUT « ok » QUE SI LE JOURNAL A ÉTÉ LU : vide, ou muet depuis plus de `retardMaxH`
+ * heures, il est illisible — sur la production, la veille de pilotage seule y écrit toutes les minutes.
+ * @param {{minutes:number, appels:number, pireMs:number, derniere:string|null, requetes:number, derniereVue:string|null, erreur?:string}|null} m
+ */
+export function signalLenteur(m, now) {
+  const ko = inconnu(m, "lenteur");
+  if (ko) return ko;
+  const entier = (x) => (typeof x === "number" && Number.isFinite(x) && x >= 0 ? Math.round(x) : null);
+  const minutes = entier(m.minutes), appels = entier(m.appels), requetes = entier(m.requetes);
+  if (minutes === null || appels === null || requetes === null) return { etat: "unknown", texte: "lenteur : mesure illisible" };
+  const heures = (h) => `${Math.round(h * 10) / 10} h`;
+  if (requetes === 0) return { etat: "unknown", texte: `lenteur : journal de la passerelle vide sur ${LENTEUR.fenetreH} h — illisible, pas calme` };
+  const vue = instantJournal(m.derniereVue);
+  if (!Number.isFinite(vue)) return { etat: "unknown", texte: "lenteur : date de la dernière requête journalisée illisible" };
+  const retard = Math.max(0, (now - vue) / H);
+  if (retard > LENTEUR.retardMaxH) return { etat: "unknown", texte: `lenteur : journal de la passerelle en retard (dernière requête lue il y a ${heures(retard)}) — illisible, pas calme` };
+  if (minutes === 0) return { etat: "ok", texte: `aucune minute lente en ${LENTEUR.fenetreH} h (${requetes} requêtes lues à la passerelle)` };
+  const quand = instantJournal(m.derniere);
+  if (!Number.isFinite(quand)) return { etat: "unknown", texte: "lenteur : date de la dernière minute lente illisible" };
+  const pire = entier(m.pireMs);
+  const le = new Date(quand).toISOString().slice(0, 16).replace("T", " ");
+  const texte = `la base a calé ${minutes} minute(s) en ${LENTEUR.fenetreH} h : ${appels} réponse(s) de plus de ${LENTEUR.seuilMs / 1000} s`
+    + (pire ? `, la pire ${Math.round(pire / 100) / 10} s` : "")
+    + ` ; dernière minute lente le ${le} UTC, il y a ${heures(Math.max(0, (now - quand) / H))}`;
+  if (minutes >= LENTEUR.alert) return { etat: "alert", texte: `${texte} — seuil ${LENTEUR.alert}`, geste: LENTEUR.geste };
+  if (minutes >= LENTEUR.warn) return { etat: "warn", texte: `${texte} (alerte à ${LENTEUR.alert}) — ${LENTEUR.ou}` };
+  return { etat: "ok", texte };
+}
+
 const SYMBOLE = { alert: "[ALERTE]", warn: "[ATTENTION]", ok: "[ok]", unknown: "[?]" };
 // Ce qui n'entre JAMAIS dans le corps d'une [VEILLE] : « Régler » confie ce corps à un agent, et le
 // tri du scan de sécurité est à Benjamin (voir SCAN ; relecture de #866). Il reste dans le résumé,
@@ -992,6 +1051,7 @@ export function verdictVeille(mesures, now) {
     { cle: "inscriptions", ...signalInscriptions(m.inscriptions) },
     { cle: "erreurs", ...signalErreurs(m.erreurs) },
     { cle: "api", ...signalApi(m.api) },
+    { cle: "lenteur", ...signalLenteur(m.lenteur, t) },
     { cle: "deploiement", ...signalDeploiement(m.deploiement, t) },
     { cle: "crons", ...signalCrons(m.crons, t) },
     { cle: "scan", ...signalScan(m.scan, t) },
@@ -1229,6 +1289,51 @@ export async function lireSql(env, sql) {
   }, "api.supabase.com/database/query");
 }
 
+// ── Les journaux de la passerelle (2026-12-23) ───────────────────────────────
+// Du SQL ClickHouse, lu par le point d'accès `analytics/endpoints/logs` de l'API de gestion (celui que
+// l'explorateur de journaux de Supabase interroge), avec le même jeton que `lireSql`. Des AGRÉGATS seulement :
+// aucune ligne de journal ne sort — une ligne porte une adresse IP, un chemin, un agent.
+// La requête a été éprouvée telle quelle sur la production (fenêtre du 22/12 12:45 au 23/12 12:45 UTC :
+// 10 minutes lentes, 186 réponses lentes, la pire à 14,3 s ; fenêtre calme : 0, et l'époque Unix pour date).
+export const JOURNAUX = {
+  lenteur: `select countIf(lentes >= ${LENTEUR.parMinute}) as minutes, sumIf(lentes, lentes >= ${LENTEUR.parMinute}) as appels,
+      round(maxIf(pire, lentes >= ${LENTEUR.parMinute})) as pire_ms, toString(maxIf(minute, lentes >= ${LENTEUR.parMinute})) as derniere,
+      sum(total) as requetes, toString(max(minute)) as derniere_vue
+    from (select toStartOfMinute(timestamp) as minute, count() as total,
+        countIf(toFloat64OrZero(toString(log_attributes['response.origin_time'])) >= ${LENTEUR.seuilMs}) as lentes,
+        max(toFloat64OrZero(toString(log_attributes['response.origin_time']))) as pire
+      from logs
+      where source = 'edge_logs' and (startsWith(toString(log_attributes['request.path']), '/rest/v1/') or startsWith(toString(log_attributes['request.path']), '/auth/v1/'))
+      group by minute)`,
+};
+
+for (const [k, q] of Object.entries(JOURNAUX)) if (!estSelectSeul(q)) throw new Error(`JOURNAUX.${k} n'est pas un SELECT seul`);
+
+/** La fenêtre que l'API accepte : 24 h au plus, bornes arrondies à la minute. */
+export const JOURNAUX_FENETRE_MAX_MS = 24 * 3600_000;
+/** Une lecture de journaux qui ne répond pas ne retient pas la veille : le signal sera « non lu », jamais « calme ». */
+export const JOURNAUX_DELAI_MS = 45_000;
+
+/**
+ * Journaux du projet, SELECT seulement, sur une fenêtre bornée. Rend les lignes du résultat.
+ * ⚠️ L'API répond 200 AVEC un champ `error` quand la requête est refusée : le lire, sinon une requête cassée
+ * rendrait « aucune ligne » — donc « aucune minute lente ». Le texte de l'erreur ne sort pas (issue publique).
+ */
+export async function lireJournaux(env, sql, { debut, fin } = {}) {
+  if (!estSelectSeul(sql)) throw new Error("requête refusée : SELECT seul");
+  const d = Date.parse(debut), f = Date.parse(fin);
+  if (!Number.isFinite(d) || !Number.isFinite(f) || !(f > d) || f - d > JOURNAUX_FENETRE_MAX_MS) throw new Error("fenêtre de journaux refusée : 24 h au plus");
+  const ref = env.SUPABASE_PROJECT_REF || "njkiyoklssvefstljemx";
+  const u = new URL(`https://api.supabase.com/v1/projects/${ref}/analytics/endpoints/logs`);
+  u.searchParams.set("sql", sql.replace(/\s+/g, " ").trim());
+  u.searchParams.set("iso_timestamp_start", new Date(d).toISOString());
+  u.searchParams.set("iso_timestamp_end", new Date(f).toISOString());
+  const j = await lireJson(u, { headers: { Authorization: `Bearer ${env.SUPABASE_ACCESS_TOKEN}` }, signal: AbortSignal.timeout(JOURNAUX_DELAI_MS) }, "api.supabase.com/analytics/endpoints/logs");
+  if (!j || j.error) throw new Error("requête de journaux refusée par l'API");
+  if (!Array.isArray(j.result)) throw new Error("réponse illisible sur les journaux");
+  return j.result;
+}
+
 async function lireGitHub(env, chemin, { entetes = false } = {}) {
   const r = await fetch(`https://api.github.com/${chemin}`, {
     headers: { Authorization: `Bearer ${env.GH_TOKEN}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "passio-veille" },
@@ -1253,6 +1358,21 @@ export async function mesurerErreurs(env) {
   return { heures, derniereHeure: d.derniereHeure, appareils: d.appareils };
 }
 export async function mesurerApi(env) { return (await lireSql(env, SQL.api))[0]; }
+/**
+ * Les minutes lentes de la base (LENTEUR), sur les `fenetreH` dernières heures du journal de la passerelle.
+ * Une minute de marge sous la fenêtre maximale : l'API arrondit les bornes à la minute et refuse au-delà de 24 h.
+ */
+export async function mesurerLenteur(env, { now = Date.now() } = {}) {
+  const fin = now, debut = now - Math.min(LENTEUR.fenetreH * H, JOURNAUX_FENETRE_MAX_MS) + 60_000;
+  const lignes = await lireJournaux(env, JOURNAUX.lenteur, { debut: new Date(debut).toISOString(), fin: new Date(fin).toISOString() });
+  const l = lignes[0];
+  if (!l || typeof l !== "object") throw new Error("réponse illisible sur lenteur");
+  // Le journal rend ses entiers 64 bits en nombres ou en chaînes selon la sérialisation : `Number` lit les deux,
+  // et tout ce qui n'est pas un nombre devient NaN — que le signal rend « illisible », jamais zéro.
+  const nombre = (x) => (x === null || x === undefined || x === "" ? NaN : Number(x));
+  return { minutes: nombre(l.minutes), appels: nombre(l.appels), pireMs: nombre(l.pire_ms), derniere: l.derniere ?? null,
+    requetes: nombre(l.requetes), derniereVue: l.derniere_vue ?? null };
+}
 export async function mesurerBattement(env) {
   const l = await lireSql(env, SQL.battement);
   const n = await lireSql(env, SQL.battements24h);
@@ -1452,6 +1572,7 @@ export async function mesurer(env, { jetons } = {}) {
     inscriptions: await mesure(() => mesurerInscriptions(env)),
     erreurs: await mesure(() => mesurerErreurs(env)),
     api: await mesure(() => mesurerApi(env)),
+    lenteur: await mesure(() => mesurerLenteur(env)),
     deploiement: await mesure(() => mesurerDeploiement(env)),
     crons: await mesure(() => mesurerCrons(env)),
     scan: await mesure(() => mesurerScan(env)),
