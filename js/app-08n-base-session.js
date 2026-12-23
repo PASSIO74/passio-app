@@ -558,7 +558,33 @@ document.addEventListener("click", function(e) {
 });
 
 // ---- INIT COMPL\u00c8TE ----
-async function supaInit() {
+async function lireProfilOuverture() {
+  if (!_compteAuthReel()) return null;
+  return supa.from("profiles")
+    .select("username,emoji,color,avatar_url,passion_id,bio").eq("id", MY_UID).maybeSingle();
+}
+
+function preparerReouverture() {
+  const uid = MY_UID, etat = state, client = supa;
+  function courante() {
+    // Seule une bascule d'identité ou une purge interrompt le travail en
+    // cours. Un verrou d'écriture temporaire ne doit pas geler le fil.
+    if (MY_UID !== uid || state !== etat || _accountPurged || _identiteDivergeDeLaSession(uid)) return false;
+    try { return localStorage.getItem("passio_uid") === uid; } catch (e) { return true; }
+  }
+  function reutilisable() {
+    try {
+      return window._supaReal && supa === client && _compteAuthReel() &&
+        courante() && _uidProprietaireEtat === uid &&
+        !localStorage.getItem(CLE_RESTAURATION_REQUISE) && _peutPousserEtat();
+    } catch (e) { return false; }
+  }
+  if (!reutilisable()) return null;
+  // Un échec anticipé se rejoue au point habituel, sans rejet non observé.
+  return { courante, reutilisable, etatLu: false, profil: lireProfilOuverture().catch(() => null) };
+}
+
+async function supaInit(ouverture) {
   try { if (window.PassioLancement) PassioLancement.attendre(); } catch (e) {}
   try {
     // \ud83d\udd27 FIX CRITIQUE: Le Promise.all() lancait 7 requ\u00eates Supabase en parall\u00e8le
@@ -569,8 +595,11 @@ async function supaInit() {
     // 0. SYNC CROSS-APPAREIL : restaure l'\u00e9tat du compte si le serveur en a un
     // plus r\u00e9cent (couvre le chemin onAuthStateChange/SIGNED_IN apr\u00e8s le boot).
     try {
-      if (typeof supaLoadUserState === "function") {
+      if (ouverture && !ouverture.courante()) return;
+      if (ouverture && !ouverture.reutilisable()) ouverture.etatLu = false;
+      if (!ouverture?.etatLu && typeof supaLoadUserState === "function") {
         const restored = await supaLoadUserState();
+        if (ouverture && !ouverture.courante()) return;
         if (restored) { try { renderEverything(); } catch(e) {} }
       }
       // Rejeu d'une sauvegarde restée en file (coupée au dernier passage en arrière-plan).
@@ -600,8 +629,11 @@ async function supaInit() {
     // de production). Sauter le bloc entier ne perd rien : sans compte, la
     // branche « créer » et le repli du `catch` ne partaient déjà pas.
     if (_compteAuthReel()) { try {
-      const { data: srv } = await supa.from("profiles")
-        .select("username,emoji,color,avatar_url,passion_id,bio").eq("id", MY_UID).maybeSingle();
+      let reponse = ouverture?.etatLu ? await ouverture.profil : null;
+      if (ouverture && !ouverture.courante()) return;
+      if (!reponse?.data || reponse.error || !ouverture?.reutilisable()) reponse = await lireProfilOuverture();
+      if (ouverture && !ouverture.courante()) return;
+      const { data: srv } = reponse;
       // ⚠️ `srv` non nul PROUVE que la ligne existe, et cette preuve ne dépend NI
       // du pseudo qu'elle porte NI de l'existence d'un profil local : la marque
       // se pose donc AVANT la branche d'adoption ci-dessous, qui exige les deux.
@@ -627,7 +659,14 @@ async function supaInit() {
         try { if (typeof cacheRemoteProfile === "function") cacheRemoteProfile({ id: MY_UID, username: srv.username, emoji: srv.emoji, color: srv.color, avatar_url: srv.avatar_url, passion_id: srv.passion_id }); } catch(e) {}
         try { saveState(); } catch(e) {}
         try { if (typeof renderTopbar === "function") renderTopbar(); } catch(e) {}
-        try { if (typeof renderMainProfile === "function") renderMainProfile(); } catch(e) {}
+        // À la réouverture, ne pas peindre un onglet masqué ni lui faire
+        // charger ses stories et abonnés avant le fil. L'identité et la barre
+        // sont déjà à jour. goTo("profiles") appelle renderProfilesScreen(),
+        // qui commence par ce même rendu, y compris pour un lien direct.
+        try {
+          if (typeof renderMainProfile === "function" &&
+              (!ouverture?.etatLu || document.querySelector("#screen-profiles.active"))) renderMainProfile();
+        } catch(e) {}
       } else if (_compteAuthReel()) {
         // Pas de profil serveur encore \u2192 publier le profil local (cr\u00e9ation).
         // ⚠️ ET SEULEMENT POUR UN COMPTE. Mesuré en production : 104 × POST
@@ -639,7 +678,12 @@ async function supaInit() {
         // création-ci qui frappait une porte fermée exprès, à chaque démarrage.
         await supaEnsureProfileExists();
       }
-    } catch(e) { if (_compteAuthReel()) { try { await supaEnsureProfileExists(); } catch(_e) {} } } }
+    } catch(e) {
+      if (ouverture && !ouverture.courante()) return;
+      if (_compteAuthReel()) { try { await supaEnsureProfileExists(); } catch(_e) {} }
+    } }
+
+    if (ouverture && !ouverture.courante()) return;
 
     // 1. CHARGER LES POSTS au d\u00e9marrage
     console.log("\ud83d\udce5 [INIT] Chargement des posts Supabase");
@@ -649,6 +693,7 @@ async function supaInit() {
     const postsAuDepart = supaLoadPosts();
     const storiesAuDepart = rafraichirBandeauStories().catch(() => console.warn("Actualisation du bandeau des stories indisponible"));
     const initPosts = await postsAuDepart;
+    if (ouverture && !ouverture.courante()) return;
     console.log(`\u2705 [INIT] ${initPosts.length} posts charg\u00e9s`);
     if (initPosts.length > 0 || window._feedServerMayHaveMore) {
       state.supabasePosts = initPosts;

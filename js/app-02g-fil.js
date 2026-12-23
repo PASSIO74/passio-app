@@ -2646,8 +2646,13 @@ function renderFeed() {
   // sur 20 cartes → ~840ms de "lag" perçu à chaque fois.
   if (!window._feedIntroDone) {
     window._feedIntroDone = true;
-    list.classList.add("feed-intro");
-    setTimeout(function(){ list.classList.remove("feed-intro"); }, 700);
+    // Une réouverture peut garder exactement le même DOM après validation
+    // serveur. Ne pas animer ces cartes derrière le logo opaque, ce qui
+    // empêcherait de constater que la première photo est prête.
+    if (!document.querySelector("html:not(.passio-locked) #ecranLancement:not(.el-fin)")) {
+      list.classList.add("feed-intro");
+      setTimeout(function(){ list.classList.remove("feed-intro"); }, 700);
+    }
   } else {
     list.classList.remove("feed-intro");
   }

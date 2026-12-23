@@ -114,6 +114,135 @@ test("compte de retour, photo prête et stories reçues, le logo se lève au ren
   expect(await page.locator("#ecranLancement.el-fin").count()).toBe(1);
 });
 
+for (const logoTardif of [false, true]) {
+  test("photo protégée, vide puis neutre puis décodée, logo tardif " + logoTardif, async ({ page }) => {
+    await filCompte(page);
+    await page.evaluate(async (logoTardif) => {
+      const photo = document.getElementById("photo");
+      window.sourcePhoto = photo.src;
+      photo.removeAttribute("src");
+      if (logoTardif) document.getElementById("logoTopbar").removeAttribute("src");
+      state.supabasePosts = [{ id: "reelle_1" }];
+      window._feedTeteDerniereServie++;
+      PassioLancement.contenu();
+      const neutre = document.createElement("canvas");
+      neutre.width = neutre.height = 1;
+      photo.src = neutre.toDataURL();
+      await photo.decode();
+    }, logoTardif);
+    await page.clock.runFor(64);
+    expect(await page.locator("#ecranLancement.el-fin").count()).toBe(0);
+    await page.evaluate(async () => {
+      const photo = document.getElementById("photo");
+      photo.src = window.sourcePhoto;
+      await photo.decode();
+    });
+    await page.clock.runFor(64);
+    if (logoTardif) {
+      expect(await page.locator("#ecranLancement.el-fin").count()).toBe(0);
+      await page.evaluate(async () => {
+        const logo = document.getElementById("logoTopbar");
+        logo.src = window.sourcePhoto;
+        await logo.decode();
+      });
+      await page.clock.runFor(64);
+    }
+    expect(await page.locator("#ecranLancement.el-fin").count()).toBe(1);
+  });
+}
+
+test("le décodage de l'ancienne source ne suffit pas après remplacement sur la même photo", async ({ page }) => {
+  await filCompte(page);
+  await page.evaluate(() => {
+    const photo = document.getElementById("photo");
+    photo.decode = () => Promise.resolve();
+    state.supabasePosts = [{ id: "reelle_1" }];
+    window._feedTeteDerniereServie++;
+    PassioLancement.contenu();
+    Object.defineProperty(photo, "currentSrc", { value: "blob:remplacement" });
+  });
+  await page.clock.runFor(64);
+  expect(await page.locator("#ecranLancement.el-fin").count()).toBe(0);
+  await page.evaluate(() => document.getElementById("photo").dispatchEvent(new Event("load")));
+  await page.clock.runFor(64);
+  expect(await page.locator("#ecranLancement.el-fin").count()).toBe(1);
+});
+
+test("mesure de réouverture au seul terme de l'opacité de l'écran", async ({ page }) => {
+  await filCompte(page);
+  await page.evaluate(() => {
+    state.supabasePosts = [{ id: "reelle_1" }];
+    window._feedTeteDerniereServie++;
+    PassioLancement.contenu();
+  });
+  await page.clock.runFor(64);
+  expect(await page.evaluate(() => {
+    const ecran = document.getElementById("ecranLancement");
+    const enfant = ecran.appendChild(document.createElement("span"));
+    enfant.dispatchEvent(new TransitionEvent("transitionend", { bubbles: true, propertyName: "opacity" }));
+    ecran.dispatchEvent(new TransitionEvent("transitionend", { propertyName: "transform" }));
+    return PassioLancement.mesure();
+  })).toBeNull();
+  const { fin, mesure } = await page.evaluate(() => {
+    document.getElementById("ecranLancement").dispatchEvent(new TransitionEvent("transitionend", { propertyName: "opacity" }));
+    return { fin: Math.round(performance.now()), mesure: PassioLancement.mesure() };
+  });
+  expect(mesure).toEqual({ debut_ms: expect.any(Number), fin_ms: fin, fin_src: "transition", compte: true, fil_pret: true });
+  expect(mesure.debut_ms).toBeLessThan(fin);
+  await page.clock.runFor(240);
+  expect(await page.locator("#ecranLancement").count()).toBe(0);
+  expect(await page.evaluate(() => PassioLancement.mesure())).toEqual(mesure);
+});
+
+test("sans animation, fin au rendu du fil même pour une carte de texte", async ({ page }) => {
+  await filInvite(page);
+  await page.addStyleTag({ content: "#ecranLancement.el-fin { opacity: 0; transition: none }" });
+  await page.evaluate(() => {
+    document.getElementById("photo").remove();
+    PassioLancement.attendre();
+    PassioLancement.contenu(new Set(["reelle_1"]));
+    PassioLancement.pret();
+  });
+  await page.clock.runFor(390);
+  expect(await page.locator("#ecranLancement.el-fin").count()).toBe(1);
+  expect(await page.evaluate(() => PassioLancement.mesure())).toMatchObject({
+    fin_src: "immediat", compte: false, fil_pret: true,
+  });
+});
+
+test("sans événement de fin, le retrait borne la mesure et une carte remplacée ne compte pas", async ({ page }) => {
+  await filInvite(page);
+  await page.evaluate(() => {
+    PassioLancement.attendre();
+    PassioLancement.contenu(new Set(["reelle_1"]));
+    PassioLancement.pret();
+  });
+  await page.clock.runFor(64);
+  await page.evaluate(() => {
+    const carte = document.querySelector(".post");
+    carte.replaceWith(document.createElement("article"));
+  });
+  await page.clock.runFor(240);
+  const m = await page.evaluate(() => PassioLancement.mesure());
+  expect(m).toMatchObject({ fin_src: "retrait", compte: false, fil_pret: false });
+  expect(m.fin_ms - m.debut_ms).toBe(220);
+});
+
+test("un passage en arrière-plan pendant le fondu invalide la mesure", async ({ page }) => {
+  await filInvite(page);
+  await page.evaluate(() => PassioLancement.pret());
+  await page.clock.runFor(360);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    delete document.hidden;
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await page.clock.runFor(250);
+  expect(await page.locator("#ecranLancement").count()).toBe(0);
+  expect(await page.evaluate(() => PassioLancement.mesure())).toBeNull();
+});
+
 test("seconde réponse du compte, vérifier la nouvelle photo avant le fondu", async ({ page }) => {
   await filCompte(page);
   await page.evaluate(() => {
@@ -341,6 +470,7 @@ test("③ bis quitter l'appli pendant le logo puis revenir : l'écran se lève",
   expect((await releve(page)).leve, "prémisse : retenu tant que la page est quittée").toBeNull();
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await expect(page.locator("#ecranLancement")).toHaveCount(0);
+  expect(await page.evaluate(() => PassioLancement.mesure())).toBeNull();
 });
 
 test("④ coupure : aucun écran de lancement", async ({ page }) => {
@@ -349,6 +479,7 @@ test("④ coupure : aucun écran de lancement", async ({ page }) => {
   await bootVisiteur(page);
   await expect(page.locator("#ecranLancement")).toHaveCount(0);
   expect((await releve(page)).leve).toBeNull();
+  expect(await page.evaluate(() => PassioLancement.mesure())).toBeNull();
 });
 
 test("⑤ thème Sombre : fond sombre dès l'ouverture", async ({ page }) => {

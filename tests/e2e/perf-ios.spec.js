@@ -54,6 +54,49 @@ async function bancDefilement(page) {
   await page.addScriptTag({ content: readFileSync(require.resolve("../../js/perf-ios.js"), "utf8") });
 }
 
+test("ouverture mobile, la fin du logo accompagne une seule fois la durée de la première carte", async ({ page }) => {
+  await bancDefilement(page);
+  const lignes = await page.evaluate(async () => {
+    // Écarter les éventuelles peintures automatiques de la page du banc.
+    PassioPerf.reset();
+    const depart = tel._queue().length;
+    avancer(196);
+    document.body.innerHTML = '<div id="feedList"><article class="post"></article></div>';
+    await Promise.resolve(); // L'observateur voit la carte pendant que le logo la couvre.
+    avancer(612);
+    window.PassioLancement = { mesure: () => ({ debut_ms: 702, fin_ms: performance.now(), fin_src: "transition",
+      compte: true, fil_pret: false, extra: "champ privé" }) };
+    PassioPerf.snapshot("test");
+    PassioPerf.snapshot("doublon");
+    return tel._queue().slice(depart).filter(e => e.type === "perf");
+  });
+  expect(lignes.map(e => e.action)).toEqual(["ios_boot_feed", "ios_stat_boot_feed", "ios_context"]);
+  expect(lignes[0].duration_ms).toBe(196);
+  expect(lignes[0].meta.fin_ms).toBeUndefined();
+  expect(lignes[1]).toMatchObject({ duration_ms: 196, meta: { n: 1, p50: 196,
+    debut_ms: 702, fin_ms: 808, fin_src: "transition", compte: true, fil_pret: false } });
+  expect(lignes[1].meta.extra).toBeUndefined();
+  expect(lignes[2].meta.fin_ms).toBeUndefined();
+});
+
+test("ouverture absente ou invalide, la carte conserve sa durée sans mesure inventée", async ({ page }) => {
+  await bancDefilement(page);
+  const lignes = await page.evaluate(() => {
+    for (const valeur of [null, { debut_ms: 450, fin_ms: 300, compte: true, fil_pret: false, fin_src: "transition" },
+      { debut_ms: 180, fin_ms: 300, compte: "invalide", fil_pret: false, fin_src: "transition" }]) {
+      window.PassioLancement = { mesure: () => valeur };
+      PassioPerf.record("boot_feed", 123);
+      PassioPerf.snapshot("test");
+    }
+    return tel._queue().filter(e => e.action === "ios_stat_boot_feed");
+  });
+  expect(lignes).toHaveLength(3);
+  for (const e of lignes) {
+    expect(e.duration_ms).toBe(123);
+    for (const cle of ["debut_ms", "fin_ms", "fin_src", "compte", "fil_pret"]) expect(e.meta[cle]).toBeUndefined();
+  }
+});
+
 test("défilement mesuré sans les trames immobiles ni le temps passé en arrière-plan", async ({ page }) => {
   await bancDefilement(page);
   const r = await page.evaluate(() => {

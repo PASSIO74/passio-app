@@ -158,11 +158,13 @@ test("④ source — la garde vit DANS chaque lecteur, avec l'autorité de compt
     expect(g, `${nom} passe par l'autorité de compte`).toBeGreaterThan(0);
     expect(g < corps.indexOf("supa.from("), `${nom} : la garde précède la lecture`).toBe(true);
   }
-  // Le profil « de moi » est lu dans le CORPS de supaInit : garde à cet endroit.
-  const init = corpsDeFonction(app08, "supaInit");
+  // Le même lecteur sert au lancement anticipé et au rejeu dans supaInit.
+  const init = corpsDeFonction(app08, "lireProfilOuverture");
   const iProfil = init.indexOf('.select("username,emoji,color,avatar_url,passion_id,bio").eq("id", MY_UID)');
   expect(iProfil, "la lecture du profil de démarrage existe toujours").toBeGreaterThan(0);
   const avant = init.slice(Math.max(0, iProfil - 300), iProfil);
-  expect(avant.includes("if (_compteAuthReel()) { try {"),
+  expect(avant.includes("if (!_compteAuthReel()) return null;"),
     "elle est réservée à un compte").toBe(true);
+  expect(corpsDeFonction(app08, "supaInit")).toContain("await lireProfilOuverture()");
+  expect(corpsDeFonction(app08, "preparerReouverture")).toContain("lireProfilOuverture()");
 });

@@ -237,7 +237,7 @@ test("⑦ boot() appelle appliquerNomCompte, entre l'hydratation et le profil de
   const iAppel = src.indexOf("appliquerNomCompte(session)");
   expect(iAppel).toBeGreaterThan(-1);
 
-  const iHydratation = src.indexOf("supaLoadUserState === \"function\") await supaLoadUserState()");
+  const iHydratation = src.indexOf("supaLoadUserState === \"function\") await supaLoadUserState(ouverture)");
   const iRepli = src.indexOf("const _name = (srvProf && srvProf.username)");
   expect(iHydratation).toBeGreaterThan(-1);
   expect(iRepli).toBeGreaterThan(-1);

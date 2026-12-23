@@ -1,12 +1,17 @@
 // ======== INIT ========
-function renderEverything() {
+function renderEverything(reouverture = false) {
   renderTopbar();
   renderFeed();
   renderBell();
   try { renderMsgBadge(); } catch(e) {}
   // Re-render les écrans déjà ouverts si nécessaire
   try { if (typeof renderMessages === "function") renderMessages(); } catch(e) {}
-  try { if (typeof renderIRL === "function") renderIRL(); } catch(e) {}
+  try {
+    // L'écran des activités est peint à sa première entrée et à la fin de
+    // supaInit. Garder la ville dès maintenant pour les autres vues.
+    if (reouverture === true && !document.querySelector("#screen-irl.active")) _irlVilleRestaurer();
+    else if (typeof renderIRL === "function") renderIRL();
+  } catch(e) {}
 }
 
 function initApp() {
@@ -314,7 +319,14 @@ async function boot() {
       // carnets, passions custom, listes…) depuis Supabase. Sur un appareil vierge
       // ça reconstitue le compte ; le profil par défaut ci-dessous ne sert plus
       // que de filet ultime si le serveur n'a vraiment rien.
-      try { if (typeof supaLoadUserState === "function") await supaLoadUserState(); } catch(e) {}
+      // Sur un appareil déjà connu, la lecture du profil public peut voyager
+      // avec celle de l'état. Aucune adoption avant le verdict de restauration.
+      let ouverture = null;
+      try {
+        if (!_recuperationEnCours && state.user.profiles?.length && state.tourSeen)
+          ouverture = preparerReouverture();
+      } catch (e) {}
+      try { if (typeof supaLoadUserState === "function") await supaLoadUserState(ouverture); } catch(e) {}
       // Rejoue une sauvegarde d'état restée en file (session précédente coupée en plein
       // vol) — après le load pour respecter la garde anti-écrasement par timestamp.
       try { if (typeof _flushPendingUserState === "function") _flushPendingUserState(); } catch(e) {}
@@ -338,6 +350,7 @@ async function boot() {
         // Session active + déjà onboardé → accès direct à l'app
         // Crée un profil par défaut si l'utilisateur n'en a pas (connexion sans onboarding)
         if (!state.user.profiles || state.user.profiles.length === 0) {
+          ouverture = null; // la reconstruction relit aussi les passions du compte
           // Aucun profil local → lire la table `profiles` (identité publique) ET
           // `profiles.passions` (liste de TOUTES les passions du compte, colonne jsonb
           // ajoutée par migration_profile_passions) pour reconstruire tous les profils-passion.
@@ -439,12 +452,12 @@ async function boot() {
         // ne survivaient donc à AUCUN rechargement. restoreFeedPassions() migre
         // aussi un compte antérieur depuis les passions de ses profils.
         try { restoreFeedPassions(); } catch (e) { _activeFeedPassions = new Set(); }
-        try { renderEverything(); } catch(e) {}
+        try { renderEverything(ouverture?.etatLu); } catch(e) {}
         document.body.classList.add("screen-feed-active");
         // La fin de session, sur CE chemin aussi (ETAT-02 / R19) : le gestionnaire plus bas
         // n'est enregistré que lorsqu'aucune session n'a été trouvée.
         try { _ecouterFinDeSession(); } catch (e) {}
-        try { supaInit(); } catch(e) {}
+        try { supaInit(ouverture); } catch(e) {}
         // Compte NEUF venu par un lien d'invitation (app-06) : il suit l'invitant
         // qui lui a été ANNONCÉ à l'inscription, ou on lui DEMANDE s'il veut le
         // suivre (invitation de l'appareil seul). Après `supaLoadUserState` —

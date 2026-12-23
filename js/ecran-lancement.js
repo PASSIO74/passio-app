@@ -18,7 +18,7 @@
   var MAX_MS = 6000;
   // Le temps que finissent les apparitions lancées par boot() (cartes, landing : 320 ms).
   var POSE_MS = 340;
-  var FONDU_MS = 180;
+  var FONDU_MS = 180, FONDU_FIL_MS = 80; // durées des transitions dans index.html
   // Après boot(), le temps laissé aux vraies publications et stories : sans lui, l'écran se
   // levait sur les exemples, que le serveur remplaçait aussitôt sous les yeux.
   var CONTENU_MS = 2500;
@@ -26,25 +26,72 @@
   var ecran = document.getElementById("ecranLancement");
   var leve = false, quitte = false, minuteur = null;
   var attendu = false, arrive = false, demarre = false;
-  var publications = null, photo = null;
+  var publications = null, photo = null, logoAttendu = null;
   var lecteur = null, filInitial = null, filRecu = null, teteInitiale = 0, teteRecue = null;
+
+  // Temps depuis le début de la navigation. Une ouverture interrompue ne
+  // renseigne rien. Seules les mesures terminées survivent au retrait.
+  var interrompu = !!document.hidden, enCours = null, resultat = null;
+  function terminerMesure(source) {
+    try {
+      if (!enCours || interrompu || document.hidden) return;
+      var fin = Math.round(performance.now());
+      var pret = !!enCours.carte && enCours.carte === premiereCarte() &&
+        !document.querySelector("#landing.active, #feedSkeleton");
+      resultat = Object.freeze({ debut_ms: enCours.debut, fin_ms: fin, fin_src: source,
+        compte: enCours.compte, fil_pret: pret });
+      enCours = null;
+    } catch (e) {}
+  }
+  function finDuFondu(evt) {
+    if (evt.target === ecran && evt.propertyName === "opacity" && !evt.pseudoElement) terminerMesure("transition");
+  }
+  function sansFondu() {
+    try {
+      if (!enCours || interrompu || !ecran) return;
+      // Une durée nulle ne produit pas de transitionend. Lire le style
+      // au rendu suivant, sans forcer de recalcul dans lever().
+      var style = getComputedStyle(ecran);
+      if (style.opacity === "0" && parseFloat(style.transitionDuration) === 0 &&
+          parseFloat(style.transitionDelay) === 0) terminerMesure("immediat");
+    } catch (e) {}
+  }
+  function commencerMesure() {
+    try {
+      if (interrompu || document.hidden) return;
+      var compte = !!lecteur && lecteur === compteCourant();
+      var carte = carteDuFil();
+      ecran.addEventListener("transitionend", finDuFondu);
+      if (window.requestAnimationFrame) requestAnimationFrame(sansFondu);
+      enCours = { debut: Math.round(performance.now()), carte: carte, compte: compte };
+    } catch (e) {}
+  }
 
   function retirer() {
     if (ecran && ecran.parentNode) ecran.parentNode.removeChild(ecran);
+    terminerMesure("retrait");
+    enCours = null;
     ecran = null;
   }
 
+  function cesserEcoute() {
+    if (photo) photo.removeEventListener("load", verifierAuRendu);
+    if (logoAttendu) logoAttendu.removeEventListener("load", verifierAuRendu);
+    logoAttendu = null;
+  }
   function lever() {
     if (leve || quitte || !ecran) return;
     leve = true;
     clearTimeout(minuteur);
-    if (photo) photo.removeEventListener("load", verifierAuRendu);
-    photo = publications = null;
-    lecteur = filInitial = filRecu = teteRecue = null;
+    cesserEcoute();
     // Couleurs choisies dans « Affichage » : posées avant de montrer l'application.
     try { if (localStorage.getItem("passio_config") && typeof applyConfig === "function") applyConfig(); } catch (e) {}
+    commencerMesure();
+    photo = publications = null;
+    lecteur = filInitial = filRecu = teteRecue = null;
     ecran.classList.add("el-fin");
-    setTimeout(retirer, FONDU_MS + 40);
+    var duree = document.body && document.body.classList.contains("screen-feed-active") ? FONDU_FIL_MS : FONDU_MS;
+    setTimeout(retirer, duree + 40);
   }
 
   // Au second rendu, le fil n'anime plus ses cartes.
@@ -63,8 +110,11 @@
       typeof _peutPousserEtat === "function" && _peutPousserEtat() &&
       filRecu && filRecu === state.supabasePosts && teteRecue && teteRecue === _feedPagination;
   }
-  function photoDuFil() {
-    var carte = document.querySelector("#screen-feed.active #feedList:not(.feed-intro) .post");
+  function premiereCarte() {
+    return document.querySelector("#screen-feed.active #feedList:not(.feed-intro) .post");
+  }
+  function carteDuFil() {
+    var carte = premiereCarte();
     if (!carte) return null;
     var id = carte.dataset.postid;
     if (!id) return null;
@@ -73,20 +123,24 @@
         return p && p.id === id && p._source !== "seed";
       })) return null;
     } else if (!publications || !publications.has(id)) return null;
-    return carte.querySelector(".post-media img");
+    return carte;
+  }
+  function photoDuFil() {
+    var carte = carteDuFil();
+    return carte && carte.querySelector(".post-media img");
   }
   function verifierAuRendu() {
     if (leve || quitte || !photo || !photo.complete || photo.naturalWidth <= 1) return;
-    var src = photo.currentSrc;
+    var image = photo, src = image.currentSrc;
     // Une image chargée peut encore être en décodage. Si l'API est absente,
     // échoue ou tarde, le minuteur de secours reste maître de la sortie.
     if (!src || typeof photo.decode !== "function") return;
-    photo.decode().then(function () { verifierApresDecodage(src); }, function () {});
+    image.decode().then(function () { verifierApresDecodage(image, src); }, function () {});
   }
-  function verifierApresDecodage(src) {
+  function verifierApresDecodage(image, src) {
     requestAnimationFrame(function () {
       if (leve || quitte || document.hidden || !photo || !photo.complete || photo.naturalWidth <= 1) return;
-      if (photo.currentSrc !== src) return;
+      if (image !== photo || photo.currentSrc !== src) return;
       if (!window.PassioFirstRun || photoDuFil() !== photo) return;
       if (lecteur ? window.PassioFirstRun.estVisiteur() :
           !window.PassioFirstRun.estVisiteur() || !document.getElementById("frWelcome")) return;
@@ -94,15 +148,26 @@
           document.querySelector("#landing.active, #feedSkeleton")) return;
       var logo = document.getElementById("logoTopbar");
       if (logo && logo.complete && logo.naturalWidth) lever();
+      else if (logo && logo !== logoAttendu) {
+        if (logoAttendu) logoAttendu.removeEventListener("load", verifierAuRendu);
+        logoAttendu = logo;
+        logo.addEventListener("load", verifierAuRendu);
+      }
     });
   }
   function verifierFil() {
     if (!attendu || (!publications && !filRecu) || leve || quitte) return;
-    if (photo) photo.removeEventListener("load", verifierAuRendu);
+    cesserEcoute();
     photo = photoDuFil();
     if (!photo) return;
+    // Seule la tête du fil confirmée par le serveur est prioritaire. Laisser
+    // le chargeur des médias protégés fournir lui-même la source autorisée.
+    photo.fetchPriority = "high";
+    photo.loading = "eager";
+    // Une photo protégée peut d'abord être vide, puis afficher le pixel
+    // neutre avant que la vraie image n'arrive sur le même élément.
+    photo.addEventListener("load", verifierAuRendu);
     if (photo.complete) verifierAuRendu();
-    else photo.addEventListener("load", verifierAuRendu, { once: true });
   }
 
   // Sur une page encore en cours de lecture, la barre peut attendre
@@ -163,7 +228,7 @@
     verifierFil();
   }
 
-  window.PassioLancement = { pret: pret, attendre: attendre, contenu: contenu };
+  window.PassioLancement = { pret: pret, attendre: attendre, contenu: contenu, mesure: function () { return resultat; } };
   if (!ecran) return;
 
   var coupe = window.PASSIO_ECRAN_LANCEMENT === false;
@@ -182,8 +247,11 @@
   // instant montrerait l'application une fraction de seconde. Mais un `pagehide` peut
   // aussi venir d'un simple passage à une autre appli (iPhone) : la personne revient sur
   // la MÊME page, l'écran se lève aussitôt.
-  window.addEventListener("pagehide", function () { quitte = true; });
-  function revenir() { if (quitte && !document.hidden) { quitte = false; lever(); } }
+  window.addEventListener("pagehide", function () { interrompu = quitte = true; cesserEcoute(); });
+  function revenir() {
+    if (document.hidden) interrompu = true;
+    if (quitte && !document.hidden) { quitte = false; lever(); }
+  }
   window.addEventListener("pageshow", revenir);
   document.addEventListener("visibilitychange", revenir);
 })();

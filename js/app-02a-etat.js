@@ -2232,7 +2232,7 @@ function _noterRepriseUserState() {
   try { noterLectureAReprendre("user_state", _repriseUserState); } catch (_e) {}
 }
 
-async function supaLoadUserState() {
+async function supaLoadUserState(ouverture) {
   // Les sorties sans lecture (visiteur, hors ligne) signalent toujours la fin.
   let lectureCourante = () => true;
   try {
@@ -2266,6 +2266,13 @@ async function supaLoadUserState() {
       } catch (e) {}
       return true;
     };
+    // Ce témoin appartient à UN appel de boot. Le booléen retourné décrit une
+    // fusion, pas le succès de la lecture (un état local à jour renvoie false).
+    // Ne jamais réutiliser une lecture échouée, interrompue ou d'un autre compte.
+    function termine(fusion) {
+      if (ouverture && lectureCourante() && ouverture.reutilisable()) ouverture.etatLu = true;
+      return fusion;
+    }
     const { data, error } = await supa.from("user_state").select("data,updated_at").eq("user_id", compteLu).maybeSingle();
     if (!lectureCourante()) return false;
     if (error) {
@@ -2291,7 +2298,7 @@ async function supaLoadUserState() {
       // compte neuf incapable d'écrire son état, pour toujours.
       _restaurationConfirmee(compteLu);
       await supaSaveUserState();
-      return false;
+      return termine(false);
     }
     // ⚠️ VERDICT LU SUR LE BLOB SERVEUR, PAS SUR `state`. « Ce compte a-t-il ses
     // propres passions ? » ne peut pas se lire dans l'état local d'un appareil
@@ -2334,7 +2341,7 @@ async function supaLoadUserState() {
         // La lecture a abouti : l'appareil a vu le compte, il peut écrire.
         _restaurationConfirmee(compteLu);
         await supaSaveUserState();
-        return false;
+        return termine(false);
       }
       // Mémorise le currentProfileId local AVANT l'écrasement (pour le restaurer si valide).
       const localCurrentId = state.user && state.user.currentProfileId;
@@ -2442,13 +2449,13 @@ async function supaLoadUserState() {
       state.onboarded = true;
       window._hydratingState = true;
       try { saveState(); } finally { window._hydratingState = false; }
-      return true;
+      return termine(true);
     }
     // Local plus récent → on pousse vers le serveur. La lecture a abouti et son
     // contenu a été comparé : l'appareil a bien VU le compte.
     _restaurationConfirmee(compteLu);
     await supaSaveUserState();
-    return false;
+    return termine(false);
   } catch (e) {
     if (!lectureCourante()) return false;
     if (estEchecReseau(e)) _noterRepriseUserState();

@@ -103,6 +103,10 @@
     #ecranLancement.el-sombre { background: #1e1b36; }
     #ecranLancement svg { width: 96px; height: 96px; display: block; }
     #ecranLancement.el-fin { opacity: 0; pointer-events: none; transition: opacity 180ms ease-out; }
+    .screen-feed-active #ecranLancement.el-fin { transition-duration: 80ms; }
+    @media (prefers-reduced-motion: reduce) {
+      body #ecranLancement.el-fin, body.screen-feed-active #ecranLancement.el-fin { transition: none; }
+    }
     .passio-locked #ecranLancement { display: none; }
     @keyframes elSecours { to { opacity: 0; visibility: hidden; } }
   </style>
