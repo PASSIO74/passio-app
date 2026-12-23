@@ -6,7 +6,7 @@ const { FauxServeur, ouvrirCompte } = require("./audit-2026-11-parcours-faux-ser
 
 const A = "aaaaaaaa-0000-4000-8000-000000000042";
 const B = "bbbbbbbb-0000-4000-8000-000000000043";
-const date = "2026-01-02T03:04:05.123Z";
+const date = "2026-01-02T03:04:05.123456+00:00";
 test.use({ serviceWorkers: "block", viewport: { width: 390, height: 844 } });
 
 // PostgreSQL peut rendre les clés des objets JSON dans un autre ordre.
@@ -80,6 +80,25 @@ test("même date mais modification locale hors ligne, l'écriture parvient au se
   expect(serveur.t.user_state[0].data.user.profiles[0].bio).toBe("Modifiée hors connexion");
 });
 
+test("une modification faite pendant la lecture du compte est envoyée", async ({ context }) => {
+  const { page, serveur, appels } = await compteSynchronise(context);
+  let modifie = false;
+  await page.route(/supabase\.co\/rest\/v1\/user_state/, async route => {
+    if (!modifie && route.request().method() === "GET") {
+      await page.evaluate(() => {
+        state.user.profiles[0].bio = "Modifiée pendant la lecture";
+        saveState();
+      });
+      modifie = true;
+    }
+    return route.fallback();
+  });
+  expect(await relire(page)).toEqual({ fusion: false, lu: true, sale: false, file: false });
+  expect(modifie).toBe(true);
+  expect(appels()).toEqual(["GET", "POST"]);
+  expect(serveur.t.user_state[0].data.user.profiles[0].bio).toBe("Modifiée pendant la lecture");
+});
+
 test("file existante et POST refusé, la sauvegarde reste à rejouer", async ({ context }) => {
   const { page, serveur, appels } = await compteSynchronise(context);
   serveur.pannes.push({ table: "user_state", methode: "POST", status: 400, fois: 1 });
@@ -111,7 +130,7 @@ test("égalité stricte, identité, horodatage et écritures en vol", async ({ c
       identique: verifier(),
       sansOuverture: _etatDejaSynchronise(null, MY_UID, ligne),
       autreCompte: _etatDejaSynchronise(ouverture, autre, ligne),
-      autreFormat: variante(r => { r.updated_at = r.updated_at.replace("Z", "+00:00"); }),
+      autreFormat: variante(r => { r.updated_at = r.updated_at.replace("+00:00", "Z"); }),
       ordreTableau: variante(r => r.data.user.likedPosts.reverse()),
       champImbrique: variante(r => { r.data.user.profiles[0]._ecriture = "autre"; }),
       sansDonnees: variante(r => { r.data = null; }),
@@ -127,6 +146,19 @@ test("égalité stricte, identité, horodatage et écritures en vol", async ({ c
       resultats.ecritureEnCours = verifier();
     } finally { _savingUserState = ecriture; }
     try {
+      _saveUserStateAgain = true;
+      resultats.aRejouer = verifier();
+    } finally { _saveUserStateAgain = false; }
+    try {
+      window._hydratingState = true;
+      resultats.hydratation = verifier();
+    } finally { window._hydratingState = false; }
+    const cle = _pendingUserStateKey(MY_UID);
+    try {
+      localStorage.setItem(cle, "{}");
+      resultats.enFile = verifier();
+    } finally { localStorage.removeItem(cle); }
+    try {
       _flushingPendingState = true;
       resultats.rejeuEnCours = verifier();
     } finally { _flushingPendingState = false; }
@@ -138,5 +170,6 @@ test("égalité stricte, identité, horodatage et écritures en vol", async ({ c
   }, { ligne: serveur.t.user_state[0], autre: B });
   expect(verdicts).toEqual({ identique: true, sansOuverture: false, autreCompte: false,
     autreFormat: false, ordreTableau: false, champImbrique: false, sansDonnees: false,
-    dateInvalide: false, ecritureEnCours: false, rejeuEnCours: false, bascule: false });
+    dateInvalide: false, ecritureEnCours: false, rejeuEnCours: false, bascule: false,
+    aRejouer: false, hydratation: false, enFile: false });
 });
