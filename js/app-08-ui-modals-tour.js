@@ -10077,7 +10077,7 @@ async function supaLoadPosts(offset = 0, authorId = null, options = {}) {
     complements.parPost.forEach(function (c) { (c.apercus || []).slice(0, FIL_APERCUS_PEINTS).forEach(function (a) { if (a && a.id) idsApercus.push(a.id); }); });
     const [commentProfs, interApercus] = await Promise.all([
       _resolveProfilesByIds(complements.auteursApercus, lectureValide),
-      idsApercus.length ? supaLoadCommentInteractions(idsApercus) : Promise.resolve(null),
+      idsApercus.length ? supaLoadCommentInteractions(idsApercus, lectureValide) : Promise.resolve(null),
     ]);
     if (!lectureValide()) return [];
     memoriserPage();
@@ -10415,10 +10415,11 @@ function _filCompteursErreurPassagere(err, status) {
 var _lecturesGroupeesIndispo = {};
 // La borne de cibles de `interactions_cibles` (migration du 2026-11-22).
 const INTERACTIONS_CIBLES_MAX = 300;
-async function _lectureGroupee(nom, params) {
+async function _lectureGroupee(nom, params, lectureValide) {
   if (_lecturesGroupeesIndispo[nom]) return null;
   var r = null;
   try { r = await supa.rpc(nom, params); } catch (e) { return { data: null, error: { message: String((e && e.message) || e) } }; }
+  if (lectureValide && !lectureValide()) return null;
   if (!r) return { data: null, error: { message: "réponse vide" } };
   if (r.error && !_filCompteursErreurPassagere(r.error, r.status)) {
     _lecturesGroupeesIndispo[nom] = true;
@@ -10753,13 +10754,16 @@ async function supaCommentRemoveReactions(commentId) {
 // rien n'est connu, et l'appelant ne doit rien en conclure. `{}` veut dire « lue,
 // et rien ». Une source illisible n'est pas une source calme : lue comme « aucune
 // épingle », une panne retirait l'épingle de l'écran (RV-38).
-async function supaLoadCommentInteractions(commentIds) {
+async function supaLoadCommentInteractions(commentIds, lectureValide) {
   var out = {};
   var lu = false;
+  let courante;
   try {
     var uniq = [...new Set((commentIds || []).filter(Boolean))];
     if (!uniq.length) return out;
     if (typeof supa === "undefined" || !supa || !window._supaReal) return null;
+    courante = _ciGardeLecture(lectureValide);
+    if (!courante()) return null;
     // `id` et `post_id` (R37, 2026-11-05) : un DELETE temps réel n'apporte que
     // l'identifiant de la ligne ; c'est cette lecture qui permet de savoir ce
     // qu'il retire (`_ciIndexer`, app-04). Sans eux, aucun retrait d'un autre
@@ -10769,9 +10773,11 @@ async function supaLoadCommentInteractions(commentIds) {
     // fonction ne lit que 300 cibles : au-delà, celles qui manqueraient paraîtraient
     // sans interaction — la lecture d'avant prend alors toute la liste.
     var res = uniq.length <= INTERACTIONS_CIBLES_MAX
-      ? await _lectureGroupee("interactions_cibles", { _comment_ids: uniq, _kinds: null, _limite: 1000 })
+      ? await _lectureGroupee("interactions_cibles", { _comment_ids: uniq, _kinds: null, _limite: 1000 }, courante)
       : null;
+    if (!courante()) return null;
     if (!res) res = await supa.from("comment_interactions").select("id,comment_id,post_id,user_id,kind,payload,created_at").in("comment_id", uniq).order("created_at", { ascending: true });
+    if (!courante()) return null;
     if (!res || res.error) {
       try { diagLog("ci_lecture : " + String((res && res.error && (res.error.code || res.error.message)) || "réponse vide")); } catch (_e) {}
       return null;
@@ -10792,18 +10798,18 @@ async function supaLoadCommentInteractions(commentIds) {
       // commentaire, mais par FIL (`supaLireEpingleFil`) — une page de 30 n'en porte
       // qu'une partie. Elles restent indexées ci-dessus (R37).
     });
-    // Résoudre les profils des auteurs d'interactions inconnus localement, sinon
-    // le renderer (userById) affiche « ? » comme pseudo sur les réponses/réactions
-    // reçues d'autres comptes. cacheRemoteProfile (via _resolveProfilesByIds)
-    // alimente state.seed.users → une seule requête, dédupliquée.
-    var unknownIds = [...new Set((res.data || []).map(function(r){ return r.user_id; }))]
+    // Partir des réponses retenues, pas des lignes brutes : les compteurs,
+    // épingles et retraits n'affichent pas le profil de l'auteur.
+    const auteurs = new Set();
+    for (const c of Object.values(out)) for (const reponse of c.replies) auteurs.add(reponse.authorId);
+    var unknownIds = [...auteurs]
       .filter(function(id){ return id && id !== MY_UID && !(typeof userById === "function" && userById(id)); });
-    if (unknownIds.length) await _resolveProfilesByIds(unknownIds);
+    if (unknownIds.length) await _resolveProfilesByIds(unknownIds, courante);
   } catch(e) {
     try { diagLog("ci_lecture : " + (e && e.message)); } catch (_e) {}
     if (!lu) return null;
   }
-  return out;
+  return courante() ? out : null;
 }
 // #11 épingle (RV-38) : les lignes « pin » du PROPRIÉTAIRE du fil, DANS ce fil, de
 // la plus récente à la plus ancienne — la règle (`_epingleDesLignes`, app-04) ne
@@ -10815,9 +10821,11 @@ const EPINGLE_LIGNES_MAX = 50;
 async function supaLireEpingleFil(fil, proprio) {
   if (!fil || !proprio || typeof supa === "undefined" || !supa || !window._supaReal) return null;
   try {
+    const courante = _ciGardeLecture();
     var res = await supa.from("comment_interactions").select("id,comment_id,post_id,user_id,kind,payload,created_at")
       .eq("post_id", fil).eq("kind", "pin").eq("user_id", proprio)
       .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(EPINGLE_LIGNES_MAX);
+    if (!courante()) return null;
     if (!res || res.error) {
       try { diagLog("epingle_lecture : " + String((res && res.error && (res.error.code || res.error.message)) || "réponse vide")); } catch (_e) {}
       return null;
@@ -10839,12 +10847,15 @@ async function supaLireEpingleFil(fil, proprio) {
 async function supaLireCommentaire(postId, commentId) {
   if (!postId || !commentId || typeof supa === "undefined" || !supa || !window._supaReal) return null;
   try {
+    const courante = _ciGardeLecture();
     const { data, error } = await supa.from("post_comments").select("id, post_id, author_id, content, created_at")
       .eq("id", commentId).eq("post_id", postId).limit(1);
+    if (!courante()) return null;
     if (error) { try { diagLog("commentaire_lecture : " + (error.code || error.message)); } catch (_e) {} return null; }
     const r = (data || [])[0];
     if (!r) return false;
-    const profs = await _resolveProfilesByIds([r.author_id]);
+    const profs = await _resolveProfilesByIds([r.author_id], courante);
+    if (!courante()) return null;
     const p = profs[r.author_id] || {};
     return { id: r.id, authorId: r.author_id, authorName: p.username || "Passionné", authorEmoji: p.emoji || "✨",
       content: r.content, text: r.content || "", createdAt: supaTs(r.created_at), fromSupabase: true };
@@ -10868,12 +10879,14 @@ async function hydrateCommentInteractions(post, opts) {
   var lues = false;
   try {
     if (!post || !Array.isArray(post.comments) || !post.comments.length) return false;
+    const courante = _ciGardeLecture();
     var ids = post.comments.map(function(c){ return c.id; });
     if (post.id && !(opts && opts.epingle === false) && typeof _lireEpingleFil === "function") {
       var apresInteractions = new Promise(function (r) { finInteractions = r; });
       _lireEpingleFil(post.id, apresInteractions);
     }
     var map = await supaLoadCommentInteractions(ids);
+    if (!courante()) return false;
     // Rendu à l'appelant (2026-11-09) : `true` seulement si les interactions ont
     // été LUES — une relecture qui échoue garde ce qu'elle avait
     // (`_relireDiscussionPublication`, app-04). Les autres appelants l'ignorent.
@@ -10895,6 +10908,7 @@ async function hydrateCommentInteractions(post, opts) {
     post.comments.forEach(function(c){ (c.replies || []).forEach(function(r){ if (r && r.id) replyIds.push(r.id); }); });
     if (replyIds.length) {
       var rmap = await supaLoadCommentInteractions(replyIds);
+      if (!courante()) return false;
       if (rmap) post.comments.forEach(function(c){
         (c.replies || []).forEach(function(r){
           var ri = rmap[r.id]; if (!ri) return;
@@ -11953,21 +11967,32 @@ let _lectureListeSorties = null;
 
 function lectureListeSortiesConfirmee() {
   return navigator.onLine !== false && _lectureListeSorties !== null &&
-    _lectureListeSorties.etat === state && _lectureListeSorties.compte === MY_UID;
+    _lectureListeSorties.session.actuelle();
 }
 
 // Avis « liste peut-être pas à jour » (2026-11-27) : posé en tête de la liste
 // quand la dernière lecture a échoué, l'écran étant affiché et le réseau
 // annoncé présent ; reposé par `renderIRL` tant que l'échec dure. Pas de toast :
 // la relecture part aussi au retour au premier plan, il se répéterait.
-let _lectureSortiesEnEchec = false;
+let _lectureSortiesEnEchec = null;
+function retirerAvisLectureSorties() {
+  _lectureSortiesEnEchec = null;
+  document.getElementById("irlAvisLecture")?.remove();
+}
+function reessayerLectureSorties() {
+  if (!_lectureSortiesEnEchec?.session.actuelle() || navigator.onLine === false || !_irlEcranVisible()) return;
+  // Le démarrage différé peut déjà relire sous l'avis. Seul un appui sur
+  // « Réessayer » réserve une relance, même si on appuie plusieurs fois.
+  if (_evenementsLectureEnVol) _lectureSortiesEnEchec.reessayer = true;
+  else rafraichirEvenements(true);
+}
 function avisLectureSortiesEchec() {
   const liste = document.getElementById("eventList");
-  if (!_lectureSortiesEnEchec || !liste || navigator.onLine === false || !_irlEcranVisible()) return;
+  if (!_lectureSortiesEnEchec?.session.actuelle() || !liste || navigator.onLine === false || !_irlEcranVisible()) return;
   if (liste.querySelector("#irlAvisLecture")) return;
   liste.insertAdjacentHTML("afterbegin",
     '<div class="irl-avis-exemples" id="irlAvisLecture" role="status"><p>La liste n\'a pas pu être mise à jour.</p>'
-    + '<button type="button" class="btn ghost" onclick="rafraichirEvenements(true)">Réessayer</button></div>');
+    + '<button type="button" class="btn ghost" onclick="reessayerLectureSorties()">Réessayer</button></div>');
 }
 
 function retirerAvisSortiesExemples() {
@@ -11991,20 +12016,21 @@ async function rafraichirEvenements(force, apresLecture) {
   if (_evenementsLectureEnVol) return false;
   const pas = (typeof delaiDeleste === "function") ? delaiDeleste(EVENEMENTS_RAFRAICHIR_MS) : EVENEMENTS_RAFRAICHIR_MS;
   if (!force && Date.now() - _evenementsLusA < pas) return false;
+  // La session distingue aussi un aller-retour A → B → A avec le même état.
+  const lecture = { etat: state, compte: MY_UID, session: passioParticipation() };
+  let reessayer = false;
   _evenementsLectureEnVol = true;
   _evenementsLusA = Date.now();
-  const lecture = { etat: state, compte: MY_UID };
   retirerAvisSortiesExemples();
   try {
     const evs = await supaLoadEvents(null, null, true);
-    if (lecture.etat !== state || lecture.compte !== MY_UID) return false;
+    if (!lecture.session.actuelle()) return false;
     let change = fusionnerEvenementsServeur(evs);
     try { if (await _rafraichirMesReponses(lecture)) change = true; }
     catch (e) { if (typeof diagLog === "function") diagLog("mes réponses : relecture — " + (e && e.message)); }
-    if (lecture.etat !== state || lecture.compte !== MY_UID) return false;
+    if (!lecture.session.actuelle()) return false;
     _lectureListeSorties = lecture;
-    _lectureSortiesEnEchec = false;
-    document.getElementById("irlAvisLecture")?.remove();
+    retirerAvisLectureSorties();
     if (evs && evs.length && typeof apresLecture === "function") apresLecture(evs);
     const irl = document.getElementById("screen-irl");
     if (irl && irl.classList.contains("active")) {
@@ -12026,17 +12052,21 @@ async function rafraichirEvenements(force, apresLecture) {
     // les seuls exemples, sans même leur avis) sans rien dire, et l'horodatage
     // posé AVANT la lecture interdisait toute relecture pendant 60 s. On relit
     // à la prochaine entrée, et l'écran le dit, avec de quoi réessayer.
-    if (lecture.etat === state && lecture.compte === MY_UID) {
+    if (lecture.session.actuelle()) {
       _evenementsLusA = 0;
-      _lectureSortiesEnEchec = true;
+      reessayer = _lectureSortiesEnEchec?.session === lecture.session && _lectureSortiesEnEchec.reessayer;
+      _lectureSortiesEnEchec = lecture;
       avisLectureSortiesEchec();
     }
     return false;
   } finally {
     _evenementsLectureEnVol = false;
+    if (_lectureSortiesEnEchec && !_lectureSortiesEnEchec.session.actuelle()) retirerAvisLectureSorties();
     if (_relireSortiesApresReconnexion) {
       _relireSortiesApresReconnexion = false;
       if (navigator.onLine && _irlEcranVisible() && !lectureListeSortiesConfirmee()) rafraichirEvenements(true);
+    } else if (reessayer && navigator.onLine !== false && _irlEcranVisible()) {
+      rafraichirEvenements(true);
     }
   }
 }
@@ -15669,9 +15699,9 @@ async function _rafraichirMesReponses(lecture) {
   };
   const avant = signature();
   const map = await supaLoadMyRsvps();
-  if (!map || lecture.etat !== state || lecture.compte !== MY_UID) return false;
+  if (!map || !lecture.session.actuelle()) return false;
   const sure = await _sessionEstMoi();   // remplacer n'est sûr que sous la session de ce compte (ETAT-08)
-  if (lecture.etat !== state || lecture.compte !== MY_UID) return false;
+  if (!lecture.session.actuelle()) return false;
   if (!_fusionnerRsvpServeur(map, sure) || signature() === avant) return false;
   saveState();
   return true;

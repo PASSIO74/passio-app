@@ -35,6 +35,125 @@ async function lireCatalogue(page, reponse) {
   }, reponse);
 }
 
+// L'avis de la panne reste visible pendant une autre lecture (par exemple
+// celle du démarrage différé). Seule cette lecture est retenue par le banc.
+async function lectureSousAvis(page) {
+  await ouvrirSorties(page);
+  await lireCatalogue(page, { data: null, error: { message: "Lecture indisponible" } });
+  const bouton = page.locator("#irlAvisLecture").getByRole("button", { name: "Réessayer" });
+  await expect(bouton).toBeVisible();
+  await page.evaluate(() => {
+    const charger = window.supaLoadEvents;
+    window.lecturesCatalogue = 0;
+    window.supaLoadEvents = (...args) => {
+      const retour = charger(...args);
+      if (args[0] === null && args[1] === null && args[2] === true) {
+        window.lecturesCatalogue++;
+        window.retourCatalogue = retour;
+      }
+      return retour;
+    };
+    window.reponseCatalogue = new Promise(res => { window.terminerCatalogue = res; });
+    window.lectureEnCours = rafraichirEvenements(true);
+  });
+  return bouton;
+}
+
+test("Réessayer pendant la lecture du catalogue ne perd pas le clic et regroupe les appuis", async ({ page }) => {
+  const bouton = await lectureSousAvis(page);
+  await bouton.click();
+  await bouton.click();
+  expect(await page.evaluate(() => window.lecturesCatalogue)).toBe(1);
+  await page.evaluate(() => {
+    window.reponseCatalogue = Promise.resolve({ data: [], error: null });
+    window.terminerCatalogue({ data: null, error: { message: "Panne en cours" } });
+    return window.lectureEnCours;
+  });
+  await expect(page.locator("#irlAvisLecture")).toHaveCount(0);
+  expect(await page.evaluate(() => window.lecturesCatalogue)).toBe(2);
+});
+
+test("en panne persistante, Réessayer s'arrête après la relance et laisse l'avis visible", async ({ page }) => {
+  const bouton = await lectureSousAvis(page);
+  await bouton.click();
+  await bouton.click();
+  await page.evaluate(() => {
+    window.reponseCatalogue = new Promise(res => { window.terminerRelance = res; });
+    window.terminerCatalogue({ data: null, error: { message: "Panne en cours" } });
+    return window.lectureEnCours;
+  });
+  expect(await page.evaluate(() => window.lecturesCatalogue)).toBe(2);
+  await page.evaluate(() => {
+    // Une troisième lecture, indue, réussirait et ferait disparaître l'avis.
+    window.reponseCatalogue = Promise.resolve({ data: [], error: null });
+    window.terminerRelance({ data: null, error: { message: "Toujours en panne" } });
+  });
+  await page.waitForFunction(() => !_evenementsLectureEnVol);
+  expect(await page.evaluate(() => window.lecturesCatalogue)).toBe(2);
+  await expect(bouton).toBeVisible();
+});
+
+test("la déconnexion retire l'avis du compte sans attendre le rechargement", async ({ page }) => {
+  await ouvrirSorties(page);
+  await page.evaluate(() => { MY_UID = "aaaaaaaa-0000-4000-8000-000000000031"; });
+  await lireCatalogue(page, { data: null, error: { message: "Catalogue indisponible" } });
+  await expect(page.locator("#irlAvisLecture")).toBeVisible();
+  const apres = await page.evaluate(async () => {
+    const compte = MY_UID, session = passioParticipation();
+    await purgeAccountScopedData();
+    // Revenir au même identifiant sans créer de session ici. Seule la purge
+    // réelle a pu invalider la précédente pendant l'absence du compte.
+    const apresPurge = MY_UID;
+    MY_UID = compte;
+    const active = session.actuelle();
+    MY_UID = apresPurge;
+    return { active, avis: !!document.querySelector("#irlAvisLecture") };
+  });
+  expect(apres).toEqual({ active: false, avis: false });
+});
+
+for (const cas of [
+  { nom: "succès sans changement", succes: true },
+  { nom: "appel forcé sans clic", sansClic: true },
+  { nom: "départ de l'écran", quitter: true },
+  { nom: "changement de compte", autreCompte: true },
+  { nom: "remplacement de la session", allerRetour: true },
+  { nom: "retour tardif de l'ancienne session", allerRetour: true, sortieTardive: true },
+]) {
+  test("aucune relecture inutile du catalogue après " + cas.nom, async ({ page }) => {
+    const bouton = await lectureSousAvis(page);
+    if (cas.sansClic) await page.evaluate(() => rafraichirEvenements(true));
+    else await bouton.click();
+    await page.evaluate(async cas => {
+      if (cas.quitter) goTo("feed");
+      if (cas.autreCompte || cas.allerRetour) {
+        const precedent = MY_UID;
+        MY_UID = "autre_compte";
+        passioParticipation();
+        if (cas.allerRetour) {
+          MY_UID = precedent;
+          passioParticipation();
+        }
+      }
+      window.reponseCatalogue = Promise.resolve({ data: [], error: null });
+      if (cas.sortieTardive) {
+        window.terminerCatalogue({ data: [{ id: "ev-ancienne-session", title: "Atelier",
+          date_at: new Date(Date.now() + 86400000).toISOString() }], error: null });
+      } else if (cas.succes) window.terminerCatalogue({ data: [], error: null });
+      else window.terminerCatalogue({ data: null, error: { message: "Panne en cours" } });
+      await window.lectureEnCours;
+    }, cas);
+    expect(await page.evaluate(() => window.lecturesCatalogue)).toBe(1);
+    if (cas.sansClic) await expect(bouton).toBeVisible();
+    else if (!cas.quitter) await expect(page.locator("#irlAvisLecture")).toHaveCount(0);
+    if (cas.sortieTardive) {
+      expect(await page.evaluate(async () => (await window.retourCatalogue).map(ev => ev.id))).toEqual(["ev-ancienne-session"]);
+      expect(await page.evaluate(() => state.seed.events.some(ev => ev.id === "ev-ancienne-session"))).toBe(false);
+      expect(await page.evaluate(() => lectureListeSortiesConfirmee())).toBe(false);
+    }
+  });
+}
+
 test("la recherche qui ne garde que des exemples peut révéler une vraie sortie", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 });
   await ouvrirSorties(page, [{ id: "sortie_locale", title: "Balade du dimanche" }]);
