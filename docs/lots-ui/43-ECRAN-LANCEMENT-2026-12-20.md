@@ -25,6 +25,14 @@ Benjamin, 14 h 16 : « Il y a encore quelques bugs au premier démarrage ». Les
 - `supaInit` lit les stories en même temps que les publications, au lieu de 2 s après : même nombre de requêtes.
 - Au-delà de la borne (réseau très lent), les exemples s'affichent et le vrai fil les remplace, comme avant.
 
+## Photos du fil à l’ouverture du 23 décembre 2026
+
+Sur un écran de 390 px, le chargement de la page suivante remplaçait une photo de 640 × 320 par un pixel transparent pendant une trame. Sa hauteur passait de 195 à 390 px puis revenait à 195 px. Le fil récupère désormais la photo directement en mémoire dans la session courante. Une nouvelle adresse de photo déclenche un rendu même si les compteurs restent identiques.
+
+Si la première photo protégée est encore en cours de chargement après 340 ms, l’écran de lancement utilise le temps restant sur les 2,5 s prévues pour le fil, dans la limite de 6 s depuis la navigation. Le décodage de la photo permet de lever le logo dès le rendu suivant. Une image signalée indisponible au moment de ce contrôle ne prolonge pas l’attente.
+
+Les tests de `ecran-lancement`, `fil-reel-dabord` et `medias-proteges-client` couvrent le délai, la stabilité des dimensions, le changement de photo et le retrait au changement de compte.
+
 ## Invariants
 
 - Il se lève TOUJOURS : `PassioLancement.pret()` (app-09), borne de 6 s (réseau lent : on montre le fil en chargement), animation CSS de secours à 12 s si aucun script ne tourne.

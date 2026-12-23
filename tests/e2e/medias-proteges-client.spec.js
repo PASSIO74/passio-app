@@ -1,9 +1,9 @@
 const {test,expect}=require('@playwright/test');
 const {localMediaServer}=require('./medias-proteges-local.cjs');
-const {projetSupabaseVide}=require('./app-helper');
+const {sansDonneesDistantes}=require('./app-helper');
 // ISOLATION: fixture HTTP loopback dediee, aucune app complete ni Supabase distant ; vrai SW/namespace/handler.
 // La garde standard protège aussi les onglets/frames et un départ de page imprévu.
-test.beforeEach(async({page})=>{await projetSupabaseVide(page);});
+test.beforeEach(async({page})=>{await sansDonneesDistantes(page);});
 test.describe('medias proteges client synthetique',()=>{
   let srv;
   test.beforeEach(async({context,page})=>{
@@ -48,7 +48,7 @@ test.describe('medias proteges client synthetique',()=>{
   // Contre-revue du 2026-12-12 : chaque coupure est éprouvée SEULE (le drapeau local étant levé), et le témoin repart.
   for(const [nom,pose] of [['window.PASSIO_REVEIL_MEDIAS=false',()=>{window.PASSIO_REVEIL_MEDIAS=false;}],['hors ligne',()=>{Object.defineProperty(Navigator.prototype,'onLine',{get:()=>false,configurable:true});}],['delestage',()=>{window.__delestageNiveau=()=>1;}]]){
     test('reveil du courtier : rien ne part — '+nom,async({browser})=>{
-      const compter=async(script)=>{const ctx=await browser.newContext(),p=await ctx.newPage(),vus=[];await projetSupabaseVide(p);
+      const compter=async(script)=>{const ctx=await browser.newContext(),p=await ctx.newPage(),vus=[];await sansDonneesDistantes(p);
         await ctx.route('**/*',route=>new URL(route.request().url()).origin===srv.origin?route.continue():route.abort());
         p.on('request',r=>{if(new URL(r.url()).pathname==='/private-media/capabilities')vus.push(r.method());});
         if(script)await p.addInitScript(script);
@@ -406,6 +406,31 @@ test.describe('medias proteges client synthetique',()=>{
     await page.evaluate(id=>login(id),srv.B);
     expect(await page.locator('#image-fil').getAttribute('src')).toBeNull();
     expect(await page.locator('#image-fiche').getAttribute('src')).toBeNull();
+  });
+
+  test('photo du fil : le repeint réutilise la même image et le changement de compte la retire', async ({page}) => {
+    const url = path(srv.A);
+    await page.evaluate(url => {
+      document.querySelector('#content').innerHTML = '<div id="feedList"><div class="post-media"><img></div></div>';
+      passioMediaProteges.poserImage(document.querySelector('#feedList img'), url);
+    }, url);
+    const photo = page.locator('#feedList img');
+    await expect(photo).toHaveAttribute('src', /^blob:/);
+    const premiere = await photo.getAttribute('src');
+    const demandes = () => srv.events.filter(e => e.kind === 'bytes').length;
+    const avant = demandes();
+    const src = await photo.evaluate(async (img, url) => {
+      const neuve = document.createElement('img');
+      neuve.setAttribute('data-pmp-src', url);
+      img.replaceWith(neuve);
+      await new Promise(requestAnimationFrame);
+      return neuve.getAttribute('src');
+    }, url);
+    expect(src).toBe(premiere);
+    expect(demandes()).toBe(avant);
+    await page.evaluate(id => login(id), srv.B);
+    expect(await photo.getAttribute('src')).toBeNull();
+    expect(await photo.getAttribute('data-pmp-src')).toBeNull();
   });
 
   test('nouveau worker, client vivant : aucun ancien bearer partage ou rendu conserve',async({page})=>{

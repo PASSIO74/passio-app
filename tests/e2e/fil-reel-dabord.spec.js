@@ -132,6 +132,63 @@ test("⑥ des exemples à l'écran vont chercher les publications réelles plus 
   expect(ordre.indexOf("5d0c1f7e-0000-4000-8000-0000000000b1"), "et AU-DESSUS des exemples").toBeLessThan(sep);
 });
 
+test("la page suivante ne fait pas clignoter la photo déjà visible du fil", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await poser(page);
+  const png = await page.evaluate(() => {
+    const c = document.createElement("canvas");
+    c.width = 640; c.height = 320;
+    c.getContext("2d").fillRect(0, 0, c.width, c.height);
+    return c.toDataURL().split(",")[1];
+  });
+  await page.route("**/private-media/posts/**", route => route.fulfill({
+    body: Buffer.from(png, "base64"), contentType: "image/png", headers: { "cache-control": "no-store" },
+  }));
+  await page.evaluate(() => {
+    const p = state.supabasePosts[0];
+    p.type = "photo";
+    p.image = "https://media.passio.invalid/private-media/posts/" + p.id + "/00000000-0000-4000-8000-000000000001/original";
+    window._feedServerMayHaveMore = true;
+    window.supaLoadPosts = () => new Promise(resolve => {
+      window.__pageSuivante = () => {
+        window._feedServerMayHaveMore = false;
+        resolve([{ ...p, id: "page_2", createdAt: p.createdAt - 86400000 * 2, type: "text", image: null }]);
+      };
+    });
+    goTo("feed");
+    renderFeed();
+  });
+  const photo = page.locator('#feedList > .post[data-postid="' + REEL_1 + '"] .post-media img');
+  await expect(photo).toHaveJSProperty("naturalWidth", 640);
+  await page.waitForFunction(() => !!window.__pageSuivante);
+  const releve = await photo.evaluate(async img => {
+    await img.decode();
+    const hauteur = img.offsetHeight;
+    const src = img.currentSrc;
+    const lire = () => document.querySelector("#feedList > .post .post-media img");
+    let intacte = true;
+    window.__pageSuivante();
+    do {
+      await new Promise(requestAnimationFrame);
+      const vue = lire();
+      if (!vue || vue.currentSrc !== src || vue.naturalWidth !== 640 || vue.offsetHeight !== hauteur) intacte = false;
+    } while (!document.querySelector('#feedList > .post[data-postid="page_2"]'));
+    return { intacte, hauteur, chargee: src.startsWith("blob:") };
+  });
+  expect(releve.hauteur).toBeGreaterThan(0);
+  expect(releve.chargee).toBe(true);
+  expect(releve.intacte, "aucun retour au pixel transparent 1 × 1 pendant le rendu").toBe(true);
+
+  // Le serveur peut aussi remplacer la photo sans changer l'identifiant ni les compteurs.
+  await page.evaluate(() => {
+    const p = state.supabasePosts[0];
+    p.image = p.image.replace("000000000001/original", "000000000002/original");
+    renderFeed();
+  });
+  await expect(photo).toHaveAttribute("data-pmp-src", /000000000002\/original$/);
+  await expect(photo).toHaveJSProperty("naturalWidth", 640);
+});
+
 test("⑦ les passions précises des exemples sont nommées, et recopiées du référentiel", async ({ page }) => {
   await bootOnboarded(page, null, 1, {});
   const r = await page.evaluate(() => {
