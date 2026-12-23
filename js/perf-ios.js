@@ -217,24 +217,29 @@
   // mesure. On n'échantillonne que tant que l'utilisateur fait défiler, et on
   // laisse une courte marge entre deux événements. La période immobile en fin
   // de geste ne doit ni gonfler les FPS ni entretenir une boucle de rendu.
-  var scrolling = false, tScroll = 0, tLastFrame = 0, tLastScrollEvt = 0;
+  var scrolling = false, dureeGeste = 0, tLastFrame = 0, tLastScrollEvt = 0;
   var rafScroll = null, deplace = false, finGeste = 0, imagesGeste = 0, saccadesGeste = 0;
   var trameEnAttente = 0, nbGestes = 0, duree = 0, images = 0, saccades = 0;
+  var ecranLot = "";
+  function viderLot() { nbGestes = duree = images = saccades = 0; }
   function terminerGeste(sortie) {
     if (scrolling) {
       scrolling = false;
       if (rafScroll !== null && W.cancelAnimationFrame) W.cancelAnimationFrame(rafScroll);
       rafScroll = null;
-      if (finGeste > tScroll) {
+      if (dureeGeste > 0) {
         nbGestes++;
-        duree += finGeste - tScroll;
+        duree += dureeGeste;
         images += imagesGeste;
         saccades += saccadesGeste;
       }
     }
     // Grouper les gestes brefs sans leurs pauses. Avant de quitter, sauver
     // aussi un lot incomplet, sauf si l'intervalle est trop court pour un taux.
-    if (duree < 400 && !(sortie && duree >= 100)) return;
+    if (duree < 400 && !(sortie && duree >= 100)) {
+      if (sortie) viderLot();
+      return false;
+    }
     // N images donnent N - 1 intervalles par geste. Le premier rAF peut
     // tomber immédiatement après le scroll, surtout à haute fréquence.
     var fps = Math.round(((images - nbGestes) / duree) * 1000);
@@ -244,12 +249,19 @@
     if (nbGestes === 1) meta.jank_geste = saccades;
     else meta.jank_lot = saccades;
     emit("ios_scroll_fps", fps, meta);
-    nbGestes = duree = images = saccades = 0;
+    viderLot();
+    return true;
   }
   function trameMobile(t, delta) {
-    if (!imagesGeste) tScroll = t;
     finGeste = t;
     imagesGeste++;
+    // Le premier délai n'est pas un intervalle entre images. Conserver un
+    // départ lent à part. Exclure aussi la durée des trames sans mouvement.
+    if (imagesGeste === 1) {
+      if (delta > 50) record("scroll_start_ms", delta);
+      return;
+    }
+    dureeGeste += delta;
     if (delta > 50) { bump("jank_n"); saccadesGeste++; }
     if (delta > 16.7) record("frame_ms", delta);
   }
@@ -275,7 +287,14 @@
   }
   function onScroll() {
     if (document.hidden || !W.requestAnimationFrame) return;
-    tLastScrollEvt = now();
+    var t = now();
+    // Le hash reste en mémoire uniquement, il n'entre jamais dans la mesure.
+    // Deux écrans ou une pause de cinq secondes séparent toujours les lots.
+    var ecran = W.location ? W.location.hash : "";
+    if ((scrolling || nbGestes) && (ecran !== ecranLot || (!scrolling && t - tLastScrollEvt >= 5000))) {
+      terminerGeste(true);
+    }
+    tLastScrollEvt = t;
     if (scrolling && trameEnAttente && tLastScrollEvt - tLastFrame <= 50) {
       // Plusieurs événements peuvent confirmer la même image.
       if (finGeste !== tLastFrame) trameMobile(tLastFrame, trameEnAttente);
@@ -283,8 +302,9 @@
     }
     deplace = true;
     if (scrolling) return;
-    finGeste = imagesGeste = saccadesGeste = trameEnAttente = 0;
-    scrolling = true; tScroll = tLastFrame = tLastScrollEvt;
+    ecranLot = ecran;
+    finGeste = dureeGeste = imagesGeste = saccadesGeste = trameEnAttente = 0;
+    scrolling = true; tLastFrame = tLastScrollEvt;
     rafScroll = W.requestAnimationFrame(frameTick);
   }
   (function attachScroll() {
@@ -299,8 +319,9 @@
     // capture:true — les événements `scroll` des conteneurs internes ne bouillonnent
     // pas ; seule la phase de capture sur `document` les voit tous.
     document.addEventListener("scroll", onScroll, opts || true);
-    document.addEventListener("visibilitychange", function () { if (document.hidden) terminerGeste(true); });
-    W.addEventListener("pagehide", function () { terminerGeste(true); });
+    // Publication AVANT le flush de telemetry.js, même en session courte
+    // où la photo de passage en arrière-plan ne part pas encore.
+    document.addEventListener("visibilitychange", function () { if (document.hidden) terminerGeste(true); }, true);
   })();
 
   // ─── Contexte : volume DOM, mémoire, connexion ─────────────────────────────
@@ -627,7 +648,10 @@
   // Dernière photo avant la fermeture : c'est la session la plus longue qui porte
   // les p99 intéressants, et c'est justement celle qu'on perdrait sans ceci.
   W.addEventListener("pagehide", function () {
-    try { if (photo("exit") && W.tel && W.tel.flush) W.tel.flush({ keepalive: true }); } catch (e) {}
+    // L'écouteur de telemetry.js est déjà passé. Un lot final de gestes
+    // doit être envoyé même si la photo est suspendue sous pression.
+    var dernierLot = terminerGeste(true);
+    try { if ((photo("exit") || dernierLot) && W.tel && W.tel.flush) W.tel.flush({ keepalive: true }); } catch (e) {}
   });
   // Passage en arrière-plan : sur mobile, c'est souvent la DERNIÈRE occasion —
   // le système tue l'onglet masqué sans `pagehide`. Puisque la photo périodique

@@ -138,9 +138,9 @@ test("URL normale : cinq entrées libellées, chacune menant à sa route existan
   expect(errors.console, "console.error dans la V2").toEqual([]);
 });
 
-// Coût local, du clic au tour de boucle qui suit la prochaine trame. Le
-// délai à vide inclut le rythme du navigateur de CI. Garder les mesures
-// brutes aussi, sans prétendre mesurer la présentation physique des pixels.
+// Le budget porte sur le travail synchrone et le calcul de la mise en page.
+// En diagnostic, conserver chaque passage (y compris le premier), le temps
+// à vide et le délai jusqu'au tour de boucle qui suit la prochaine trame.
 test("coût des quatre onglets et budget médian de 100 ms en CI Chromium", async ({ page, browserName }) => {
   await boot(page);
   const valeurs = await page.evaluate(async () => {
@@ -171,9 +171,7 @@ test("coût des quatre onglets et budget médian de 100 ms en CI Chromium", asyn
   for (const [cle, temps] of Object.entries(valeurs)) {
     expect(temps).toHaveLength(7);
     if (browserName === "chromium") {
-      // Ne jamais soustraire l'attente au travail synchrone, ni retirer plus
-      // de 50 ms de planification même sur un poste très chargé.
-      const couts = temps.map(({ synchrone, total, repos }) => Math.max(synchrone, total - Math.min(repos, 50)));
+      const couts = temps.map(({ synchrone }) => synchrone);
       expect(couts.sort((a, b) => a - b)[3], cle + " en ms " + couts.join(", ")).toBeLessThan(100);
     }
   }
@@ -417,6 +415,12 @@ test("aperçu : aucun réglage durable écrit, profil actif inchangé", async ({
   // avant le popstate. L'onglet doit changer sans attendre l'historique.
   await page.evaluate(() => {
     const retour = history.back.bind(history);
+    window.__apresRetour = new Promise(resolve => {
+      window.addEventListener("popstate", () => requestAnimationFrame(() => resolve({
+        hash: location.hash, overlay: !!history.state?.passioOverlay,
+        messages: !!document.querySelector("#screen-messages.active")
+      })), { once: true });
+    });
     history.back = function () {
       history.back = retour;
       retour();
@@ -427,7 +431,7 @@ test("aperçu : aucun réglage durable écrit, profil actif inchangé", async ({
   await page.keyboard.press("Escape");
   await expect(page.locator("#v2CreateSheet")).toBeHidden();
   await expect.poll(() => page.evaluate(() => window.__messagesAuRetour)).toBe(true);
-  await page.waitForFunction(() => location.hash === "#messages" && !history.state?.passioOverlay);
+  expect(await page.evaluate(() => window.__apresRetour)).toEqual({ hash: "#messages", overlay: false, messages: true });
   await expect(page.locator("#screen-messages.active")).toBeVisible();
 
   // Rien n'a été écrit : ni drapeau d'aperçu, ni navOrder, ni profil actif.

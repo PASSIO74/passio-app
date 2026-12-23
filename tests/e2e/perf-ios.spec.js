@@ -69,11 +69,12 @@ test("défilement mesuré sans les trames immobiles ni le temps passé en arriè
     geste(50);
     window.dispatchEvent(new Event("pagehide"));
     return { repos, cache, fin: avancer(150), lente: PassioPerf.stats("frame_ms").mx,
+      depart: PassioPerf.stats("scroll_start_ms").mx,
       version: tel._queue().find(e => e.action === "ios_stat_scroll_fps")?.meta.mesure,
       mesures: releves().map(({ duration_ms, meta: m }) => [duration_ms, m.dur_ms, m.jank_geste, m.jank_n, m.mesure]) };
   });
-  expect(r).toEqual({ repos: 0, cache: 0, fin: 0, version: 2,
-    mesures: [[17, 540, 10, 10, 2], [22, 405, 0, 10, 2], [20, 450, 0, 10, 2]], lente: 60 });
+  expect(r).toEqual({ repos: 0, cache: 0, fin: 0, version: 2, depart: 60,
+    mesures: [[17, 540, 9, 9, 2], [22, 405, 0, 9, 2], [20, 450, 0, 9, 2]], lente: 60 });
 });
 
 test("la saccade de 200 ms compte une fois, que le mouvement précède ou suive la trame", async ({ page }) => {
@@ -113,6 +114,53 @@ test("les gestes brefs sont groupés sans leurs pauses et le dernier lot part à
       [duration_ms, m.dur_ms, m.gestes, m.jank_lot ?? m.jank_geste, m.jank_n]) };
   });
   expect(r).toEqual({ fin: 0, mesures: [[50, 400, 4, 0, 0], [40, 125, 1, 0, 0]] });
+});
+
+test("une pause ou un changement d’écran sépare les lots et un défilement lent exclut les intervalles immobiles", async ({ page }) => {
+  await bancDefilement(page);
+  const mesures = await page.evaluate(() => {
+    geste(20, 6);
+    avancer(200);
+    avancer(16);
+    avancer(60000);
+    geste(25, 6);
+    history.replaceState(null, "", "#messages");
+    geste(20, 1);
+    for (let i = 0; i < 20; i++) {
+      avancer(20); // le contenu ne bouge qu'une trame sur deux
+      geste(20, 1);
+    }
+    window.dispatchEvent(new Event("pagehide"));
+    return releves().map(({ duration_ms, meta: m }) => [duration_ms, m.dur_ms, m.gestes]);
+  });
+  expect(mesures).toEqual([[50, 100, 1], [40, 125, 1], [50, 400, 1]]);
+});
+
+test("les derniers gestes partent en keepalive au masquage et à la fermeture même sans photo", async ({ page }) => {
+  await bancDefilement(page);
+  const durees = await page.evaluate(async () => {
+    const sorties = [];
+    window.delestageFacteur = () => 2; // la photo de sortie est suspendue
+    window.PASSIO_SUPABASE = { url: location.origin, anon: "factice" };
+    window.fetch = async (url, opts) => {
+      if (url.endsWith("/rest/v1/telemetry_events") && opts.keepalive) {
+        for (const e of JSON.parse(opts.body)) {
+          if (e.action === "ios_scroll_fps") sorties.push(e.meta.dur_ms);
+        }
+      }
+      return new Response("[]", { status: 201 });
+    };
+    geste(20, 6);
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const auMasquage = sorties.slice();
+    Object.defineProperty(document, "hidden", { value: false });
+    geste(25, 6);
+    window.dispatchEvent(new Event("pagehide"));
+    return [auMasquage, sorties];
+  });
+  expect(durees).toEqual([[100], [100, 125]]);
 });
 
 // Intercepte les lots de télémétrie AVANT la base : il n'existe qu'une seule
