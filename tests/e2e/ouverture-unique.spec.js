@@ -21,7 +21,10 @@ for (const [ancre, lent] of [["", false], ["#messages", false], ["", true]]) {
           await page.route(/supabase\.co\/rest\/v1\/user_state/, async route => {
             if (!retard && route.request().method() === "GET") {
               retard = true;
-              await new Promise(resolve => setTimeout(resolve, 1100));
+              // Répondre seulement une fois le rappel secondaire arrivé
+              // pendant la restauration, même sur une machine occupée.
+              await page.waitForFunction(() => performance.getEntriesByName("passio:restauration-en-cours").length > 0,
+                null, { timeout: 5000 }).catch(() => {});
             }
             return route.fallback();
           });
@@ -32,6 +35,7 @@ for (const [ancre, lent] of [["", false], ["#messages", false], ["", true]]) {
       });
       const { page } = await ouvrirCompte(ctx, serveur, A, { nom: "alice_ouverture", query: ancre });
       expect(retard).toBe(lent);
+      if (lent) expect(await page.evaluate(() => performance.getEntriesByName("passio:restauration-en-cours").length)).toBe(1);
       await page.waitForFunction(() => performance.getEntriesByName("passio:compte-repris").length === 1);
       await expect(page.locator(ancre ? "#screen-messages.active" : "#screen-feed.active")).toHaveCount(1);
       await expect.poll(() => stories).toBeGreaterThan(0);

@@ -859,16 +859,18 @@ setTimeout(function() {
     // Un retour avec une restauration encore en vol ne doit pas déclencher
     // une autre restauration. Ne retenir que ce rappel secondaire, jamais
     // boot(), et conserver sa voie de secours si le réseau ne répond plus.
+    let rappelPerime = false;
     if (typeof _demarragePassio !== "undefined" && !window._finDeSessionEcoutee &&
         window._supaReal && typeof state !== "undefined" && state && state.onboarded && state.tourSeen &&
         typeof _compteAuthReel === "function" && _compteAuthReel()) {
       const lecteur = MY_UID;
       const etat = state;
       let borne;
+      try { performance.mark("passio:restauration-en-cours"); } catch (e) {}
       try {
         await Promise.race([_demarragePassio, new Promise(resolve => { borne = setTimeout(resolve, 2500); })]);
       } catch (e) {} finally { clearTimeout(borne); }
-      if (MY_UID !== lecteur || state !== etat || (typeof _accountPurged !== "undefined" && _accountPurged)) return;
+      rappelPerime = MY_UID !== lecteur || state !== etat || (typeof _accountPurged !== "undefined" && _accountPurged);
     }
     // ⚠️ FIX CRITIQUE 2026-06-12 : initApp() SEULEMENT si l'onboarding est déjà fait.
     // Sinon, pour un NOUVEL utilisateur, initApp → launchTourSafe retirait de force
@@ -877,7 +879,7 @@ setTimeout(function() {
     // géré par boot() (landing) puis onbFinish() (renderEverything + tour + supaInit).
     var _onboarded = false;
     try { _onboarded = !!(state && state.onboarded); } catch (e) {}
-    if (!_onboarded) {
+    if (rappelPerime || !_onboarded) {
       console.log("⏭ initApp() ignoré : onboarding en cours (géré par boot/onbFinish)");
     } else if (compteDejaOuvertAuDemarrage()) {
       // L'ancre reste à appliquer (ex. #messages). Ne pas repeindre
