@@ -23,6 +23,34 @@ test.use({ serviceWorkers: serviceWorkersHorsWebkit });
 // Écart entre le bas de la pilule et le bas de l'écran (`--nav-pilule-marge`).
 const MARGE = 10;
 
+test("les fonds extérieurs ne sont peints que lorsque les marges apparaissent", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await bootOnboarded(page);
+  let imageCoque;
+  for (const width of [390, 540, 541, 900, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const fond = await page.evaluate(() => {
+      const coque = document.querySelector(".app-shell");
+      return {
+        largeur: coque.getBoundingClientRect().width,
+        couleur: getComputedStyle(coque).backgroundColor,
+        image: getComputedStyle(coque).backgroundImage,
+        exterieur: [document.documentElement, document.body].map(el => getComputedStyle(el).backgroundImage),
+      };
+    });
+    expect(fond.couleur).toMatch(/^rgb\(/);
+    if (imageCoque === undefined) imageCoque = fond.image;
+    expect(fond.image).toBe(imageCoque);
+    if (width <= 540) {
+      expect(fond.largeur).toBe(width);
+      expect(fond.exterieur).toEqual(["none", "none"]);
+    } else {
+      expect(fond.largeur).toBeLessThan(width);
+      for (const image of fond.exterieur) expect(image).toContain("radial-gradient");
+    }
+  }
+});
+
 const VIEWPORTS = [
   { name: "iPhone SE", width: 375, height: 667 },
   { name: "Android compact", width: 360, height: 640 },
