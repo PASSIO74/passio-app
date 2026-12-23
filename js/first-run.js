@@ -697,8 +697,9 @@
           var ids = new Set(posts.map(function (post) { return post.id; }));
           s2.supabasePosts = posts.concat((window._feedExtraPosts || []).filter(function (post) { return !ids.has(post.id); }));
           rendreFil();
+          return ids;
         }).catch(function (e) { journal("posts publics", e); })
-          .then(function () { if (lancement) lancement.contenu(); });
+          .then(function (ids) { if (lancement) lancement.contenu(ids); });
       }
     } catch (e) { journal("posts publics", e); }
     try {

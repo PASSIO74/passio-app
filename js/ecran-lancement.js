@@ -26,6 +26,7 @@
   var ecran = document.getElementById("ecranLancement");
   var leve = false, quitte = false, minuteur = null;
   var attendu = false, arrive = false, demarre = false;
+  var publications = null, photo = null;
 
   function retirer() {
     if (ecran && ecran.parentNode) ecran.parentNode.removeChild(ecran);
@@ -36,10 +37,47 @@
     if (leve || quitte || !ecran) return;
     leve = true;
     clearTimeout(minuteur);
+    if (photo) photo.removeEventListener("load", verifierAuRendu);
+    photo = publications = null;
     // Couleurs choisies dans « Affichage » : posées avant de montrer l'application.
     try { if (localStorage.getItem("passio_config") && typeof applyConfig === "function") applyConfig(); } catch (e) {}
     ecran.classList.add("el-fin");
     setTimeout(retirer, FONDU_MS + 40);
+  }
+
+  // Visiteur uniquement. Au second rendu, le fil n'anime plus ses cartes.
+  // Si la première photo publique est déjà prête, ne pas refaire les 340 ms
+  // d'attente. La pose habituelle reste armée, même si l'image échoue.
+  function photoDuFil() {
+    var carte = document.querySelector("#screen-feed.active #feedList:not(.feed-intro) .post");
+    if (!carte || !publications.has(carte.dataset.postid)) return null;
+    return carte.querySelector(".post-media img");
+  }
+  function verifierAuRendu() {
+    if (leve || quitte || !photo || !photo.complete || photo.naturalWidth <= 1) return;
+    var src = photo.currentSrc;
+    // Une image chargée peut encore être en décodage. Si l'API est absente,
+    // échoue ou tarde, le minuteur de secours reste maître de la sortie.
+    if (!src || typeof photo.decode !== "function") return;
+    photo.decode().then(function () { verifierApresDecodage(src); }, function () {});
+  }
+  function verifierApresDecodage(src) {
+    requestAnimationFrame(function () {
+      if (leve || quitte || document.hidden || !photo || !photo.complete || photo.naturalWidth <= 1) return;
+      if (photo.currentSrc !== src) return;
+      if (!window.PassioFirstRun || !window.PassioFirstRun.estVisiteur() || photoDuFil() !== photo) return;
+      if (!document.documentElement.classList.contains("passio-ui-v2") ||
+          !document.getElementById("frWelcome") || document.querySelector("#landing.active, #feedSkeleton")) return;
+      var logo = document.getElementById("logoTopbar");
+      if (logo && logo.complete && logo.naturalWidth) lever();
+    });
+  }
+  function verifierFilInvite() {
+    if (!attendu || !publications || leve || quitte) return;
+    photo = photoDuFil();
+    if (!photo) return;
+    if (photo.complete) verifierAuRendu();
+    else photo.addEventListener("load", verifierAuRendu, { once: true });
   }
 
   // boot() est fini (app-09).
@@ -49,17 +87,20 @@
     clearTimeout(minuteur);
     var reste = Math.max(POSE_MS, MAX_MS - performance.now());
     minuteur = setTimeout(lever, attendu && !arrive ? Math.min(CONTENU_MS, reste) : POSE_MS);
+    verifierFilInvite();
   }
   // Une lecture du fil est partie : l'attendre. Appelé PENDANT boot() (supaInit, first-run) ;
   // les chemins sans lecture (landing, session expirée) n'attendent donc rien.
   function attendre() { if (!demarre) attendu = true; }
   // Elle est rentrée (ou a échoué) et elle est peinte.
-  function contenu() {
-    if (arrive) return;
+  function contenu(idsPublics) {
+    if (arrive || leve || !ecran) return;
     arrive = true;
-    if (leve || !ecran || !demarre) return;
+    publications = idsPublics;
+    if (!demarre) return;
     clearTimeout(minuteur);
     minuteur = setTimeout(lever, POSE_MS);
+    verifierFilInvite();
   }
 
   window.PassioLancement = { pret: pret, attendre: attendre, contenu: contenu };
