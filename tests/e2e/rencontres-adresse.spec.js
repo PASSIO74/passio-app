@@ -124,4 +124,138 @@ test.describe("Le lieu d'une activité", () => {
     expect(avec).toContain("12 rue du Domicile");
     expect(avec).not.toContain("L'adresse exacte s'affiche après validation");
   });
+
+  for (const ordre of ["avant", "après"]) {
+    test("⑥ une liste déjà lue revient " + ordre + " la confirmation de la fiche", async ({ page }) => {
+      await banc(page, { compte: true, rpc: { data: [], error: null } });
+      const resultat = await page.evaluate(async (ordre) => {
+        const id = "ev_lieu";
+        const sortie = () => _findCanonicalEvent(id);
+        const lire = () => supaLoadEvents(null, id);
+        fusionnerEvenementsServeur(await lire());
+        _setMyRsvpLocal(id, "going");
+        const demande = _etatParticipationAffiche(sortie());
+        const liste = await lire();
+        liste[0].title = "Nouveau titre";
+        const rpc = supa.rpc;
+        let livrer;
+        const attente = new Promise((resolve) => { livrer = resolve; });
+        supa.rpc = () => attente;
+        const confirmation = _majAdresseActivite(sortie());
+        supa.rpc = rpc;
+        if (ordre === "avant") fusionnerEvenementsServeur(liste);
+        livrer({ data: [{ event_id: id, address: "Lieu réservé", contact: "Contact privé" }], error: null });
+        await confirmation;
+        if (ordre === "après") fusionnerEvenementsServeur(liste);
+        const copie = { ...sortie() };
+        const accord = [_etatParticipationAffiche(copie), copie.address, copie.contact, copie.title];
+        const persiste = JSON.stringify(_leanState()).includes("Lieu réservé");
+        const lieuVisible = () => document.getElementById("eventDetailContent").textContent.includes("Lieu réservé");
+        openEventDetails(id);
+        const visible = lieuVisible();
+        closeEventDetail();
+        // Une relecture plus récente sans ligne retire l'accès, même si une
+        // carte conserve encore la copie de l'accord.
+        fusionnerEvenementsServeur(await lire());
+        const refus = [_etatParticipationAffiche(copie), sortie().address, sortie().contact];
+        openEventDetails(id);
+        return { demande, accord, persiste, refus, visible, rouvert: lieuVisible() };
+      }, ordre);
+      expect(resultat.demande).toBe("demande");
+      expect(resultat.accord).toEqual(["confirmee", "Lieu réservé", "Contact privé", "Nouveau titre"]);
+      expect(resultat.persiste).toBe(false);
+      expect(resultat.visible).toBe(true);
+      expect(resultat.refus).toEqual(["demande", "", ""]);
+      expect(resultat.rouvert).toBe(false);
+    });
+  }
+
+  test("⑦ un accès périmé ne survit ni au refus ni à la coupure de session ni au retrait de la sortie", async ({ page }) => {
+    await banc(page, { compte: true, rpc: { data: [], error: null } });
+    const r = await page.evaluate(async () => {
+      const id = "ev_lieu";
+      const sortie = () => _findCanonicalEvent(id);
+      const accord = { data: [{ event_id: id, address: "Lieu réservé", contact: "Contact privé" }], error: null };
+      const rpc = supa.rpc;
+      const relever = (ev) => [ev._accesPrive, ev.address, ev.contact];
+      const differer = () => {
+        let livrer;
+        supa.rpc = () => new Promise((resolve) => { livrer = resolve; });
+        const lecture = _majAdresseActivite(sortie());
+        supa.rpc = rpc;
+        return async () => { livrer(accord); await lecture; };
+      };
+      fusionnerEvenementsServeur(await supaLoadEvents(null, id));
+      const ancienne = differer();
+      await _majAdresseActivite(sortie());
+      await ancienne();
+      const refus = relever(sortie());
+      const enVol = differer();
+      supa.rpc = async () => accord;
+      const liste = await supaLoadEvents(null, id);
+      let debut, terminer;
+      const appelee = new Promise(resolve => { debut = resolve; });
+      supa.rpc = () => new Promise(resolve => { terminer = resolve; debut(); });
+      const lecture = supaLoadEvents(null, id);
+      await appelee;
+      supa.rpc = rpc;
+      const compte = MY_UID;
+      MY_UID = "visiteur"; passioParticipation();
+      MY_UID = compte; passioParticipation();
+      terminer(accord);
+      const perimees = (await lecture).length;
+      await enVol();
+      fusionnerEvenementsServeur(liste);
+      const session = relever(sortie());
+      fusionnerEvenementsServeur(await supaLoadEvents(null, id));
+      const fin = differer(), retiree = sortie();
+      _retirerActiviteFermee(id);
+      await fin();
+      return { refus, session, perimees, retiree: relever(retiree), absente: !sortie() };
+    });
+    expect(r).toEqual({ refus: [false, "", ""], session: [false, "", ""], perimees: 0, retiree: [false, "", ""], absente: true });
+  });
+
+  test("⑧ un échec retire le lieu de l'écran sans l'effacer à la prochaine édition", async ({ page }) => {
+    await banc(page, { compte: true, rpc: { data: [{ event_id: "ev_lieu", address: "Lieu réservé", contact: "Coordonnées" }], error: null } });
+    const r = await page.evaluate(async () => {
+      fusionnerEvenementsServeur(await supaLoadEvents(null, "ev_lieu"));
+      const ev = _findCanonicalEvent("ev_lieu");
+      const avant = ev.address;
+      supa.rpc = async () => ({ data: null, error: { code: "42501" } });
+      await _majAdresseActivite(ev);
+      const ligne = _eventRow(ev);
+      return { avant, vide: !ev.address && !ev.contact && ev._accesPrive === undefined,
+        preserve: ev._adresseInconnue && !("address" in ligne) && !("contact" in ligne) };
+    });
+    expect(r).toEqual({ avant: "Lieu réservé", vide: true, preserve: true });
+  });
+
+  test("⑨ deux listes se croisent : la dernière lecture des droits peut venir de la première liste", async ({ page }) => {
+    await banc(page, { compte: true, rpc: { data: [], error: null } });
+    const r = await page.evaluate(async () => {
+      const id = "ev_lieu";
+      const from = supa.from, rpc = supa.rpc;
+      let reprendre;
+      const attente = new Promise((resolve) => { reprendre = resolve; });
+      supa.from = (table) => {
+        const q = from(table), lire = q.then;
+        q.then = (ok, ko) => attente.then(() => lire(ok, ko));
+        return q;
+      };
+      const lente = supaLoadEvents(null, id);
+      supa.from = from;
+      supa.rpc = async () => ({ data: [{ event_id: id, address: "Lieu réservé" }], error: null });
+      const rapide = await supaLoadEvents(null, id);
+      rapide[0].title = "Le dernier titre";
+      fusionnerEvenementsServeur(rapide);
+      const avant = _findCanonicalEvent(id).address;
+      supa.rpc = rpc;
+      reprendre();
+      fusionnerEvenementsServeur(await lente);
+      const ev = _findCanonicalEvent(id);
+      return [avant, ev.title, ev.address, ev._accesPrive];
+    });
+    expect(r).toEqual(["Lieu réservé", "Le dernier titre", "", false]);
+  });
 });

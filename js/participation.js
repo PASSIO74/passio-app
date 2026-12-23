@@ -2,6 +2,8 @@
 // Les appels publics de l'interface restent dans app-07 et app-08.
 const passioParticipation = (() => {
   const origine = new WeakMap();
+  // Par objet serveur, sans conserver l'activité, le compte ou son adresse.
+  const acces = new WeakMap();
   let active;
 
   function creer(etat, compte) {
@@ -9,6 +11,7 @@ const passioParticipation = (() => {
     const abandons = new Map();
     const dernierGeste = new Map();
     const lecturesDepassees = new Map();
+    const identite = Symbol();
     let ordre = 0, derniereFusion = 0, derniereLecture = 0;
     const actuelle = () => state === etat && MY_UID === compte && active === session;
 
@@ -136,9 +139,42 @@ const passioParticipation = (() => {
       } catch (_) { return false; }
     }
 
+    // On compare le départ des lectures d'accès, indépendamment du départ
+    // de la liste (qui charge aussi les profils puis les participants).
+    function noterListe(sorties, numero) {
+      // Marquer aussi les lignes qu'un refus exclura de la fusion : elles
+      // ne doivent pas être réutilisables dans une autre session.
+      const lecture = { identite, numero };
+      for (const ev of sorties) acces.set(ev, lecture);
+      return sorties;
+    }
+
+    function noterAcces(ev, numero) {
+      const avant = acces.get(ev);
+      if (!actuelle() || numero <= lecturesDepassees.get(ev.id) ||
+          (avant && (avant.identite !== identite || avant.numero > numero))) return false;
+      acces.set(ev, { identite, numero });
+      return true;
+    }
+
+    // Une liste plus ancienne peut encore actualiser le titre, le statut,
+    // les compteurs… sans rétablir un accès révoqué ni perdre une confirmation.
+    function fusionnerAcces(ev, precedente) {
+      const lecture = acces.get(ev);
+      if (!lecture) return true;
+      if (lecture.identite !== identite) return false;
+      const connue = acces.get(precedente);
+      if (connue && connue.identite === identite && connue.numero > lecture.numero) {
+        for (const champ of ["address", "contact", "_accesPrive", "_adresseInconnue"]) ev[champ] = precedente[champ];
+        acces.set(ev, connue);
+      }
+      return true;
+    }
+
     // Une liste partie avant le refus peut encore présenter l'activité comme
     // ouverte. Une nouvelle lecture pourra la rétablir si elle a été rouverte.
     const session = { actuelle, fermer, executer, lire, fusionner, enregistrer, retirer,
+      noterListe, noterAcces, fusionnerAcces,
       invaliderSortie: (id, numero) => lecturesDepassees.set(id, numero),
       sortieDepassee: ev => ev._lectureSortie <= lecturesDepassees.get(ev.id),
       lectureRecente: () => Date.now() - derniereLecture < 30000 };
