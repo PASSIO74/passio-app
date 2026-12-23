@@ -1193,7 +1193,8 @@ export function aFaire(d, maintenant = Date.now()) {
     const agent = x.source === "agent", pilote = x.source === "pilote", conteste = x.conteste === true, detresse = x.detresse === true;
     const motif = x.motifLibelle ? borne(x.motifLibelle, 60) : "";
     const corps = (decision) => ({ action: "masquage", id: x.id, decision, ...(x.type === "comment" || x.type === "reply" ? { type: x.type } : {}) });
-    ajoute({ id: "masque:" + (x.type === "comment" || x.type === "reply" ? x.type + ":" : "") + x.id, prio: (agent || pilote) && !conteste && !detresse ? 2 : 1,
+    // Une personne qui va mal passe devant TOUT (prio 0, en tête de l'écran) : ni un masque contesté ni une panne n'attend moins.
+    ajoute({ id: "masque:" + (x.type === "comment" || x.type === "reply" ? x.type + ":" : "") + x.id, prio: detresse ? 0 : (agent || pilote) && !conteste ? 2 : 1,
       etiquette: conteste ? "Contesté" : detresse ? "À lire" : "Masqué", depuis: x.le || null,
       titre: conteste ? "L'auteur conteste le masquage de " + son
         : agent ? "L'agent de modération a masqué " + un + (motif ? " : " + motif : "")
@@ -1210,24 +1211,34 @@ export function aFaire(d, maintenant = Date.now()) {
   // Une personne qui va mal ne se masque jamais pour cela : elle se lit, et vite. Une remontée dont
   // le signalement est déjà une carte de cet écran n'en fait pas une seconde (l'avis de l'agent y
   // est dit) — sauf une détresse, qui a toujours la sienne.
+  // Les raisons où l'agent n'a PAS de verdict à donner : il n'hésite pas, il n'a pas lu.
+  const PAS_LU_MOD = ["non_juge", "refus_modele", "verdict_invalide", "incoherent"];
   for (const x of (sg && Array.isArray(sg.aVoir) ? sg.aVoir : [])) {
     if (!Number.isInteger(x.examen)) continue;
-    const detresse = x.raison === "detresse", plafond = x.raison === "plafond";
+    // Le DRAPEAU, pas la raison : une détresse lue sur un contenu que la base a rétrogradé (plafond de
+    // masquages, observation, étalonnage) garde la raison de la rétrogradation — et reste une détresse.
+    const detresse = x.detresse === true || x.raison === "detresse", plafond = x.raison === "plafond";
     if (x.dejaListe === true && !detresse) continue;
     const [un] = nomMod(x.type);
     const cat = x.categorieLibelle ? borne(x.categorieLibelle, 60) : "";
+    const pourquoi = x.raison !== "detresse" && x.raisonLibelle ? borne(x.raisonLibelle, 80) : "";
     const avis = (a) => ({ action: "moderation_avis", examen: x.examen, avis: a });
-    ajoute({ id: "avoir:" + x.examen, prio: 1, etiquette: detresse ? "À lire" : "À regarder", depuis: x.le || null,
+    ajoute({ id: "avoir:" + x.examen, prio: detresse ? 0 : 1, etiquette: detresse ? "À lire" : "À regarder", depuis: x.le || null,
       titre: detresse ? "Quelqu'un semble aller très mal"
         : plafond ? "L'agent voulait masquer " + un + (cat ? " : " + cat : "")
+        : PAS_LU_MOD.includes(x.raison) ? "L'agent n'a pas pu lire " + un
+        : x.raison === "tronque" ? "L'agent n'a pas lu " + un + " en entier"
         : x.gravite === "grave" ? "L'agent trouve " + un + " grave" + (cat ? " : " + cat : "")
         : "L'agent hésite sur " + un + (cat ? " : " + cat : ""),
       quoi: detresse ? URGENCE_MOD : "À toi de regarder.",
       detail: x.extrait ? "« " + borne(x.extrait, 160) + " »" : "",
-      reference: detresse ? "Rien n'a été masqué : une détresse ne se cache pas." + (x.gravite === "grave" && cat ? " L'agent y voit aussi : " + cat + "." : "")
-        : x.raisonLibelle ? "Il ne l'a pas masqué : " + borne(x.raisonLibelle, 80) + "." : "",
+      reference: detresse ? "Rien n'a été masqué." + (x.gravite === "grave" && cat ? " L'agent y voit aussi : " + cat + (pourquoi ? " — pas masqué, " + pourquoi : "") + "." : "")
+        : pourquoi ? "Il ne l'a pas masqué : " + pourquoi + "." : "",
       gestes: detresse ? [{ libelle: "J'ai lu", corps: avis("rien") }, { libelle: "Masquer", corps: avis("masquer") }]
         : [{ libelle: "Masquer", corps: avis("masquer") }, { libelle: "Rien à signaler", corps: avis("rien") }] });
+  }
+  if (sg && Number(sg.masquesTotal) > (Array.isArray(sg.masques) ? sg.masques.length : 0)) {
+    ajoute({ id: "masque:suite", prio: 2, etiquette: "Masqué", titre: "Encore " + (Number(sg.masquesTotal) - sg.masques.length) + " contenu(s) masqué(s) en attente de ta décision", quoi: "Ils s'affichent à mesure que tu traites les premiers." });
   }
   if (sg && Number(sg.aVoirTotal) > (Array.isArray(sg.aVoir) ? sg.aVoir.length : 0)) {
     ajoute({ id: "avoir:suite", prio: 2, etiquette: "À regarder", titre: "Encore " + (Number(sg.aVoirTotal) - sg.aVoir.length) + " contenu(s) remonté(s) par l'agent de modération", quoi: "Ils s'affichent à mesure que tu traites les premiers." });
@@ -1240,7 +1251,11 @@ export function aFaire(d, maintenant = Date.now()) {
     const gestesAgent = ag.etat === "arret" ? [reglerAgent("Le rallumer", { actif: true })]
       : ag.etat === "observation" ? [reglerAgent("Le laisser masquer", { mode: "applique" })]
       : ag.etat === "injoignable" || ag.etat === "non_etalonne" ? [reglerAgent("Réessayer", { reetalonner: true })] : [];
-    ajoute({ id: "agent-moderation", prio: 2, etiquette: "Modération", titre: "Agent de modération : " + borne(ag.titre, 60).charAt(0).toLowerCase() + borne(ag.titre, 60).slice(1), quoi: borne(ag.texte, 320),
+    // Il ne LIT plus (les quatre états qui colorent le voyant, `verdict`) : un problème, pas une information —
+    // sans quoi le filet du voyant ajoutait sa ligne « À vérifier » et son bouton « Relancer l'analyse », qui
+    // n'y peut rien. Ce qui lui manque ne passe pas par GitHub (`horsGithub`) : la ligne garde son texte.
+    const neLitPlus = ["injoignable", "plafond", "muet", "illisible"].includes(ag.etat);
+    ajoute({ id: "agent-moderation", prio: neLitPlus ? 1 : 2, horsGithub: true, etiquette: "Modération", titre: "Agent de modération : " + borne(ag.titre, 60).charAt(0).toLowerCase() + borne(ag.titre, 60).slice(1), quoi: borne(ag.texte, 320),
       reference: "Les signalements des membres et le masquage après 3 signalements continuent sans lui. Réglages › Modération automatique.", gestes: gestesAgent });
   }
   // Le palier de croissance (2026-11-01) : une bonne nouvelle, pas un problème. Pas de bouton à
@@ -1324,7 +1339,7 @@ export function aFaire(d, maintenant = Date.now()) {
       url, gestes: url ? [{ libelle: "Ouvrir", principal: true, ouvrir: url }] : [] });
   }
   // Sans jeton, ce que le bouton ferait ne peut pas se faire : la ligne le dit, au lieu de promettre.
-  if (d && (d.gestesGithub === false || jetonExpire)) for (const x of out) if (x.prio <= 1 && !x.enCours && !x.gestes.length) x.quoi = "Il faut d'abord le jeton GitHub.";
+  if (d && (d.gestesGithub === false || jetonExpire)) for (const x of out) if (x.prio <= 1 && !x.enCours && !x.gestes.length && x.horsGithub !== true) x.quoi = "Il faut d'abord le jeton GitHub.";
   // À urgence égale, l'ordre d'ajout : le site, le retour arrière, les échecs,
   // puis chaque famille dans l'ordre de sa source (la plus récente d'abord).
   return out.map((x, i) => ({ x, i })).sort((a, b) => a.x.prio - b.x.prio || a.i - b.i).map((o) => o.x);

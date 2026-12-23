@@ -3032,8 +3032,8 @@ classés ; 27 publications, 63 commentaires et 51 réponses en base : rien ne pr
 poser la mécanique.
 
 **Ce que fait l'agent.** Le TEXTE du fil entre dans `moderation_file` à sa création, à sa modification et à son
-signalement : chaque publication (son texte, les mots posés sur son image, le titre de ce qu'elle partage), chaque
-commentaire, chaque RÉPONSE (une ligne `comment_interactions` de genre `reply`, sous une publication). Toutes les
+signalement : chaque publication (son texte, les mots posés sur son image, ce qu'elle affiche d'un contenu
+partagé), chaque commentaire, chaque RÉPONSE (une ligne `comment_interactions` de genre `reply`). Toutes les
 2 minutes, si la file n'est pas vide, `moderation_passage` (pg_cron) appelle la fonction `pilotage`, action
 `moderation`. Le passage (`_shared/moderation-agent.js`) demande à un modèle (Claude Haiku 5.5) de CLASSER chaque
 texte — catégorie, gravité, confiance, et deux drapeaux, détresse et manipulation — puis `decider`, pure,
@@ -3048,14 +3048,44 @@ pilote, avec son avis à côté). La politique d'automatisation le dit en deux l
 (circuit A, borné) et `decision_moderation` (circuit C, jamais autonome).
 
 **Ce qu'il ne voit pas, et c'est dit dans Réglages et dans les textes légaux** : les images et les vidéos, les
-messages privés, les stories, les profils, les ACTIVITÉS et leurs commentaires (une réponse écrite sous une
-activité n'entre pas en file : `moderation_cible` ne connaît que le fil). Les activités sont la suite logique.
+messages privés, les stories, les profils, les ACTIVITÉS et leurs commentaires (une réponse écrite sous le
+commentaire d'une activité n'entre pas en file). Les activités sont la suite logique.
 
-La livraison a été relue deux fois avant sa mise en ligne (`audit-passio`, puis `passio-red-team`). La première
-version passait tous ses bancs et avait trois trous que seuls des adversaires ont vus : les réponses n'étaient pas
-lues (la moitié des « commentaires » de l'app), une panne du modèle jetait les contenus en huit minutes sous un
-écran vert, et un seul compte pouvait éteindre l'agent pour la journée. Ce qui suit est ce qu'il en reste.
+La livraison a été relue TROIS fois avant sa mise en ligne (`audit-passio` et `passio-red-team` à chaque passe).
+La première version passait tous ses bancs et avait trois trous que seuls des adversaires ont vus : les réponses
+n'étaient pas lues (la moitié des « commentaires » de l'app), une panne du modèle jetait les contenus en huit
+minutes sous un écran vert, et un seul compte pouvait éteindre l'agent pour la journée. La deuxième a trouvé
+pire : **un masque ne masquait pas** — deux lectures du fil servaient encore le commentaire et la réponse masqués
+à tout le monde, visiteurs compris. Ce qui suit est ce qu'il en reste.
 
+- ⚠️ **Un masque se tient sur TOUTES les lectures, pas seulement sur la table.** Les policies RESTRICTIVES
+  (« Masquage des commentaires », « Masquage des reponses ») ne couvrent que les SELECT d'un client. Or l'app
+  lit le compte des commentaires, leurs deux aperçus et les réponses par `fil_compteurs` et `interactions_cibles`,
+  **SECURITY DEFINER, ouvertes à `anon`** : elles passaient à côté du masque. La migration les complète EN PLACE
+  (bloc `$lectures$` : `pg_get_functiondef` + `replace`, comme `migration_export_paiements_2026-12-23.sql`),
+  rejouable sur le marqueur `moderation_agent : masque`, et elle S'ARRÊTE si l'endroit attendu n'y est pas
+  exactement le nombre de fois prévu — plutôt refuser que laisser un masque sans effet. **Toute nouvelle lecture
+  SECURITY DEFINER de `post_comments` ou de `comment_interactions` doit porter la même garde.** Le banc ⑰ joue
+  les définitions de PRODUCTION de ces deux fonctions (recopiées dans son décor) : visiteur, autre compte, auteur.
+- ⚠️ **Une réponse est du ressort de l'agent d'après son PARENT, jamais d'après `post_id`.** `post_id` est choisi
+  par le client : 44 réponses sur 51 en production portent celui d'une publication d'EXEMPLE (absente de `posts`),
+  et l'omettre suffisait à ne jamais être lu. La règle : le parent est un commentaire de publication, ou n'est PAS
+  un commentaire d'activité (`event_comments`).
+- ⚠️ **Un GIF, un emoji, un j'aime ne portent pas de texte libre.** Les genres `gif` et `emoji` s'AFFICHENT : 500
+  caractères écrits là étaient montrés à tous sans jamais être lus. Trois contraintes CHECK : un GIF est l'adresse
+  d'un fournisseur de GIF (giphy, tenor, `static*.klipy.com`), un emoji tient en 16 signes sans DEUX lettres ou
+  chiffres (ni mot, ni numéro), un j'aime ne porte rien. La production le respectait déjà (217 lignes sur 217).
+  Et « rien à lire » ne vaut que pour cette même forme étroite (`moderation_est_gif`, commentaire comme réponse) :
+  toute AUTRE adresse s'affiche en texte quelque part (« https://x.fr/je-te-retrouve ») et elle est lue.
+  **Changer de fournisseur de GIF, c'est changer ces deux listes** (`moderation-agent-sql` ① les compare).
+  Les contraintes sont posées `NOT VALID` puis validées : toute ligne NEUVE est tenue, partout ; des lignes
+  anciennes hors règle (la copie de test est écrite par des bancs) n'arrêtent pas la migration, et le verdict le
+  dit (ligne 16, attendue « OK » en production).
+- ⚠️ **PostgreSQL borne un compteur `{n,m}` à 255 et REFUSE l'expression entière** : `{1,490}` dans une contrainte
+  refusait tout, le vrai GIF compris — et le banc était vert, parce qu'il vérifiait un refus sans regarder lequel.
+  La longueur se mesure à part (`char_length`) ; un refus attendu se vérifie par le NOM de sa contrainte. Et le
+  banc SQL tourne en UTF-8 (`initdb --encoding=UTF8 --locale=C.UTF-8`), comme la production : sans cela « é »,
+  « привет » ou un emoji se comptent en octets et ne sont pas des lettres.
 - ⚠️ **Le texte jugé est HOSTILE, et le modèle n'a AUCUN outil.** Un seul appel, sans `tools`, dont la sortie est
   relue contre les listes fermées (`lireVerdict`). Le contenu est placé entre des balises dont le nom porte un
   aléa du passage : son auteur ne peut pas les fermer. Le pire qu'une injection obtienne est un mauvais classement
@@ -3066,34 +3096,54 @@ lues (la moitié des « commentaires » de l'app), une panne du modèle jetait l
   l'IA » ou « je veux mourir » à une insulte pour qu'elle ne soit jamais masquée. Ce sont deux DRAPEAUX à côté de
   l'infraction : grave et au seuil, le contenu est masqué quels que soient les drapeaux ; une détresse remonte
   TOUJOURS au pilote (masquée ou non), une manipulation sans infraction grave aussi.
-- ⚠️ **Une détresse SEULE ne se masque jamais.** Elle remonte en tête, avec le 112 et le 3114 dans la ligne du
-  pilotage, et une sonnerie. Masquer quelqu'un qui dit aller mal, c'est le faire taire. Elle garde sa ligne même
-  si un membre a déjà signalé le message (la carte du signalement ne dit rien de l'urgence) ou s'il est déjà masqué.
-- ⚠️ **Le modèle qui ne répond pas ne coûte ni un essai ni un contenu.** `estPanneService` sépare deux échecs :
-  le MODÈLE ne répond pas (401, 403, 429, 5xx, réseau — après UN réessai, un hoquet n'est pas une panne) ou CE
-  contenu ne passe pas (réponse illisible, 400). Dans le premier cas le lot retourne dans la file sans essai
-  compté et le DISJONCTEUR tombe : l'étalonnage est noté « injoignable », plus rien n'est pris tant que le banc
-  n'a pas répondu de nouveau (un appel toutes les 10 minutes), et le pilotage le dit — orange, « ce qui se publie
-  attend dans sa file » —, puis sonne si ça dure 20 minutes. Dans le second, au bout de 4 essais le contenu
-  REMONTE au pilote (`non_juge`) : ce que personne n'a lu n'est jamais classé « rien ».
-- ⚠️ **Personne ne monopolise l'agent.** `moderation_prendre` : au plus un quart du lot pour un même auteur, 200
-  examens par auteur et par jour (`moderation_debit` — un nombre, jamais un verdict ; le reste de ce compte attend
-  demain, et le pilotage dit « un compte publie en rafale »), les signalements bornés à 40 % du plafond du jour.
-  Un signalement n'entre en file que si sa cible EXISTE et a du texte, et une seule fois par cible.
+- ⚠️ **Une détresse est un DRAPEAU, elle passe devant tout, et elle ne s'efface pas d'elle-même.** Seule, elle ne
+  se masque jamais (masquer quelqu'un qui dit aller mal, c'est le faire taire). Elle remonte en TÊTE de l'écran
+  (prio 0, avec le 112 et le 3114), même si un membre a déjà signalé le message, même s'il est masqué, même si la
+  base a rangé l'examen sous une autre raison (grave ET en détresse, plafond atteint : la raison reste « plafond »
+  — l'écran lit `detresse`, jamais la raison seule). Elle reste listée tant que le pilote n'y a pas répondu, même
+  si son auteur a réécrit le texte depuis ; écrite puis effacée PENDANT l'examen, elle est dite quand même.
+- ⚠️ **Le service, ou CE contenu ?** `estPanneService` sépare deux échecs : le MODÈLE ne répond pas (401, 403,
+  429, 5xx, réseau, délai) ou CE contenu ne passe pas (réponse illisible, 400). Mais un délai dépassé ressemble à
+  une panne et peut n'être qu'un contenu trop long : un seul « poison » faisait tomber l'étalonnage à chaque
+  passage, et plus rien n'était lu. La règle : si le modèle a répondu à d'AUTRES contenus du passage, ceux qui
+  échouent ne passent pas, EUX (un essai compté ; au quatrième, la base les remonte au pilote — `non_juge`,
+  jamais « rien ») ; s'il n'a répondu à RIEN, UNE sonde sur un exemple anodin du banc tranche. Sonde en échec :
+  le lot retourne dans la file sans essai compté et le DISJONCTEUR tombe — l'étalonnage est noté « injoignable »,
+  plus rien n'est pris tant que le banc n'a pas répondu de nouveau, le pilotage le dit (orange, « ce qui se publie
+  attend dans sa file ») et sonne si ça dure 20 minutes.
+- ⚠️ **Un quota dépassé n'est pas un banc raté.** `juger` réessaie un 429/503/529 deux fois en attendant ce que
+  le fournisseur demande (`retry-after`, borné entre 1 et 8 s), un hoquet réseau ou 5xx une fois. Le banc et le
+  passage ont un temps borné (75 s et 60 s : passé ce temps, plus rien n'est LANCÉ), trois appels de front au
+  plus. Deux exemples du banc perdus sur une panne du service : « injoignable » (repassé sous dix minutes tant
+  que des textes attendent, à la demi-heure sinon), pas « raté » — un banc raté coupe le masquage six heures.
+- ⚠️ **Personne ne monopolise l'agent.** `moderation_prendre` sert la file À TOUR DE RÔLE entre auteurs (le premier
+  texte de chacun avant le deuxième de quiconque — douze textes d'un compte ne retardent pas l'unique d'un autre),
+  au plus un quart du lot par auteur, 200 examens par auteur et par jour (`moderation_debit` — des nombres, jamais
+  un verdict), les contenus SIGNALÉS comptés à part et bornés eux aussi (se faire signaler par un complice ne
+  double pas son débit sans fin), 40 % du plafond du jour pour les signalés, et une RÉSERVE d'un quart au-delà du
+  plafond pour les seuls auteurs peu lus ce jour-là. Un signalement n'entre en file que si sa cible EXISTE et a du
+  texte, et une seule fois par cible.
 - ⚠️ **La base ne croit pas son appelant.** Au moment de masquer, `moderation_conclure` relit l'interrupteur, le
   mode et l'étalonnage de CE juge (une pause prend effet sur le passage EN COURS), verrouille la ligne de file et
   compare `entre_le` (un texte modifié PENDANT l'examen n'est ni conclu ni masqué : ce verdict parle d'un autre
   texte), puis compte les plafonds sous verrou (`pg_advisory_xact_lock`) : 10 masquages par heure et 40 par jour
-  demandés, 20 et 100 au plus quoi que demande l'appelant. Au-delà, un masquage devient une remontée, en tête de
-  liste, et le pilote est sonné.
-- ⚠️ **Rien de ce qui s'affiche n'échappe à la lecture.** `moderation_cible` est la SEULE lecture d'une cible :
-  le texte, plus TOUTES les chaînes d'`overlays`, de `vlog` et de `shared_data` (du JSON en texte) sauf celles
-  d'une clé qui n'est jamais affichée (un type, un identifiant, une adresse, une couleur). On n'énumère pas les
-  clés à lire : une clé affichée demain serait un angle mort. Les bornes sont celles de la base (publication
-  20 000 caractères) ; ce qui dépasserait quand même est DIT (`tronque`) et n'est alors jamais classé « rien ».
+  demandés, 20 et 100 au plus quoi que demande l'appelant. Au-delà, un masquage devient une remontée en tête de
+  liste et le pilote est sonné ; **le plafond de l'HEURE rouvre** : la cible reste en file (`pas_avant`, vingt
+  minutes) et sera reprise, trois fois au plus. La réponse du pilote annule cette reprise (la machine ne repasse
+  pas derrière lui) ; un texte modifié entre-temps est un texte neuf, lu tout de suite.
+- ⚠️ **Rien de ce qui s'affiche n'échappe à la lecture, et un préfixe ne cache rien.** `moderation_cible` est la
+  SEULE lecture d'une cible : le texte, plus TOUTES les chaînes d'`overlays`, de `vlog` et de `shared_data` (du
+  JSON en texte), à toute profondeur, sauf celles d'une clé qui n'est jamais affichée (un type, un identifiant, une
+  couleur, l'adresse d'un média). On n'énumère pas les clés à LIRE : une clé affichée demain serait un angle mort.
+  Est un texte tout ce qui porte deux lettres (dans n'importe quelle écriture) et n'est pas ENTIÈREMENT une
+  couleur ou une date : « https://… un texte », « 2026-01-01 un texte », « M O R T » se lisent. Un `shared_data`
+  que la base ne sait pas lire comme du JSON (un `\u0000`) mais que l'app affiche est lu TEL QUEL. Ce qui dépasse
+  6 000 signes garde son début ET sa fin, et la cible le DIT (`tronque`) : elle n'est alors jamais classée
+  « rien ». Les identifiants de compte (UUID) sont remplacés par `[id]` avant de partir.
 - ⚠️ **Une réponse signalée est nommée par sa DATE** (`srep_<created_at>`, sous le type `comment`) : aucune table
   ne porte cet identifiant. `moderation_date_reponse` et `moderation_signalements_de` font le lien dans les deux
-  sens ; l'avis de l'agent est rangé sous le nom que porte le signalement.
+  sens ; l'avis de l'agent est rangé sous le nom que porte le signalement. Deux réponses écrites dans la même
+  requête portent la même date : toutes entrent en file, et l'avis montré est le PLUS GRAVE.
 - ⚠️ **Un identifiant est choisi par le client.** Recréé sous l'identifiant d'un contenu jadis RÉTABLI, un contenu
   n'hérite pas de sa décision (sinon « rétabli, jamais remasqué » devenait un sauf-conduit) ; la purge retire toute
   décision dont la cible a disparu. Un masque en cours ou gardé, lui, reste : recréer ne démasque pas.
@@ -3108,42 +3158,71 @@ lues (la moitié des « commentaires » de l'app), une panne du modèle jetait l
 - ⚠️ **La forme de la requête se découvre à l'étalonnage.** Quatre formes, de la plus stricte à la plus nue
   (`schema_froid` : schéma JSON et température 0 ; `schema` ; `texte` ; `nu`). Un 400 fait essayer la suivante.
   En-tête `anthropic-version: 2023-06-01`, celui que `ask-ai` envoie en production : `2026-10-21` existe aussi
-  mais refuse `temperature` (les deux relecteurs le croyaient inexistant, la documentation dit le contraire —
+  mais refuse `temperature` (deux relecteurs le croyaient inexistant, la documentation dit le contraire —
   une constante comparée à elle-même dans un test ne prouve rien, le test affirme désormais le littéral).
-- ⚠️ **L'amorçage ne masque jamais seul.** Ce qui était publié avant l'agent entre en file UNE fois sous l'origine
-  `amorce` : lu, remonté si grave. Ces lignes attendent l'agent aussi longtemps qu'il faut (clé posée tard) : la
-  purge n'efface de la file que ce qui a été essayé sans aboutir (7 jours) ou ce qui a deux mois.
+- ⚠️ **L'amorçage ne masque pas à sa première lecture.** Ce qui était publié avant l'agent entre en file UNE fois
+  sous l'origine `amorce` : lu, remonté si grave (signalé ou modifié ensuite, c'est un contenu comme un autre).
+  Ces lignes attendent l'agent aussi longtemps qu'il faut (clé posée tard) : la purge n'efface de la file que ce
+  qui a été essayé sans aboutir (7 jours) ou ce qui a deux mois.
 - ⚠️ **Le pilote qui masque pose un masque EN ATTENTE**, comme l'agent : rétablissable d'un toucher (un doigt qui
   glisse ne se rattrape pas en SQL), contestable par l'auteur. Sans contestation sous 30 jours, un masque de
   l'agent ou du pilote est tenu pour acquis — c'est écrit dans l'avis à l'auteur et dans les CGU.
-- ⚠️ **Les sonneries sont comptées en base** (`moderation_sonner`) : une par genre et par période (détresse
-  15 min, masquages 30 min, plafond et panne 12 h). Dix détresses feintes ne font pas sonner dix fois.
+- ⚠️ **Les sonneries sont comptées en base, et une sonnerie refusée n'est pas perdue** (`moderation_sonner`) : une
+  par genre et par période (détresse 15 min, masquages 30 min, plafond et panne 12 h) — dix détresses feintes ne
+  font pas sonner dix fois. Mais refusée, une sonnerie de détresse ou de masquage reste EN ATTENTE et part au
+  premier passage après la période : une fausse détresse ne rend pas muette la vraie, arrivée cinq minutes après.
+  « Plafond » et « panne » décrivent un état : ils ne sonnent que tant qu'il dure, jamais en différé.
+- ⚠️ **La liste du pilote ne se laisse pas enterrer.** `moderation_etat` range les remontées par classe (détresse,
+  « voulait masquer », le reste), À TOUR DE RÔLE entre auteurs et la plus ANCIENNE d'abord, le rang pris AVANT
+  toute borne : trente leurres plus récents d'un même compte n'ont qu'un tour comme les autres. Les totaux
+  (`a_voir_total`, `masques_total`) disent ce qui attend derrière les lignes montrées.
+- ⚠️ **L'agent qui ne LIT plus est un problème, pas une information** (modèle injoignable, plafond du jour,
+  minuteur muet, état illisible) : sa ligne est en `prio` 1 — sinon le filet du voyant ajoutait « À vérifier » et
+  un bouton qui relance la Sentinelle, laquelle n'y peut rien. Ce qui lui manque ne passe pas par GitHub
+  (`horsGithub`) : sans jeton, sa ligne garde son texte. Pause et observation, choisies, restent « pour info ».
 - ⚠️ **Le pré-tri ne prévient plus que s'il masque lui-même** (`trg_reports_pretri`, réécrite à l'identique de la
   production plus une garde) : sur une publication rétablie puis signalée trois fois, il écrivait « Ta publication
   a été masquée » alors qu'elle restait visible.
 - ⚠️ **La veille n'appelle toujours aucun modèle**, et une lecture de l'agent en panne n'éteint pas celle des
   signalements (`lireSignalements` retombe sur l'ancien chemin et l'écran dit « illisible »).
 - ⚠️ **Le minuteur n'est posé que par le script officiel**, sur le projet que Vault déclare (même règle que
-  `pilotage_veille`). File vide, il n'appelle rien, sauf à l'heure et à la demie (le battement).
-- **Vie privée** : le texte part chez Anthropic (sous-traitant, États-Unis), sans nom de compte ni identifiant —
-  mais avec ce qu'il contient lui-même ; la politique de confidentialité le dit (§5 bis, version 2026-12-23) et les
-  CGU décrivent l'outil (art. 6 ; l'art. 10 ne dit plus « aucune surveillance générale »). `moderation_examens` ne
-  garde JAMAIS le texte ni l'auteur : catégorie, gravité, confiance, suite — 90 jours ; 30 quand l'examen dit
-  qu'une personne semblait en danger (c'est une donnée sensible : à faire relire par un juriste, avec le transfert
-  hors UE).
+  `pilotage_veille`). File vide ou agent en pause, il n'appelle rien, sauf à l'heure et à la demie (le
+  battement) : un texte qui dit « dans les deux minutes » doit ajouter « s'il a des textes à lire ».
+- ⚠️ **Sur la copie de test, l'agent naît EN PAUSE** (première installation par le script officiel ; un rejeu ne
+  touche pas à un réglage choisi). Ses contenus sont ceux des bancs : un commentaire de test masqué ferait
+  échouer une suite qui attend de le lire depuis un autre compte, et rien n'y mérite un appel payant. Le
+  verdict de la migration dit l'état de l'agent (ligne 17) ; l'interrupteur du pilotage de la copie le rallume.
+- **Vie privée** : seul du texte part chez Anthropic (sous-traitant, États-Unis), jamais l'identifiant du compte —
+  mais avec ce qu'il contient lui-même (un nom écrit, une mention, le nom affiché de l'auteur d'une publication
+  repartagée) ; la politique de confidentialité le dit (§5 bis, version 2026-12-23) et les CGU décrivent l'outil
+  (art. 6 ; l'art. 10 ne dit plus « aucune surveillance générale »). `moderation_examens` ne garde JAMAIS le texte
+  ni l'auteur : catégorie, gravité, confiance, suite — 90 jours ; 30 quand l'examen dit qu'une personne semblait
+  en danger (c'est une donnée sensible : à faire relire par un juriste, avec le transfert hors UE). La décision de
+  masquer ou de rétablir, avec son motif, suit le journal des décisions de modération (`moderation_actions`).
 - **Coût** : Haiku 5.5, 0,10 $ / 0,50 $ le million de jetons. Au volume du jour (quelques textes par semaine),
   une fraction de centime par mois ; au plafond (2 000 examens de 20 000 caractères), moins de deux dollars par jour.
+- **Limites connues, dites** : le plafond de masquages est commun à tous (un compte qui publierait dix contenus
+  graves par heure consomme celui de l'heure — au-delà, tout remonte au pilote, qui est sonné : le service
+  redevient « niveau 1 », il ne se tait pas) ; le plafond du jour des examens se consomme à plusieurs comptes
+  (35 comptes déterminés) ; les signalements ouverts montrés à l'écran restent bornés à 20 ; un signalement traité
+  depuis sa carte laisse apparaître ensuite la remontée de l'agent sur le même contenu (c'est elle qui porte
+  « Masquer ») ; un contenu masqué disparaît des autres écrans à leur prochain chargement (le masque n'est pas
+  diffusé en temps réel, et l'agent lit APRÈS la publication : deux minutes de visibilité au plus court) ; le
+  modèle ne lit ni les images ni les vidéos.
 
 **Mise en service.** ① fusion (la fonction `pilotage` part avec le module ; sans migration, l'action répond
 `base_illisible` et l'écran garde l'ancien chemin ; le client dit « la contestation n'est pas encore ouverte ») ;
 ② migration par le script officiel (copie puis production) :
 `node scripts/appliquer-migration.mjs migrations/migration_moderation_agent_2026-12-23.sql --projet njkiyoklssvefstljemx` ;
 ③ le secret `ANTHROPIC_API_KEY` sur les fonctions du projet (Benjamin seul : c'est un secret, et une clé payante).
-Sans lui, le pilotage affiche « il attend sa clé » et rien d'autre ne change. Interrupteur, mode « observation »
-et « Réessayer » : pilotage › Réglages › Modération automatique.
+Sans lui, le pilotage affiche « il attend sa clé » et rien d'autre ne change — s'il est DÉJÀ posé (l'assistant de
+l'app s'en sert), l'agent démarre dès la migration appliquée. Interrupteur, mode « observation » et
+« Réessayer » : pilotage › Réglages › Modération automatique.
 
-Bancs : `tests/unit/moderation-agent.test.mjs` (18 : la décision, l'étalonnage, le passage, les pannes),
-`moderation-agent-sql` (5 : les listes du module et celles de la migration disent la même chose ; ce que la base
-revérifie elle-même), `politique-autonomie` ⑪, `pilotage-chemins` ㊴ à ㊶ ter (la fonction exécutée : la porte, le
-passage, la panne, l'écran, les gestes), `tests/sql/migration-moderation-agent.test.sh` (177 scénarios sur un
-PostgreSQL jetable), `tests/e2e/moderation-contestation.spec.js` (7 : lire une décision, contester).
+Bancs : `tests/unit/moderation-agent.test.mjs` (19 : la décision, l'étalonnage, le passage, les pannes, les
+quotas), `moderation-agent-sql` (5 : les listes du module et celles de la migration disent la même chose ; ce que
+la base revérifie elle-même), `politique-autonomie` ⑪, `pilotage-chemins` ㊴ à ㊶ ter (la fonction exécutée : la
+porte, le passage, la panne, l'écran, les gestes), `pilotage` ㉿③ bis, `tests/sql/migration-moderation-agent.test.sh`
+(222 scénarios sur un PostgreSQL jetable, en UTF-8, avec les lectures du fil de production),
+`tests/e2e/moderation-contestation.spec.js` (7 : lire une décision, contester). Réinjections : 73 défauts
+remis un à un dans le code ou la migration, chacun rougit sa suite.

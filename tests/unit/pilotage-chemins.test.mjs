@@ -2253,8 +2253,12 @@ test("T2-k le délestage ne se LÈVE pas à l'aveugle : quand la table écarte l
 const verdictModele = (categorie, gravite, confiance, plus = {}) => rep({ stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify({ categorie, gravite, confiance, detresse: false, manipulation: false, ...plus }) }] });
 const etalonnageDuBanc = () => ({ revision: M_MODERATION.REVISION_JUGE, le: new Date().toISOString(), ok: true, forme: "schema_froid", reussite: 100, faux_positifs: 0, pieges_rates: 0, detresses_ratees: 0, fausses_detresses: 0, erreurs: 0, total: M_MODERATION.BANC.length });
 const cibleModeration = (plus = {}) => ({ type: "comment", id: "c_1", origine: "publication", entre_le: "2026-12-24T07:59:00+00:00", essais: 1, texte: "TEXTE", annexes: null, tronque: false, contexte: "La publication", signale: false, deja_tranche: false, ...plus });
-/** Pose les fonctions SQL de l'agent sur la base du banc ; rend ce qu'elles ont reçu. `sonner` : la base accorde-t-elle la sonnerie ? `panneMin` : depuis quand le modèle ne répond plus. */
-function poserAgent({ lot = [], agent = {}, ecran = null, sonner = () => true, panneMin = null } = {}) {
+/**
+ * Pose les fonctions SQL de l'agent sur la base du banc ; rend ce qu'elles ont reçu. `sonner` : la base accorde-t-elle la
+ * sonnerie ? Par défaut comme la vraie : oui s'il y a du NEUF, non s'il n'y a ni neuf ni sonnerie en attente.
+ * `panneMin` : depuis quand le modèle ne répond plus.
+ */
+function poserAgent({ lot = [], agent = {}, ecran = null, sonner = (a) => a.p_neuf === true, panneMin = null } = {}) {
   const recu = { conclusions: [], battements: [], tranches: [], avis: [], reglages: [], relaches: [], sonneries: [], etalonnages: [], prises: [] };
   Object.assign(banc.base.rpc, {
     moderation_agent_etat: () => ({ actif: true, mode: "applique", etalonnage: etalonnageDuBanc(), en_file: lot.length, ...agent }),
@@ -2327,7 +2331,9 @@ test("㊵ moderation : un passage — le grave est masqué et le pilote sonné ;
   assert.equal(appels.length, 4);
   assert.ok(appels.every((a) => a.chemin === "/v1/messages" && a.entetes["x-api-key"] === "cle-du-modele" && a.entetes["anthropic-version"] === "2023-06-01" && a.corps.model === M_MODERATION.MODELE && a.corps.tools === undefined && a.corps.system === M_MODERATION.CONSIGNE));
   // La sonnerie : le pilote sait ce que l'agent a fait seul — une fois par période, demandée à la BASE.
-  assert.deepEqual(recu.sonneries, [{ p_genre: "masques", p_minutes: M_MODERATION.SONNERIES.masques }]);
+  // « Détresse » et « masqués » sont demandés à CHAQUE passage (`p_neuf` dit s'il y a du nouveau) : une sonnerie que la
+  // base a refusée la fois d'avant part ainsi dès que sa période est passée.
+  assert.deepEqual(recu.sonneries, [{ p_genre: "detresse", p_minutes: M_MODERATION.SONNERIES.detresse, p_neuf: false }, { p_genre: "masques", p_minutes: M_MODERATION.SONNERIES.masques, p_neuf: true }]);
   assert.equal(banc.pushes.length, 2, "une sonnerie, sur ses deux appareils");
   assert.match(banc.pushes[0].charge.titre, /Modération : 2 contenus masqués/);
   assert.match(banc.pushes[0].charge.texte, /Rien n'est supprimé/);
@@ -2344,7 +2350,7 @@ test("㊵ moderation : un passage — le grave est masqué et le pilote sonné ;
   assert.deepEqual([r.corps.bilan.detresse, r.corps.bilan.masques, r.corps.bilan.a_voir], [2, 2, 1]);
   const d = Object.fromEntries(recu.conclusions.map((x) => [x.p_id, [x.p_suite, x.p_raison, x.p_detresse]]));
   assert.deepEqual(d, { c_mal: ["a_voir", "detresse", true], c_grave: ["masque", "grave", false], c_les_deux: ["masque", "grave", true] });
-  assert.deepEqual(recu.sonneries.map((x) => x.p_genre), ["detresse", "masques"]);
+  assert.deepEqual(recu.sonneries.map((x) => [x.p_genre, x.p_neuf]), [["detresse", true], ["masques", true]]);
   assert.equal(banc.pushes.length, 4);
   assert.match(banc.pushes[0].charge.titre, /Quelqu'un semble aller très mal/);
 
@@ -2353,7 +2359,19 @@ test("㊵ moderation : un passage — le grave est masqué et le pilote sonné ;
   recu = poserAgent({ lot: [cibleModeration({ texte: "TEXTE-MAL" })], sonner: () => false });
   banc.modele = () => verdictModele("aucune", "aucune", 95, { detresse: true });
   r = await passerModeration();
-  assert.deepEqual([r.corps.bilan.detresse, recu.sonneries.length, banc.pushes.length], [1, 1, 0]);
+  assert.deepEqual([r.corps.bilan.detresse, recu.sonneries.map((x) => [x.p_genre, x.p_neuf]), banc.pushes.length], [1, [["detresse", true], ["masques", false]], 0]);
+  // … mais une sonnerie refusée n'est pas perdue : au passage suivant, SANS rien de neuf, la base l'accorde
+  // (sa période est passée) et elle part — une fausse détresse ne rend pas muette la vraie, arrivée cinq minutes après.
+  await monter({ env: { ANTHROPIC_API_KEY: "cle-du-modele" } });
+  recu = poserAgent({ lot: [], sonner: () => true });
+  r = await passerModeration();
+  assert.deepEqual([r.corps.bilan.examines, recu.sonneries.map((x) => [x.p_genre, x.p_neuf])], [0, [["detresse", false], ["masques", false]]]);
+  assert.deepEqual(banc.pushes.filter((_, i) => i % 2 === 0).map((x) => x.charge.titre), ["⚠️ Quelqu'un semble aller très mal", "🛡️ Modération : des contenus ont été masqués"]);
+  // Rien en attente, rien de neuf : un passage à vide ne sonne pas.
+  await monter({ env: { ANTHROPIC_API_KEY: "cle-du-modele" } });
+  recu = poserAgent({ lot: [] });
+  await passerModeration();
+  assert.deepEqual([recu.sonneries.length, banc.pushes.length], [2, 0]);
 
   // Le plafond de masquages (dit par la base) : le pilote est prévenu que l'agent ne masque plus seul.
   await monter({ env: { ANTHROPIC_API_KEY: "cle-du-modele" } });
@@ -2361,7 +2379,7 @@ test("㊵ moderation : un passage — le grave est masqué et le pilote sonné ;
   banc.base.rpc.moderation_conclure = () => ({ suite: "a_voir", raison: "plafond", masque: false, detresse: false });
   banc.modele = () => verdictModele("menace", "grave", 99);
   r = await passerModeration();
-  assert.deepEqual([r.corps.bilan.plafond_masques, recu.sonneries.map((x) => x.p_genre)], [1, ["plafond"]]);
+  assert.deepEqual([r.corps.bilan.plafond_masques, recu.sonneries.filter((x) => x.p_neuf).map((x) => x.p_genre)], [1, ["plafond"]]);
   assert.match(banc.pushes[0].charge.titre, /plafond de masquages atteint/);
 });
 
@@ -2375,13 +2393,14 @@ test("㊵ bis le MODÈLE NE RÉPOND PLUS : rien n'est conclu, rien n'est perdu, 
   assert.deepEqual([recu.conclusions.length, recu.relaches.map((x) => x.p_id).sort(), recu.relaches.every((x) => x.p_compter === false)], [0, ["c_a", "c_b"], true]);
   assert.deepEqual([recu.etalonnages.length, recu.etalonnages[0].ok, recu.etalonnages[0].forme, recu.etalonnages[0].panne], [1, false, null, "http_401"], "le disjoncteur : plus rien n'est pris tant que le banc n'a pas répondu");
   assert.equal(recu.battements.at(-1).etat, "modele_injoignable");
-  assert.deepEqual([recu.sonneries.length, banc.pushes.length], [0, 0], "une panne de deux minutes n'est pas une nouvelle");
+  assert.deepEqual([recu.sonneries.map((x) => x.p_genre), recu.sonneries.some((x) => x.p_neuf), banc.pushes.length], [["detresse", "masques"], false, 0], "une panne de deux minutes n'est pas une nouvelle");
+  assert.equal(appelsModele().length, 3, "les deux contenus, puis UNE sonde : c'est bien le service qui ne répond pas");
   // La panne dure (la base le dit) : UNE sonnerie.
   await monter({ env: { ANTHROPIC_API_KEY: "cle-du-modele" } });
   recu = poserAgent({ lot: [cibleModeration()], agent: { etalonnage: { ...etalonnageDuBanc(), ok: false, forme: null, panne: "http_401", le: new Date(Date.now() - 120e3).toISOString() } }, panneMin: M_MODERATION.PANNE_SONNE_APRES_MIN });
   r = await passerModeration();
   assert.deepEqual([r.corps.bilan.etat, r.corps.bilan.panne_min, appelsModele().length, recu.prises.length], ["modele_injoignable", M_MODERATION.PANNE_SONNE_APRES_MIN, 0, 0], "tant qu'il reste injoignable : ni appel, ni file entamée");
-  assert.deepEqual(recu.sonneries, [{ p_genre: "panne", p_minutes: M_MODERATION.SONNERIES.panne }]);
+  assert.deepEqual(recu.sonneries.filter((x) => x.p_neuf), [{ p_genre: "panne", p_minutes: M_MODERATION.SONNERIES.panne, p_neuf: true }]);
   assert.match(banc.pushes[0].charge.titre, /ne lit plus/);
   assert.match(banc.pushes[0].charge.texte, /attend dans sa file/);
 });
@@ -2417,8 +2436,12 @@ test("㊶ l'écran : masqué par l'agent = pour info ; contesté = à trancher ;
       { examen: 42, type: "comment", id: "c_doute", categorie: "arnaque", gravite: "douteux", confiance: 70, raison: "doute", le: ilYa(900e3), extrait: "gagne vite", signalements: [] },
       { examen: 43, type: "reply", id: "ci_plafond", categorie: "menace", gravite: "grave", confiance: 99, raison: "plafond", le: ilYa(1200e3), extrait: "x", signalements: ["r_pas_affiche"] },
       { examen: "44; drop", type: "comment", id: "c_forge", categorie: "inventee", gravite: "grave", confiance: 99, raison: "plafond", le: ilYa(1200e3), extrait: "x" },
-      { examen: 45, type: "comment", id: "c_signale", categorie: "harcelement", gravite: "douteux", confiance: 62, raison: "doute", le: ilYa(1300e3), extrait: "déjà une carte", signalements: ["r1"] }],
-    a_voir_total: 7, avis_signalements: { "comment|c_signale": { gravite: "aucune", categorie: "aucune", confiance: 93, raison: "aucune" }, "comment|srep_2026-12-23T20:11:02.123+00:00": { gravite: "douteux", categorie: "harcelement", confiance: 71, raison: "doute" },
+      { examen: 45, type: "comment", id: "c_signale", categorie: "harcelement", gravite: "douteux", confiance: 62, raison: "doute", le: ilYa(1300e3), extrait: "déjà une carte", signalements: ["r1"] },
+      { examen: 46, type: "comment", id: "c_les_deux", categorie: "menace", gravite: "grave", confiance: 97, raison: "plafond", detresse: true, le: ilYa(1400e3), extrait: "je te retrouve, puis j'en finis", signalements: [] },
+      { examen: 47, type: "post", id: "p_pas_lu", categorie: null, gravite: null, confiance: null, raison: "non_juge", le: ilYa(1500e3), extrait: "un texte que le modèle n'a pas su lire", signalements: [] },
+      { examen: 48, type: "post", id: "p_long", categorie: "aucune", gravite: "aucune", confiance: 90, raison: "tronque", le: ilYa(1600e3), extrait: "un texte très long", signalements: [] }],
+    masques_total: 23,
+    a_voir_total: 10, avis_signalements: { "comment|c_signale": { gravite: "aucune", categorie: "aucune", confiance: 93, raison: "aucune" }, "comment|srep_2026-12-23T20:11:02.123+00:00": { gravite: "douteux", categorie: "harcelement", confiance: 71, raison: "doute" },
       "post|p_mal": { gravite: "aucune", categorie: "aucune", confiance: 90, raison: "detresse", detresse: true } } } });
   const e = await action({ action: "etat" });
   assert.equal(e.status, 200);
@@ -2435,7 +2458,7 @@ test("㊶ l'écran : masqué par l'agent = pour info ; contesté = à trancher ;
   assert.deepEqual([tri.prio, tri.titre, tri.quoi, tri.gestes[0].corps, tri.gestes[1].libelle], [1, "Une publication a été masquée après 3 signalements", "La laisse masquée. Rien n'est supprimé.", { action: "masquage", id: "p_tri", decision: "garder" }, "La rétablir"]);
   // Une RÉPONSE masquée dont l'auteur va mal : elle monte en haut, avec les numéros d'urgence.
   const rep2 = ligneAFaire(e, "masque:reply:ci_rep");
-  assert.deepEqual([rep2.prio, rep2.etiquette, rep2.titre, rep2.gestes[1].corps], [1, "À lire", "L'agent de modération a masqué une réponse : menace ou appel à la violence", { action: "masquage", id: "ci_rep", decision: "retablir", type: "reply" }]);
+  assert.deepEqual([rep2.prio, rep2.couleur, rep2.etiquette, rep2.titre, rep2.gestes[1].corps], [0, "rouge", "À lire", "L'agent de modération a masqué une réponse : menace ou appel à la violence", { action: "masquage", id: "ci_rep", decision: "retablir", type: "reply" }]);
   assert.match(rep2.quoi, /très mal.*112.*3114.*La laisse masquée/);
   // Masqué par le pilote lui-même : pour info, et rétablissable d'un toucher.
   const moi = ligneAFaire(e, "masque:p_moi");
@@ -2443,14 +2466,27 @@ test("㊶ l'écran : masqué par l'agent = pour info ; contesté = à trancher ;
   assert.match(moi.reference, /doigt qui a glissé/);
   // Les remontées : la détresse d'abord dite, jamais « masquer » en premier geste — et TOUJOURS sa carte, même si son signalement en a déjà une.
   const mal = ligneAFaire(e, "avoir:41");
-  assert.deepEqual([mal.titre, mal.gestes[0].libelle, mal.gestes[0].corps], ["Quelqu'un semble aller très mal", "J'ai lu", { action: "moderation_avis", examen: 41, avis: "rien" }]);
+  assert.deepEqual([mal.prio, mal.titre, mal.gestes[0].libelle, mal.gestes[0].corps], [0, "Quelqu'un semble aller très mal", "J'ai lu", { action: "moderation_avis", examen: 41, avis: "rien" }]);
   assert.match(mal.quoi, /112.*3114/);
+  // Une personne qui va mal passe devant TOUT : ses lignes sont les premières de l'écran.
+  assert.deepEqual(e.corps.aFaire.slice(0, 3).map((x) => x.id).sort(), ["avoir:41", "avoir:46", "masque:reply:ci_rep"]);
+  // GRAVE et en détresse, mais pas masqué (le plafond était atteint) : la base garde la raison « plafond » — c'est le
+  // DRAPEAU qui dit la détresse. Sans lui, la ligne disait « L'agent voulait masquer un commentaire », sans numéro d'urgence.
+  const lesDeux = ligneAFaire(e, "avoir:46");
+  assert.deepEqual([lesDeux.prio, lesDeux.etiquette, lesDeux.titre, lesDeux.gestes[0].libelle], [0, "À lire", "Quelqu'un semble aller très mal", "J'ai lu"]);
+  assert.match(lesDeux.quoi, /112.*3114/);
+  assert.equal(lesDeux.reference, "Rien n'a été masqué. L'agent y voit aussi : menace ou appel à la violence — pas masqué, son plafond de masquages était atteint.");
+  // L'agent n'a pas pu lire, ou pas en entier : il ne « hésite » pas, et la ligne ne le prétend pas.
+  assert.deepEqual([ligneAFaire(e, "avoir:47").titre, ligneAFaire(e, "avoir:47").reference], ["L'agent n'a pas pu lire une publication", "Il ne l'a pas masqué : il n'a pas réussi à le lire."]);
+  assert.deepEqual([ligneAFaire(e, "avoir:48").titre, ligneAFaire(e, "avoir:48").prio], ["L'agent n'a pas lu une publication en entier", 1]);
   assert.equal(ligneAFaire(e, "avoir:42").titre, "L'agent hésite sur un commentaire : arnaque ou spam");
   assert.deepEqual([ligneAFaire(e, "avoir:43").titre, ligneAFaire(e, "avoir:43").reference], ["L'agent voulait masquer une réponse : menace ou appel à la violence", "Il ne l'a pas masqué : son plafond de masquages était atteint."], "son signalement n'est pas affiché : la remontée garde sa carte");
   // Une remontée dont le signalement est DÉJÀ une carte de cet écran n'en fait pas une seconde ; l'examen forgé non plus.
   assert.equal(ligneAFaire(e, "avoir:45"), null);
-  assert.equal((e.corps.aFaire || []).filter((x) => String(x.id).startsWith("avoir:")).length, 4, "trois remontées et la ligne « encore … »");
+  assert.equal((e.corps.aFaire || []).filter((x) => String(x.id).startsWith("avoir:")).length, 7, "six remontées et la ligne « encore … »");
   assert.match(ligneAFaire(e, "avoir:suite").titre, /Encore 3 contenu/);
+  // Les masques au-delà de ceux montrés sont dits aussi.
+  assert.deepEqual([ligneAFaire(e, "masque:suite").prio, ligneAFaire(e, "masque:suite").titre], [2, "Encore 18 contenu(s) masqué(s) en attente de ta décision"]);
   // Le signalement d'un contenu masqué ne fait pas une seconde ligne ; les autres portent l'avis de l'agent — celui d'une RÉPONSE aussi, sous son nom de signalement.
   assert.equal(ligneAFaire(e, "signalement:r2"), null);
   assert.equal(ligneAFaire(e, "signalement:r1").reference, "L'agent de modération l'a lu : rien à signaler pour lui (sûr à 93 %).");
@@ -2460,7 +2496,7 @@ test("㊶ l'écran : masqué par l'agent = pour info ; contesté = à trancher ;
   assert.ok(ligneAFaire(e, "avoir:41"), "la détresse garde SA carte alors que son signalement en a une");
   // Le voyant : orange, avec ses raisons.
   assert.equal(e.corps.verdict.couleur, "orange");
-  assert.ok(e.corps.verdict.raisons.includes("1 masquage(s) contesté(s) à trancher") && e.corps.verdict.raisons.includes("7 contenu(s) que l'agent de modération te demande de regarder"));
+  assert.ok(e.corps.verdict.raisons.includes("1 masquage(s) contesté(s) à trancher") && e.corps.verdict.raisons.includes("10 contenu(s) que l'agent de modération te demande de regarder"));
   assert.ok(!e.corps.verdict.raisons.some((x) => /ne lit plus/.test(x)));
   // L'agent va bien : aucune ligne sur lui ; l'écran des réglages reçoit son état et ses compteurs.
   assert.equal(ligneAFaire(e, "agent-moderation"), null);
@@ -2488,8 +2524,10 @@ test("㊶ bis l'agent qui ne travaille pas se dit, avec son geste quand il y en 
   poserAgent({ ecran: etatAvec({ etalonnage: { ...etalonnageDuBanc(), ok: false, forme: null, panne: "http_401" }, battement: { le: new Date().toISOString(), etat: "modele_injoignable" }, en_file: 9 }) });
   e = await action({ action: "etat" });
   l = ligneAFaire(e, "agent-moderation");
-  assert.deepEqual([l.titre, l.gestes.map((g) => [g.libelle, g.corps])], ["Agent de modération : le modèle ne répond pas", [["Réessayer", { action: "moderation_agent", reetalonner: true }]]]);
-  assert.match(l.quoi, /http_401.*attend dans sa file/);
+  assert.deepEqual([l.prio, l.titre, l.gestes.map((g) => [g.libelle, g.corps])], [1, "Agent de modération : le modèle ne répond pas", [["Réessayer", { action: "moderation_agent", reetalonner: true }]]]);
+  assert.match(l.quoi, /http_401.*attend dans sa file.*dans les dix minutes tant que des textes attendent, sinon à la demi-heure/);
+  // Il ne LIT plus : c'est SA ligne qui porte le problème — pas le filet du voyant, dont le bouton relance une Sentinelle qui n'y peut rien.
+  assert.equal(ligneAFaire(e, "voyant"), null);
   assert.ok(e.corps.verdict.raisons.includes("l'agent de modération ne lit plus (le modèle ne répond pas)"));
   assert.equal(e.corps.verdict.couleur, "orange");
   // En pause, en observation : un geste pour revenir.
@@ -2505,6 +2543,9 @@ test("㊶ bis l'agent qui ne travaille pas se dit, avec son geste quand il y en 
   poserAgent({ ecran: etatAvec({ battement: { le: new Date().toISOString(), etat: "plafond_jour" } }) });
   e = await action({ action: "etat" });
   assert.deepEqual([e.corps.signalements.agent.etat, e.corps.verdict.raisons.includes("l'agent de modération ne lit plus (plafond du jour atteint)")], ["plafond", true]);
+  l = ligneAFaire(e, "agent-moderation");
+  assert.deepEqual([l.prio, l.gestes, l.horsGithub, ligneAFaire(e, "voyant")], [1, [], true, null], "aucun geste d'ici, et pas de bouton de la Sentinelle à sa place");
+  assert.match(l.quoi, /maximum/, "sa ligne garde SON texte, même sans jeton GitHub : ce qui lui manque ne passe pas par GitHub");
   await monter({ env: { ANTHROPIC_API_KEY: "cle-du-modele" } });
   poserAgent({ ecran: etatAvec({ debit_max: M_MODERATION.PLAFONDS.examensParAuteurJour }) });
   e = await action({ action: "etat" });
@@ -2527,6 +2568,7 @@ test("㊶ bis l'agent qui ne travaille pas se dit, avec son geste quand il y en 
     [200, "illisible", "Quelqu'un a signalé une publication", "Une publication a été masquée après 3 signalements"]);
   assert.ok(!(e.corps.nonLus || []).includes("signalements"), "la veille lit toujours les signalements");
   assert.ok(e.corps.verdict.raisons.includes("l'agent de modération ne lit plus (état illisible)"));
+  assert.equal(ligneAFaire(e, "agent-moderation").prio, 1);
 });
 
 test("㊶ ter les gestes du pilote sur l'agent : trancher un commentaire ou une réponse, répondre à une remontée, l'interrupteur, « Réessayer » — hors liste → 400, rejoué → 409", async () => {
@@ -2552,7 +2594,7 @@ test("㊶ ter les gestes du pilote sur l'agent : trancher un commentaire ou une 
   assert.equal((await appeler({ action: "moderation_agent", actif: true, mode: "observation" })).corps.message, "Agent en observation : il lit et te remonte, sans masquer.");
   assert.equal((await appeler({ action: "moderation_agent", mode: "applique" })).corps.message, "Agent de modération en service.");
   r = await appeler({ action: "moderation_agent", reetalonner: true });
-  assert.deepEqual([r.status, r.corps.message, recu.reglages.at(-1)], [200, "Noté : l'agent repasse son banc d'essai dans les deux minutes.", { p_actif: null, p_mode: null, p_reetalonner: true }]);
+  assert.deepEqual([r.status, r.corps.message, recu.reglages.at(-1)], [200, "Noté : l'agent repasse son banc d'essai à son prochain passage (dans les deux minutes s'il a des textes à lire, sinon à la demi-heure).", { p_actif: null, p_mode: null, p_reetalonner: true }]);
   assert.equal(banc.base.journal.filter((q) => q.type === "delete").length, 0, "aucun geste du pilote ne supprime");
   // Sans migration : ni le commentaire ni la réponse ne se tranchent encore (dit), l'interrupteur dit pourquoi.
   await monter();

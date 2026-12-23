@@ -159,7 +159,7 @@ export const POLITIQUE = Object.freeze({
       libelle: "Masquer un contenu grave en attendant ta décision", circuit: "A", autonome: true,
       symptome: "une publication, un commentaire ou une réponse que l'agent de modération juge gravement contraire aux règles (catégorie d'une liste fermée, confiance au seuil)",
       action: "masquage pour tous sauf l'auteur (contenus_masques, source « agent »), auteur prévenu avec le motif, signalements de la cible pris en charge",
-      preconditions: ["interrupteur allumé, mode appliqué (relus en base au moment de masquer)", "clé du modèle posée", "banc d'étalonnage réussi pour ce modèle et cette consigne", "contenu jamais tranché par un humain", "contenu publié après l'arrivée de l'agent", "texte inchangé pendant l'examen", "plafonds non atteints"],
+      preconditions: ["interrupteur allumé, mode appliqué (relus en base au moment de masquer)", "clé du modèle posée", "banc d'étalonnage réussi pour ce modèle et cette consigne", "contenu jamais tranché par un humain", "contenu publié après l'arrivée de l'agent, ou signalé ou modifié depuis", "texte inchangé pendant l'examen", "plafonds non atteints"],
       limites: { confianceMin: 85, confianceMineurMin: 60, parHeure: 10, parJour: 40, parHeureDur: 20, parJourDur: 100, examensParJour: 2000, examensParAuteurJour: 200, etalonnageReussiteMin: 90, etalonnageFauxPositifsMax: 0, etalonnageDetressesRateesMax: 0 },
       verification: "la ligne contenus_masques existe et le pilotage la montre ; le pilote est prévenu par une sonnerie",
       retour: "« Rétablir » d'un toucher dans le pilotage ; l'auteur conteste d'un toucher ; interrupteur dans Réglages",

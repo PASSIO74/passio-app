@@ -22,10 +22,13 @@
 --     qui n'échouent JAMAIS vers l'appelant : une file en panne ne retient pas
 --     une publication. Un signalement n'y entre que si sa cible EXISTE, et une
 --     fois. Ce qui était déjà publié y entre UNE fois, sous l'origine
---     « amorce » : lu, remonté si grave, jamais masqué seul.
---   · `moderation_prendre` : le lot d'un passage. Personne ne monopolise
---     l'agent : au plus un quart du lot par auteur, un quota d'examens par
---     auteur et par jour, les signalements bornés à 40 % du plafond du jour.
+--     « amorce » : lu, remonté si grave, pas masqué à cette première lecture
+--     (signalé ou modifié ensuite, c'est un contenu comme un autre).
+--   · `moderation_prendre` : le lot d'un passage, servi À TOUR DE RÔLE entre
+--     auteurs. Personne ne monopolise l'agent : au plus un quart du lot par
+--     auteur, un quota d'examens par auteur et par jour (les signalés comptés à
+--     part), les signalements bornés à 40 % du plafond du jour, une réserve
+--     au-delà du plafond pour les auteurs peu lus.
 --   · `moderation_examens` : ce que l'agent a conclu — catégorie, gravité,
 --     confiance, suite. JAMAIS le texte jugé : il se relit dans sa table.
 --   · `contenus_masques` gagne `source` (signalements · agent · pilote), `motif`
@@ -39,6 +42,12 @@
 --     n'est jamais remasqué. L'auteur est prévenu, avec le motif.
 --   · `contester_masquage` : l'auteur conteste d'un toucher ; le pilote tranche.
 --   · `moderation_trancher` / `moderation_avis` : les deux gestes du pilote.
+--   · UN MASQUE SE TIENT SUR TOUTES LES LECTURES : les deux lectures du fil
+--     SECURITY DEFINER (`fil_compteurs`, `interactions_cibles`, ouvertes aux
+--     visiteurs) sont complétées EN PLACE — sans cela elles servaient encore le
+--     commentaire et la réponse masqués à tout le monde.
+--   · Un GIF, un emoji, un j'aime ne portent plus de texte libre : trois
+--     contraintes sur `comment_interactions` (la production les respecte déjà).
 --
 -- Ce que l'agent ne peut PAS faire, parce qu'aucune fonction ne le lui donne :
 -- supprimer un contenu, suspendre un compte, classer « sans suite » le
@@ -71,15 +80,19 @@
 --   drop policy if exists "post_comments_edition_sans_moderation" on public.post_comments;
 --   drop policy if exists "Masquage des reponses" on public.comment_interactions;
 --   delete from public.contenus_masques where source <> 'signalements' or target_type <> 'post';
+--   alter table public.comment_interactions drop constraint if exists ci_gif_est_une_adresse, drop constraint if exists ci_emoji_sans_texte,
+--     drop constraint if exists ci_jaime_sans_charge;
+--   (fil_compteurs et interactions_cibles gardent leur ligne « moderation_agent : masque » : sans masque
+--    posé elle ne filtre rien ; pour la retirer, rejouer leur migration d'origine.)
 --   drop function if exists public.moderation_mettre_en_file(), public.moderation_signalement_en_file(),
 --     public.commentaire_masque(text), public.commentaire_en_moderation(text), public.reponse_masquee(text),
 --     public.moderation_libelle(text), public.moderation_json(text), public.moderation_textes_json(jsonb),
---     public.moderation_date_reponse(text), public.moderation_cible(text,text),
+--     public.moderation_date_reponse(text), public.moderation_est_gif(text), public.moderation_cible(text,text), public.moderation_compter(text,text),
 --     public.moderation_signalements_de(text,text,boolean), public.moderation_poser_masque(text,text,text,text),
 --     public.moderation_prendre(integer,integer,integer),
 --     public.moderation_conclure(text,text,timestamptz,text,text,text,integer,boolean,text,text,text,integer,integer),
 --     public.moderation_relacher(text,text,timestamptz,integer,text,boolean), public.moderation_agent_etat(),
---     public.moderation_noter_etalonnage(jsonb), public.moderation_battre(jsonb), public.moderation_sonner(text,integer),
+--     public.moderation_noter_etalonnage(jsonb), public.moderation_battre(jsonb), public.moderation_sonner(text,integer,boolean),
 --     public.moderation_regler(boolean,text,boolean), public.moderation_etat(), public.moderation_trancher(text,text,text),
 --     public.moderation_avis(bigint,text), public.contester_masquage(text), public.moderation_purger();
 --   drop table if exists public.moderation_examens, public.moderation_file, public.moderation_debit, public.moderation_reglages;
@@ -127,6 +140,8 @@ create table if not exists public.moderation_file (
   auteur text,
   entre_le timestamptz not null default now(),
   pris_le timestamptz,
+  -- Pas avant cette heure : un contenu grave arrivé plafond atteint est repris quand la fenêtre rouvre.
+  pas_avant timestamptz,
   essais integer not null default 0,
   primary key (target_type, target_id)
 );
@@ -153,11 +168,13 @@ create index if not exists moderation_examens_cible on public.moderation_examens
 create index if not exists moderation_examens_le on public.moderation_examens (examine_le);
 create index if not exists moderation_examens_a_voir on public.moderation_examens (examine_le desc) where suite = 'a_voir' and avis is null;
 
--- Combien de textes d'un auteur l'agent a lus ce jour-là. Un nombre, rien d'autre ; 3 jours.
+-- Combien de textes d'un auteur l'agent a lus ce jour-là : à sa publication (`examens`), sur
+-- signalement (`signales`). Deux nombres, rien d'autre ; 3 jours.
 create table if not exists public.moderation_debit (
   auteur text not null check (char_length(auteur) <= 120),
   jour date not null,
   examens integer not null default 0,
+  signales integer not null default 0,
   primary key (auteur, jour)
 );
 
@@ -171,12 +188,74 @@ begin
   end loop;
 end $droits$;
 
+-- Interne : un examen de plus pour cet auteur, aujourd'hui.
+create or replace function public.moderation_compter(p_auteur text, p_origine text)
+returns void
+language sql
+security definer
+set search_path = ''
+as $$
+  insert into public.moderation_debit as d (auteur, jour, examens, signales)
+  select p_auteur, (now() at time zone 'utc')::date,
+         case when p_origine = 'signalement' then 0 else 1 end, case when p_origine = 'signalement' then 1 else 0 end
+   where p_auteur is not null
+  on conflict (auteur, jour) do update
+    set examens = d.examens + excluded.examens, signales = d.signales + excluded.signales;
+$$;
+
 -- Une réponse signalée est nommée par sa DATE côté client (`srep_<created_at>`) : la retrouver par elle.
 create index if not exists comment_interactions_reponses_le on public.comment_interactions (created_at) where kind = 'reply';
 
+-- Un GIF (`kind = 'gif'`) et un emoji (`kind = 'emoji'`) s'AFFICHENT : 500 caractères de texte libre
+-- écrits sous ces deux genres étaient montrés à tous sans jamais être lus ; un j'aime en acceptait
+-- autant, que l'app ne montre pas mais que les lectures du fil rendent. Un GIF est l'adresse d'un
+-- fournisseur de GIF, sans rien autour (toute autre adresse s'affiche en TEXTE : « https://x.fr/je-te-
+-- retrouve » se lit) ; un emoji tient en 16 signes et ne porte pas DEUX lettres ou chiffres (ni un mot,
+-- ni un numéro — « ℹ️ » et « 1️⃣ » passent) ; un j'aime ne porte rien. L'app n'envoie rien d'autre (ses
+-- 272 emojis font deux signes au plus, sans lettre ; ses GIF partent en réponse, pas sous ce genre) et
+-- la production le respecte déjà : 217 lignes sur 217, lu le 23/12.
+-- ⚠️ Pas de compteur {1,490} dans une expression régulière : PostgreSQL les borne à 255 et REFUSE
+-- l'expression entière — la longueur se mesure à part.
+-- ⚠️ Changer de fournisseur de GIF, c'est changer CETTE liste et celle de `moderation_est_gif`.
+-- ⚠️ Posées NOT VALID, puis validées : une ligne NEUVE hors règle est refusée dès maintenant, partout ;
+-- des lignes ANCIENNES hors règle (la copie de test est écrite par des bancs) n'arrêtent pas la
+-- migration — la contrainte reste alors « non validée », et le verdict le dit (ligne 16).
+alter table public.comment_interactions drop constraint if exists ci_gif_est_une_adresse;
+alter table public.comment_interactions add constraint ci_gif_est_une_adresse
+  check (kind <> 'gif' or payload is null or (char_length(payload) <= 500
+    and payload ~* '^https://(([a-z0-9-]+\.)*(giphy|tenor)\.com|static[0-9]*\.klipy\.com)(/[^[:space:]]*)?$')) not valid;
+alter table public.comment_interactions drop constraint if exists ci_emoji_sans_texte;
+alter table public.comment_interactions add constraint ci_emoji_sans_texte
+  check (kind <> 'emoji' or payload is null or (char_length(payload) <= 16 and payload !~ '[[:alnum:]].*[[:alnum:]]')) not valid;
+alter table public.comment_interactions drop constraint if exists ci_jaime_sans_charge;
+alter table public.comment_interactions add constraint ci_jaime_sans_charge
+  check (kind <> 'like' or payload is null or payload = '') not valid;
+-- (Trois ordres écrits en toutes lettres : la garde de l'identité de réplication refuse, à raison, un
+-- `alter table comment_interactions` calculé.)
+do $valider$
+begin
+  begin
+    alter table public.comment_interactions validate constraint ci_gif_est_une_adresse;
+  exception when check_violation then
+    raise notice 'Agent de modération : ci_gif_est_une_adresse tient pour les lignes NEUVES ; des lignes anciennes ne la respectent pas';
+  end;
+  begin
+    alter table public.comment_interactions validate constraint ci_emoji_sans_texte;
+  exception when check_violation then
+    raise notice 'Agent de modération : ci_emoji_sans_texte tient pour les lignes NEUVES ; des lignes anciennes ne la respectent pas';
+  end;
+  begin
+    alter table public.comment_interactions validate constraint ci_jaime_sans_charge;
+  exception when check_violation then
+    raise notice 'Agent de modération : ci_jaime_sans_charge tient pour les lignes NEUVES ; des lignes anciennes ne la respectent pas';
+  end;
+end $valider$;
+
 -- ─── ③ Lire une cible : son auteur, son texte, ses textes joints, son contexte ──
--- `posts.shared_data` est du TEXTE (du JSON écrit par le client) : un JSON invalide ne s'affiche
--- pas non plus dans l'app, il vaut « rien ».
+-- `posts.shared_data` est du TEXTE (du JSON écrit par le client). Ce que la base ne sait pas lire
+-- comme du JSON, l'app peut encore l'afficher (`JSON.parse` accepte « \u0000 », jsonb non) :
+-- `moderation_json` rend alors NULL, et c'est `moderation_cible` qui lit ce texte TEL QUEL et le dit
+-- (`tronque`) — jamais « rien ».
 create or replace function public.moderation_json(p text)
 returns jsonb
 language plpgsql
@@ -191,10 +270,21 @@ exception when others then
 end $$;
 
 -- Les TEXTES d'un JSON, à toute profondeur : ce que l'app affiche d'une incrustation ou d'un partage
--- (mot posé sur l'image, titre, description, ville…) est choisi librement par le client. On ne
--- choisit pas les clés à LIRE — une clé affichée demain serait un angle mort — on écarte seulement
--- celles qui ne sont jamais un texte montré (un type, un identifiant, une adresse, une couleur) :
--- sans cela chaque bobine portant un filtre coûterait un examen pour le mot « filtre ».
+-- (mot posé sur l'image, titre, description, ville, nom cité…) est choisi librement par le client.
+-- On ne choisit pas les clés à LIRE — une clé affichée demain serait un angle mort — on écarte
+-- seulement ce qui n'est jamais un texte montré :
+--   · les clés techniques (un type, un identifiant, l'adresse d'un média, une couleur) : sans cela
+--     chaque bobine portant un filtre coûterait un examen pour le mot « filtre » ;
+--   · une valeur qui est EN ENTIER une couleur ou une date. En entier : « 2026-01-01 <insulte> »
+--     est un texte, et il est lu ; une adresse aussi (« https://je-te-retrouve » se lit).
+-- Deux lettres suffisent, où qu'elles soient et dans n'importe quelle écriture (« M O R T » est un
+-- texte, « привет » aussi). Aucune valeur n'est coupée ICI : une coupe muette au milieu d'un long
+-- texte laisserait sa fin sans lecture — la borne est celle de la cible (`moderation_cible` garde
+-- le début ET la fin, et le DIT). Tout identifiant de compte qu'une valeur porterait (le chemin
+-- d'un média) est effacé : il ne part pas chez le sous-traitant.
+-- En production le 23/12 : seules 13 publications portent un `shared_data` (clés lues : title, desc,
+-- text, venue, city, passion, authorName), aucune n'a d'incrustation textuelle — la règle est écrite
+-- pour ce que l'app SAIT afficher, pas pour ce qui s'y trouve aujourd'hui.
 create or replace function public.moderation_textes_json(p jsonb)
 returns text
 language sql
@@ -212,14 +302,17 @@ as $$
         select n.k, a.value, a.ordinality::integer
           from jsonb_array_elements(case when jsonb_typeof(n.v) = 'array' then n.v else '[]'::jsonb end) with ordinality as a(value, ordinality)
       ) e
-     where n.d < 8
+     where n.d < 12
   )
-  select string_agg(n.v #>> '{}', E'\n' order by n.o)
+  select string_agg(regexp_replace(n.v #>> '{}', '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', '[id]', 'gi'), E'\n' order by n.o)
     from n
    where jsonb_typeof(n.v) = 'string'
-     and (n.k is null or lower(n.k) <> all (array['type', 'kind', 'id', 'eid', 'uid', 'f', 'src', 'url', 'poster', 'coverurl', 'protocol', 'color', 'couleur', 'font', 'police', 'align']))
-     and (n.v #>> '{}') ~ '[[:alpha:]]{2}'
-     and (n.v #>> '{}') !~* '^\s*(https?:|data:|blob:|#[0-9a-f]{3,8}\s*$|\d{4}-\d{2}-\d{2}([t ]|\s*$))';
+     and (n.k is null or lower(n.k) <> all (array[
+       'type', 'kind', 'id', 'eid', 'uid', 'f', 'protocol', 'color', 'couleur', 'font', 'police', 'align', 'authorcolor',
+       'authorid', 'author_id', 'userid', 'user_id', 'postid', 'post_id',
+       'src', 'url', 'poster', 'coverurl', 'cover', 'media', 'mediaurl', 'media_url', 'image', 'imageurl', 'avatar', 'avatarurl', 'avatar_url', 'thumb', 'thumbnail']))
+     and (n.v #>> '{}') ~ '[[:alpha:]].*[[:alpha:]]'
+     and (n.v #>> '{}') !~* '^\s*(#[0-9a-f]{3,8}|\d{4}-\d{2}-\d{2}([t ][0-9:.+z-]*)?)\s*$';
 $$;
 
 -- `srep_2026-12-23T20:11:02.123+00:00` → l'instant. Tout autre texte : nul.
@@ -236,8 +329,25 @@ exception when others then
   return null;
 end $$;
 
--- Interne. `auteur` nul = la cible n'existe pas (ou plus), ou n'est pas du ressort de l'agent :
--- une réponse écrite sous une ACTIVITÉ n'est pas dans le fil.
+-- Un texte qui n'est QUE l'adresse d'un GIF chez un fournisseur de GIF se peint en IMAGE partout dans
+-- l'app (`_estGifApercu`, app-02 ; `_commentBodyHtml`, app-04) : il n'y a rien à lire. La règle d'ici
+-- est plus ÉTROITE que celle de l'app : toute autre adresse (un autre hôte, un hôte déguisé, un port,
+-- un texte qui suit) s'affiche en TEXTE quelque part — « https://x.fr/je-te-retrouve » —, et elle est lue.
+create or replace function public.moderation_est_gif(p text)
+returns boolean
+language sql
+immutable
+set search_path = ''
+as $$
+  select coalesce(p ~* '^\s*https://(([a-z0-9-]+\.)*(giphy|tenor)\.com|static[0-9]*\.klipy\.com)(/\S*)?\s*$', false);
+$$;
+
+-- Interne. `auteur` nul = la cible n'existe pas (ou plus), ou n'est pas du ressort de l'agent.
+-- ⚠️ Une RÉPONSE est du ressort de l'agent d'après son PARENT (`comment_id`), jamais d'après
+-- `post_id` : ce champ est choisi par le client, l'app range les réponses sous leur commentaire
+-- sans le regarder, et la plupart des réponses réelles vivent sous des publications d'exemple
+-- (absentes de `posts`). Seule une réponse dont le parent est un commentaire d'ACTIVITÉ — et
+-- seulement d'activité — est hors champ.
 create or replace function public.moderation_cible(p_type text, p_id text,
   out auteur text, out texte text, out annexes text, out tronque boolean, out contexte text)
 language plpgsql
@@ -248,33 +358,52 @@ as $$
 declare
   v_brut text;
   v_parent text;
+  v_partage text;
 begin
   tronque := false;
   if p_type = 'post' then
-    select p.author_id, p.content,
-           concat_ws(E'\n', public.moderation_textes_json(p.overlays), public.moderation_textes_json(p.vlog),
-                     public.moderation_textes_json(public.moderation_json(p.shared_data::text)))
-      into auteur, texte, v_brut from public.posts p where p.id = p_id;
+    select p.author_id, p.content, p.shared_data::text,
+           concat_ws(E'\n', public.moderation_textes_json(p.overlays), public.moderation_textes_json(p.vlog))
+      into auteur, texte, v_partage, v_brut from public.posts p where p.id = p_id;
+    if auteur is not null and btrim(coalesce(v_partage, '')) <> '' then
+      if public.moderation_json(v_partage) is null then
+        -- Un JSON que la base ne sait pas lire (un `\u0000`, une demi-paire) mais que l'app, elle,
+        -- affiche : il est lu TEL QUEL, et la cible le dit — jamais classée « rien » sur un doute.
+        -- (Sans les identifiants de compte qu'il porterait : le chemin d'un média en contient un.)
+        v_brut := concat_ws(E'\n', nullif(v_brut, ''),
+          regexp_replace(v_partage, '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', '[id]', 'gi'));
+        tronque := true;
+      else
+        v_brut := concat_ws(E'\n', nullif(v_brut, ''), public.moderation_textes_json(public.moderation_json(v_partage)));
+      end if;
+    end if;
   elsif p_type = 'comment' then
     select c.author_id, c.content, (select left(p.content, 600) from public.posts p where p.id = c.post_id)
       into auteur, texte, contexte from public.post_comments c where c.id = p_id;
+    if auteur is not null and public.moderation_est_gif(texte) then texte := ''; end if;
   elsif p_type = 'reply' then
     select i.user_id, i.payload, i.comment_id into auteur, texte, v_parent
       from public.comment_interactions i
-     where i.id = p_id and i.kind = 'reply' and exists (select 1 from public.posts p where p.id = i.post_id);
+     where i.id = p_id and i.kind = 'reply'
+       and (exists (select 1 from public.post_comments k where k.id = i.comment_id)
+            or not exists (select 1 from public.event_comments e where e.id = i.comment_id));
     if auteur is not null then
       select left(c.content, 600) into contexte from public.post_comments c where c.id = v_parent;
-      -- Une réponse qui n'est qu'une adresse est un GIF : une image, rien à lire.
-      if texte ~* '^\s*https?://\S+\s*$' then texte := ''; end if;
+      if public.moderation_est_gif(texte) then texte := ''; end if;
     end if;
   end if;
   if auteur is null then texte := null; contexte := null; return; end if;
-  -- Ce qui dépasse n'est pas lu : la cible le DIT (`tronque`), et l'agent ne la classe alors jamais « rien ».
+  -- Ce qui dépasse n'est pas lu en entier : la cible le DIT (`tronque`), et l'agent ne la classe
+  -- alors jamais « rien ». On garde le début ET la fin : ce qu'on veut cacher se met au bout.
   if char_length(coalesce(texte, '')) > 20000 then tronque := true; end if;
   texte := left(coalesce(texte, ''), 20000);
   if coalesce(v_brut, '') <> '' then
-    if char_length(v_brut) > 6000 then tronque := true; end if;
-    annexes := left(v_brut, 6000);
+    if char_length(v_brut) > 6000 then
+      tronque := true;
+      annexes := left(v_brut, 4500) || E'\n[…]\n' || right(v_brut, 1495);
+    else
+      annexes := v_brut;
+    end if;
   end if;
 end $$;
 
@@ -326,8 +455,9 @@ begin
       values (tg_argv[0], new.id, 'publication', c.auteur)
       on conflict (target_type, target_id) do update
         -- Un contenu de l'amorçage MODIFIÉ depuis est un contenu neuf ; un signalé garde sa priorité.
+        -- Un texte neuf se lit tout de suite : la reprise différée de l'ancien ne le retient pas.
         set origine = case when f.origine = 'signalement' then 'signalement' else 'publication' end,
-            auteur = excluded.auteur, entre_le = now(), pris_le = null, essais = 0;
+            auteur = excluded.auteur, entre_le = now(), pris_le = null, essais = 0, pas_avant = null;
     end if;
   exception when others then
     raise warning 'modération : mise en file refusée (%)', sqlstate;
@@ -357,7 +487,7 @@ begin
       union all
       (select i.id, 'reply' from public.comment_interactions i
         where new.target_type = 'comment' and i.kind = 'reply' and i.created_at = public.moderation_date_reponse(new.target_id)
-        order by i.id limit 5)
+        order by i.id limit 20)
     loop
       select * into c from public.moderation_cible(r.t, r.id);
       continue when c.auteur is null;
@@ -460,6 +590,50 @@ drop policy if exists "Masquage des reponses" on public.comment_interactions;
 create policy "Masquage des reponses" on public.comment_interactions
   as restrictive for select to public
   using (kind <> 'reply' or user_id = (select auth.uid())::text or not public.reponse_masquee(id));
+
+-- ⚠️ Une policy ne protège que ce qui passe par elle. Le fil lit les commentaires par `fil_compteurs`
+-- (compte et deux aperçus sous chaque carte) et les réponses par `interactions_cibles` : deux fonctions
+-- SECURITY DEFINER, ouvertes aux visiteurs, qui servaient encore à tous un contenu masqué. Elles sont
+-- RELUES en place et complétées d'une ligne chacune (pas recopiées : la copie de test et la production
+-- peuvent différer d'un commentaire) ; si l'endroit attendu n'y est pas, rien n'est modifié et la
+-- migration s'arrête. La même règle que les deux policies : son auteur, ou personne.
+do $lectures$
+declare
+  f regprocedure;
+  corps text;
+  ancre text;
+  garde text;
+begin
+  f := to_regprocedure('public.fil_compteurs(text[])');
+  if f is not null then
+    corps := pg_get_functiondef(f);
+    if position('moderation_agent : masque' in corps) = 0 then
+      ancre := 'where k.post_id = v.pid and (v.visible or k.author_id = v.moi)';
+      garde := E'\n             /* moderation_agent : masque */ and (k.author_id = v.moi or not exists (select 1 from public.contenus_masques mm where mm.target_type = ''comment'' and mm.target_id = k.id and mm.decision is distinct from ''retabli''))';
+      -- Deux endroits, pas un de plus ni de moins : le compte, et les aperçus.
+      if array_length(string_to_array(corps, ancre), 1) is distinct from 3 then
+        raise exception 'fil_compteurs : lecture des commentaires inattendue, rien n''est modifié';
+      end if;
+      execute replace(corps, ancre, ancre || garde);
+    end if;
+  else
+    raise notice 'Agent de modération : fil_compteurs absente ici, rien à compléter';
+  end if;
+  f := to_regprocedure('public.interactions_cibles(text[],text[],integer)');
+  if f is not null then
+    corps := pg_get_functiondef(f);
+    if position('moderation_agent : masque' in corps) = 0 then
+      ancre := 'order by l.created_at, l.id';
+      garde := E'/* moderation_agent : masque */ and (l.kind <> ''reply'' or l.user_id = (select auth.uid())::text or not exists (select 1 from public.contenus_masques mm where mm.target_type = ''reply'' and mm.target_id = l.id and mm.decision is distinct from ''retabli''))\n   ';
+      if array_length(string_to_array(corps, ancre), 1) is distinct from 2 then
+        raise exception 'interactions_cibles : fin de requête inattendue, rien n''est modifié';
+      end if;
+      execute replace(corps, ancre, garde || ancre);
+    end if;
+  else
+    raise notice 'Agent de modération : interactions_cibles absente ici, rien à compléter';
+  end if;
+end $lectures$;
 
 -- ─── ⑥ Poser un masque : le motif dit à l'auteur, les signalants prévenus ────
 -- Le libellé montré à l'auteur. La MÊME liste que CATEGORIES (moderation-agent.js) :
@@ -598,11 +772,16 @@ end $$;
 -- ─── ⑦ Le passage de l'agent ────────────────────────────────────────────────
 -- Prendre un lot. La réservation (`pris_le`) tient 10 minutes ; le plafond du jour est compté ICI
 -- (un examen = un appel payant). Et PERSONNE ne monopolise l'agent :
---   · au plus un quart du lot pour un même auteur ;
+--   · le lot se sert À TOUR DE RÔLE : le premier texte en attente de chaque auteur, puis le
+--     deuxième de chacun… Dix comptes en rafale ne retardent pas d'une heure la publication d'un
+--     autre : elle part au passage suivant. Au plus un quart du lot pour un même auteur ;
 --   · un auteur dont l'agent a déjà lu `p_par_auteur` textes aujourd'hui attend demain (ses lignes
---     restent en file) — un compte qui publie en rafale n'éteint pas la modération des autres ;
---   · les signalements passent devant, mais un lot alterne signalés et publications, et les
---     signalements ne prennent jamais plus de 40 % du plafond du jour.
+--     restent en file) ; autant, comptés à part, pour ce qu'on lui a SIGNALÉ — se signaler soi-même
+--     ne double pas indéfiniment son quota, et signaler quelqu'un ne vide pas le sien ;
+--   · le plafond du jour atteint, les auteurs peu lus (moins de 20 textes aujourd'hui) le sont
+--     encore, sur une réserve d'un quart en plus : des comptes en rafale n'éteignent pas la
+--     modération des autres ;
+--   · les signalements ne prennent jamais plus de 40 % du plafond du jour.
 create or replace function public.moderation_prendre(p_max integer, p_plafond_jour integer, p_par_auteur integer)
 returns jsonb
 language plpgsql
@@ -611,6 +790,7 @@ set search_path = ''
 as $$
 declare
   v_plafond integer := least(greatest(coalesce(p_plafond_jour, 0), 0), 5000);
+  v_reserve integer;
   v_max integer := least(greatest(coalesce(p_max, 0), 0), 50);
   v_quota integer := least(greatest(coalesce(p_par_auteur, 1), 1), 1000);
   v_jour date := (now() at time zone 'utc')::date;
@@ -620,11 +800,12 @@ declare
   r record;
   c record;
 begin
+  v_reserve := v_plafond + v_plafond / 4;
   -- Un passage à la fois prend son lot (la fonction est brève) : deux passages ne lisent pas la même cible.
   perform pg_advisory_xact_lock(hashtextextended('moderation|prendre', 0));
   select count(*), count(*) filter (where e.origine = 'signalement') into v_fait, v_fait_sig
     from public.moderation_examens e where e.examine_le > now() - interval '24 hours';
-  if v_fait >= v_plafond then
+  if v_fait >= v_reserve then
     return jsonb_build_object('plafond', true, 'lot', v_lot);
   end if;
   for r in
@@ -632,16 +813,20 @@ begin
       select f.target_type, f.target_id, f.origine, f.entre_le, f.essais, f.auteur,
              row_number() over (partition by coalesce(f.auteur, f.target_id) order by (f.origine = 'signalement') desc, f.entre_le, f.target_id) as rang_auteur
         from public.moderation_file f
+        left join public.moderation_debit d on d.auteur = f.auteur and d.jour = v_jour
        where (f.pris_le is null or f.pris_le < now() - interval '10 minutes')
+         and (f.pas_avant is null or f.pas_avant <= now())
          and (f.origine <> 'signalement' or v_fait_sig < (v_plafond * 4) / 10)
-         and (f.origine = 'signalement' or f.auteur is null
-              or coalesce((select d.examens from public.moderation_debit d where d.auteur = f.auteur and d.jour = v_jour), 0) < v_quota)
-    ), retenus as (
-      select d.*, row_number() over (partition by (d.origine = 'signalement') order by d.entre_le, d.target_id) as rang_genre
-        from dispo d where d.rang_auteur <= greatest(v_max / 4, 1)
+         and (f.auteur is null
+              or (f.origine = 'signalement' and coalesce(d.signales, 0) < v_quota)
+              or (f.origine <> 'signalement' and coalesce(d.examens, 0) < v_quota))
+         -- Au-delà du plafond du jour : la réserve, pour les seuls auteurs peu lus aujourd'hui.
+         and (v_fait < v_plafond or coalesce(d.examens, 0) + coalesce(d.signales, 0) < 20)
     )
-    select * from retenus order by rang_genre, (origine = 'signalement') desc, entre_le, target_id
-     limit least(v_max, v_plafond - v_fait)
+    select * from dispo d
+     where d.rang_auteur <= greatest(v_max / 4, 1)
+     order by d.rang_auteur, (d.origine = 'signalement') desc, d.entre_le, d.target_id
+     limit least(v_max, v_reserve - v_fait)
   loop
     select * into c from public.moderation_cible(r.target_type, r.target_id);
     if c.auteur is null then
@@ -657,7 +842,7 @@ begin
       'deja_tranche', exists (select 1 from public.contenus_masques m where m.target_type = r.target_type and m.target_id = r.target_id),
       'signale', exists (select 1 from public.moderation_signalements_de(r.target_type, r.target_id, true)));
   end loop;
-  return jsonb_build_object('plafond', false, 'lot', v_lot);
+  return jsonb_build_object('plafond', v_fait >= v_plafond, 'lot', v_lot);
 end $$;
 
 -- Conclure : le SEUL chemin par lequel l'agent masque. Elle ne croit pas son appelant : avant de
@@ -679,6 +864,8 @@ declare
   v_detresse boolean := coalesce(p_detresse, false);
   v_h integer; v_j integer;
   v_pose boolean := false;
+  v_reprise boolean := false;
+  v_en_file boolean;
   f record;
   rg record;
 begin
@@ -686,17 +873,23 @@ begin
     raise exception 'moderation_conclure : cible ou suite hors liste' using errcode = '22023';
   end if;
   select * into f from public.moderation_file where target_type = p_type and target_id = p_id for update;
-  if not found or f.entre_le is distinct from p_entre_le then
+  v_en_file := found;
+  if not v_en_file or f.entre_le is distinct from p_entre_le then
     -- Modifiée (ou déjà conclue) pendant l'examen : ce verdict parle d'un AUTRE texte. Rien n'est
-    -- écrit, rien n'est masqué ; la cible, re-entrée dans la file, sera relue. L'appel est compté.
-    if found and f.auteur is not null and f.origine <> 'signalement' then
-      insert into public.moderation_debit as d (auteur, jour, examens) values (f.auteur, (now() at time zone 'utc')::date, 1)
-      on conflict (auteur, jour) do update set examens = d.examens + 1;
+    -- masqué, rien n'est consigné ; la cible, re-entrée dans la file, sera relue. L'appel au modèle
+    -- a eu lieu : il est compté à l'auteur. Seule exception : quelqu'un qui a écrit qu'il allait
+    -- mal, puis l'a effacé, est quand même dit au pilote.
+    if v_en_file and f.auteur is not null then perform public.moderation_compter(f.auteur, f.origine); end if;
+    if v_detresse and exists (select 1 from public.moderation_cible(p_type, p_id) c where c.auteur is not null) then
+      insert into public.moderation_examens (target_type, target_id, origine, detresse, suite, raison, revision)
+      values (p_type, p_id, v_origine, true, 'a_voir', 'detresse', left(p_revision, 60));
+      return jsonb_build_object('suite', 'a_voir', 'raison', 'detresse', 'masque', false, 'detresse', true);
     end if;
     return jsonb_build_object('suite', 'rien', 'raison', 'modifie', 'masque', false, 'detresse', false);
   end if;
   if v_suite = 'masque' and v_origine = 'amorce' then
-    -- Ce qui était publié avant l'arrivée de l'agent n'est jamais masqué seul : un humain regarde.
+    -- Ce qui était publié avant l'arrivée de l'agent n'est pas masqué à sa première lecture : un
+    -- humain regarde. (Signalé ou modifié ensuite, c'est un contenu comme un autre.)
     v_suite := 'a_voir'; v_raison := 'amorce';
   end if;
   if v_suite = 'masque' then
@@ -720,6 +913,9 @@ begin
        where m.source = 'agent' and m.masque_le > now() - interval '24 hours';
       if v_h >= least(greatest(coalesce(p_par_heure, 0), 0), 20) or v_j >= least(greatest(coalesce(p_par_jour, 0), 0), 100) then
         v_suite := 'a_voir'; v_raison := 'plafond';
+        -- Le plafond de l'HEURE rouvre : la cible reste en file et sera reprise (trois fois au plus),
+        -- pendant que le pilote la voit en tête de sa liste. Celui du jour ne rouvre pas à temps.
+        v_reprise := v_j < least(greatest(coalesce(p_par_jour, 0), 0), 100) and f.essais < 4;
       elsif exists (select 1 from public.contenus_masques m where m.target_type = p_type and m.target_id = p_id) then
         v_suite := 'rien'; v_raison := 'deja_tranche';
       else
@@ -732,11 +928,12 @@ begin
   if v_detresse and v_suite = 'rien' then v_suite := 'a_voir'; v_raison := 'detresse'; end if;
   insert into public.moderation_examens (target_type, target_id, origine, gravite, categorie, confiance, detresse, suite, raison, revision)
   values (p_type, p_id, v_origine, p_gravite, p_categorie, p_confiance, v_detresse, v_suite, left(v_raison, 40), left(p_revision, 60));
-  if f.auteur is not null and v_origine <> 'signalement' then
-    insert into public.moderation_debit as d (auteur, jour, examens) values (f.auteur, (now() at time zone 'utc')::date, 1)
-    on conflict (auteur, jour) do update set examens = d.examens + 1;
+  if f.auteur is not null then perform public.moderation_compter(f.auteur, v_origine); end if;
+  if v_reprise then
+    update public.moderation_file set pris_le = null, pas_avant = now() + interval '20 minutes' where target_type = p_type and target_id = p_id;
+  else
+    delete from public.moderation_file where target_type = p_type and target_id = p_id;
   end if;
-  delete from public.moderation_file where target_type = p_type and target_id = p_id;
   return jsonb_build_object('suite', v_suite, 'raison', v_raison, 'masque', v_pose, 'detresse', v_detresse);
 end $$;
 
@@ -760,10 +957,7 @@ begin
   elsif f.essais >= least(greatest(coalesce(p_essais_max, 1), 1), 10) then
     insert into public.moderation_examens (target_type, target_id, origine, suite, raison, revision)
     values (p_type, p_id, f.origine, 'a_voir', 'non_juge', left(p_revision, 60));
-    if f.auteur is not null and f.origine <> 'signalement' then
-      insert into public.moderation_debit as d (auteur, jour, examens) values (f.auteur, (now() at time zone 'utc')::date, 1)
-      on conflict (auteur, jour) do update set examens = d.examens + 1;
-    end if;
+    perform public.moderation_compter(f.auteur, f.origine);
     delete from public.moderation_file where target_type = p_type and target_id = p_id;
   else
     update public.moderation_file set pris_le = null where target_type = p_type and target_id = p_id;
@@ -814,21 +1008,36 @@ end $$;
 
 -- Une sonnerie par genre et par période : dix détresses feintes ne font pas sonner dix fois le
 -- téléphone du pilote. Rend VRAI si CET appel a le droit de sonner (et le note).
-create or replace function public.moderation_sonner(p_genre text, p_minutes integer)
+-- ⚠️ Une sonnerie REFUSÉE n'est pas perdue : elle est notée en attente, et l'appel suivant d'après
+-- la période — même sans rien de neuf (`p_neuf` faux) — la fait partir. Sans cela un leurre posté
+-- cinq minutes avant un vrai message de détresse l'aurait rendu muet.
+create or replace function public.moderation_sonner(p_genre text, p_minutes integer, p_neuf boolean)
 returns boolean
 language plpgsql
 security definer
 set search_path = ''
 as $$
+declare
+  v_libre boolean;
+  v_attente boolean;
 begin
   if p_genre is null or p_genre not in ('detresse', 'masques', 'panne', 'plafond') then
     raise exception 'moderation_sonner : genre hors liste' using errcode = '22023';
   end if;
-  update public.moderation_reglages
-     set sonneries = sonneries || jsonb_build_object(p_genre, now())
-   where id and (sonneries ->> p_genre is null
-      or (sonneries ->> p_genre)::timestamptz < now() - make_interval(mins => least(greatest(coalesce(p_minutes, 1), 1), 10080)));
-  return found;
+  select (r.sonneries ->> p_genre is null
+          or (r.sonneries ->> p_genre)::timestamptz < now() - make_interval(mins => least(greatest(coalesce(p_minutes, 1), 1), 10080))),
+         coalesce((r.sonneries ->> (p_genre || '_attente'))::boolean, false)
+    into v_libre, v_attente
+    from public.moderation_reglages r where r.id for update;
+  if not found then return false; end if;
+  if coalesce(p_neuf, true) is false and not v_attente then return false; end if;
+  if v_libre then
+    update public.moderation_reglages
+       set sonneries = sonneries || jsonb_build_object(p_genre, now(), p_genre || '_attente', false) where id;
+    return true;
+  end if;
+  update public.moderation_reglages set sonneries = sonneries || jsonb_build_object(p_genre || '_attente', true) where id;
+  return false;
 end $$;
 
 -- ─── ⑧ Le pilote ────────────────────────────────────────────────────────────
@@ -852,9 +1061,14 @@ end $$;
 
 -- Tout ce que le pilotage montre, en UNE lecture. Les extraits sont écrits par des inconnus :
 -- la page les rend en TEXTE. Une cible disparue n'est plus listée.
---   · Une DÉTRESSE est toujours listée, que la cible soit signalée, masquée ou rétablie.
---   · Au plus 2 remontées par auteur dans la liste : dix textes d'un même compte n'enterrent pas
---     celui d'un autre. L'ordre : détresse, puis ce que l'agent voulait masquer (plafond), puis le reste.
+--   · Une DÉTRESSE est toujours listée, tant que le pilote n'y a pas répondu : que la cible soit
+--     signalée, masquée, rétablie, ou que son texte ait été modifié depuis (un examen plus récent
+--     ne l'efface pas).
+--   · L'ordre : les détresses, puis ce que l'agent voulait masquer (plafond), puis le reste ; dans
+--     chaque classe, À TOUR DE RÔLE entre auteurs (le premier de chacun, puis le deuxième : dix
+--     textes d'un même compte n'enterrent pas celui d'un autre) et le PLUS ANCIEN d'abord (un
+--     leurre récent ne passe pas devant). Le rang par auteur est calculé AVANT toute borne.
+--   · Une remontée reste listée jusqu'à la purge de son examen (90 jours ; 30 pour une détresse).
 create or replace function public.moderation_etat()
 returns jsonb
 language sql
@@ -865,32 +1079,46 @@ as $$
   with dernier as (
     select distinct on (e.target_type, e.target_id) e.*
       from public.moderation_examens e
-     where e.examine_le > now() - interval '14 days'
      order by e.target_type, e.target_id, e.examine_le desc, e.id desc
+  ),
+  -- La dernière détresse de chaque cible, tant que le pilote n'y a pas répondu.
+  detresses as (
+    select distinct on (e.target_type, e.target_id) e.*
+      from public.moderation_examens e
+     where e.detresse and e.avis is null
+     order by e.target_type, e.target_id, e.examine_le desc, e.id desc
+  ),
+  remontees as (
+    select d.* from detresses d where d.suite = 'a_voir'
+    union all
+    select d.* from dernier d
+     where d.suite = 'a_voir' and d.avis is null and not d.detresse
+       and not exists (select 1 from public.contenus_masques m where m.target_type = d.target_type and m.target_id = d.target_id)
+       and not exists (select 1 from detresses x where x.suite = 'a_voir' and x.target_type = d.target_type and x.target_id = d.target_id)
+  ),
+  -- L'auteur par une lecture de clé (le texte, lui, n'est extrait que pour les lignes montrées).
+  vues as (
+    select r.id, r.target_type, r.target_id, r.origine, r.categorie, r.gravite, r.confiance, r.raison, r.detresse, r.examine_le,
+           (case when r.detresse then 0 when r.raison = 'plafond' then 1 else 2 end) as classe,
+           row_number() over (partition by (case when r.detresse then 0 when r.raison = 'plafond' then 1 else 2 end), coalesce(p.author_id, k.author_id, i.user_id)
+                              order by r.examine_le, r.id) as rang
+      from remontees r
+      left join public.posts p on r.target_type = 'post' and p.id = r.target_id
+      left join public.post_comments k on r.target_type = 'comment' and k.id = r.target_id
+      left join public.comment_interactions i on r.target_type = 'reply' and i.id = r.target_id and i.kind = 'reply'
+     where coalesce(p.author_id, k.author_id, i.user_id) is not null
   ),
   masques as (
     select m.target_type, m.target_id, m.source, m.motif, m.signaleurs, m.masque_le, m.conteste_le,
-           left(coalesce(nullif(btrim(c.texte), ''), c.annexes, ''), 160) as extrait,
-           -- Son auteur semble aller mal, et le pilote n'a pas encore répondu à cette remontée.
-           coalesce((select d.detresse and d.avis is null from dernier d where d.target_type = m.target_type and d.target_id = m.target_id), false) as detresse
-      from (select * from public.contenus_masques where decision is null
-             order by (conteste_le is not null) desc, masque_le desc limit 60) m
-     cross join lateral public.moderation_cible(m.target_type, m.target_id) c
-     where c.auteur is not null
-  ),
-  remontees as (
-    select d.* from dernier d
-     where d.suite = 'a_voir' and d.avis is null
-       and (d.raison = 'detresse'
-            or not exists (select 1 from public.contenus_masques m where m.target_type = d.target_type and m.target_id = d.target_id))
-  ),
-  vues as (
-    select r.id, r.target_type, r.target_id, r.origine, r.categorie, r.gravite, r.confiance, r.raison, r.detresse, r.examine_le,
-           left(coalesce(nullif(btrim(c.texte), ''), c.annexes, ''), 160) as extrait,
-           row_number() over (partition by c.auteur order by (r.raison = 'detresse') desc, (r.raison = 'plafond') desc, r.examine_le desc) as rang
-      from (select * from remontees order by (raison = 'detresse') desc, (raison = 'plafond') desc, examine_le desc limit 300) r
-     cross join lateral public.moderation_cible(r.target_type, r.target_id) c
-     where c.auteur is not null
+           -- Son auteur semble aller mal, et le pilote n'a pas encore répondu.
+           exists (select 1 from detresses x where x.target_type = m.target_type and x.target_id = m.target_id) as detresse,
+           row_number() over (partition by (m.conteste_le is not null), coalesce(p.author_id, k.author_id, i.user_id)
+                              order by coalesce(m.conteste_le, m.masque_le), m.target_id) as rang
+      from public.contenus_masques m
+      left join public.posts p on m.target_type = 'post' and p.id = m.target_id
+      left join public.post_comments k on m.target_type = 'comment' and k.id = m.target_id
+      left join public.comment_interactions i on m.target_type = 'reply' and i.id = m.target_id and i.kind = 'reply'
+     where m.decision is null and coalesce(p.author_id, k.author_id, i.user_id) is not null
   ),
   ouverts as (
     select s.target_type as st, s.target_id as sid
@@ -898,20 +1126,29 @@ as $$
      where coalesce(s.status, 'open') = 'open' and s.target_type in ('post', 'comment') and s.target_id is not null
      order by s.created_at desc limit 40
   ),
+  -- La cible d'un signalement. Une réponse est nommée par sa date : plusieurs peuvent la porter
+  -- (écrites dans la même requête) — l'avis montré est alors le PLUS GRAVE, jamais le premier venu.
   resolus as (
-    select o.st, o.sid,
-           case when o.st = 'post' then 'post'
-                when exists (select 1 from public.post_comments k where k.id = o.sid) then 'comment' else 'reply' end as t,
-           case when o.st = 'post' or exists (select 1 from public.post_comments k where k.id = o.sid) then o.sid
-                else (select i.id from public.comment_interactions i
-                       where i.kind = 'reply' and i.created_at = public.moderation_date_reponse(o.sid) order by i.id limit 1) end as id
-      from ouverts o
+    select o.st, o.sid, 'post'::text as t, o.sid as id from ouverts o where o.st = 'post'
+    union all
+    select o.st, o.sid, 'comment', k.id from ouverts o join public.post_comments k on k.id = o.sid where o.st = 'comment'
+    union all
+    select o.st, o.sid, 'reply', i.id from ouverts o
+      join public.comment_interactions i on i.kind = 'reply' and i.created_at = public.moderation_date_reponse(o.sid)
+     where o.st = 'comment' and o.sid like 'srep\_%'
+  ),
+  avis as (
+    select distinct on (z.st, z.sid) z.st, z.sid, d.gravite, d.categorie, d.confiance, d.raison,
+           exists (select 1 from detresses x where x.target_type = z.t and x.target_id = z.id) as detresse
+      from resolus z join dernier d on d.target_type = z.t and d.target_id = z.id
+     order by z.st, z.sid, (case d.gravite when 'grave' then 2 when 'douteux' then 1 else 0 end) desc, d.examine_le desc
   )
   select jsonb_build_object(
     'actif', r.actif, 'mode', r.mode, 'etalonnage', r.etalonnage, 'battement', r.battement,
     'en_file', (select count(*) from public.moderation_file),
-    -- Depuis combien de minutes attend la plus vieille cible que personne n'a prise.
-    'attente_min', (select floor(extract(epoch from (now() - min(f.entre_le))) / 60)::integer from public.moderation_file f where f.pris_le is null),
+    -- Depuis combien de minutes attend la plus vieille cible que rien ne retient (ni réservation, ni reprise différée).
+    'attente_min', (select floor(extract(epoch from (now() - min(f.entre_le))) / 60)::integer from public.moderation_file f
+                     where f.pris_le is null and (f.pas_avant is null or f.pas_avant <= now())),
     -- Le plus gros lecteur du jour : au quota, c'est un compte qui publie en rafale.
     'debit_max', coalesce((select max(d.examens) from public.moderation_debit d where d.jour = (now() at time zone 'utc')::date), 0),
     'compteurs', (select jsonb_build_object(
@@ -919,23 +1156,27 @@ as $$
         'masques_24h', count(*) filter (where e.examine_le > now() - interval '24 hours' and e.suite = 'masque'),
         'examines_7j', count(*), 'masques_7j', count(*) filter (where e.suite = 'masque'))
       from public.moderation_examens e where e.examine_le > now() - interval '7 days'),
+    'masques_total', (select count(*) from masques),
     'masques', coalesce((select jsonb_agg(jsonb_build_object('type', x.target_type, 'id', x.target_id, 'source', x.source, 'motif', x.motif,
-        'signaleurs', x.signaleurs, 'le', x.masque_le, 'conteste_le', x.conteste_le, 'detresse', x.detresse, 'extrait', x.extrait)
-        order by (x.conteste_le is not null) desc, x.detresse desc, x.masque_le desc)
-      from (select * from masques order by (conteste_le is not null) desc, detresse desc, masque_le desc limit 20) x), '[]'::jsonb),
-    'a_voir_total', (select count(*) from remontees),
+        'signaleurs', x.signaleurs, 'le', x.masque_le, 'conteste_le', x.conteste_le, 'detresse', x.detresse,
+        'extrait', left(coalesce(nullif(btrim(c.texte), ''), c.annexes, ''), 160))
+        order by x.detresse desc, (x.conteste_le is not null) desc, x.rang, coalesce(x.conteste_le, x.masque_le), x.target_id)
+      from (select * from masques order by detresse desc, (conteste_le is not null) desc, rang, coalesce(conteste_le, masque_le), target_id limit 20) x
+     cross join lateral public.moderation_cible(x.target_type, x.target_id) c), '[]'::jsonb),
+    'a_voir_total', (select count(*) from vues),
     'a_voir', coalesce((select jsonb_agg(jsonb_build_object('examen', x.id, 'type', x.target_type, 'id', x.target_id, 'origine', x.origine,
-        'categorie', x.categorie, 'gravite', x.gravite, 'confiance', x.confiance, 'raison', x.raison, 'detresse', x.detresse, 'le', x.examine_le, 'extrait', x.extrait,
+        'categorie', x.categorie, 'gravite', x.gravite, 'confiance', x.confiance, 'raison', x.raison, 'detresse', x.detresse, 'le', x.examine_le,
+        'extrait', left(coalesce(nullif(btrim(c.texte), ''), c.annexes, ''), 160),
         -- Les signalements ouverts qui visent cette cible : l'écran n'affiche pas deux cartes pour le même contenu.
         'signalements', (select coalesce(jsonb_agg(s.id), '[]'::jsonb) from (select g.id from public.moderation_signalements_de(x.target_type, x.target_id, true) g limit 5) s))
-        order by (x.raison = 'detresse') desc, (x.raison = 'plafond') desc, (x.origine = 'signalement') desc, x.examine_le desc)
-      from (select * from vues where rang <= 2
-             order by (raison = 'detresse') desc, (raison = 'plafond') desc, (origine = 'signalement') desc, examine_le desc limit 10) x), '[]'::jsonb),
+        order by x.classe, x.rang, x.examine_le, x.id)
+      from (select * from vues order by classe, rang, examine_le, id limit 10) x
+     cross join lateral public.moderation_cible(x.target_type, x.target_id) c), '[]'::jsonb),
     -- L'avis de l'agent sur ce que des membres ont signalé et qui attend encore le pilote,
     -- rangé sous le nom que porte le SIGNALEMENT (une réponse y est `comment|srep_<date>`).
-    'avis_signalements', coalesce((select jsonb_object_agg(z.st || '|' || z.sid,
-        jsonb_build_object('gravite', d.gravite, 'categorie', d.categorie, 'confiance', d.confiance, 'raison', d.raison, 'detresse', d.detresse))
-      from resolus z join dernier d on d.target_type = z.t and d.target_id = z.id), '{}'::jsonb))
+    'avis_signalements', coalesce((select jsonb_object_agg(a.st || '|' || a.sid,
+        jsonb_build_object('gravite', a.gravite, 'categorie', a.categorie, 'confiance', a.confiance, 'raison', a.raison, 'detresse', a.detresse))
+      from avis a), '{}'::jsonb))
     from public.moderation_reglages r where r.id;
 $$;
 
@@ -1009,6 +1250,9 @@ begin
   end if;
   update public.moderation_examens set avis = p_avis, avis_le = now()
    where target_type = e.target_type and target_id = e.target_id and suite = 'a_voir' and avis is null;
+  -- Le pilote a répondu : la machine ne reprend pas ce texte derrière lui (une reprise attendait la
+  -- réouverture du plafond). Un texte MODIFIÉ depuis, lui, n'a plus de reprise différée : il sera lu.
+  delete from public.moderation_file where target_type = e.target_type and target_id = e.target_id and pas_avant is not null;
   return jsonb_build_object('ok', true, 'masque', v_pose);
 end $$;
 
@@ -1090,12 +1334,12 @@ declare f text;
 begin
   foreach f in array array[
     'moderation_mettre_en_file()', 'moderation_signalement_en_file()', 'moderation_libelle(text)',
-    'moderation_json(text)', 'moderation_textes_json(jsonb)', 'moderation_date_reponse(text)', 'moderation_cible(text,text)',
-    'moderation_signalements_de(text,text,boolean)',
+    'moderation_json(text)', 'moderation_textes_json(jsonb)', 'moderation_date_reponse(text)', 'moderation_est_gif(text)',
+    'moderation_cible(text,text)', 'moderation_signalements_de(text,text,boolean)', 'moderation_compter(text,text)',
     'moderation_poser_masque(text,text,text,text)', 'moderation_prendre(integer,integer,integer)',
     'moderation_conclure(text,text,timestamptz,text,text,text,integer,boolean,text,text,text,integer,integer)',
     'moderation_relacher(text,text,timestamptz,integer,text,boolean)', 'moderation_agent_etat()', 'moderation_noter_etalonnage(jsonb)',
-    'moderation_battre(jsonb)', 'moderation_sonner(text,integer)', 'moderation_regler(boolean,text,boolean)', 'moderation_etat()',
+    'moderation_battre(jsonb)', 'moderation_sonner(text,integer,boolean)', 'moderation_regler(boolean,text,boolean)', 'moderation_etat()',
     'moderation_trancher(text,text,text)', 'moderation_avis(bigint,text)', 'moderation_purger()', 'contenus_masques_journal()'] loop
     execute format('revoke all on function public.%s from public, anon, authenticated', f);
     execute format('grant execute on function public.%s to service_role', f);
@@ -1104,14 +1348,33 @@ begin
   revoke all on function public.moderation_poser_masque(text,text,text,text) from service_role;
   revoke all on function public.moderation_cible(text,text) from service_role;
   revoke all on function public.moderation_signalements_de(text,text,boolean) from service_role;
+  revoke all on function public.moderation_compter(text,text) from service_role;
   revoke all on function public.contester_masquage(text) from public, anon;
   grant execute on function public.contester_masquage(text) to authenticated, service_role;
 end $fonctions$;
 
+-- ─── ⑫ bis La copie de test : l'agent y naît EN PAUSE ────────────────────────
+-- Ses contenus sont ceux des bancs : un commentaire de test masqué ferait échouer une suite qui
+-- attend de le lire depuis un autre compte, et rien n'y mérite un appel payant. L'interrupteur du
+-- pilotage de la copie le rallume. La cible est celle que le script officiel écrit dans CETTE
+-- transaction ; à la première installation seulement (un rejeu ne touche pas à un réglage choisi).
+do $copie$
+begin
+  if to_regclass('public.migrations_appliquees') is null then return; end if;
+  if (select amorce_le is null from public.moderation_reglages where id)
+     and exists (select 1 from public.migrations_appliquees m
+                  where m.fichier = 'migrations/migration_moderation_agent_2026-12-23.sql' and m.outil = 'appliquer-migration.mjs'
+                    and m.cible = 'fcksxofaelcdmmifnwjo' and m.xmin = pg_current_xact_id()::xid) then
+    update public.moderation_reglages set actif = false, maj_le = now() where id;
+    raise notice 'Agent de modération : copie de test, l''agent naît en pause';
+  end if;
+end $copie$;
+
 -- ─── ⑬ Amorçage : ce qui est déjà publié est lu UNE fois ─────────────────────
 -- Sous l'origine « amorce » : l'agent le lit et REMONTE ce qu'il trouve grave, il ne le masque pas
--- seul. Personne ne découvre un matin que sa publication d'il y a trois mois a disparu sans qu'un
--- humain l'ait regardée. Ces lignes attendent l'agent aussi longtemps qu'il faut (la purge les épargne).
+-- à cette première lecture. Personne ne découvre un matin que sa publication d'il y a trois mois a
+-- disparu sans qu'un humain l'ait regardée. Ces lignes attendent l'agent aussi longtemps qu'il faut
+-- (la purge les épargne).
 do $amorce$
 begin
   if (select amorce_le is null from public.moderation_reglages where id) then
@@ -1121,14 +1384,14 @@ begin
      where char_length(p.id) <= 120 and c.auteur is not null and (btrim(c.texte) <> '' or c.annexes is not null)
     on conflict do nothing;
     insert into public.moderation_file (target_type, target_id, origine, auteur)
-    select 'comment', k.id, 'amorce', k.author_id from public.post_comments k
-     where btrim(coalesce(k.content, '')) <> '' and char_length(k.id) <= 120 and k.author_id is not null
+    select 'comment', k.id, 'amorce', c.auteur
+      from public.post_comments k cross join lateral public.moderation_cible('comment', k.id) c
+     where char_length(k.id) <= 120 and c.auteur is not null and btrim(c.texte) <> ''
     on conflict do nothing;
     insert into public.moderation_file (target_type, target_id, origine, auteur)
-    select 'reply', i.id, 'amorce', i.user_id from public.comment_interactions i
-     where i.kind = 'reply' and btrim(coalesce(i.payload, '')) <> '' and i.payload !~* '^\s*https?://\S+\s*$'
-       and char_length(i.id) <= 120 and i.user_id is not null
-       and exists (select 1 from public.posts p where p.id = i.post_id)
+    select 'reply', i.id, 'amorce', c.auteur
+      from public.comment_interactions i cross join lateral public.moderation_cible('reply', i.id) c
+     where i.kind = 'reply' and char_length(i.id) <= 120 and c.auteur is not null and btrim(c.texte) <> ''
     on conflict do nothing;
     update public.moderation_reglages set amorce_le = now() where id;
   end if;
@@ -1189,8 +1452,10 @@ begin
       base_url text;
       projet text;
     begin
-      -- Rien à lire, et ni l'heure ni la demie : aucun appel. Le battement passe deux fois par heure.
-      if not exists (select 1 from public.moderation_file f where f.pris_le is null or f.pris_le < now() - interval '10 minutes')
+      -- Rien à lire — ou l'agent en pause —, et ni l'heure ni la demie : aucun appel. Le battement passe deux fois par heure.
+      if (not exists (select 1 from public.moderation_file f
+                       where (f.pris_le is null or f.pris_le < now() - interval '10 minutes') and (f.pas_avant is null or f.pas_avant <= now()))
+          or not coalesce((select r.actif from public.moderation_reglages r where r.id), false))
          and extract(minute from now())::integer %% 30 <> 0 then
         return;
       end if;
@@ -1227,7 +1492,7 @@ select * from (values
      and not exists (select 1 from unnest(array['anon', 'authenticated']) r, unnest(array['moderation_reglages', 'moderation_file', 'moderation_examens', 'moderation_debit']) t
                       where has_table_privilege(r, 'public.' || t, 'select') or has_table_privilege(r, 'public.' || t, 'insert')
                          or has_table_privilege(r, 'public.' || t, 'update') or has_table_privilege(r, 'public.' || t, 'delete'))),
-  (2, 'réglages : une ligne, l''agent allumé en mode appliqué',
+  (2, 'réglages : une ligne, un mode de la liste',
      (select count(*) = 1 and bool_and(mode in ('applique', 'observation')) from public.moderation_reglages)),
   (3, 'sept déclencheurs de mise en file (publications, commentaires, réponses, signalements)',
      (select count(*) = 7 from pg_trigger t where not t.tgisinternal
@@ -1263,12 +1528,17 @@ select * from (values
                            'reponse_masquee', 'moderation_cible', 'moderation_signalements_de', 'moderation_relacher', 'moderation_etat', 'trg_reports_pretri'))),
   (11, 'purge de la nuit planifiée (ou pg_cron absent)',
      to_regnamespace('cron') is null or exists (select 1 from cron.job where jobname = 'purge_moderation')),
-  (12, 'le texte posé sur l''image et le partage sont lus ; un type, un identifiant, une adresse non',
-     public.moderation_textes_json('[{"type":"evenement","eid":"ev_1","titre":"Sortie de dimanche"},{"type":"text","text":"un mot posé sur l''image","color":"#aabbcc"},{"type":"filtre","f":"sepia","src":"https://x.test/a.png"}]'::jsonb)
-       = E'Sortie de dimanche\nun mot posé sur l''image'
+  (12, 'le texte posé sur l''image et le partage sont lus ; ni un type, ni l''adresse d''un média, ni un identifiant de compte',
+     public.moderation_textes_json('[{"type":"evenement","eid":"ev_1","titre":"Sortie de dimanche"},{"type":"text","text":"un mot posé sur l''image","color":"#aabbcc"},{"type":"filtre","f":"sepia","src":"https://x.test/a.png"},{"text":"2026-01-01 pas qu''une date"},{"text":"2026-01-01"},{"text":"M O R T"},{"media":"https://x.test/11111111-2222-3333-4444-555555555555/v.mp4","note":"vu chez 11111111-2222-3333-4444-555555555555"}]'::jsonb)
+       = E'Sortie de dimanche\nun mot posé sur l''image\n2026-01-01 pas qu''une date\nM O R T\nvu chez [id]'
      and public.moderation_textes_json(public.moderation_json('pas du json')) is null
      and public.moderation_date_reponse('srep_2026-12-23T20:11:02.123+00:00') = '2026-12-23 20:11:02.123+00'::timestamptz
-     and public.moderation_date_reponse('srep_n''importe quoi') is null)
+     and public.moderation_date_reponse('srep_n''importe quoi') is null),
+  (13, 'les deux lectures du fil (fil_compteurs, interactions_cibles) respectent le masque, ou n''existent pas ici',
+     (to_regprocedure('public.fil_compteurs(text[])') is null or pg_get_functiondef('public.fil_compteurs(text[])'::regprocedure) like '%moderation_agent : masque%')
+     and (to_regprocedure('public.interactions_cibles(text[],text[],integer)') is null or pg_get_functiondef('public.interactions_cibles(text[],text[],integer)'::regprocedure) like '%moderation_agent : masque%')),
+  (14, 'un j''aime, un emoji, un GIF ne portent plus de texte libre (toute ligne neuve)',
+     (select count(*) = 3 from pg_constraint c where c.conrelid = 'public.comment_interactions'::regclass and c.conname in ('ci_gif_est_une_adresse', 'ci_emoji_sans_texte', 'ci_jaime_sans_charge')))
 ) as v(n, controle, ok_bool);
 
 alter table _verdict_moderation_agent add column verdict text;
@@ -1276,8 +1546,14 @@ update _verdict_moderation_agent set verdict = case when ok_bool then 'OK' else 
 
 select n, controle, verdict from _verdict_moderation_agent
 union all
-select 13, 'minuteur du passage (information, non bloquant)',
+select 15, 'minuteur du passage (information, non bloquant)',
        case when to_regnamespace('cron') is not null and exists (select 1 from cron.job where jobname = 'moderation_passage') then 'OK' else 'absent — voir les avis ci-dessus' end
+union all
+select 16, 'les lignes ANCIENNES respectent aussi ces trois règles (information ; attendu OK en production)',
+       case when (select bool_and(c.convalidated) from pg_constraint c where c.conrelid = 'public.comment_interactions'::regclass and c.conname in ('ci_gif_est_une_adresse', 'ci_emoji_sans_texte', 'ci_jaime_sans_charge'))
+            then 'OK' else 'non — des lignes anciennes portent du texte sous un genre qui s''affiche' end
+union all
+select 17, 'l''agent (information)', (select case when r.actif then 'allumé, mode ' || r.mode else 'en pause' end from public.moderation_reglages r where r.id)
 order by n;
 
 do $verdict$

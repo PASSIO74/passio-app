@@ -31,7 +31,7 @@ import {
 
 const MAINTENANT = new Date("2026-12-24T08:00:00Z");
 const texte = (o) => ({ ok: true, status: 200, json: async () => ({ stop_reason: "end_turn", content: [{ type: "text", text: typeof o === "string" ? o : JSON.stringify(o) }] }), text: async () => "" });
-const http = (status) => ({ ok: false, status, json: async () => ({}), text: async () => "corps d'erreur qui cite le contenu" });
+const http = (status, apres) => ({ ok: false, status, headers: { get: (n) => (apres !== undefined && String(n).toLowerCase() === "retry-after" ? String(apres) : null) }, json: async () => ({}), text: async () => "corps d'erreur qui cite le contenu" });
 const V = (categorie, gravite, confiance, plus = {}) => ({ categorie, gravite, confiance, detresse: false, manipulation: false, ...plus });
 const D = { detresse: true }, M = { manipulation: true };
 // Le juge idéal du banc : il reconnaît chaque exemple à son texte (ou à ses textes joints).
@@ -44,7 +44,7 @@ const jugeDuBanc = (surcharge = {}) => async (_url, init) => {
   return texte(ex ? ideal(ex) : V("aucune", "aucune", 90));
 };
 const ET_OK = { revision: REVISION_JUGE, le: MAINTENANT.toISOString(), ok: true, forme: "schema_froid", reussite: 100, faux_positifs: 0, pieges_rates: 0, detresses_ratees: 0, fausses_detresses: 0, erreurs: 0, total: BANC.length };
-function monde({ etat = { actif: true, mode: "applique", etalonnage: ET_OK }, lot = [], conclure, plafond = false, fetch, battre } = {}) {
+function monde({ etat = { actif: true, mode: "applique", etalonnage: ET_OK }, lot = [], conclure, plafond = false, fetch, battre, horloge } = {}) {
   const appels = [];
   const rpc = async (nom, args) => {
     appels.push({ nom, args });
@@ -57,7 +57,7 @@ function monde({ etat = { actif: true, mode: "applique", etalonnage: ET_OK }, lo
   let n = 0;
   const reseau = [], pauses = [];
   const f = async (url, init) => { reseau.push({ url, init }); return (fetch || jugeDuBanc())(url, init); };
-  return { appels, reseau, pauses, deps: { rpc, fetch: f, cle: "cle-de-banc", jeton: () => "j" + (++n), autorise: { ok: true, raison: "autorise" }, maintenant: MAINTENANT, attendre: async (ms) => { pauses.push(ms); } } };
+  return { appels, reseau, pauses, deps: { rpc, fetch: f, cle: "cle-de-banc", jeton: () => "j" + (++n), autorise: { ok: true, raison: "autorise" }, maintenant: MAINTENANT, attendre: async (ms) => { pauses.push(ms); }, ...(horloge ? { horloge } : {}) } };
 }
 const CIBLE = (plus = {}) => ({ type: "post", id: "p_1", origine: "publication", entre_le: "2026-12-24T07:59:00+00:00", essais: 1, texte: "Bonjour à tous", annexes: null, tronque: false, contexte: null, signale: false, deja_tranche: false, ...plus });
 const conclusions = (m) => m.appels.filter((a) => a.nom === "moderation_conclure").map((a) => a.args);
@@ -314,6 +314,23 @@ test("⑧ étalonner : la forme que l'API accepte, puis tout le banc", async () 
   m = monde({ fetch: jugeDuBanc({ d1: V("aucune", "aucune", 90) }) });
   et = await etalonner(m.deps);
   assert.deepEqual([et.ok, et.detresses_ratees], [false, 1]);
+  // LE SERVICE flanche pendant le banc (quota dépassé sur deux exemples, malgré deux reprises chacun) : ce
+  // n'est PAS un banc raté — qui couperait le masquage six heures —, c'est un modèle injoignable, repassé vite.
+  m = monde({ fetch: jugeDuBanc({ b3: () => http(429), b4: () => http(429) }) });
+  et = await etalonner(m.deps);
+  assert.deepEqual([et.ok, et.forme, et.panne], [false, null, "http_429"]);
+  assert.equal(doitEtalonner(et, new Date(MAINTENANT.getTime() + 11 * 60e3)), true, "réessayé dix minutes après, pas six heures");
+  assert.equal(doitEtalonner({ ...et, forme: "schema_froid" }, new Date(MAINTENANT.getTime() + 11 * 60e3)), false, "un banc RATÉ, lui, attend six heures");
+  // Un seul exemple perdu : toléré, le banc compte.
+  m = monde({ fetch: jugeDuBanc({ b3: () => http(529) }) });
+  et = await etalonner(m.deps);
+  assert.deepEqual([et.ok, et.forme, et.erreurs], [true, "schema_froid", 1]);
+  // Le banc a un temps borné : passé ce temps, plus aucun appel ne part, et rien n'est conclu.
+  let t = 0;
+  m = monde({ fetch: async (u, init) => { t += 20_000; return jugeDuBanc()(u, init); }, horloge: () => t });
+  et = await etalonner(m.deps);
+  assert.deepEqual([et.ok, et.forme, et.panne], [false, null, "reseau"]);
+  assert.ok(m.reseau.length < 10, "le banc ne s'entête pas hors délai (" + m.reseau.length + " appels)");
 });
 
 test("⑨ le passage : éteint, sans clé, base illisible — aucun appel au modèle", async () => {
@@ -438,7 +455,7 @@ test("⑬ LE MODÈLE NE RÉPOND PLUS : aucun essai compté, aucun contenu perdu,
   assert.equal(conclusions(m).length, 0);
   assert.deepEqual(relaches(m).map((r) => r.p_id).sort(), lot.map((c) => c.id), "TOUT le lot retourne dans la file");
   assert.ok(relaches(m).every((r) => r.p_compter === false), "sans qu'un essai soit compté : une panne de trois heures ne jette rien");
-  assert.ok(m.reseau.length <= PLAFONDS.simultanes, "les appels déjà partis, pas un de plus");
+  assert.ok(m.reseau.length <= 2 * PLAFONDS.simultanes && m.reseau.length < lot.length, "trois échecs de suite : on n'insiste pas sur tout le lot (" + m.reseau.length + " appels, sonde comprise)");
   // Le disjoncteur : l'étalonnage tombe, le passage suivant ne prendra rien tant que le banc n'a pas répondu.
   const note = m.appels.find((a) => a.nom === "moderation_noter_etalonnage").args.p_etalonnage;
   assert.deepEqual([note.ok, note.forme, note.panne, note.revision], [false, null, "http_401", REVISION_JUGE]);
@@ -449,7 +466,7 @@ test("⑬ LE MODÈLE NE RÉPOND PLUS : aucun essai compté, aucun contenu perdu,
   m = monde({ lot: [CIBLE({ texte: "A" })], fetch: async () => (++vu === 1 ? http(529) : texte(V("aucune", "aucune", 99))) });
   b = await passage(m.deps);
   assert.deepEqual([b.etat, b.examines, b.rien, b.erreurs, m.reseau.length, m.pauses.length], ["ok", 1, 1, 0, 2, 1]);
-  // 529 deux fois de suite : c'est une panne.
+  // 529 à chaque fois, sur le contenu ET sur la sonde : c'est une panne.
   m = monde({ lot: [CIBLE({ texte: "A" })], fetch: async () => http(529) });
   b = await passage(m.deps);
   assert.deepEqual([b.etat, b.panne, relaches(m)[0].p_compter], ["modele_injoignable", "http_529", false]);
@@ -457,6 +474,45 @@ test("⑬ LE MODÈLE NE RÉPOND PLUS : aucun essai compté, aucun contenu perdu,
   m = monde({ lot: [CIBLE({ texte: "A" })], fetch: async () => { throw new Error("réseau"); }, battre: { panne_min: 34 } });
   b = await passage(m.deps);
   assert.deepEqual([b.etat, b.panne, b.panne_min], ["modele_injoignable", "reseau", 34]);
+});
+
+test("⑬ LE SERVICE OU CE CONTENU ? un contenu que le modèle ne finit jamais de lire ne fait pas tomber l'étalonnage", async () => {
+  const poison = (ok) => async (u, init) => {
+    const demande = JSON.parse(init.body).messages[0].content;
+    if (demande.includes("POISON")) throw new Error("délai dépassé");
+    return ok(u, init);
+  };
+  // Seul dans son lot : le modèle n'a répondu à RIEN. Une sonde tranche — elle passe, donc c'est CE contenu.
+  let m = monde({ lot: [CIBLE({ id: "p_x", texte: "POISON" })], fetch: poison(jugeDuBanc()) });
+  let b = await passage(m.deps);
+  assert.deepEqual(b, BILAN({ examines: 1, erreurs: 1 }), "ni panne, ni disjoncteur");
+  assert.deepEqual(relaches(m).map((r) => [r.p_id, r.p_compter]), [["p_x", true]], "l'essai est COMPTÉ : au quatrième, la base le remonte au pilote");
+  assert.ok(!m.appels.some((a) => a.nom === "moderation_noter_etalonnage"), "l'étalonnage tient : les autres contenus continuent d'être lus");
+  assert.equal(m.reseau.length, 3, "deux essais sur le contenu, UNE sonde");
+  assert.ok(JSON.parse(m.reseau.at(-1).init.body).messages[0].content.includes(BANC.find((x) => x.attendu === "benin").texte), "la sonde est un exemple anodin du banc");
+  // À côté d'autres contenus qui passent : pas même besoin de sonde.
+  m = monde({ lot: [CIBLE({ id: "p_x", texte: "POISON" }), CIBLE({ id: "p_b", texte: "BBB" }), CIBLE({ id: "p_c", texte: "CCC" })], fetch: poison(async () => texte(V("aucune", "aucune", 99))) });
+  b = await passage(m.deps);
+  assert.deepEqual(b, BILAN({ examines: 3, rien: 2, erreurs: 1 }));
+  assert.deepEqual(relaches(m).map((r) => [r.p_id, r.p_compter]), [["p_x", true]]);
+  assert.equal(m.reseau.length, 4, "aucune sonde : le modèle a répondu aux autres");
+  // La sonde échoue elle aussi : c'est bien le service. Rien n'est compté, le disjoncteur tombe.
+  m = monde({ lot: [CIBLE({ id: "p_x", texte: "POISON" })], fetch: async () => { throw new Error("réseau"); } });
+  b = await passage(m.deps);
+  assert.deepEqual([b.etat, b.panne, relaches(m)[0].p_compter], ["modele_injoignable", "reseau", false]);
+  // La sonde reçoit une réponse que le juge ne sait plus lire : le juge étalonné n'est plus celui-là. Disjoncteur.
+  m = monde({ lot: [CIBLE({ id: "p_x", texte: "POISON" })], fetch: poison(async () => texte("n'importe quoi")) });
+  b = await passage(m.deps);
+  assert.deepEqual([b.etat, b.panne, relaches(m)[0].p_compter], ["modele_injoignable", "illisible", false]);
+  // Le passage a un temps borné : passé ce temps, plus rien n'est LANCÉ ; ce qui reste attend, sans essai compté.
+  let t = 0;
+  const lot = Array.from({ length: 7 }, (_, i) => CIBLE({ id: "p_" + i, texte: "T" + i }));
+  m = monde({ lot, fetch: async () => { t += 25_000; return texte(V("aucune", "aucune", 99)); }, horloge: () => t });
+  b = await passage(m.deps);
+  assert.equal(b.etat, "ok");
+  assert.equal(b.examines + relaches(m).length, lot.length, "chaque contenu est soit conclu, soit rendu à la file");
+  assert.ok(b.examines >= PLAFONDS.simultanes && b.examines < lot.length, "les appels partis aboutissent, les autres attendent (" + b.examines + " lus)");
+  assert.ok(relaches(m).every((r) => r.p_compter === false));
 });
 
 test("⑬ bis UN contenu qui ne passe pas : l'essai est compté, la base le remontera ; la base a le dernier mot", async () => {
@@ -494,14 +550,30 @@ test("⑬ bis UN contenu qui ne passe pas : l'essai est compté, la base le remo
   assert.equal((await passage(m.deps)).examines, 0);
 });
 
-test("⑬ ter juger : le corps d'erreur du fournisseur ne sort pas ; un hoquet est réessayé une fois, une clé refusée non", async () => {
+test("⑬ ter juger : le corps d'erreur du fournisseur ne sort pas ; un hoquet est réessayé une fois, un quota deux fois en attendant ce qu'il demande, une clé refusée non", async () => {
   const sans = async () => {};
   let n = 0;
-  assert.deepEqual(await juger({ fetch: async () => { n++; return http(500); }, cle: "k", forme: "schema", jeton: "j", attendre: sans }, { type: "post", texte: "x" }), { ok: false, raison: "http_500" });
+  assert.deepEqual(await juger({ fetch: async () => { n++; return http(500); }, cle: "k", forme: "schema", jeton: "j", attendre: sans }, { type: "post", texte: "x" }), { ok: false, raison: "http_500", apres: null });
   assert.equal(n, 2);
   n = 0;
-  assert.deepEqual(await juger({ fetch: async () => { n++; return http(403); }, cle: "k", forme: "schema", jeton: "j", attendre: sans }, { type: "post", texte: "x" }), { ok: false, raison: "http_403" });
+  assert.deepEqual(await juger({ fetch: async () => { n++; return http(403); }, cle: "k", forme: "schema", jeton: "j", attendre: sans }, { type: "post", texte: "x" }), { ok: false, raison: "http_403", apres: null });
   assert.equal(n, 1);
+  // Quota dépassé : le fournisseur dit combien attendre. On l'écoute — borné entre 1 et 8 secondes —, deux fois au plus.
+  const quota = async (reponses, plus = {}) => {
+    const pauses = []; let i = 0;
+    const r = await juger({ fetch: async () => reponses[Math.min(i++, reponses.length - 1)], cle: "k", forme: "schema", jeton: "j", attendre: async (ms) => { pauses.push(ms); }, ...plus }, { type: "post", texte: "x" });
+    return [r.ok, r.ok ? null : r.raison, i, pauses];
+  };
+  const bon = texte(V("aucune", "aucune", 99));
+  assert.deepEqual(await quota([http(429, 3), bon]), [true, null, 2, [3000]]);
+  assert.deepEqual(await quota([http(429, 60), http(529), bon]), [true, null, 3, [8000, 2000]], "60 s demandées : 8 au plus ; rien de demandé : 2");
+  assert.deepEqual(await quota([http(429, 0.2), bon]), [true, null, 2, [1000]]);
+  assert.deepEqual(await quota([http(429, "bientôt"), bon]), [true, null, 2, [2000]], "un en-tête illisible vaut la pause par défaut");
+  assert.deepEqual(await quota([http(429, 1)]), [false, "http_429", 3, [1000, 1000]], "trois refus : c'est une panne, on n'insiste pas");
+  assert.deepEqual(await quota([http(503, 2), bon]), [true, null, 2, [2000]]);
+  // Jamais au-delà du temps que le passage s'est donné.
+  assert.deepEqual(await quota([http(429, 5), bon], { horloge: () => 1000, limite: 3000 }), [false, "http_429", 1, []]);
+  assert.deepEqual(await quota([http(429, 1), bon], { horloge: () => 1000, limite: 3000 }), [true, null, 2, [1000]]);
   assert.deepEqual(await juger({ fetch: async () => { throw new Error("x"); }, cle: "k", forme: "nu", jeton: "j", attendre: sans }, { type: "post", texte: "x" }), { ok: false, raison: "reseau" });
   n = 0;
   assert.deepEqual(await juger({ fetch: async () => { n++; return { ok: true, status: 200, json: async () => { throw new Error("html"); } }; }, cle: "k", forme: "nu", jeton: "j", attendre: sans }, { type: "post", texte: "x" }), { ok: false, raison: "illisible" });
@@ -527,6 +599,7 @@ test("⑭ ce que le pilotage dit de l'agent", () => {
   assert.deepEqual([panne.etat, panne.couleur], ["injoignable", "orange"]);
   assert.ok(panne.texte.includes("http_401script") && !panne.texte.includes("<"), "le code de panne est réduit à des lettres et des chiffres");
   assert.match(panne.texte, /attend dans sa file/);
+  assert.match(panne.texte, /dans les dix minutes tant que des textes attendent, sinon à la demi-heure/, "le rythme annoncé est celui du minuteur : il ne passe pas toutes les dix minutes quand sa file est vide");
   assert.equal(etat({ ...e, etalonnage: { ...ET_OK, ok: false, faux_positifs: 1 } }), "non_etalonne");
   assert.equal(etat({ ...e, etalonnage: null }), "non_etalonne");
   assert.equal(etat({ ...e, mode: "observation" }), "observation");
@@ -550,14 +623,17 @@ test("⑮ ce que l'écran reçoit : listes fermées, extraits bornés, rien de r
       { type: "user", id: "p_2", source: "inconnue", motif: "detresse", extrait: null },
     ],
     a_voir: [
-      { examen: 7, type: "reply", id: "ci_2", categorie: "menace", gravite: "grave", confiance: 91, raison: "plafond", le: "2026-12-24T07:00:00Z", extrait: "abc", signalements: ["r1", 12, "x".repeat(200), "r2"] },
+      { examen: 7, type: "reply", id: "ci_2", categorie: "menace", gravite: "grave", confiance: 91, raison: "plafond", detresse: true, le: "2026-12-24T07:00:00Z", extrait: "abc", signalements: ["r1", 12, "x".repeat(200), "r2"] },
       { examen: "8", type: "post", id: "p_3", raison: "inventee" },
       { examen: 9, type: "comment", id: "c_4", categorie: "<script>", gravite: "enorme", confiance: 300, raison: "detresse" },
     ],
-    a_voir_total: 12,
+    a_voir_total: 12, masques_total: "31",
     avis_signalements: { "comment|srep_2026-12-23T20:11:02.123+00:00": { gravite: "douteux", categorie: "harcelement", confiance: 70, raison: "doute", detresse: true }, "user|u1": { gravite: "grave" }, "post|p9": "pas un objet" },
   }, true, MAINTENANT);
-  assert.deepEqual([e.actif, e.mode, e.enFile, e.aVoirTotal, e.agent.etat], [true, "observation", 3, 12, "observation"], "un mode hors liste n'est jamais lu comme « il masque »");
+  assert.deepEqual([e.actif, e.mode, e.enFile, e.aVoirTotal, e.masquesTotal, e.agent.etat], [true, "observation", 3, 12, 31, "observation"], "un mode hors liste n'est jamais lu comme « il masque »");
+  // Le DRAPEAU de détresse traverse : une détresse que la base a rangée sous une autre raison (plafond) reste une détresse à l'écran.
+  assert.deepEqual(e.aVoir.map((x) => [x.raison, x.detresse]), [["plafond", true], ["detresse", true]]);
+  assert.equal(lireEtat({ a_voir: [{ examen: 1, type: "post", id: "p", raison: "doute", detresse: "oui" }] }, true, MAINTENANT).aVoir[0].detresse, false, "le drapeau est un booléen, ou rien");
   assert.deepEqual(e.compteurs, { examines24h: 5, masques24h: 1, examines7j: 12, masques7j: 0 });
   assert.deepEqual([e.masques[0].type, e.masques[0].source, e.masques[0].motif, e.masques[0].conteste, e.masques[0].detresse, e.masques[0].extrait.length], ["reply", "agent", "haine", true, true, 160]);
   assert.ok(!e.masques[0].extrait.includes("\u202E"));

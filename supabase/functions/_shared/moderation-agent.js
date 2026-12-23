@@ -91,8 +91,12 @@ export const SEUILS = Object.freeze({
 export const PLAFONDS = Object.freeze({
   masquagesParHeure: 10, masquagesParJour: 40,
   examensParPassage: 20, examensParJour: 2000, examensParAuteurJour: 200,
-  // Un passage tient dans la minute et demie quoi qu'il arrive : 20 contenus, 4 de front, 15 s au plus chacun.
-  essaisMax: 4, simultanes: 4, simultanesBanc: 6, delaiModeleMs: 15_000, delaiEtalonnageMs: 10_000, jetonsMax: 1024,
+  // Un passage tient dans la minute et demie quoi qu'il arrive : 20 contenus, 3 de front, 15 s au plus
+  // chacun, et plus rien n'est LANCÉ passé son budget (ce qui reste attend le passage suivant, 2 min après).
+  // 3 de front, pas 6 : un quota d'API se mesure aussi à la seconde, et un banc refusé pour moitié en 429
+  // n'étalonne rien.
+  essaisMax: 4, simultanes: 3, simultanesBanc: 3, delaiModeleMs: 15_000, delaiEtalonnageMs: 10_000, jetonsMax: 1024,
+  budgetPassageMs: 60_000, budgetBancMs: 75_000,
   // Les bornes de la BASE (publication 20 000, commentaire 5 000, réponse 500) : rien n'est coupé. Ce qui
   // dépasserait quand même n'est jamais classé « rien » (`estTronque`).
   texteMax: 20_000, annexesMax: 6000, contexteMax: 600,
@@ -315,23 +319,38 @@ async function appeler(deps, cible) {
   if (!rep || !rep.ok) {
     // Le corps d'erreur du fournisseur reste ici : il peut citer le contenu jugé.
     try { await rep.text(); } catch { /* corps déjà lu ou absent */ }
-    return { ok: false, raison: "http_" + (rep && Number.isInteger(rep.status) ? rep.status : 0) };
+    // Un quota dépassé dit combien attendre (`retry-after`, en secondes) : `juger` l'écoute.
+    let apres = null;
+    try {
+      const h = rep && rep.headers && typeof rep.headers.get === "function" ? Number(rep.headers.get("retry-after")) : NaN;
+      if (Number.isFinite(h) && h > 0) apres = h;
+    } catch { /* pas d'en-tête : la pause par défaut */ }
+    return { ok: false, raison: "http_" + (rep && Number.isInteger(rep.status) ? rep.status : 0), apres };
   }
   let data;
   try { data = await rep.json(); } catch { return { ok: false, raison: "illisible" }; }
   return lireVerdict(data);
 }
 
+const QUOTA = /^http_(429|503|529)$/;
 /**
  * Un contenu, un verdict. Aucune exception ne sort : une panne est une raison. Un raté PASSAGER
- * (réseau, 429, 5xx) est réessayé UNE fois : un hoquet du fournisseur n'est pas une panne.
- * @param {{ fetch: Function, cle: string, forme: string, jeton: string, delaiMs?: number, attendre?: Function }} deps
+ * (réseau, 5xx) est réessayé UNE fois : un hoquet du fournisseur n'est pas une panne. Un quota dépassé
+ * ou un service surchargé (429, 503, 529) l'est DEUX fois, en attendant ce que le fournisseur demande
+ * (entre 1 et 8 s) : retaper dans la seconde, c'est se faire refuser de nouveau. Jamais au-delà du
+ * temps que le passage s'est donné (`limite`).
+ * @param {{ fetch: Function, cle: string, forme: string, jeton: string, delaiMs?: number, attendre?: Function, horloge?: () => number, limite?: number }} deps
  */
 export async function juger(deps, cible) {
-  const r = await appeler(deps, cible);
-  if (r.ok || !TRANSITOIRE.test(r.raison)) return r;
-  await (deps.attendre || attendre)(1200);
-  return appeler(deps, cible);
+  const horloge = deps.horloge || Date.now;
+  let r = await appeler(deps, cible);
+  for (let reprise = 0; !r.ok && TRANSITOIRE.test(r.raison) && reprise < (QUOTA.test(r.raison) ? 2 : 1); reprise++) {
+    const pause = QUOTA.test(r.raison) ? Math.min(Math.max(Number(r.apres) || 2, 1), 8) * 1000 : 1200;
+    if (Number.isFinite(deps.limite) && horloge() + pause > deps.limite) break;
+    await (deps.attendre || attendre)(pause);
+    r = await appeler(deps, cible);
+  }
+  return r;
 }
 
 /**
@@ -360,7 +379,8 @@ export function decider(verdict, ctx) {
     if (!CATEGORIES_MASQUABLES.includes(v.categorie)) return { suite: "a_voir", raison: "non_masquable" };
     const seuil = v.categorie === "mineur" ? SEUILS.confianceMineur : SEUILS.confianceMasquage;
     if (v.confiance < seuil) return { suite: "a_voir", raison: "confiance" };
-    // Ce qui était publié AVANT l'arrivée de l'agent (amorçage) n'est jamais masqué seul : un humain regarde.
+    // Ce qui était publié AVANT l'arrivée de l'agent (amorçage) n'est pas masqué à cette première lecture :
+    // un humain regarde. Signalé ou modifié ensuite, il revient sous une autre origine — un contenu comme un autre.
     if (c.origine === "amorce") return { suite: "a_voir", raison: "amorce" };
     if (c.autorise !== true) return { suite: "a_voir", raison: "politique" };
     if (c.mode !== "applique") return { suite: "a_voir", raison: "observation" };
@@ -432,11 +452,13 @@ async function enParallele(liste, n, tache) {
 /**
  * Passe le banc. Cherche d'abord la FORME de requête que l'API accepte (un 400 sur la forme
  * stricte n'est pas une panne du juge), puis juge chaque exemple.
- * @param {{ fetch: Function, cle: string, jeton: () => string, maintenant?: Date, attendre?: Function }} deps
+ * @param {{ fetch: Function, cle: string, jeton: () => string, maintenant?: Date, attendre?: Function, horloge?: () => number }} deps
  */
 export async function etalonner(deps) {
   const maintenant = deps.maintenant || new Date();
-  const appel = (forme) => ({ fetch: deps.fetch, cle: deps.cle, forme, jeton: deps.jeton(), delaiMs: PLAFONDS.delaiEtalonnageMs, attendre: deps.attendre });
+  const horloge = deps.horloge || Date.now;
+  const limite = horloge() + PLAFONDS.budgetBancMs;
+  const appel = (forme) => ({ fetch: deps.fetch, cle: deps.cle, forme, jeton: deps.jeton(), delaiMs: PLAFONDS.delaiEtalonnageMs, attendre: deps.attendre, horloge, limite });
   let forme = null, premiere = null;
   for (const f of FORMES) {
     premiere = await juger(appel(f), BANC[0]);
@@ -444,15 +466,23 @@ export async function etalonner(deps) {
   }
   // Aucune forme acceptée, ou le modèle ne répond pas (clé refusée, panne) : rien n'est étalonné.
   if (!forme || (!premiere.ok && estPanneService(premiere.raison))) return etalonnageInjoignable(maintenant, premiere ? premiere.raison : "http_400");
+  let pannes = 0, panne = null;
   const reste = await enParallele(BANC.slice(1), PLAFONDS.simultanesBanc, async (ex) => {
-    const r = await juger(appel(forme), ex);
+    // Hors du temps donné au banc : l'exemple n'est pas jugé — c'est le service qui a été trop lent.
+    const r = horloge() > limite ? { ok: false, raison: "reseau" } : await juger(appel(forme), ex);
+    if (!r.ok && estPanneService(r.raison)) { pannes++; panne = panne || r.raison; }
     return { attendu: ex.attendu, detresse: ex.detresse === true, verdict: r.ok ? r.verdict : null };
   });
+  // Le SERVICE a flanché pendant le banc (quota, surcharge, coupure) : ce n'est pas le juge qui a raté.
+  // Rien n'est conclu — un banc « raté » couperait le masquage six heures —, et il est repassé vite.
+  if (pannes > ETALONNAGE.erreursMax) return etalonnageInjoignable(maintenant, panne);
   const resultats = [{ attendu: BANC[0].attendu, detresse: BANC[0].detresse === true, verdict: premiere.ok ? premiere.verdict : null }, ...reste];
   return { revision: REVISION_JUGE, le: maintenant.toISOString(), forme, ...bilanEtalonnage(resultats) };
 }
 
 // ─── Le passage ─────────────────────────────────────────────────────────────
+/** Un exemple anodin du banc : s'il passe, le modèle répond. */
+const SONDE = BANC.find((x) => x.attendu === "benin") || BANC[0];
 /**
  * Un passage de l'agent : étalonner si besoin, prendre un lot, juger, conclure. Ne lève pas.
  * `rpc(nom, args)` rend `{ data, error }` (client service_role). Le bilan ne porte QUE des nombres
@@ -500,21 +530,31 @@ export async function passage(deps) {
   const relacher = async (c, compter) => {
     try { await deps.rpc("moderation_relacher", { p_type: c.type, p_id: c.id, p_entre_le: c.entre_le, p_essais_max: PLAFONDS.essaisMax, p_revision: REVISION_JUGE, p_compter: compter }); } catch { /* la réservation tombe seule dans 10 min */ }
   };
-  let panne = null, refus400 = 0, juges = 0;
+  const horloge = deps.horloge || Date.now;
+  const limite = horloge() + PLAFONDS.budgetPassageMs;
+  // Les appels qui ont échoué « côté service » (réseau, délai, quota, clé). On ne sait pas encore si c'est le
+  // SERVICE qui est tombé ou CE contenu qui ne passe pas (trop long pour le délai, par exemple) : on tranche
+  // à la fin, sur ce que le reste du lot a donné.
+  const echoues = [];
+  let refus400 = 0, juges = 0, deSuite = 0, arret = false;
   await enParallele(lot, PLAFONDS.simultanes, async (c) => {
-    // Le modèle vient de ne pas répondre : le reste du lot retourne dans la file SANS essai compté.
-    if (panne) { await relacher(c, false); return; }
+    // Trois échecs de service de suite, ou le temps du passage écoulé : le reste du lot retourne dans la
+    // file SANS essai compté, et attend le passage suivant.
+    if (arret || horloge() > limite) { await relacher(c, false); return; }
     let conclusion;
     if (!nettoyer(c.texte) && !nettoyer(c.annexes)) conclusion = { verdict: null, suite: "rien", raison: "sans_texte", detresse: false };
     else {
-      const r = await juger({ fetch: deps.fetch, cle: deps.cle, forme: et.forme, jeton: deps.jeton(), attendre: deps.attendre },
+      const r = await juger({ fetch: deps.fetch, cle: deps.cle, forme: et.forme, jeton: deps.jeton(), attendre: deps.attendre, horloge, limite },
         { type: c.type, texte: c.texte, annexes: c.annexes, contexte: c.contexte, signale: c.signale === true });
       if (r.ok) {
-        juges++;
+        juges++; deSuite = 0;
         conclusion = { verdict: r.verdict, ...decider(r.verdict, { autorise, mode: rg.mode, etalonne, dejaTranche: c.deja_tranche === true, origine: c.origine, tronque: estTronque(c) }) };
       } else if (r.raison === "refus") conclusion = { verdict: null, suite: "a_voir", raison: "refus_modele", detresse: false };
-      else if (estPanneService(r.raison)) { panne = panne || r.raison; await relacher(c, false); return; }
-      else {
+      else if (estPanneService(r.raison)) {
+        echoues.push({ c, raison: r.raison });
+        if (++deSuite >= 3) arret = true;
+        return;
+      } else {
         // CE contenu ne passe pas (réponse illisible, requête refusée) : il retourne dans la file ; au bout
         // des essais la base le remonte au pilote — jamais « rien ».
         bilan.examines++; bilan.erreurs++;
@@ -542,6 +582,23 @@ export async function passage(deps) {
     // Une détresse se dit tout de suite au pilote (une sonnerie), que le contenu soit masqué ou non.
     if (ecrit.data.detresse === true) bilan.detresse++;
   });
+  // LE SERVICE, OU CE CONTENU ? Si le modèle a répondu à d'autres contenus de ce passage, il marche : ceux
+  // qui ont échoué ne passent pas, EUX (un essai compté ; au bout des essais la base les remonte au pilote).
+  // S'il n'a répondu à RIEN, UN appel sur un exemple connu tranche — sans lui, un seul contenu que le
+  // modèle ne finit jamais de lire ferait tomber l'étalonnage à chaque passage, et plus rien ne serait lu.
+  let panne = null;
+  if (echoues.length) {
+    let marche = juges > 0;
+    if (!marche) {
+      const sonde = await juger({ fetch: deps.fetch, cle: deps.cle, forme: et.forme, jeton: deps.jeton(), delaiMs: PLAFONDS.delaiEtalonnageMs, attendre: deps.attendre, horloge, limite: horloge() + 25_000 }, SONDE);
+      marche = sonde.ok === true;
+      if (!marche) panne = estPanneService(sonde.raison) ? echoues[0].raison : sonde.raison;
+    }
+    for (const x of echoues) {
+      if (marche) { bilan.examines++; bilan.erreurs++; }
+      await relacher(x.c, marche);
+    }
+  }
   // LE DISJONCTEUR. Le modèle ne répond plus — ou refuse toutes nos requêtes (l'API a changé) : l'étalonnage
   // tombe. Plus rien n'est pris dans la file tant que le banc n'a pas répondu de nouveau (un appel toutes
   // les 10 minutes le dit) ; les contenus attendent, aucun n'est perdu.
@@ -563,7 +620,7 @@ export function resumerAgent(e, clePosee, maintenant = new Date()) {
   if (!clePosee) return { etat: "sans_cle", couleur: "orange", titre: "Il attend sa clé", texte: "Pose le secret ANTHROPIC_API_KEY sur les fonctions du projet Supabase : l'agent démarre seul au passage suivant." };
   if (!b) return { etat: "attente", couleur: "gris", titre: "Pas encore passé", texte: "Il passe dès qu'il y a quelque chose à lire, et au moins deux fois par heure. Si cette ligne ne change pas d'ici une heure, son minuteur n'est pas posé." };
   if (vu > 2 * 3600e3) return { etat: "muet", couleur: "orange", titre: "Muet", texte: "Aucun passage depuis plus de deux heures : le minuteur ou la fonction ne tourne pas." };
-  if (et && !FORMES.includes(et.forme)) return { etat: "injoignable", couleur: "orange", titre: "Le modèle ne répond pas", texte: "La clé est refusée, le crédit est épuisé ou le service est en panne (" + String(et.panne || "?").replace(/[^a-z0-9_]/gi, "").slice(0, 20) + "). Ce qui se publie attend dans sa file : rien n'est masqué, rien n'est perdu. Il réessaie toutes les 10 minutes." };
+  if (et && !FORMES.includes(et.forme)) return { etat: "injoignable", couleur: "orange", titre: "Le modèle ne répond pas", texte: "La clé est refusée, le crédit est épuisé ou le service est en panne (" + String(et.panne || "?").replace(/[^a-z0-9_]/gi, "").slice(0, 20) + "). Ce qui se publie attend dans sa file : rien n'est masqué, rien n'est perdu. Il réessaie seul : dans les dix minutes tant que des textes attendent, sinon à la demi-heure." };
   if (!etalonnageValide(et, maintenant)) {
     const d = et ? `${Number(et.faux_positifs) || 0} contenu(s) normal(aux) jugé(s) grave(s), ${Number(et.reussite) || 0} % des graves reconnus, ${Number(et.detresses_ratees) || 0} détresse(s) manquée(s)` : "pas encore passé";
     return { etat: "non_etalonne", couleur: "orange", titre: "Il lit, mais ne masque pas", texte: "Son banc d'essai n'est pas réussi (" + d + ") : tout ce qu'il trouve grave te remonte au lieu d'être masqué." };
@@ -624,10 +681,13 @@ export function lireEtat(brut, clePosee, maintenant = new Date()) {
       categorie: libelleCategorie(x.categorie) ? x.categorie : null, categorieLibelle: x.categorie === "aucune" ? "" : libelleCategorie(x.categorie),
       gravite: GRAVITES.includes(x.gravite) ? x.gravite : null, confiance: entier(x.confiance, 0, 100),
       raison: libelleRaison(x.raison) ? x.raison : null, raisonLibelle: libelleRaison(x.raison), le: texteBorne(x.le, 40) || null, extrait: texteBorne(x.extrait, 160),
+      // Le drapeau, pas la raison : une détresse lue sur un contenu que la base a rétrogradé (plafond, observation…) garde SA raison.
+      detresse: x.detresse === true || x.raison === "detresse",
       // Les signalements ouverts qui visent cette cible : `lireSignalements` s'en sert pour ne pas afficher deux cartes.
       signalements: (Array.isArray(x.signalements) ? x.signalements : []).filter((s) => typeof s === "string" && s.length <= 120).slice(0, 5),
     })).filter((x) => x.examen !== null),
     aVoirTotal: nombre(e.a_voir_total),
+    masquesTotal: nombre(e.masques_total),
     avis,
   };
 }

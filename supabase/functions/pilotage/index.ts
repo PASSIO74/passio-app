@@ -1778,7 +1778,7 @@ async function lireSignalements(admin: Admin) {
   const affiches = new Set(liste.map((r) => r.id));
   const aVoir = (mod ? mod.aVoir : []).map((x: { signalements: string[] }) => ({ ...x, dejaListe: x.signalements.some((s: string) => affiches.has(s)) }));
   return { ouverts: liste.length, liste, masques, contestes: masques.filter((m) => m.conteste).length,
-    aVoir, aVoirTotal: mod ? mod.aVoirTotal : 0,
+    aVoir, aVoirTotal: mod ? mod.aVoirTotal : 0, masquesTotal: mod ? Math.max(mod.masquesTotal, masques.length) : masques.length,
     agent: mod ? { ...mod.agent, actif: mod.actif, mode: mod.mode, enFile: mod.enFile, compteurs: mod.compteurs }
       : illisible ? { etat: "illisible", couleur: "orange", titre: "Illisible", texte: "L'état de l'agent de modération ne se lit pas en base. Les signalements et le masquage après 3 signalements s'affichent comme avant." } : null };
 }
@@ -1850,17 +1850,26 @@ async function moderation(admin: Admin) {
   // Le pilote sait ce que l'agent a fait SEUL, et ce qui ne peut pas attendre l'ouverture de l'écran.
   // Une sonnerie par GENRE et par période, comptée en base (`moderation_sonner`) : dix détresses
   // feintes d'affilée ne font pas sonner dix fois son téléphone. Sans cette fonction en base, pas de sonnerie.
-  const sonner = async (genre: "detresse" | "masques" | "plafond" | "panne", titre: string, texte: string) => {
+  // ⚠️ Une sonnerie REFUSÉE (une autre du même genre venait de partir) n'est pas perdue : la base la
+  // garde en attente, et elle part au premier passage après la période — sinon une fausse détresse
+  // suffisait à rendre muette la vraie, arrivée cinq minutes après. C'est pourquoi « détresse » et
+  // « masqués » sont demandés à CHAQUE passage, `neuf` disant s'il y a du nouveau. « Plafond » et
+  // « panne » décrivent un état : ils ne sonnent que tant qu'il dure, jamais en différé.
+  const sonner = async (genre: "detresse" | "masques" | "plafond" | "panne", neuf: boolean, titre: string, texte: string) => {
     try {
-      const { data, error } = await admin.rpc("moderation_sonner", { p_genre: genre, p_minutes: (SONNERIES_MODERATION as Record<string, number>)[genre] });
+      const { data, error } = await admin.rpc("moderation_sonner", { p_genre: genre, p_minutes: (SONNERIES_MODERATION as Record<string, number>)[genre], p_neuf: neuf });
       if (!error && data === true) await sonnerPilote(admin, titre, texte);
     } catch { /* la sonnerie n'est pas le geste : l'écran le dira */ }
   };
-  if (bilan.detresse > 0) await sonner("detresse", "⚠️ Quelqu'un semble aller très mal", "L'agent de modération a lu un message inquiétant. Ouvre le pilotage : il t'attend en haut de la liste.");
-  if (bilan.masques > 0) await sonner("masques", "🛡️ Modération : " + bilan.masques + " contenu" + (bilan.masques > 1 ? "s masqués" : " masqué"), "L'agent l'a fait seul. Rien n'est supprimé : tu peux rétablir d'un toucher dans le pilotage.");
-  if (bilan.plafond_masques > 0) await sonner("plafond", "🛡️ Modération : plafond de masquages atteint", "L'agent a trouvé d'autres contenus graves mais ne masque plus seul pour l'instant : ils t'attendent dans le pilotage.");
-  else if (bilan.etat === "plafond_jour") await sonner("plafond", "🛡️ Modération : plafond du jour atteint", "L'agent a lu son maximum de textes en 24 h : ce qui se publie maintenant attend. Regarde si un compte publie en rafale.");
-  if (bilan.etat === "modele_injoignable" && Number(bilan.panne_min) >= PANNE_SONNE_APRES_MIN) await sonner("panne", "🛡️ L'agent de modération ne lit plus", "Le modèle ne répond pas (clé, crédit ou panne). Ce qui se publie attend dans sa file ; les signalements continuent d'arriver.");
+  // Un passage qui n'a pas pu lire la base ne sait rien : il ne sonne pas.
+  if (bilan.etat !== "base_illisible") {
+    await sonner("detresse", bilan.detresse > 0, "⚠️ Quelqu'un semble aller très mal", "L'agent de modération a lu un message inquiétant. Ouvre le pilotage : il t'attend en haut de la liste.");
+    await sonner("masques", bilan.masques > 0, bilan.masques > 0 ? "🛡️ Modération : " + bilan.masques + " contenu" + (bilan.masques > 1 ? "s masqués" : " masqué") : "🛡️ Modération : des contenus ont été masqués",
+      "L'agent l'a fait seul. Rien n'est supprimé : tu peux rétablir d'un toucher dans le pilotage.");
+  }
+  if (bilan.plafond_masques > 0) await sonner("plafond", true, "🛡️ Modération : plafond de masquages atteint", "L'agent a trouvé d'autres contenus graves mais ne masque plus seul pour l'instant : ils t'attendent dans le pilotage.");
+  else if (bilan.etat === "plafond_jour") await sonner("plafond", true, "🛡️ Modération : plafond du jour atteint", "L'agent a lu son maximum de textes en 24 h : ce qui se publie maintenant attend. Regarde si un compte publie en rafale.");
+  if (bilan.etat === "modele_injoignable" && Number(bilan.panne_min) >= PANNE_SONNE_APRES_MIN) await sonner("panne", true, "🛡️ L'agent de modération ne lit plus", "Le modèle ne répond pas (clé, crédit ou panne). Ce qui se publie attend dans sa file ; les signalements continuent d'arriver.");
   return json({ ok: true, bilan });
 }
 
@@ -1883,7 +1892,7 @@ async function reglerModeration(admin: Admin, corps: Record<string, unknown>) {
   const { data, error } = await admin.rpc("moderation_regler", { p_actif: actif, p_mode: mode, p_reetalonner: reetalonner });
   if (error) return json({ error: estObjetAbsent(error) ? "L'agent de modération n'est pas encore installé (migration)." : "Écriture refusée : " + String(error.message || error).slice(0, 120) }, estObjetAbsent(error) ? 501 : 502);
   const r = (data || {}) as { actif?: boolean; mode?: string };
-  return json({ ok: true, message: reetalonner && actif === null && mode === null ? "Noté : l'agent repasse son banc d'essai dans les deux minutes."
+  return json({ ok: true, message: reetalonner && actif === null && mode === null ? "Noté : l'agent repasse son banc d'essai à son prochain passage (dans les deux minutes s'il a des textes à lire, sinon à la demi-heure)."
     : r.actif !== true ? "Agent de modération en pause." : r.mode === "observation" ? "Agent en observation : il lit et te remonte, sans masquer." : "Agent de modération en service." });
 }
 
