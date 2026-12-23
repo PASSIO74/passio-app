@@ -734,16 +734,7 @@
     renderSheet();
     lastFocused = document.activeElement;
     wrap.hidden = false;
-    // Deux images : la classe pilote la transition, `hidden` l'accessibilité.
-    //
-    // ⚠️ Même piège : sans `.open`, le fond reste à `opacity: 0` — le panneau
-    // serait présent dans le DOM mais INVISIBLE. On garde rAF quand il tourne
-    // (la transition démarre alors sur une frame propre), doublé d'un délai qui,
-    // lui, se déclenche toujours. `classList.add` est idempotent : que les deux
-    // arrivent ne change rien.
-    var ouvrir = function () { wrap.classList.add("open"); };
-    if (window.requestAnimationFrame) window.requestAnimationFrame(ouvrir);
-    setTimeout(ouvrir, 32);
+    wrap.classList.add("open");
 
     var cta = document.querySelector('[data-v3-tempt="' + cssEscape(ctxPostId) + '"]');
     if (cta) cta.setAttribute("aria-expanded", "true");

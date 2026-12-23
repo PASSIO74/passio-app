@@ -421,12 +421,8 @@ test.describe("Mentions @ — prévenir les comptes nommés", () => {
     for (const c of "liet") await champ.press(c);
     await expect(page.locator("#mentionBoxPublication"), "le nom complet : la boîte se ferme").toHaveCount(0);
     const bouton = page.locator("#pubTexteEnregistrer");
-    const atteint = await bouton.evaluate(async (b) => {
-      // Pendant slideUp, le centre du bouton peut être encore sous l'écran
-      // même si la boîte a disparu (y = 918 pour 844 px de haut à 45 ms).
-      // Attendre uniquement l'entrée de la modale, puis tester le point exact.
-      const ouverture = b.closest(".modal").getAnimations().filter(a => a.animationName === "slideUp");
-      await Promise.all(ouverture.map(a => a.finished));
+    const atteint = await bouton.evaluate((b) => {
+      // Dès que les suggestions se ferment, le bouton doit être à sa place.
       const r = b.getBoundingClientRect();
       return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === b;
     });

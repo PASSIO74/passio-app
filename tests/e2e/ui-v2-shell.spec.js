@@ -138,6 +138,38 @@ test("URL normale : cinq entrées libellées, chacune menant à sa route existan
   expect(errors.console, "console.error dans la V2").toEqual([]);
 });
 
+// Une attente sur toBeVisible() accepterait une page entièrement transparente,
+// et un bouton qui glisse encore sous le doigt. Relever les cibles au clic.
+test("les quatre écrans, Créer et la fenêtre commune sont utilisables dès l'ouverture", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await boot(page);
+  const etats = await page.evaluate(() => {
+    function observer(cible) {
+      const el = document.querySelector(cible);
+      if (!el || !el.getClientRects().length) return [cible, "absent"];
+      const style = getComputedStyle(el);
+      return [cible, style.opacity, style.transform, el.getAnimations().length];
+    }
+    const resultat = [];
+    for (const [cle, ecran] of [["meet", "irl"], ["messages", "messages"], ["profile", "profiles"], ["discover", "feed"]]) {
+      document.querySelector('#appNavV2 [data-v2-key="' + cle + '"]').click();
+      resultat.push(observer("#screen-" + ecran + ".active"));
+    }
+    document.querySelector('#appNavV2 [data-v2-action="create"]').click();
+    resultat.push(observer("#v2CreateSheet"), observer("#v2CreateSheet .v2-sheet"));
+    window.PassioUIV2.closeCreateSheet();
+    window.openModal('<h2>Choix</h2><button type="button" id="choisir">Valider</button>');
+    resultat.push(observer("#modalBackdrop"), observer("#modalContent"));
+    const bouton = document.getElementById("choisir");
+    const r = bouton.getBoundingClientRect();
+    const atteignable = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === bouton;
+    return { resultat, atteignable };
+  });
+  expect(etats.resultat).toHaveLength(8);
+  for (const [cible, ...etat] of etats.resultat) expect.soft(etat, cible).toEqual(["1", "none", 0]);
+  expect(etats.atteignable).toBe(true);
+});
+
 // ── Le bouton central ouvre une feuille, pas le Studio ──────────────────────
 test("aperçu : « Créer » ouvre le sélecteur et non l'écran Studio", async ({ page }) => {
   await boot(page, { preview: true });

@@ -382,8 +382,7 @@
     renderCreateSheet();
     lastFocused = document.activeElement;
     wrap.hidden = false;
-    // Deux images : la classe pilote la transition, `hidden` l'accessibilité.
-    requestAnimationFrame(function () { wrap.classList.add("open"); });
+    wrap.classList.add("open");
     var cta = document.querySelector('#appNavV2 [data-v2-action="create"]');
     if (cta) cta.setAttribute("aria-expanded", "true");
     var first = wrap.querySelector(".v2-sheet-item");
