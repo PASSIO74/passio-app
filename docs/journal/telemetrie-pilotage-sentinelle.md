@@ -3628,8 +3628,8 @@ production : **il est quotidien.** Minutes où trois réponses au moins dépasse
 compte que les réponses ≥ 500 et les refus, `visiteur` rejoue deux fois à trois minutes d'écart
 (un à-coup d'une minute ne le fait pas rougir, c'est voulu), et l'alerte « Lenteur » du tableau de bord
 local (`evaluerLenteur`, `dashboard/server/alerts.js`) ne vit que quand le poste tourne.
-La cause a été mesurée le même jour par une autre session : la base tournait sur la plus petite
-machine de Supabase (408 Mo de mémoire, l'échange à 70 %). Les deux bases sont passées en Small à
+La cause la plus probable a été mesurée le même jour par une autre session (mise à jour de la fiche
+🫨) : la base tournait sur la plus petite machine de Supabase. Les deux bases sont passées en Small à
 15:28 (copie) et 15:33:37 UTC (production). Ce signal est ce qui dira si cela a suffi — et ce qui
 sonnera si cela revient.
 
@@ -3657,30 +3657,66 @@ La mesure de la machine reste un geste humain (Supabase > Reports > Database), q
 l'attention et le geste de l'alerte désignent. Une clé par usage (plan « grande échelle ») changerait
 la donne.
 
-**Cinq pièges du lecteur de journaux.**
+**⚠️ UNE ALERTE OUVERTE TIENT (`tenir`), ET C'EST LA RELECTURE QUI L'A DEMANDÉ.** Le workflow referme
+la `[VEILLE]` dès que plus rien n'est en alerte, et en ouvre une NEUVE à l'alerte suivante. Deux
+battements possibles pour ce signal : la fenêtre qui glisse de 10 à 9 minutes lentes (les valeurs
+mesurées, 3 à 18 par jour, entourent le seuil), et une lecture du journal en échec — un 429, un délai,
+l'API des journaux en panne, donc justement pendant un incident. Une alerte déjà ouverte tient donc
+tant qu'il reste 5 minutes lentes, et tant que le journal est illisible (« alerte tenue — … », avec la
+raison). « Déjà ouverte » se lit sur l'issue elle-même — label `veille`, auteur `github-actions[bot]`,
+titre de la forme exacte qu'écrit `verdictVeille` (`clesDuTitre`) : c'est la seule mémoire de la
+veille. Elle est lue AVANT le journal et gardée quand il ne répond pas ; si GitHub ne répond pas, rien
+n'est tenu sur une supposition.
+
+**⚠️ LE GESTE S'ADRESSE D'ABORD À L'AGENT, POUR LUI DIRE DE NE RIEN CODER.** « Régler » confie le corps
+de l'issue à l'agent de `claude-code.yml`, qui n'a ni réseau ni accès à Supabase : « regarde les
+rapports de la base » lui est impossible, et les consignes de la maison le poussent jusqu'à la
+production. Le geste commence donc par : geste humain, pas une PR ; l'agent ne change aucun code sur
+la foi de cette alerte, écrit ce que le dépôt permet d'établir, et s'arrête.
+
+**Sept pièges du lecteur de journaux.**
 1. **Un 200 avec un champ `error`.** L'API répond 200 quand elle refuse une requête, avec `result`
    vide. Sans lire `error`, une requête cassée rend « aucune ligne », donc « aucune minute lente ».
-2. **Zéro n'est pas le calme.** Un journal vide sur 24 h, ou dont la dernière requête date de plus de
-   deux heures, est illisible — sur la production, la veille du pilotage seule y écrit toutes les
-   minutes. La requête rend donc aussi le total des requêtes lues et la dernière minute vue.
-3. **L'époque Unix.** Sans minute lente, `maxIf(minute, …)` rend `1970-01-01 00:00:00`. La date n'est
-   lue que s'il y a des minutes lentes, et elle est toujours REFAITE à partir de l'instant relu :
-   rien de ce que rend le journal n'est recopié dans une issue publique.
-4. **24 h pile.** L'API arrondit les bornes à la minute et refuse au-delà de 24 h : la mesure demande
+2. **Zéro n'est pas le calme.** Un journal presque vide sur 24 h (moins de 100 requêtes), ou dont la
+   dernière requête date de plus de deux heures, est illisible. Mesuré le 23/12 : une dizaine de
+   requêtes par minute au creux de la nuit, 47 000 par jour, et environ six minutes de retard
+   d'écriture. La requête rend donc aussi le total des requêtes lues et la dernière minute vue.
+3. **Une durée absente vaut 0 ms.** Si l'attribut `response.origin_time` était renommé,
+   `toFloat64OrZero` rendrait 0 partout : aucune minute lente, pour toujours, avec un journal bien
+   vivant. La requête compte les lignes qui PORTENT une durée (100 % aujourd'hui) ; sous la moitié,
+   illisible. Trouvé par la relecture, pas par les sept premiers tests.
+4. **L'époque Unix.** Sans minute lente, `maxIf(minute, …)` rend `1970-01-01 00:00:00`. La date n'est
+   lue que s'il y a des minutes lentes, et elle est toujours REFAITE à partir de l'instant relu
+   (`Date.UTC`, jamais `Date.parse` d'une chaîne sans fuseau, qui se lirait à l'heure du poste — un
+   verrou vert en CI, à UTC, et faux ailleurs : le test rejoue dans deux autres fuseaux).
+5. **Aucun texte de la réponse ne sort, pas même par une erreur.** `r.json()` cite le début d'un corps
+   qui n'est pas du JSON dans son message, et ce message finirait dans le `[TABLEAU]`. `lireJournaux`
+   lit donc sa réponse lui-même et lève des messages fixes.
+6. **24 h pile.** L'API arrondit les bornes à la minute et refuse au-delà de 24 h : la mesure demande
    24 h moins une minute.
-5. **`logs.all` n'existe plus** (retiré par Supabase le 23/09/2026). Le point d'accès est
+7. **`logs.all` n'existe plus** (retiré par Supabase le 23/09/2026). Le point d'accès est
    `analytics/endpoints/logs`, en SQL ClickHouse — le même moteur que l'outil `query_logs` du
    connecteur, avec lequel la requête a été éprouvée telle quelle sur la production : 10 minutes,
-   186 réponses lentes, la pire à 14,3 s sur la fenêtre du 22-23/12 ; 0 sur une fenêtre calme.
+   186 réponses lentes, la pire à 14,3 s sur la fenêtre du 22-23/12 ; 0 sur une fenêtre calme. Et un
+   alias ne se nomme jamais lui-même (`sum(x) as x`) : ClickHouse y lit un alias cyclique.
 
 **Ce qui n'est PAS fait.** ① La mémoire de la machine (voir plus haut). ② Les fonctions Edge et le
 stockage : hors des chemins comptés, exprès. ③ La cadence : la veille passe quand GitHub sert son
 cron, une alerte de lenteur arrive donc avec une à cinq heures de retard — c'est une mesure de
 tendance, pas une sirène. ④ L'« après » du passage en Small : à relire le 24/12, et à écrire dans la
-fiche 🫨.
+fiche 🫨. ⑤ La tenue vaut pour ce signal seul : les autres signaux lus par SQL se referment toujours
+sur une lecture manquée.
 
-**Verrous.** `tests/unit/veille-production.test.mjs`, sept cas de plus (64) : les seuils et les
-chiffres réels du 22-23/12 ; zéro minute lente ne vaut « ok » que si le journal a été lu ; rien du
-journal n'est recopié ; la requête (SELECT seul, seuils, chemins, agrégats) ; la mesure exécutée contre
-une fausse API (porte, jeton, fenêtre, nombres en chaînes, 200 avec `error`, refus HTTP) ; les refus de
-`lireJournaux` avant tout appel ; le câblage dans `mesurer()`.
+**Ce que les contrôles d'une PR ne prouvent pas.** Le verdict ne tourne pas sur `pull_request` : les
+verrous unitaires seulement. L'appel réel à l'API des journaux se vérifie par un « Run workflow » sur
+la branche (il réécrit le `[TABLEAU]`, sans danger) ou après fusion : la ligne `lenteur` ne doit pas
+être `[?]`.
+
+**Verrous.** `tests/unit/veille-production.test.mjs`, onze cas de plus (68) : les seuils et les
+chiffres réels du 22-23/12 ; le geste qui dit à l'agent de ne rien coder ; zéro minute lente ne vaut
+« ok » que si le journal a été lu, durées comprises ; l'alerte ouverte qui tient ; rien du journal
+n'est recopié ; les dates lues en UTC dans trois fuseaux ; la requête (SELECT seul, seuils, chemins,
+agrégats, pas d'alias cyclique) ; la lecture exécutée contre une fausse API (porte, jeton, fenêtre,
+nombres en chaînes, 200 avec `error`, corps non JSON, refus HTTP) ; les refus de `lireJournaux` avant
+tout appel ; l'alerte lue sur l'issue, même journal en panne ; le câblage dans `mesurer()`.
+Réinjection : 49 défauts remis dans le code, 49 attrapés.

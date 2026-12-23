@@ -3825,3 +3825,21 @@ journaux de la passerelle, pour savoir si le phénomène est quotidien ou s'il t
 ② Lire les rapports de l'instance (processeur, disque, connexions) au moment d'un épisode — geste
 humain, dans le tableau de bord. ③ Si les redémarrages de la réplication de Realtime se confirment
 comme facteur : chercher pourquoi la connexion se coupe toutes les dix à vingt minutes.
+
+**Mise à jour du 23/12 au soir — le phénomène est quotidien, et la cause la plus probable est mesurée.**
+- **Quotidien.** Le « à faire ① » a sa réponse, à la passerelle, avec la requête du signal `lenteur`
+  (trois réponses de 3 s ou plus dans la même minute, `/rest/v1/` et `/auth/v1/`), par jour UTC :
+  18 minutes lentes le 17/12 (524 réponses lentes, huit minutes d'affilée à partir de 16:51, des
+  réponses jusqu'à 99 s), 3 le 18, 6 le 19, 7 le 20, 3 le 21. Aucun jour à zéro.
+- **La machine.** Mesuré le 23/12 par la session des paiements et recoupé par Codex (fil #1375), avec
+  les compteurs de l'instance : 408 Mo de mémoire en tout, et l'échange à 70 % en production — la
+  plus petite machine de Supabase. La copie de test, sur la même machine, s'est figée deux fois ce
+  jour-là quand son échange s'est rempli. Lu ici, en lecture seule, sur la production avant le
+  changement : `shared_buffers` 224 Mo, `effective_cache_size` 384 Mo, 60 connexions.
+- **Le changement.** Les deux bases sont en Small depuis le 23/12 : 15:28 UTC pour la copie,
+  15:33:37 UTC pour la production (`shared_buffers` 512 Mo, `effective_cache_size` 1 536 Mo,
+  90 connexions, relus après redémarrage). Le redémarrage lui-même compte pour une minute lente
+  (15:33, des réponses jusqu'à 19,7 s).
+- **Ce qui reste à établir** : que c'était bien LA cause. Un relevé de mémoire isolé ne le démontre
+  pas ; ce qui le dira est l'« après » — à relire le 24/12 avec la même requête, et désormais à
+  chaque passage de la veille (signal `lenteur`, fiche 🐢 de `telemetrie-pilotage-sentinelle.md`).
