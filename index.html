@@ -3,6 +3,8 @@
 <head>
   <meta name="passio-agenda" content="js/ui-v4a6-agenda.js">
   <meta charset="UTF-8" />
+  <!-- DNS et TLS du premier appel, sans requête de données ni chargement du SDK. -->
+  <link rel="preconnect" href="https://njkiyoklssvefstljemx.supabase.co" crossorigin />
   <title>PASSIO — Le réseau social de tes passions</title>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="description" content="Partage tes passions et rejoins une communauté qui les vit comme toi. PASSIO, le réseau social des passionnés." />
@@ -79,10 +81,6 @@
 
   <!-- Service Worker registration + auto-update -->
   <script src="js/pwa-detect.js"></script>
-
-  <!-- Connexion anticipée (DNS+TLS) vers le backend. Le SDK, lui, est servi par
-       notre origine depuis le 2026-09-11 (js/vendor/, plus aucun CDN de scripts). -->
-  <link rel="preconnect" href="https://njkiyoklssvefstljemx.supabase.co" />
 
   <!-- Supabase SDK : chargé À LA DEMANDE en tête de boot() (après le code d'accès,
        gain FCP + JS inutilisé sur la page verrouillée) — voir supabase-loader.js -->

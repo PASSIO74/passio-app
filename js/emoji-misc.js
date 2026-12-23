@@ -827,6 +827,19 @@ function addEmojiToComment(postId, commentId, emoji) {
   return false;
 }
 
+// À la réouverture d'un compte, boot() a déjà rendu les écrans et lancé
+// supaInit() dans le même tour de boucle que _ecouterFinDeSession().
+// Ce dernier est propre au chemin « session retrouvée ». Un uid local
+// seul ne suffit pas. Dans le doute, conserver l'initialisation habituelle.
+function compteDejaOuvertAuDemarrage() {
+  try {
+    return !!(window._finDeSessionEcoutee && window._supaReal && window._etatCompteCharge &&
+      state && state.onboarded && state.tourSeen && !_accountPurged && _compteAuthReel() &&
+      _uidProprietaireEtat === MY_UID && localStorage.getItem("passio_uid") === MY_UID &&
+      _peutPousserEtat() && document.body.classList.contains("screen-feed-active"));
+  } catch (e) { return false; }
+}
+
 // ⚡ INITIALISATION PRINCIPALE - Attendre boot() puis lancer initApp()
 console.log("🚀 Démarrage PASSIO...");
 setTimeout(function() {
@@ -852,6 +865,10 @@ setTimeout(function() {
     try { _onboarded = !!(state && state.onboarded); } catch (e) {}
     if (!_onboarded) {
       console.log("⏭ initApp() ignoré : onboarding en cours (géré par boot/onbFinish)");
+    } else if (compteDejaOuvertAuDemarrage()) {
+      // L'ancre reste à appliquer (ex. #messages). Ne pas repeindre
+      // le fil ni remplacer les lectures et abonnements en cours.
+      try { ouvrirEcranDeLAncre(); } catch (e) {}
     } else if (typeof initApp === "function") {
       console.log("📱 Appel initApp()");
       try {
