@@ -706,7 +706,7 @@ test("le vrai parcours fil utilise le RPC du client courant, sans anciennes list
   assert.equal(interactions.opt.corps._limite, 1000);
   const client = readFileSync(new URL("../../js/app-08-ui-modals-tour.js", import.meta.url), "utf8");
   assert.match(client, /supa\.rpc\("fil_compteurs", \{ _post_ids: ids \}\)/);
-  assert.match(client, /_lectureGroupee\("interactions_cibles", \{ _comment_ids: uniq, _kinds: null, _limite: 1000 \}\)/);
+  assert.match(client, /_lectureGroupee\("interactions_cibles", \{ _comment_ids: uniq, _kinds: null, _limite: 1000 \}, courante\)/);
 });
 
 for (const mode of ["complete", "compacte"]) {
