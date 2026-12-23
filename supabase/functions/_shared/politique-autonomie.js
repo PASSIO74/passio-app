@@ -157,13 +157,13 @@ export const POLITIQUE = Object.freeze({
     // tout se rétablit d'un toucher. La DÉCISION (supprimer, suspendre, rejeter) reste en circuit C.
     masquage_moderation: rb({
       libelle: "Masquer un contenu grave en attendant ta décision", circuit: "A", autonome: true,
-      symptome: "une publication ou un commentaire que l'agent de modération juge gravement contraire aux règles (catégorie d'une liste fermée, confiance au seuil)",
+      symptome: "une publication, un commentaire ou une réponse que l'agent de modération juge gravement contraire aux règles (catégorie d'une liste fermée, confiance au seuil)",
       action: "masquage pour tous sauf l'auteur (contenus_masques, source « agent »), auteur prévenu avec le motif, signalements de la cible pris en charge",
-      preconditions: ["interrupteur allumé, mode appliqué", "clé du modèle posée", "banc d'étalonnage réussi pour ce modèle et cette consigne", "contenu jamais tranché par un humain", "plafonds non atteints"],
-      limites: { confianceMin: 85, confianceMineurMin: 60, parHeure: 10, parJour: 40, parHeureDur: 20, parJourDur: 100, examensParJour: 2000, etalonnageReussiteMin: 90, etalonnageFauxPositifsMax: 0 },
+      preconditions: ["interrupteur allumé, mode appliqué (relus en base au moment de masquer)", "clé du modèle posée", "banc d'étalonnage réussi pour ce modèle et cette consigne", "contenu jamais tranché par un humain", "contenu publié après l'arrivée de l'agent", "texte inchangé pendant l'examen", "plafonds non atteints"],
+      limites: { confianceMin: 85, confianceMineurMin: 60, parHeure: 10, parJour: 40, parHeureDur: 20, parJourDur: 100, examensParJour: 2000, examensParAuteurJour: 200, etalonnageReussiteMin: 90, etalonnageFauxPositifsMax: 0, etalonnageDetressesRateesMax: 0 },
       verification: "la ligne contenus_masques existe et le pilotage la montre ; le pilote est prévenu par une sonnerie",
       retour: "« Rétablir » d'un toucher dans le pilotage ; l'auteur conteste d'un toucher ; interrupteur dans Réglages",
-      escalade: "doute, détresse, contestation, plafond ou étalonnage raté : ligne « À faire » du pilotage, rien n'est masqué",
+      escalade: "doute, détresse (toujours, masqué ou non), contestation, plafond, étalonnage raté, texte trop long ou illisible : ligne « À faire » du pilotage ; modèle injoignable : rien n'est pris dans la file, les contenus attendent",
       appliquePar: "supabase/functions/_shared/moderation-agent.js (decider) et migrations/migration_moderation_agent_2026-12-23.sql (moderation_conclure)",
     }),
     // ── Circuit B : correctif logiciel borné ─────────────────────────────────

@@ -1470,10 +1470,14 @@
       const cpt = ag.compteurs || {};
       const cm = carte("Agent de modération", String(ag.titre || ""), [String(ag.texte || ""),
         "7 derniers jours : " + (Number(cpt.examines7j) || 0) + " contenu(s) lu(s), " + (Number(cpt.masques7j) || 0) + " masqué(s)" + (Number(ag.enFile) > 0 ? ", " + Number(ag.enFile) + " en attente de lecture" : ""),
-        "Il ne lit ni les photos, ni les vidéos, ni les messages privés. Il ne supprime rien et ne suspend personne."].filter(Boolean).join(" · "),
+        "Il lit le texte des publications, des commentaires et des réponses. Il ne voit ni les images, ni les vidéos, ni les messages privés, ni les activités. Il ne supprime rien et ne suspend personne."].filter(Boolean).join(" · "),
         ["vert", "orange", "gris"].includes(ag.couleur) ? ag.couleur : "gris");
-      bouton(cm, ag.actif ? "Mettre l'agent en pause" : "Remettre l'agent en service", { action: "moderation_agent", actif: !ag.actif });
-      if (ag.actif) bouton(cm, ag.mode === "observation" ? "Le laisser masquer seul" : "Le passer en observation (il lit, sans masquer)", { action: "moderation_agent", mode: ag.mode === "observation" ? "applique" : "observation" });
+      // Un état illisible (la base ne répond pas) ne porte ni interrupteur ni mode : aucun bouton ne saurait quoi écrire.
+      if (typeof ag.actif === "boolean") {
+        bouton(cm, ag.actif ? "Mettre l'agent en pause" : "Remettre l'agent en service", { action: "moderation_agent", actif: !ag.actif });
+        if (ag.actif) bouton(cm, ag.mode === "observation" ? "Le laisser masquer seul" : "Le passer en observation (il lit, sans masquer)", { action: "moderation_agent", mode: ag.mode === "observation" ? "applique" : "observation" });
+        if (ag.actif && (ag.etat === "injoignable" || ag.etat === "non_etalonne")) bouton(cm, "Lui faire repasser son banc d'essai", { action: "moderation_agent", reetalonner: true });
+      }
       mo.append(cm);
     }
     // Ce qui agit seul (2026-10-12) : réveil de la Sentinelle ; le retour arrière,

@@ -152,8 +152,12 @@ test("⑪ agent de modération : masquer est autonome et borné, décider reste 
   assert.deepEqual(r.limites, {
     confianceMin: SEUILS.confianceMasquage, confianceMineurMin: SEUILS.confianceMineur,
     parHeure: PLAFONDS.masquagesParHeure, parJour: PLAFONDS.masquagesParJour, parHeureDur: 20, parJourDur: 100,
-    examensParJour: PLAFONDS.examensParJour, etalonnageReussiteMin: ETALONNAGE.reussiteMin, etalonnageFauxPositifsMax: ETALONNAGE.fauxPositifsMax,
+    examensParJour: PLAFONDS.examensParJour, examensParAuteurJour: PLAFONDS.examensParAuteurJour,
+    etalonnageReussiteMin: ETALONNAGE.reussiteMin, etalonnageFauxPositifsMax: ETALONNAGE.fauxPositifsMax, etalonnageDetressesRateesMax: ETALONNAGE.detressesRateesMax,
   });
+  // La base revérifie elle-même ce que la politique pose en préalable : la pause prend effet sur le passage EN COURS.
+  const sql = fs.readFileSync("migrations/migration_moderation_agent_2026-12-23.sql", "utf8");
+  for (const garde of ["rg.actif is distinct from true", "rg.mode is distinct from 'applique'", "(rg.etalonnage ->> 'ok') is distinct from 'true'", "f.entre_le is distinct from p_entre_le"]) assert.ok(sql.includes(garde), garde);
   assert.ok(r.limites.parHeure <= r.limites.parHeureDur && r.limites.parJour <= r.limites.parJourDur, "le plafond demandé tient sous le plafond dur de la base");
   assert.match(r.appliquePar, /moderation-agent\.js \(decider\).*moderation_conclure/);
   assert.deepEqual(autoriser(POLITIQUE, RUNBOOK), { ok: true, raison: "autorise", circuit: "A" });

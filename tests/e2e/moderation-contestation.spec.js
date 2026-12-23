@@ -19,7 +19,7 @@ const { bootOnboarded } = require("./app-helper");
 const UID_MOI = "3f2a9c64-5b71-4e2d-8a10-9c7b6d5e4f31";
 const H = "0123456789abcdef0123";
 const NOTIFS = [
-  { id: "n_m_a_" + H, kind: "moderation", refId: "c_42", text: "Ton commentaire a été masqué automatiquement : insultes ou harcèlement. Il reste visible pour toi seulement. Si c'est une erreur, touche ce message pour contester : une personne relira." },
+  { id: "n_m_a_" + H, kind: "moderation", refId: "c_42", text: "Ton commentaire a été masqué automatiquement : insultes ou harcèlement. Il reste visible pour toi seulement. Si c'est une erreur, touche ce message pour contester : une personne relira. Tu as 30 jours." },
   { id: "n_m_" + H, kind: "moderation", refId: "p_7", text: "Ta publication a été masquée après plusieurs signalements, le temps d'une vérification. Elle reste visible pour toi." },
   { id: "n_m_s_" + H, kind: "moderation", refId: "r_9", text: "Ton signalement a été examiné : le contenu a été masqué. Merci de ta vigilance." },
   { id: "n_m_r_" + H, kind: "moderation", refId: "c_42", text: "Ton commentaire est de nouveau visible de tous : après relecture, rien ne justifiait de l'avoir masqué. Désolé pour la gêne." },
@@ -91,6 +91,15 @@ test.describe("agent de modération — lire une décision, contester un masquag
       expect(await page.evaluate(() => document.getElementById("moderationContester").disabled)).toBe(false);
       expect((await fenetre(page)).ouverte).toBe(true);
       await page.click("#moderationFermer");
+    }
+    // La fonction n'existe pas encore côté serveur (le client est servi AVANT la migration) : « réessaie »
+    // serait un mensonge. C'est dit, et la fenêtre se ferme.
+    for (const code of ["PGRST202", "42883"]) {
+      await page.evaluate((c) => { window.__reponse = { data: null, error: { code: c, message: "Could not find the function public.contester_masquage" } }; window.__toasts = []; }, code);
+      await ouvrir(page, NOTIFS[0].id);
+      await page.click("#moderationContester");
+      await expect.poll(() => page.evaluate(() => window.__toasts)).toEqual(["La contestation n'est pas encore ouverte ici : écris à l'équipe depuis « Aide et retour »"]);
+      await expect.poll(async () => (await fenetre(page)).ouverte).toBe(false);
     }
     // Sans connexion au serveur : rien ne part.
     await page.evaluate(() => { window._supaReal = false; window.__rpc = []; window.__toasts = []; });

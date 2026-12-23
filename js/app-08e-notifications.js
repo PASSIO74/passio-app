@@ -494,6 +494,13 @@ async function contesterMasquage(cibleId, bouton) {
     var r = await supa.rpc("contester_masquage", { p_id: String(cibleId || "") });
     if (r && r.error) {
       try { diagLog("modération : contester_masquage — " + (r.error.code || "") + " " + r.error.message); } catch (_) {}
+      // La fonction n'existe pas encore côté serveur (le client est servi avant la migration) :
+      // « réessaie » serait un mensonge, elle ne répondra pas mieux dans une minute.
+      if (r.error.code === "PGRST202" || r.error.code === "42883") {
+        toast("La contestation n'est pas encore ouverte ici : écris à l'équipe depuis « Aide et retour »");
+        try { closeModal(); } catch (e) {}
+        return false;
+      }
       toast("Contestation non envoyée — réessaie");
       if (bouton) bouton.disabled = false;
       return false;
