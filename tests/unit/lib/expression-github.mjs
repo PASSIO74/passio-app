@@ -20,6 +20,7 @@
 //   · deux chaînes se comparent sans tenir compte de la casse ;
 //   · types différents : coercition en nombre (null → 0, booléen → 0/1, "" → 0,
 //     autre chaîne → NaN si elle n'est pas numérique, objet → NaN) ;
+//   · `cancelled()`, `always()`… : seulement si la suite en donne la valeur (`contexte.etat`) ;
 //   · `contains(chaîne, x)` : sous-chaîne sans casse, null → "" ;
 //     `contains(tableau, x)` : égalité d'un élément.
 // ═══════════════════════════════════════════════════════════════════════════
@@ -131,6 +132,8 @@ export function evaluer(source, contexte) {
       if (j.v === "false") return false;
       if (j.v === "null") return null;
       if (voir() && voir().t === "(") {
+        // Une fonction d'état ne se devine pas : la suite dit ce qu'elle vaut (`contexte.etat`), sinon elle lève.
+        if (contexte && contexte.etat && typeof contexte.etat[j.v] === "boolean") { p++; prendre(")"); return contexte.etat[j.v]; }
         if (j.v !== "contains") throw new Error("fonction hors sous-ensemble : " + j.v);
         p++;
         const a = ou(); prendre(",");

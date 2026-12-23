@@ -26,7 +26,8 @@
 //   ⑤ une cible illisible arrête tout ; ⑥ rien en retard, rien ne part — mais
 //       tout ce qui est servi est éprouvé ; ⑥ bis une fumée rouge RESTE rouge au
 //       run relancé et au push suivant (relecture adverse du 21/11) ;
-//   ⑦ à la demande ; ⑧ le doute déploie ; ⑨ un run ancien ne fait rien reculer ;
+//   ⑦ à la demande ; ⑦ bis ce que la copie de test refuse garde sa version, sans retenir les autres ;
+//   ⑧ le doute déploie ; ⑨ un run ancien ne fait rien reculer ;
 //   ⑩ les réinjections : chaque défaut d'avant, remis dans le workflow, se voit ;
 //   ⑪ à ⑮ les scripts, fonction par fonction, et l'accord des listes.
 // ⚠️ Ce fichier tourne AVANT `supabase functions deploy` (étape « Verrous » du
@@ -56,7 +57,7 @@ const PRECHARGE = pathToFileURL(path.join(RACINE, "tests/unit/lib/faux-monde-fon
 const FICHIER_WORKFLOW = ".github/workflows/edge-functions.yml";
 const COPIES = ["supabase/functions", "scripts/fonctions-a-deployer.mjs", "scripts/verifier-prerequis-fonctions.mjs", "scripts/fumee-private-media.mjs", "scripts/lib/lecteur-imports.mjs", "scripts/controle-cible-pilote.mjs", MANIFESTE, FICHIER_WORKFLOW];
 // Les pannes que le monde sait simuler, une par dossier de marqueurs (`<dossier>/<fonction>`).
-const PANNES = ["cli-echec", "cli-sans-effet", "porte-ouverte", "curl-echec", "options-503"];
+const PANNES = ["cli-echec", "cli-sans-effet", "porte-ouverte", "curl-echec", "options-503", "stripe-ferme"];
 const FONCTION_ETAT = /\b(?:always|failure|cancelled|success)\s*\(/;
 
 // ── Le monde jetable : un dépôt git, un état servi, une fausse CLI ──────────
@@ -90,15 +91,17 @@ function nouveauMonde() {
   ].join("\n") + "\n");
   // Le faux curl de la fumée : 200 à OPTIONS, 401 à POST, et la révision servie en en-tête. Il note qui il
   // éprouve. Marqueurs : `porte-ouverte` (200 à un POST sans jeton), `options-503` (la fonction ne répond plus à
-  // OPTIONS), `curl-echec` (aucune réponse : « 000 » et code 7, comme le vrai curl sur un refus de connexion).
+  // OPTIONS), `curl-echec` (aucune réponse : « 000 » et code 7, comme le vrai curl sur un refus de connexion),
+  // `stripe-ferme` (la passerelle exige un jeton : 401 à un message de Stripe, au lieu du 400 de la fonction).
   fs.writeFileSync(path.join(monde.bin, "curl"), [
     "#!/usr/bin/env bash",
-    'url=""; tete=0; post=0; code=0',
-    'for a in "$@"; do case "$a" in -I|-sI) tete=1 ;; POST) post=1 ;; -w) code=1 ;; https://*) url="$a" ;; esac; done',
+    'url=""; tete=0; post=0; code=0; stripe=0',
+    'for a in "$@"; do case "$a" in -I|-sI) tete=1 ;; POST) post=1 ;; -w) code=1 ;; Stripe-Signature:*) stripe=1 ;; https://*) url="$a" ;; esac; done',
     'f="${url##*/}"',
     'if [ -e "$PASSIO_FAUX_MONDE/curl-echec/$f" ]; then if [ "$code" = 1 ]; then printf 000; fi; echo "curl: (7) Failed to connect" >&2; exit 7; fi',
     'rev="$(cat "$PASSIO_FAUX_MONDE/servies/$f" 2>/dev/null || true)"',
     'if [ "$tete" = 1 ]; then echo "$f" >> "$PASSIO_FAUX_MONDE/fumee.log"; printf \'HTTP/2 200\\r\\nx-passio-revision: %s\\r\\n\\r\\n\' "$rev"; exit 0; fi',
+    'if [ "$stripe" = 1 ] && [ "$f" = paiements ] && [ ! -e "$PASSIO_FAUX_MONDE/stripe-ferme/$f" ]; then printf 400; exit 0; fi',
     'if [ "$post" = 1 ] && [ -e "$PASSIO_FAUX_MONDE/porte-ouverte/$f" ]; then printf 200; exit 0; fi',
     'if [ "$post" = 0 ] && [ -e "$PASSIO_FAUX_MONDE/options-503/$f" ]; then printf 503; exit 0; fi',
     'if [ "$post" = 1 ]; then printf 401; else printf 200; fi',
@@ -135,7 +138,7 @@ function modifier(monde, fichiers, message = "changement") {
  * Le job `deployer`, joué comme le runner : chaque étape `run:` sous `bash -e`, dans l'ordre ; un `if:`
  * faux la saute ; après un échec, plus rien ne tourne (aucune étape n'a de fonction d'état — vérifié).
  */
-function jouerJob(monde, { evenement = "push", fonction = "", cible = "production", workflow = WORKFLOW } = {}) {
+function jouerJob(monde, { evenement = "push", fonction = "", cible = "production", workflow = WORKFLOW, refusees = "" } = {}) {
   for (const f of ["cli.log", "specs.log", "reseau.log", "fumee.log"]) fs.rmSync(path.join(monde.etat, f), { force: true });
   fs.writeFileSync(monde.resume, "");
   const doc = parse(workflow);
@@ -144,6 +147,7 @@ function jouerJob(monde, { evenement = "push", fonction = "", cible = "productio
   const ctx = {
     github: { event_name: evenement, sha, ref: "refs/heads/main", event: { inputs: evenement === "workflow_dispatch" ? { fonction, cible } : {} } },
     secrets: { SUPABASE_ACCESS_TOKEN: "jeton-synthetique" },
+    needs: { copie: { outputs: { refusees } } },   // ce que la copie de test vient de refuser (vide à la demande)
     steps: {},
   };
   const texte = (v) => (v === null || v === undefined ? "" : String(v));
@@ -564,6 +568,50 @@ test("⑦ à la demande (« Run workflow ») : la fonction nommée, ou toutes �
   }
 });
 
+// ── ⑦ bis Ce que la copie de test refuse (2026-12-23) ───────────────────────
+test("⑦ bis la copie refuse UNE fonction : elle garde sa version et y est éprouvée, les autres partent ; levé, le refus se rattrape au run suivant", () => {
+  const m = nouveauMonde();
+  const B = modifier(m, [SHARED + "plafond.js"]);
+  let r = jouerJob(m, { refusees: "paiements" });
+  assert.equal(r.code, 0, r.sortie);   // le rouge du run est celui du job `copie`
+  assert.deepEqual(r.deployees, ["ask-ai", "export-account", "notify-call", "pilotage"]);
+  assert.equal(servie(m, "paiements"), m.A);
+  assert.equal(r.sorties.selection.refusees, "paiements");
+  assert.match(r.resume, /- ⏸️ \*\*paiements\*\* : garde sa version — la copie de test refuse ce code — sert [0-9a-f]{7} ; changé depuis : /);
+  assert.match(r.sortie, new RegExp(`✅ paiements \\(refusée par la copie de test, sert sa version d'avant\\) : OPTIONS 200, POST sans jeton 401, révision servie = ${m.A}`));
+  assert.match(r.resume, /- Refusées par la copie de test \(la version d'avant reste en service\) : paiements\n/);
+  assert.deepEqual(r.eprouvees, FONCTIONS);
+  // En service, même refusée : un prérequis que sa version d'avant perd en base se voit encore.
+  scenario(m, { absents: ["table:public.event_paiements"], reglage: true });
+  assert.equal(jouerJob(m, { refusees: "paiements" }).sorties.retenue.sans_prerequis, "paiements");
+  scenario(m, { absents: [], reglage: true });
+  // Refusée là-bas, déjà servie ici : c'est la fumée de la production qui en juge, rien n'est retenu.
+  r = jouerJob(m, { refusees: "pilotage paiements" });
+  assert.deepEqual([r.code, r.deployees, r.sorties.selection.refusees], [0, [], "paiements"], r.sortie);
+  assert.match(r.sortie, /→ rien à déployer : la copie de test refuse ce qui est en retard\./);
+  // Sa révision ne se lit pas : c'est dit, pas tu.
+  servir(m, { paiements: null });
+  assert.match(jouerJob(m, { refusees: "paiements" }).resume, /- ⚠️ \*\*paiements\*\* \(retenue ou refusée\) : non éprouvée/);
+  servir(m, { paiements: m.A });
+  // Le refus levé, elle part.
+  r = jouerJob(m);
+  assert.deepEqual([r.code, r.deployees, servie(m, "paiements")], [0, ["paiements"], B], r.sortie);
+  // Un nom qui n'est pas une fonction n'est pas pris pour « rien n'est refusé ».
+  r = jouerJob(m, { refusees: "paiment" });
+  assert.equal(r.etat("Sélection"), "en échec");
+  assert.match(r.sortie, /fonction inconnue dans --sauf : paiment/);
+});
+
+test("⑦ bis la fumée éprouve la porte de Stripe : une passerelle qui lui demande un jeton rougit — plus aucun paiement ne serait confirmé", () => {
+  const m = nouveauMonde();
+  panne(m, "stripe-ferme", "paiements");
+  const r = jouerJob(m);
+  assert.equal(r.code, 1);
+  assert.match(r.sortie, /^::error title=Fumée rouge — paiements::paiements \(à jour, non redéployée\) : un message Stripe mal signé reçoit 401 \(attendu 400\) : la fonction ne reçoit plus les messages de Stripe$/m);
+  panne(m, "stripe-ferme", "paiements", false);
+  assert.equal(jouerJob(m).code, 0);
+});
+
 // ── ⑧ ⑨ Ce qu'on ne sait pas, et ce qui est plus récent ─────────────────────
 test("⑧ le doute déploie : une révision « dev », absente, un commit hors de l'historique ou une fonction injoignable ne se lisent jamais « à jour »", () => {
   const m = nouveauMonde();
@@ -611,7 +659,7 @@ test("⑩ réinjections : sans --partiel, une retenue retient TOUT ; la sélecti
   assert.equal(r.etat("Retenue"), "en échec");
   assert.deepEqual(r.cli, [], "sans --partiel, les quatre fonctions en règle ne partent pas : ③ rougirait");
   // La sélection retirée : un push vérifie et déploie les six, quel que soit le changement.
-  const sansSelection = muter(WORKFLOW, 'node scripts/fonctions-a-deployer.mjs --cible "$SUPABASE_URL"', "node scripts/fonctions-a-deployer.mjs --toutes");
+  const sansSelection = muter(WORKFLOW, 'node scripts/fonctions-a-deployer.mjs --cible "$SUPABASE_URL" --sauf "${REFUSEES:-}"', "node scripts/fonctions-a-deployer.mjs --toutes");
   m = nouveauMonde();
   modifier(m, [SHARED + "politique-autonomie.js"]);
   r = jouerJob(m, { workflow: sansSelection });
@@ -1057,10 +1105,12 @@ test("⑮ la forme du job : la sélection et la retenue précèdent le déploiem
   for (const nom of ["Cible", "Sélection", "Retenue", "Test de fumée", "Trace"]) assert.equal(etapes[rang(nom)].if, undefined, nom);
   // La fumée reçoit ce que la sélection a lu (les révisions servies) et ce que la retenue a lu (l'état du réglage).
   assert.deepEqual(etapes[rang("Test de fumée")].env, { MEDIAS_ACTIFS: "${{ steps.retenue.outputs.etat_medias_proteges_actif }}", SERVIES: "${{ steps.selection.outputs.servies }}",
-    RETENUES: "${{ steps.retenue.outputs.retenues }}", PLAN: "${{ steps.retenue.outputs.plan }}" });
+    RETENUES: "${{ steps.retenue.outputs.retenues }}", REFUSEES: "${{ steps.selection.outputs.refusees }}", PLAN: "${{ steps.retenue.outputs.plan }}" });
+  // Ce que la copie de test refuse arrive à la sélection, et par elle seule.
+  assert.equal(etapes[rang("Sélection")].env.REFUSEES, "${{ needs.copie.outputs.refusees }}");
   // Chaque étape exige le témoin de celle d'avant, et la retenue relit ce qui est en service.
   assert.equal(etapes[rang("Retenue")].env.SELECTION, "${{ steps.selection.outputs.selection }}");
-  assert.equal(etapes[rang("Retenue")].env.EN_SERVICE, "${{ steps.selection.outputs.a_jour }}");
+  assert.equal(etapes[rang("Retenue")].env.EN_SERVICE, "${{ steps.selection.outputs.a_jour }} ${{ steps.selection.outputs.refusees }}");
   // Les requêtes de la fumée sont bornées et retentées une fois : une fonction muette ne fige pas le job.
   assert.match(etapes[rang("Test de fumée")].run, /requete\(\) \{ curl -sS --max-time 10 --retry 1 --retry-max-time 25 "\$@" \|\| true; \}/);
   assert.doesNotMatch(etapes[rang("Test de fumée")].run.replace(/requete\(\) \{[^\n]*/, ""), /\bcurl\b/, "toute requête de la fumée passe par requete()");

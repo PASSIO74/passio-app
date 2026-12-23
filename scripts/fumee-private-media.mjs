@@ -22,8 +22,10 @@ const attendu = (actif) => ({
 });
 const CACHE_HEADERS = ['Cache-Control', 'CDN-Cache-Control', 'Netlify-CDN-Cache-Control'];
 
-function refuse() {
-  throw new Error('private_media_smoke_refused');
+// Le message reste muet, comme avant ; `vu` (la sonde et le statut reçu) dit à l'appelant si le serveur a répondu
+// une erreur (5xx : une panne) ou autre chose que son contrat (scripts/fonctions-copie-d-abord.mjs).
+function refuse(vu = {}) {
+  throw Object.assign(new Error('private_media_smoke_refused'), vu);
 }
 
 async function readBody(response) {
@@ -58,18 +60,19 @@ export async function verifierMediaPrive({ baseUrl, revision, actif, fetchFn = g
         method: probe.method, redirect: 'error', cache: 'no-store', signal: controller.signal,
         headers: probe.invalidBearer ? { Authorization: 'Bearer invalid' } : {},
       });
-      if (response.redirected || response.status !== probe.status || response.headers.get('X-Passio-Revision') !== revision) refuse();
+      const vu = { quoi: probe.method + ' /capabilities', statut: response.status };
+      if (response.redirected || response.status !== probe.status || response.headers.get('X-Passio-Revision') !== revision) refuse(vu);
       for (const header of CACHE_HEADERS) {
-        if (!/(?:^|,)\s*no-store\s*(?:,|$)/i.test(response.headers.get(header) || '')) refuse();
+        if (!/(?:^|,)\s*no-store\s*(?:,|$)/i.test(response.headers.get(header) || '')) refuse(vu);
       }
       const text = await readBody(response);
       controller.signal.throwIfAborted();
       if (probe.method === 'GET' && probe.status === 200) {
         const capabilities = JSON.parse(text);
-        if (!capabilities || Object.keys(capabilities).length !== Object.keys(EXPECTED).length) refuse();
-        if (!Object.entries(EXPECTED).every(([key, value]) => capabilities[key] === value)) refuse();
+        if (!capabilities || Object.keys(capabilities).length !== Object.keys(EXPECTED).length) refuse(vu);
+        if (!Object.entries(EXPECTED).every(([key, value]) => capabilities[key] === value)) refuse(vu);
       } else if (text !== '') {
-        refuse();
+        refuse(vu);
       }
     } finally {
       clearTimeout(timer);

@@ -241,9 +241,11 @@ function lireEtape(texte, defauts) {
     if (ECRIT_ENV.test(String(s.run || ""))) defauts.push(`« ${nomEtape(s, i)} » : écrit dans $GITHUB_ENV ou $GITHUB_PATH avant les verrous — une option de Node ou un autre « node » leur parviendraient`);
   });
   const node = etapes.slice(0, premier).filter((s) => /^actions\/setup-node@/.test(String(s.uses || ""))).pop();
-  // ⑩ ce que le job qui déploie exécute du dépôt, hors commentaires.
+  // ⑩ ce que le job qui déploie exécute du dépôt, hors commentaires — et ce qu'exécutent les jobs qu'il ATTEND
+  // (2026-12-23, `copie` : ce qui peut retenir la production s'éprouve avant elle, comme ce qui la déploie).
   const scripts = new Set();
-  for (const s of job.steps) {
+  const attendus = (String(job.needs).match(/[\w-]+/g) || []).filter((n) => n !== "valider").flatMap((n) => (doc.jobs[n] || {}).steps || []);
+  for (const s of [...job.steps, ...attendus]) {
     const code = String(s.run || "").split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
     for (const [, f] of code.matchAll(SCRIPT_LANCE)) scripts.add(f);
   }
@@ -878,8 +880,9 @@ test("⑦ ⑤ Node : un autre majeur que deploy.yml rougit ; une installation ab
 
 test("⑩ chaque script que le job qui déploie exécute est importé par une suite listée : retirée de l'étape, renommé, ou un script neuf sans banc — chacun rougit", () => {
   const SELECTION = "scripts/fonctions-a-deployer.mjs", RETENUE = "scripts/verifier-prerequis-fonctions.mjs", FUMEE = "scripts/fumee-private-media.mjs";
-  const BANC = SUITES + "/deploiement-fonctions.test.mjs";
-  assert.deepEqual(AUDIT.scripts, [SELECTION, FUMEE, RETENUE].sort(), "prémisse : les trois scripts du job sont lus dans ses run:");
+  const BANC = SUITES + "/deploiement-fonctions.test.mjs", COPIE = "scripts/fonctions-copie-d-abord.mjs";
+  assert.deepEqual(AUDIT.scripts, [SELECTION, FUMEE, RETENUE, COPIE].sort(), "prémisse : les trois scripts du job, et celui du job qu'il attend, sont lus dans leurs run:");
+  assert.deepEqual(AUDIT.scriptsDe.get(SUITES + "/fonctions-copie-d-abord.test.mjs"), [COPIE]);
   assert.deepEqual(AUDIT.scriptsDe.get(BANC), [SELECTION, RETENUE].sort());
   assert.ok(AUDIT.scriptsDe.get(SUITES + "/private-media-chemins.test.mjs").includes(FUMEE));
   assert.ok(AUDIT.listees.has(BANC), "le banc du déploiement tourne dans l'étape");

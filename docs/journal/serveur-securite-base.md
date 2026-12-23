@@ -45,6 +45,7 @@
 - 🔔 `notifier_message_conversation` SANS FENÊTRE — chaque message prévient (2026-12-21)
 - 🪞 LA COPIE DE TEST A DÉCROCHÉ DEUX FOIS EN SILENCE — REMISE À NIVEAU D'UN DOUBLE-CLIC, COMPARÉE À CHAQUE VEILLE (2026-12-22)
 - 🚦 UN CHANGEMENT DE BASE PASSE PAR LA COPIE DE TEST, PUIS PAR LA PRODUCTION (2026-12-22, le soir)
+- 🧪 LES FONCTIONS SERVEUR PASSENT PAR LA COPIE DE TEST — ELLE SERVAIT ENCORE LE CODE DU 18/11 (2026-12-23)
 
 ---
 
@@ -2937,3 +2938,39 @@ passer : `.passio/migrations/README.md`), rattraper les données, ni voir passer
 
 Preuves : `tests/unit/trajet-migration.test.mjs` (11), `tests/sql/trajet-migration.test.sh` (20 contrôles, deux bases
 jetables), 36 défauts réinjectés, tous vus ; l'outil réel, revue lue sur GitHub, contre deux bases jetables.
+
+## 🧪 LES FONCTIONS SERVEUR PASSENT PAR LA COPIE DE TEST — ELLE SERVAIT ENCORE LE CODE DU 18/11 (2026-12-23)
+
+**Ce qui se passait.** La copie de test ne recevait une fonction qu'à la demande (« Run workflow », cible
+`staging`). Lu dans les runs du workflow : le dernier envoi datait du 18/11 (run 44268109730, six fonctions).
+Depuis, `delete-account`, `notify-call`, `pilotage` et `ask-ai` avaient changé, `commercial` et `paiements`
+étaient nées. Or `suppression-compte.spec.js` — « supprimer mon compte », joué à chaque PR — appelle la fonction
+que la copie SERT : il éprouvait un code vieux de cinq semaines, et serait resté vert sur une suppression cassée.
+C'est le défaut de la base (fiche précédente), une couche plus haut.
+
+**Ce qui se passe maintenant.** Sur un push, le job `copie` d'`edge-functions.yml` tourne avant `deployer` :
+`scripts/fonctions-copie-d-abord.mjs` envoie à la copie ce qui y est en retard, éprouve **tout** ce qu'elle sert,
+et rend la liste de ce qu'elle refuse. La production garde sa version de ces fonctions-là et reçoit les autres.
+
+- ⚠️ **Un refus exige une preuve contre le code**, trois fois de suite : la version attendue répond autre chose que
+  son contrat, ou la plateforme dit elle-même qu'elle ne démarre pas (`BOOT_ERROR`, `WORKER_ERROR`). Un silence ou
+  une erreur 5xx ne prouve rien : la nuit du 22 au 23/12, la base de la copie est restée muette quatre heures.
+- ⚠️ **Ce qui y est « à jour » s'éprouve aussi.** Une fonction refusée est déjà SERVIE par la copie : au run relancé,
+  elle n'est plus en retard. La première version ne la rééprouvait pas — « Re-run failed jobs » aurait suffi à
+  envoyer le code cassé en production (trouvé par la contre-revue, avant la fusion ; même piège que le 21/11).
+- ⚠️ **`deployer` attend `copie` sans en dépendre** : son `if:` porte `!cancelled()`. Sans fonction d'état, GitHub
+  ajoute `success()`, et une copie rouge — ou sautée, à la demande — sauterait TOUTE la production.
+- **Une clé qui manque sur la copie n'accuse pas le code** : un banc charge chaque fonction sans aucun secret et
+  exige qu'elle démarre et refuse un inconnu.
+- **La porte de Stripe** (`paiements` reçoit ses messages sans jeton PASSIO) est éprouvée sur la copie ET en
+  production, par un message mal signé : 400 attendu. Une passerelle qui exigerait un jeton rendrait 401, et plus
+  aucun paiement ne serait confirmé — rien ne le voyait.
+- La sortie de secours est le passage à la demande : le job `copie` y est sauté. Le passage est borné à dix minutes.
+- **Ce que ça ne fait pas** : les clés extérieures (Stripe, IA, push) se posent projet par projet, et rien ici ne
+  les vérifie. Une fonction prouve sur la copie qu'elle démarre, qu'elle est à jour et que sa porte tient — pas
+  qu'elle encaisse. Le CODE d'une PR, lui, s'éprouve avant la fusion : `tests/e2e/fonction-reelle.js`.
+
+Banc : `tests/unit/fonctions-copie-d-abord.test.mjs` (la décision, puis le script réel contre une fausse CLI et un
+faux réseau) et `deploiement-fonctions` ⑦ bis (le job de production, avec un refus). `edge-functions-verrous` ⑩
+exige désormais une suite pour chaque script d'un job que la production ATTEND, pas seulement pour ceux du job qui
+déploie.

@@ -11,8 +11,9 @@
 //   · servies/<fonction>   la révision que sert la fonction (écrite par la
 //                          fausse CLI à chaque `supabase functions deploy`) ;
 //   · scenario.json        { absents: [spec…], reglage: true|false|null,
-//                            courtierDit: bool, injoignables: [nom…],
-//                            cibleIllisible: bool } ;
+//                            courtierDit: bool, courtierEnPanne: bool,
+//                            injoignables: [nom…], cibleIllisible: bool,
+//                            reponses: { nom: { statut, code, methode } } } ;
 //   · reseau.log, specs.log  ce qui a été demandé — le banc le relit.
 // private-media répond par le VRAI gestionnaire (_shared/medias-proteges.js) :
 // la fumée éprouve le contrat réel, pas une copie.
@@ -54,6 +55,12 @@ function installer() {
       const fonction = m[1];
       if ((sc.injoignables || []).includes(fonction)) throw new TypeError("fetch failed");
       const revision = lire("servies/" + fonction).trim();
+      // Une réponse dictée : la plateforme (`code` : elle ne démarre pas, son en-tête à elle, pas celui de la
+      // fonction), ou la fonction qui répond autre chose que son contrat.
+      const dictee = (sc.reponses || {})[fonction];
+      if (dictee && (!dictee.methode || dictee.methode === methode)) {
+        return new Response(dictee.code ? JSON.stringify({ code: dictee.code }) : "", { status: dictee.statut, headers: dictee.code ? { "sb-error-code": dictee.code } : { "X-Passio-Revision": revision } });
+      }
       if (fonction === "private-media") {
         // Chargé à la demande : seule la fumée de private-media en a besoin, pas chaque script du job.
         const { createPrivateMediaHandler } = await import("../../../supabase/functions/_shared/medias-proteges.js");
@@ -63,14 +70,18 @@ function installer() {
             verify: async () => false,
             sessionActive: async () => false,
             // Ce que DIT le courtier : le réglage en base, sauf scénario de divergence (`courtierDit`).
-            enabled: async () => (typeof sc.courtierDit === "boolean" ? sc.courtierDit : sc.reglage === true),
+            enabled: async () => {
+              if (sc.courtierEnPanne) throw new Error("base muette");
+              return typeof sc.courtierDit === "boolean" ? sc.courtierDit : sc.reglage === true;
+            },
           }),
         });
         const reponse = await gestionnaire(new Request(String(url), { method: methode, headers: init.headers || {} }));
         if (revision) reponse.headers.set("X-Passio-Revision", revision);
         return reponse;
       }
-      return new Response(null, { status: methode === "OPTIONS" ? 200 : 401, headers: revision ? { "X-Passio-Revision": revision } : {} });
+      const signe = fonction === "paiements" && new Headers(init.headers || {}).has("Stripe-Signature");   // la porte du webhook
+      return new Response(null, { status: methode === "OPTIONS" ? 200 : signe ? 400 : 401, headers: revision ? { "X-Passio-Revision": revision } : {} });
     }
     throw new Error("réseau interdit dans ce banc : " + methode + " " + url);
   };

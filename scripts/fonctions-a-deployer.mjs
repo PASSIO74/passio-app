@@ -38,7 +38,9 @@
 //   · rien ne la concerne      → à jour : ni vérifiée, ni déployée ;
 //   · quelque chose la concerne → à déployer ;
 //   · on ne sait pas           → à déployer (révision illisible, « dev », commit
-//     absent de l'historique, clôture incalculable) : le doute déploie.
+//     absent de l'historique, clôture incalculable) : le doute déploie ;
+//   · la copie de test l'a refusée (`--sauf`, 2026-12-23) → la production garde sa
+//     version, les autres partent (scripts/fonctions-copie-d-abord.mjs).
 //
 // POURQUOI L'ÉTAT SERVI, ET PAS LE DIFF DU PUSH. Un diff ne connaît que SON push :
 // un run retenu, cassé ou évincé de la file (la concurrence du workflow ne garde
@@ -59,6 +61,7 @@
 // pas de façon sûre) — reste à faire, consigné dans la fiche du journal.
 //
 //   node scripts/fonctions-a-deployer.mjs --cible https://<ref>.supabase.co   # un push : par l'état servi
+//   node scripts/fonctions-a-deployer.mjs --cible … --sauf "paiements"        # … moins ce que la copie refuse
 //   node scripts/fonctions-a-deployer.mjs --toutes                            # à la demande : toutes
 //   node scripts/fonctions-a-deployer.mjs --fonction pilotage                 # à la demande : une seule
 //
@@ -198,9 +201,10 @@ export function comparateurGit(racine = RACINE, tete = "HEAD") {
 
 /**
  * La sélection complète : { titre, lignes }. `mode` : "etat" (un push : la révision servie par `cible`),
- * "toutes" ou "fonction" (à la demande). Lève sur une demande illisible.
+ * "toutes" ou "fonction" (à la demande). `sauf` : les fonctions que la copie de test refuse — en retard, elles
+ * ne partent pas (état « refusee ») ; à jour, c'est la fumée de la production qui en juge. Lève sur une demande illisible.
  */
-export async function etablirSelection({ mode, fonction = null, cible = null, racine = RACINE, fetchFn = globalThis.fetch }) {
+export async function etablirSelection({ mode, fonction = null, cible = null, sauf = [], racine = RACINE, fetchFn = globalThis.fetch }) {
   const { noms, clotures, incertaines } = lireFonctions(racine);
   if (!noms.length) throw new Error(`aucune fonction sous ${DOSSIER}/ : rien à sélectionner.`);
   const demandee = (f, motif) => ({ fonction: f, etat: "a_deployer", revision: null, changes: [], motif });
@@ -210,8 +214,11 @@ export async function etablirSelection({ mode, fonction = null, cible = null, ra
     return { titre: "à la demande : " + fonction, lignes: [demandee(fonction, "demandé à la main")] };
   }
   if (mode !== "etat" || !cible || !CIBLE.test(cible)) throw new Error("cible : --cible https://<ref>.supabase.co (ou --toutes, ou --fonction <nom>).");
+  for (const f of sauf) if (!noms.includes(f)) throw new Error(`fonction inconnue dans --sauf : ${f} — connues : ${noms.join(", ")}.`);
   const lues = await Promise.all(noms.map(async (f) => [f, await lireRevisionServie(cible, f, fetchFn)]));
-  return { titre: "ce que sert " + cible + ", contre ce commit", lignes: selectionner({ noms, clotures, incertaines, servies: new Map(lues), comparer: comparateurGit(racine) }) };
+  const lignes = selectionner({ noms, clotures, incertaines, servies: new Map(lues), comparer: comparateurGit(racine) })
+    .map((l) => (l.etat === "a_deployer" && sauf.includes(l.fonction) ? { ...l, etat: "refusee", motif: "la copie de test refuse ce code — " + l.motif } : l));
+  return { titre: "ce que sert " + cible + ", contre ce commit", lignes };
 }
 
 async function principal(args) {
@@ -220,24 +227,26 @@ async function principal(args) {
   try {
     selection = await etablirSelection(args.includes("--toutes") ? { mode: "toutes" }
       : args.includes("--fonction") ? { mode: "fonction", fonction: val("--fonction") }
-      : { mode: "etat", cible: val("--cible") });
+      : { mode: "etat", cible: val("--cible"), sauf: (val("--sauf") || "").split(/\s+/).filter(Boolean) });
   } catch (e) { console.error("❌ " + e.message); process.exit(2); }
   const { titre, lignes } = selection;
 
   const concernees = lignes.filter((l) => l.etat === "a_deployer").map((l) => l.fonction);
   const aJour = lignes.filter((l) => l.etat === "a_jour").map((l) => l.fonction);
+  const refusees = lignes.filter((l) => l.etat === "refusee").map((l) => l.fonction);
   // Ce que la fumée éprouvera si ce run ne le redéploie pas : toute fonction dont la révision se lit, à cette
-  // révision — à jour, ou concernée puis RETENUE (elle sert alors sa version d'avant, éprouvée elle aussi).
+  // révision — à jour, REFUSÉE par la copie, ou concernée puis RETENUE (elles servent alors leur version d'avant, éprouvée elle aussi).
   const servies = lignes.filter((l) => SHA.test(l.revision || "")).map((l) => `${l.fonction}=${l.revision}`);
   console.log(`── Sélection (${titre}) ──`);
-  for (const l of lignes) console.log(`  ${l.etat === "a_deployer" ? "🚀" : "⏭ "} ${l.fonction} : ${l.etat === "a_deployer" ? "à déployer" : "à jour"} — ${l.motif}`);
-  console.log(concernees.length ? `\n→ ${concernees.length} fonction(s) à vérifier puis déployer : ${concernees.join(", ")}` : "\n→ aucune fonction en retard sur ce commit : rien à déployer.");
+  const DIT = { a_deployer: ["🚀", "à déployer"], a_jour: ["⏭️", "à jour"], refusee: ["⏸️", "garde sa version"] };
+  for (const l of lignes) console.log(`  ${DIT[l.etat][0]} ${l.fonction} : ${DIT[l.etat][1]} — ${l.motif}`);
+  console.log(concernees.length ? `\n→ ${concernees.length} fonction(s) à vérifier puis déployer : ${concernees.join(", ")}` : refusees.length ? "\n→ rien à déployer : la copie de test refuse ce qui est en retard." : "\n→ aucune fonction en retard sur ce commit : rien à déployer.");
 
   // `selection=faite` : le témoin que l'étape suivante exige — un script qui ne ferait rien ne passe pas pour « rien à faire ».
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `selection=faite\nconcernees=${concernees.join(" ")}\na_jour=${aJour.join(" ")}\nservies=${servies.join(" ")}\n`);
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `selection=faite\nconcernees=${concernees.join(" ")}\na_jour=${aJour.join(" ")}\nrefusees=${refusees.join(" ")}\nservies=${servies.join(" ")}\n`);
   if (process.env.GITHUB_STEP_SUMMARY) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## Sélection des Edge Functions (${titre})\n\n`
-      + lignes.map((l) => `- ${l.etat === "a_deployer" ? "🚀" : "⏭️"} **${l.fonction}** : ${l.etat === "a_deployer" ? "à déployer" : "à jour"} — ${l.motif}`).join("\n") + "\n\n");
+      + lignes.map((l) => `- ${DIT[l.etat][0]} **${l.fonction}** : ${DIT[l.etat][1]} — ${l.motif}`).join("\n") + "\n\n");
   }
 }
 
