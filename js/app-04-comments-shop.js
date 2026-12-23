@@ -4002,6 +4002,7 @@ const SEED_CONVERSATIONS = [
 let conversationsState = null;
 let _saveConvTimer = null;          // debounce localStorage
 const _profileCache = new Map();    // cache profils → évite requêtes répétées
+const _lecturesProfil = new Map();  // seulement le temps de la lecture réseau
 let _profileCacheGeneration = 0;
 // Vidé à la déconnexion par purgeAccountScopedData (app-02). Le rechargement qui
 // suit emporterait ce cache de toute façon, mais il peut échouer ou tarder : les
@@ -4009,6 +4010,7 @@ let _profileCacheGeneration = 0;
 function _clearProfileCache() {
   _profileCacheGeneration++;
   _profileCache.clear();
+  _lecturesProfil.clear();
   if (typeof _feedCartesBrutes !== "undefined") _feedCartesBrutes = null;
   // La déconnexion peut tomber entre la lecture des interactions et la
   // résolution de leurs auteurs. Ces index appartiennent au lecteur sortant.
@@ -4032,24 +4034,42 @@ function _primeProfileCache(convs) {
   });
 }
 
-// Récupère un profil avec cache — zéro requête Supabase si déjà connu
+// Les messages d'un même expéditeur peuvent arriver ensemble avant que son
+// nom soit connu. Ils partagent la requête, jamais entre deux lecteurs.
 async function _fetchProfile(userId) {
   if (_profileCache.has(userId)) return _profileCache.get(userId);
+  let lecture = _lecturesProfil.get(userId);
+  if (!lecture || !lecture.valide()) {
+    lecture = { valide: _ciGardeLecture() };
+    _lecturesProfil.set(userId, lecture);
+    lecture.promesse = _lireProfilDistant(userId, lecture);
+  }
+  const profil = await lecture.promesse;
+  // La purge peut intervenir entre le retour réseau et la reprise de l'appelant.
+  return profil && lecture.valide() ? profil : { username: "Passionné", emoji: "✨", color: "#8b5cf6", photoUrl: null };
+}
+
+async function _lireProfilDistant(userId, lecture) {
   try {
     const { data, error } = await supa.from("profiles").select("username,emoji,color,avatar_url").eq("id", userId).maybeSingle();
-    const repli = { username: "Passionné", emoji: "✨", color: "#8b5cf6", photoUrl: null };
+    if (!lecture.valide() || _lecturesProfil.get(userId) !== lecture) return null;
     // ⚠️ `error` n'était pas lu : une coupure réseau ou un refus RLS momentané
     // donnait `data` vide, et le repli anonyme était MIS EN CACHE. Toute la session
     // affichait alors « Passionné ✨ » sans photo pour cette personne, jusqu'au
     // rechargement — un incident d'une seconde empoisonnait l'affichage durablement.
     // On ne met en cache que ce qu'on a réellement obtenu.
-    if (error) { console.warn("profil " + userId + " :", error.message); return repli; }
-    const prof = data ? { username: data.username || "Passionné", emoji: data.emoji || "✨", color: data.color || "#8b5cf6", photoUrl: data.avatar_url || null } : repli;
+    if (error) { console.warn("profil " + userId + " :", error.message); return null; }
+    if (!data) return null;
+    const prof = { username: data.username || "Passionné", emoji: data.emoji || "✨", color: data.color || "#8b5cf6", photoUrl: data.avatar_url || null };
     _profileCache.set(userId, prof);
     // Propage la photo partout (fil, profils, autres conversations).
-    try { if (data && typeof cacheRemoteProfile === "function") cacheRemoteProfile({ id: userId, username: data.username, emoji: data.emoji, color: data.color, avatar_url: data.avatar_url }); } catch(e) {}
+    try { if (typeof cacheRemoteProfile === "function") cacheRemoteProfile({ id: userId, username: data.username, emoji: data.emoji, color: data.color, avatar_url: data.avatar_url }); } catch(e) {}
     return prof;
-  } catch(e) { return { username: "Passionné", emoji: "✨", color: "#8b5cf6", photoUrl: null }; }
+  } catch(e) { return null; }
+  finally {
+    // Une ancienne réponse ne doit pas enlever le travail du nouveau compte.
+    if (_lecturesProfil.get(userId) === lecture) _lecturesProfil.delete(userId);
+  }
 }
 
 function deduplicateConversations(convs) {
