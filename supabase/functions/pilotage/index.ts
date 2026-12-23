@@ -1778,6 +1778,8 @@ async function lireSignalements(admin: Admin) {
   const affiches = new Set(liste.map((r) => r.id));
   const aVoir = (mod ? mod.aVoir : []).map((x: { signalements: string[] }) => ({ ...x, dejaListe: x.signalements.some((s: string) => affiches.has(s)) }));
   return { ouverts: liste.length, liste, masques, contestes: masques.filter((m) => m.conteste).length,
+    // Masqué ET son auteur semble aller très mal : le voyant le compte (un masque « pour info » ne l'allume pas).
+    detressesMasquees: masques.filter((m) => m.detresse === true).length,
     aVoir, aVoirTotal: mod ? mod.aVoirTotal : 0, masquesTotal: mod ? Math.max(mod.masquesTotal, masques.length) : masques.length,
     agent: mod ? { ...mod.agent, actif: mod.actif, mode: mod.mode, enFile: mod.enFile, compteurs: mod.compteurs }
       : illisible ? { etat: "illisible", couleur: "orange", titre: "Illisible", texte: "L'état de l'agent de modération ne se lit pas en base. Les signalements et le masquage après 3 signalements s'affichent comme avant." } : null };

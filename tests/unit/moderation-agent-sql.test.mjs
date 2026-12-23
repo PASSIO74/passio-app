@@ -12,7 +12,8 @@
 //   ③ toute raison écrite, par le module ou par la base, passe la contrainte —
 //     et toute remontée au pilote a un libellé ;
 //   ④ ce que la migration promet de ne PAS donner à l'agent ;
-//   ⑤ ce que la base revérifie elle-même au moment de masquer.
+//   ⑤ ce que la base revérifie elle-même au moment de masquer ;
+//   ⑥ aucune migration à venir ne réécrit une lecture du fil sans la garde du masque.
 // Mutation éprouvée : retirer 'illicite' de la liste masquable de `moderation_conclure` → ① rougit.
 // ═══════════════════════════════════════════════════════════════════════════
 import { test } from "node:test";
@@ -63,10 +64,25 @@ test("① les catégories, les types, les origines : mêmes listes des deux côt
   assert.ok([...cible.matchAll(/left\([pc]\.content, (\d+)\)/g)].every((m) => Number(m[1]) === PLAFONDS.contexteMax));
   assert.match(cible, /char_length\(coalesce\(texte, ''\)\) > 20000 then tronque := true/, "ce qui dépasse est DIT");
   assert.match(cible, new RegExp("char_length\\(v_brut\\) > " + PLAFONDS.annexesMax + " then\\s+tronque := true"));
-  // Un GIF n'est « rien à lire » que sous la forme étroite ; la même liste d'hôtes borne le genre « gif ».
+  // ON NE TRIE PAS CE QUI « N'EST PAS UN TEXTE » : aucune forme n'est « rien à lire » — ni l'adresse d'un GIF (l'ancienne
+  // exemption), ni ce qui « n'a pas deux lettres » (lettres encadrées, une lettre par incrustation, un numéro), ni une
+  // réponse « hors du fil ». Chacun de ces tris a laissé afficher quelque chose que personne n'avait lu.
+  const code0 = SQL.split("\n").filter((l) => !l.trimStart().startsWith("--")).join("\n");
+  assert.ok(!code0.includes("moderation_est_gif"), "plus d'exemption pour l'adresse d'un GIF");
+  assert.ok(!corps("moderation_textes_json").includes("[[:alpha:]]") && !corps("moderation_textes_json").includes("[[:alnum:]]"), "plus de filtre « deux lettres » : la classe « lettre » dépend du fournisseur de locale");
+  assert.match(corps("moderation_textes_json"), /and btrim\(n\.v #>> '\{\}'\) <> ''/);
+  assert.match(cible, /from public\.comment_interactions i\s+where i\.id = p_id and i\.kind = 'reply';/, "TOUTE réponse est lue");
+  assert.ok(!cible.split("\n").filter((l) => !l.trimStart().startsWith("--")).join("\n").includes("event_comments"), "aucune réponse n'est écartée d'après son parent");
+  // Ce qui est enfoui plus profond que ce qui est lu se DIT.
+  assert.equal([...cible.matchAll(/jsonb_path_exists\([^,]+, '\$\.\*\*\{13 to last\}'\)/g)].length, 3, "incrustations, vlog, contenu partagé");
+  assert.match(corps("moderation_textes_json"), /where n\.d < 12/);
+  // L'empreinte du texte : blancs, ponctuation et casse mis à part — c'est elle que `moderation_conclure` compare.
+  assert.match(cible, /empreinte := md5\(regexp_replace\(lower\(texte \|\| E'\\x1f' \|\| coalesce\(annexes, ''\)\), '\[\[:space:\]\[:punct:\]\]\+', '', 'g'\)\);/);
+  // Le genre « gif » reste l'adresse d'un fournisseur de GIF ; un « emoji » ne porte ni deux lettres ni trois signes « à lettre ».
   const hotes = /\(\(\[a-z0-9-\]\+\\\.\)\*\(giphy\|tenor\)\\\.com\|static\[0-9\]\*\\\.klipy\\\.com\)/;
-  assert.match(corps("moderation_est_gif"), hotes);
-  assert.match(/constraint ci_gif_est_une_adresse\s+check \(([^;]+);/.exec(SQL)[1], hotes, "la contrainte du genre « gif » et la règle de l'agent nomment les mêmes fournisseurs");
+  assert.match(/constraint ci_gif_est_une_adresse\s+check \(([^;]+);/.exec(SQL)[1], hotes);
+  const emoji = /constraint ci_emoji_sans_texte\s+check \(([^;]+);/.exec(SQL)[1];
+  assert.ok(emoji.includes("payload !~ '[[:alnum:]].*[[:alnum:]]'") && emoji.includes("payload !~ '([\\u2460-\\u24FF\\u3200-\\u32FF\\U0001F100-\\U0001F2FF].*){3}'"), "lettres encadrées, encerclées, indicateurs régionaux : la classe « lettre » d'ICU ne les connaît pas");
   assert.ok(!/\{\d+,\d{3,}\}/.test(SQL.split("\n").filter((l) => !l.trimStart().startsWith("--")).join("\n")), "aucun compteur {n,m} au-delà de 255 dans une expression régulière : PostgreSQL refuse l'expression entière");
 });
 
@@ -83,16 +99,29 @@ test("② les plafonds durs de la base couvrent ce que le module demande, et per
   assert.ok(PLAFONDS.examensParAuteurJour <= Number(/coalesce\(p_par_auteur, 1\), 1\), (\d+)\)/.exec(p)[1]));
   assert.ok(PLAFONDS.examensParAuteurJour * 5 <= PLAFONDS.examensParJour, "cinq comptes en rafale n'épuisent pas le plafond du jour");
   assert.match(p, /pg_advisory_xact_lock\(hashtextextended\('moderation\|prendre', 0\)\)/, "un passage à la fois prend son lot");
-  assert.match(p, /partition by coalesce\(f\.auteur, f\.target_id\)/, "le lot est borné PAR AUTEUR");
+  assert.match(p, /partition by coalesce\(b\.auteur, b\.target_id\)/, "le lot est borné PAR AUTEUR");
   assert.match(p, /d\.rang_auteur <= greatest\(v_max \/ 4, 1\)/, "au plus un quart du lot pour un même auteur");
   assert.match(p, /left join public\.moderation_debit d on d\.auteur = f\.auteur and d\.jour = v_jour/);
-  assert.match(p, /f\.origine <> 'signalement' and coalesce\(d\.examens, 0\) < v_quota/, "un auteur au quota attend demain");
-  assert.match(p, /f\.origine = 'signalement' and coalesce\(d\.signales, 0\) < v_quota/, "ses contenus SIGNALÉS se comptent à part — bornés eux aussi : se faire signaler ne double pas son débit sans fin");
-  assert.match(p, /order by d\.rang_auteur, \(d\.origine = 'signalement'\) desc, d\.entre_le, d\.target_id/, "à tour de rôle entre auteurs : le premier texte de chacun avant le deuxième de quiconque");
+  // UNE VOIE PAR TEXTE, choisie à la prise : celle de sa publication tant que son auteur y a du quota (signalé ou non —
+  // se signaler soi-même n'ôte rien) ; sinon, s'il est signalé, celle des signalés, comptée à part et bornée elle aussi.
+  assert.match(p, /case when f\.origine <> 'signalement' and \(f\.auteur is null or coalesce\(d\.examens, 0\) < v_quota\) then 'examens'/, "un auteur au quota attend demain");
+  assert.match(p, /when \(f\.signale or f\.origine = 'signalement'\) and coalesce\(d\.signales, 0\) < v_quota\s+and v_fait_sig < \(v_plafond \* 4\) \/ 10 then 'signales'/, "la voie des signalés : comptée à part, bornée, 40 % du plafond du jour au plus");
+  assert.match(p, /from base b where b\.voie is not null/, "sans voie, un texte attend");
+  assert.match(p, /set pris_le = now\(\), essais = essais \+ 1, voie = r\.voie/, "la voie est notée à la prise");
+  assert.equal([...(corps("moderation_conclure") + corps("moderation_relacher")).matchAll(/perform public\.moderation_compter\(f\.auteur, f\.voie\);/g)].length, 4, "… et c'est elle qui est payée, à chaque sortie");
+  // LE MOINS LU D'ABORD : un tour de rôle recalculé à chaque passage laissait les arriérés, plus anciens, toujours devant.
+  assert.match(p, /order by d\.deja \+ d\.rang_auteur, \(d\.signale or d\.origine = 'signalement'\) desc, d\.entre_le, d\.target_id/);
+  assert.match(p, /coalesce\(d\.examens, 0\) \+ coalesce\(d\.signales, 0\) as deja/);
+  // Le plafond du jour borne des APPELS : les verdicts jetés (aucun examen consigné) y comptent.
+  assert.match(p, /select greatest\(\(select count\(\*\) from public\.moderation_examens e where e\.examine_le > now\(\) - interval '24 hours'\),\s+\(select coalesce\(sum\(d\.examens \+ d\.signales\), 0\) from public\.moderation_debit d where d\.jour = v_jour\)\)\s+into v_fait;/);
   assert.match(p, /v_reserve := v_plafond \+ v_plafond \/ 4;/);
   assert.match(p, /v_fait < v_plafond or coalesce\(d\.examens, 0\) \+ coalesce\(d\.signales, 0\) < 20/, "plafond du jour atteint : la réserve ne sert que les auteurs peu lus");
   assert.match(p, /f\.pas_avant is null or f\.pas_avant <= now\(\)/, "une reprise différée n'est pas reprise avant son heure");
-  assert.match(p, /f\.origine <> 'signalement' or v_fait_sig < \(v_plafond \* 4\) \/ 10/, "les signalements ne prennent jamais plus de 40 % du plafond du jour");
+  // Un signalement sur un contenu déjà en file ne fait que lever un drapeau : ni sa date d'entrée (elle jetterait le
+  // verdict d'un examen en cours), ni sa réservation, ni son origine ne bougent.
+  const sig = corps("moderation_signalement_en_file");
+  assert.match(sig, /update public\.moderation_file set signale = true, pas_avant = null where target_type = r\.t and target_id = r\.id;\s+continue when found;/);
+  assert.ok(!/entre_le|pris_le|essais/.test(sig.split("\n").filter((l) => !l.trimStart().startsWith("--")).join("\n")), "il ne touche ni la date d'entrée, ni la réservation, ni les essais");
   assert.ok(PLAFONDS.essaisMax <= 10, "la base borne les essais à 10");
   assert.match(SQL, /cron\.schedule\('moderation_passage', '\*\/2 \* \* \* \*'/);
 });
@@ -104,7 +133,8 @@ test("③ toute raison écrite passe la contrainte de la base, et toute remonté
   const B = [false, true];
   for (const c of Object.keys(CATEGORIES)) for (const g of GRAVITES) for (const n of [0, 60, 85, 100]) for (const detresse of B) for (const manipulation of B) {
     for (const ctx of [{ autorise: true, mode: "applique", etalonne: true }, { autorise: true, mode: "applique", etalonne: true, origine: "amorce" }, { autorise: false }, { autorise: true, mode: "observation" },
-      { autorise: true, mode: "applique", etalonne: false }, { autorise: true, mode: "applique", etalonne: true, dejaTranche: true }, { autorise: true, mode: "applique", etalonne: true, tronque: true }, { origine: "signalement" }]) {
+      { autorise: true, mode: "applique", etalonne: false }, { autorise: true, mode: "applique", etalonne: true, dejaTranche: true }, { autorise: true, mode: "applique", etalonne: true, tronque: true }, { origine: "signalement" },
+      { autorise: true, mode: "applique", etalonne: true, inverse: true }, { autorise: true, mode: "applique", etalonne: true, seulContexte: true }]) {
       const d = decider({ categorie: c, gravite: g, confiance: n, detresse, manipulation }, ctx);
       duModule.add(d.raison);
       if (d.suite === "a_voir") remontees.add(d.raison);
@@ -114,7 +144,8 @@ test("③ toute raison écrite passe la contrainte de la base, et toute remonté
   // Ce que la BASE écrit elle-même.
   const deLaBase = new Set([...(corps("moderation_conclure") + corps("moderation_relacher")).matchAll(/v_raison := '([a-z_]+)'|'a_voir', '(?!raison')([a-z_]+)'|'raison', '([a-z_]+)'/g)].map((m) => m[1] || m[2] || m[3]));
   assert.deepEqual([...deLaBase].sort(), ["amorce", "arret", "deja_tranche", "detresse", "disparu", "etalonnage", "modifie", "non_juge", "non_masquable", "observation", "plafond"]);
-  for (const r of ["amorce", "arret", "detresse", "etalonnage", "non_juge", "non_masquable", "observation", "plafond"]) remontees.add(r);
+  for (const r of ["amorce", "arret", "detresse", "etalonnage", "modifie", "non_juge", "non_masquable", "observation", "plafond"]) remontees.add(r);
+  for (const r of ["inverse", "contexte"]) assert.ok(remontees.has(r), "« " + r + " » est une remontée du module");
   assert.ok(duModule.size >= 15, [...duModule].join(","));
   for (const r of new Set([...duModule, ...deLaBase])) assert.match(r, re, r);
   for (const r of remontees) assert.ok(libelleRaison(r), "une remontée « " + r + " » sans libellé laisserait le pilote sans explication");
@@ -151,9 +182,21 @@ test("⑤ au moment de masquer, la base ne croit pas son appelant", () => {
   const avant = (a, b) => c.indexOf(a) > 0 && c.indexOf(a) < c.indexOf(b);
   const POSE = "public.moderation_poser_masque(p_type, p_id, 'agent', p_categorie)";
   assert.ok(c.includes(POSE));
-  // Le texte n'a pas changé pendant l'examen : la ligne de file est verrouillée et comparée AVANT tout.
-  assert.match(c, /from public\.moderation_file where target_type = p_type and target_id = p_id for update;\s+v_en_file := found;\s+if not v_en_file or f\.entre_le is distinct from p_entre_le then/);
-  assert.ok(avant("f.entre_le is distinct from p_entre_le", POSE));
+  // EST-CE ENCORE LE TEXTE JUGÉ ? La ligne de file est verrouillée, la cible RELUE, et son empreinte comparée à celle du
+  // texte jugé — AVANT tout. Changé : rien n'est masqué (sauf la troisième fois en une heure), un « grave » remonte.
+  assert.match(c, /from public\.moderation_file where target_type = p_type and target_id = p_id for update;\s+if not found then/);
+  assert.match(c, /v_touche := f\.entre_le is distinct from p_entre_le;/);
+  assert.match(c, /v_change := case when p_empreinte is null then v_touche else c\.empreinte is distinct from p_empreinte end;/);
+  assert.match(c, /v_retouche := v_touche and not v_change;/);
+  assert.match(c, /if v_change and not \(p_suite = 'masque' and v_grave\s+and \(select count\(\*\) from public\.moderation_examens e\s+where e\.target_type = p_type and e\.target_id = p_id and e\.raison = 'modifie' and e\.gravite = 'grave'\s+and e\.examine_le > now\(\) - interval '1 hour'\) >= 2\) then/);
+  assert.ok(avant("v_change := case", POSE) && avant("select * into c from public.moderation_cible(p_type, p_id);", "v_change := case"));
+  // Retouché ou changé sans aboutir à un masque : le texte neuf n'a pas été lu — il RESTE en file.
+  assert.match(c, /elsif \(v_touche or v_change\) and not v_pose then/);
+  // La machine ne reprend pas derrière le pilote : sa réponse — à la remontée comme au signalement — annule la REPRISE.
+  assert.match(c, /pas_avant = now\(\) \+ interval '20 minutes', reprise = true/);
+  assert.match(corps("moderation_avis"), /delete from public\.moderation_file where target_type = e\.target_type and target_id = e\.target_id and reprise;/);
+  assert.match(corps("moderation_signalement_traite"), /delete from public\.moderation_file f\s+where f\.reprise/);
+  assert.match(corps("moderation_mettre_en_file"), /set origine = 'publication', auteur = excluded\.auteur, entre_le = now\(\), pris_le = null, essais = 0,\s+pas_avant = null, reprise = false;/, "un texte modifié est un texte neuf");
   // L'amorçage, l'interrupteur, le mode, l'étalonnage de CE juge : relus en base, dans cet ordre, avant le masque.
   for (const garde of ["v_origine = 'amorce'", "rg.actif is distinct from true", "rg.mode is distinct from 'applique'", "(rg.etalonnage ->> 'ok') is distinct from 'true'", "(rg.etalonnage ->> 'revision') is distinct from p_revision",
     "pg_advisory_xact_lock", "exists (select 1 from public.contenus_masques m where m.target_type = p_type and m.target_id = p_id)"]) {
@@ -161,6 +204,28 @@ test("⑤ au moment de masquer, la base ne croit pas son appelant", () => {
   }
   // Une détresse n'est jamais effacée par un « rien » de la base.
   assert.match(c, /if v_detresse and v_suite = 'rien' then v_suite := 'a_voir'; v_raison := 'detresse'; end if;/);
+  // Masqué, un commentaire ou une réponse sort du journal de diffusion en direct (un abonné du fil se le ferait rejouer).
+  assert.match(corps("moderation_poser_masque"), /delete from realtime\.messages m where m\.payload ->> ''table'' = \$1 and m\.payload -> ''record'' ->> ''id'' = \$2/);
   // Le pilote qui masque pose un masque EN ATTENTE : rétablissable d'un toucher, contestable.
   assert.ok(!/'garde'/.test(corps("moderation_avis")) && !/decision/.test(corps("moderation_poser_masque").split("\n").filter((l) => !l.trimStart().startsWith("--")).join("\n").replace("on conflict (target_type, target_id) do nothing", "")));
+});
+
+test("⑥ aucune migration à venir ne réécrit une lecture du fil sans la garde du masque", () => {
+  // `fil_compteurs` et `interactions_cibles` (SECURITY DEFINER, ouvertes aux visiteurs) sont complétées EN PLACE par la
+  // migration de l'agent. Une migration ULTÉRIEURE qui les redéfinirait sans la ligne « moderation_agent : masque »
+  // rendrait à tout le monde les commentaires et les réponses masqués — en silence. (Le rejeu de leur fichier
+  // d'origine, lui, ne peut pas être empêché d'ici : `moderation_etat` le DIT au pilotage, `lectures_gardees`.)
+  const MARQUE = "moderation_agent : masque";
+  assert.equal([...SQL.matchAll(/moderation_agent : masque/g)].length >= 3, true);
+  assert.match(corps("moderation_etat"), /'lectures_gardees',/);
+  const apres = fs.readdirSync("migrations").filter((f) => f.endsWith(".sql")).filter((f) => {
+    const d = /(\d{4}-\d{2}-\d{2})\.sql$/.exec(f);
+    return d && d[1] >= "2026-12-23" && f !== "migration_moderation_agent_2026-12-23.sql";
+  });
+  for (const f of apres) {
+    const t = fs.readFileSync("migrations/" + f, "utf8");
+    if (/create (or replace )?function public\.(fil_compteurs|interactions_cibles)\s*\(/i.test(t)) assert.ok(t.includes(MARQUE), f + " redéfinit une lecture du fil sans la garde du masque");
+  }
+  // Le pilotage sait le dire.
+  assert.match(AGENT, /e\.lectures_gardees === false\) return \{ etat: "lectures"/);
 });

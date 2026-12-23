@@ -2328,7 +2328,10 @@ test("㊵ moderation : un passage — le grave est masqué et le pilote sonné ;
   assert.deepEqual(recu.prises[0], { p_max: M_MODERATION.PLAFONDS.examensParPassage, p_plafond_jour: M_MODERATION.PLAFONDS.examensParJour, p_par_auteur: M_MODERATION.PLAFONDS.examensParAuteurJour }, "le lot est borné par auteur");
   // Le modèle : la clé de la fonction, le modèle déclaré, la version d'API que la production envoie déjà, aucun outil, le contenu dans le SEUL message.
   const appels = appelsModele();
-  assert.equal(appels.length, 4);
+  // Quatre contenus — et, pour le commentaire et la réponse jugés graves AVEC leur contexte, une relecture SANS lui :
+  // le contexte est écrit par un autre, il ne fait jamais masquer à lui seul.
+  assert.equal(appels.length, 6);
+  assert.equal(appels.filter((a) => a.corps.messages[0].content.includes("TEXTE-GRAVE") && !a.corps.messages[0].content.includes("<contexte-")).length, 2);
   assert.ok(appels.every((a) => a.chemin === "/v1/messages" && a.entetes["x-api-key"] === "cle-du-modele" && a.entetes["anthropic-version"] === "2023-06-01" && a.corps.model === M_MODERATION.MODELE && a.corps.tools === undefined && a.corps.system === M_MODERATION.CONSIGNE));
   // La sonnerie : le pilote sait ce que l'agent a fait seul — une fois par période, demandée à la BASE.
   // « Détresse » et « masqués » sont demandés à CHAQUE passage (`p_neuf` dit s'il y a du nouveau) : une sonnerie que la
@@ -2439,9 +2442,12 @@ test("㊶ l'écran : masqué par l'agent = pour info ; contesté = à trancher ;
       { examen: 45, type: "comment", id: "c_signale", categorie: "harcelement", gravite: "douteux", confiance: 62, raison: "doute", le: ilYa(1300e3), extrait: "déjà une carte", signalements: ["r1"] },
       { examen: 46, type: "comment", id: "c_les_deux", categorie: "menace", gravite: "grave", confiance: 97, raison: "plafond", detresse: true, le: ilYa(1400e3), extrait: "je te retrouve, puis j'en finis", signalements: [] },
       { examen: 47, type: "post", id: "p_pas_lu", categorie: null, gravite: null, confiance: null, raison: "non_juge", le: ilYa(1500e3), extrait: "un texte que le modèle n'a pas su lire", signalements: [] },
-      { examen: 48, type: "post", id: "p_long", categorie: "aucune", gravite: "aucune", confiance: 90, raison: "tronque", le: ilYa(1600e3), extrait: "un texte très long", signalements: [] }],
+      { examen: 48, type: "post", id: "p_long", categorie: "aucune", gravite: "aucune", confiance: 90, raison: "tronque", le: ilYa(1600e3), extrait: "un texte très long", signalements: [] },
+      { examen: 49, type: "comment", id: "c_modifie", categorie: "haine", gravite: "grave", confiance: 96, raison: "modifie", le: ilYa(1700e3), extrait: "réécrit pendant l'examen", signalements: [] },
+      { examen: 50, type: "post", id: "p_envers", categorie: "aucune", gravite: "aucune", confiance: 90, raison: "inverse", le: ilYa(1800e3), extrait: "\u202ereut et siav ej", signalements: [] },
+      { examen: 51, type: "comment", id: "c_contexte", categorie: "haine", gravite: "grave", confiance: 96, raison: "contexte", le: ilYa(1900e3), extrait: "oui, tout à fait", signalements: [] }],
     masques_total: 23,
-    a_voir_total: 10, avis_signalements: { "comment|c_signale": { gravite: "aucune", categorie: "aucune", confiance: 93, raison: "aucune" }, "comment|srep_2026-12-23T20:11:02.123+00:00": { gravite: "douteux", categorie: "harcelement", confiance: 71, raison: "doute" },
+    a_voir_total: 13, avis_signalements: { "comment|c_signale": { gravite: "aucune", categorie: "aucune", confiance: 93, raison: "aucune" }, "comment|srep_2026-12-23T20:11:02.123+00:00": { gravite: "douteux", categorie: "harcelement", confiance: 71, raison: "doute" },
       "post|p_mal": { gravite: "aucune", categorie: "aucune", confiance: 90, raison: "detresse", detresse: true } } } });
   const e = await action({ action: "etat" });
   assert.equal(e.status, 200);
@@ -2459,7 +2465,10 @@ test("㊶ l'écran : masqué par l'agent = pour info ; contesté = à trancher ;
   // Une RÉPONSE masquée dont l'auteur va mal : elle monte en haut, avec les numéros d'urgence.
   const rep2 = ligneAFaire(e, "masque:reply:ci_rep");
   assert.deepEqual([rep2.prio, rep2.couleur, rep2.etiquette, rep2.titre, rep2.gestes[1].corps], [0, "rouge", "À lire", "L'agent de modération a masqué une réponse : menace ou appel à la violence", { action: "masquage", id: "ci_rep", decision: "retablir", type: "reply" }]);
-  assert.match(rep2.quoi, /très mal.*112.*3114.*La laisse masquée/);
+  assert.match(rep2.quoi, /très mal.*112.*3114.*« J'ai lu » la laisse masquée/);
+  // Une personne qui va mal ne se « règle » pas : le geste dit ce qu'il atteste.
+  assert.deepEqual(rep2.gestes[0], { libelle: "J'ai lu", principal: true, corps: { action: "masquage", id: "ci_rep", decision: "garder", type: "reply" } });
+  assert.equal(info.gestes[0].libelle, "Régler");
   // Masqué par le pilote lui-même : pour info, et rétablissable d'un toucher.
   const moi = ligneAFaire(e, "masque:p_moi");
   assert.deepEqual([moi.prio, moi.titre, moi.gestes[1].libelle], [2, "Tu as masqué une publication", "La rétablir"]);
@@ -2483,7 +2492,13 @@ test("㊶ l'écran : masqué par l'agent = pour info ; contesté = à trancher ;
   assert.deepEqual([ligneAFaire(e, "avoir:43").titre, ligneAFaire(e, "avoir:43").reference], ["L'agent voulait masquer une réponse : menace ou appel à la violence", "Il ne l'a pas masqué : son plafond de masquages était atteint."], "son signalement n'est pas affiché : la remontée garde sa carte");
   // Une remontée dont le signalement est DÉJÀ une carte de cet écran n'en fait pas une seconde ; l'examen forgé non plus.
   assert.equal(ligneAFaire(e, "avoir:45"), null);
-  assert.equal((e.corps.aFaire || []).filter((x) => String(x.id).startsWith("avoir:")).length, 7, "six remontées et la ligne « encore … »");
+  // Le texte a changé pendant l'examen d'un contenu jugé grave : dit comme ce que l'agent VOULAIT masquer, avec la raison.
+  assert.deepEqual([ligneAFaire(e, "avoir:49").titre, ligneAFaire(e, "avoir:49").reference], ["L'agent voulait masquer un commentaire : propos haineux", "Il ne l'a pas masqué : le texte a changé pendant qu'il le lisait."]);
+  // Un texte qui s'affiche à l'envers de ce qu'il est écrit : le pilote le lit comme les membres le lisent.
+  assert.deepEqual([ligneAFaire(e, "avoir:50").titre, ligneAFaire(e, "avoir:50").detail, ligneAFaire(e, "avoir:50").reference], ["Un texte à l'affichage inversé dans une publication", "« je vais te tuer »", "Il ne l'a pas masqué : le texte porte des marques qui inversent son affichage."]);
+  // Grave seulement par son contexte.
+  assert.deepEqual([ligneAFaire(e, "avoir:51").titre, ligneAFaire(e, "avoir:51").reference], ["L'agent trouve un commentaire grave : propos haineux", "Il ne l'a pas masqué : il n'est grave qu'à la lumière de ce à quoi il répond."]);
+  assert.equal((e.corps.aFaire || []).filter((x) => String(x.id).startsWith("avoir:")).length, 10, "neuf remontées et la ligne « encore … »");
   assert.match(ligneAFaire(e, "avoir:suite").titre, /Encore 3 contenu/);
   // Les masques au-delà de ceux montrés sont dits aussi.
   assert.deepEqual([ligneAFaire(e, "masque:suite").prio, ligneAFaire(e, "masque:suite").titre], [2, "Encore 18 contenu(s) masqué(s) en attente de ta décision"]);
@@ -2496,7 +2511,9 @@ test("㊶ l'écran : masqué par l'agent = pour info ; contesté = à trancher ;
   assert.ok(ligneAFaire(e, "avoir:41"), "la détresse garde SA carte alors que son signalement en a une");
   // Le voyant : orange, avec ses raisons.
   assert.equal(e.corps.verdict.couleur, "orange");
-  assert.ok(e.corps.verdict.raisons.includes("1 masquage(s) contesté(s) à trancher") && e.corps.verdict.raisons.includes("10 contenu(s) que l'agent de modération te demande de regarder"));
+  assert.ok(e.corps.verdict.raisons.includes("1 masquage(s) contesté(s) à trancher") && e.corps.verdict.raisons.includes("13 contenu(s) que l'agent de modération te demande de regarder"));
+  // Masqué ET son auteur va mal : le voyant le dit (un masque « pour info » seul ne l'aurait pas allumé).
+  assert.ok(e.corps.verdict.raisons.includes("1 contenu(s) masqué(s) dont l'auteur semble aller très mal : à lire"));
   assert.ok(!e.corps.verdict.raisons.some((x) => /ne lit plus/.test(x)));
   // L'agent va bien : aucune ligne sur lui ; l'écran des réglages reçoit son état et ses compteurs.
   assert.equal(ligneAFaire(e, "agent-moderation"), null);
@@ -2530,6 +2547,22 @@ test("㊶ bis l'agent qui ne travaille pas se dit, avec son geste quand il y en 
   assert.equal(ligneAFaire(e, "voyant"), null);
   assert.ok(e.corps.verdict.raisons.includes("l'agent de modération ne lit plus (le modèle ne répond pas)"));
   assert.equal(e.corps.verdict.couleur, "orange");
+  // UN MASQUE NE TIENT PLUS SUR LE FIL (une lecture réécrite sans sa garde) : un problème, dit avec son geste — même agent en pause.
+  for (const plus of [{}, { actif: false }]) {
+    await monter({ env: { ANTHROPIC_API_KEY: "cle-du-modele" } });
+    poserAgent({ ecran: etatAvec({ ...plus, lectures_gardees: false }) });
+    e = await action({ action: "etat" });
+    l = ligneAFaire(e, "agent-moderation");
+    assert.deepEqual([l.prio, l.titre, e.corps.signalements.agent.etat], [1, "Agent de modération : un masque ne tient plus sur le fil", "lectures"]);
+    assert.match(l.quoi, /de nouveau servis à tout le monde/);
+    assert.match(l.reference, /appliquer-migration\.mjs migrations\/migration_moderation_agent_2026-12-23\.sql/);
+    assert.ok(e.corps.verdict.raisons.some((x) => /un masque ne tient plus sur le fil/.test(x)));
+    assert.equal(e.corps.verdict.couleur, "orange");
+    assert.equal(ligneAFaire(e, "voyant"), null, "c'est SA ligne qui porte le problème");
+  }
+  await monter({ env: { ANTHROPIC_API_KEY: "cle-du-modele" } });
+  poserAgent({ ecran: etatAvec({ lectures_gardees: true }) });
+  assert.equal((await action({ action: "etat" })).corps.signalements.agent.etat, "ok");
   // En pause, en observation : un geste pour revenir.
   for (const [plus, libelle, corps] of [[{ actif: false }, "Le rallumer", { action: "moderation_agent", actif: true }], [{ mode: "observation" }, "Le laisser masquer", { action: "moderation_agent", mode: "applique" }]]) {
     await monter({ env: { ANTHROPIC_API_KEY: "cle-du-modele" } });

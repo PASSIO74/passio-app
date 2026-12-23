@@ -433,8 +433,14 @@ export function verdict(e) {
   if (contestes) orange.push(`${contestes} masquage(s) contesté(s) à trancher`);
   const aVoirAgent = Number(e && e.signalements && e.signalements.aVoirTotal) || 0;
   if (aVoirAgent) orange.push(`${aVoirAgent} contenu(s) que l'agent de modération te demande de regarder`);
+  // Un contenu MASQUÉ dont l'auteur semble aller très mal : ce n'est pas « pour info ». Sans cette ligne le
+  // voyant restait vert au-dessus d'une personne en détresse, parce que son message avait AUSSI été masqué.
+  const detressesMasquees = Number(e && e.signalements && e.signalements.detressesMasquees) || 0;
+  if (detressesMasquees) orange.push(`${detressesMasquees} contenu(s) masqué(s) dont l'auteur semble aller très mal : à lire`);
   // Il ne lit plus (modèle injoignable, plafond du jour, minuteur arrêté) : ce n'est pas un réglage, c'est une panne.
   const etatAgent = e && e.signalements && e.signalements.agent && e.signalements.agent.etat;
+  // Une lecture du fil a perdu la garde du masque : les commentaires masqués sont de nouveau servis à tous.
+  if (etatAgent === "lectures") orange.push("un masque ne tient plus sur le fil (rejouer la migration de l'agent de modération)");
   if (etatAgent === "injoignable" || etatAgent === "plafond" || etatAgent === "muet" || etatAgent === "illisible") orange.push("l'agent de modération ne lit plus (" + ({ injoignable: "le modèle ne répond pas", plafond: "plafond du jour atteint", muet: "aucun passage depuis deux heures", illisible: "état illisible" })[etatAgent] + ")");
   // L'argent qu'on doit depuis plus d'une heure (2026-12-23) : la veille l'essaie toutes les 5 min, Stripe refuse.
   if (Number(e && e.placesDues) > 0) orange.push(minuscule(titrePlacesDues(e.placesDues)));
@@ -1200,12 +1206,13 @@ export function aFaire(d, maintenant = Date.now()) {
         : agent ? "L'agent de modération a masqué " + un + (motif ? " : " + motif : "")
         : pilote ? "Tu as masqué " + un + (motif ? " : " + motif : "")
         : "Une publication a été masquée après " + (Number(x.signaleurs) || 0) + " signalements",
-      quoi: (detresse ? "Son auteur semble aller très mal. " + URGENCE_MOD + " " : "") + la + " laisse masqué" + (fem ? "e" : "") + ". Rien n'est supprimé.",
+      quoi: (detresse ? "Son auteur semble aller très mal. " + URGENCE_MOD + " « J'ai lu » " + (fem ? "la" : "le") : la) + " laisse masqué" + (fem ? "e" : "") + ". Rien n'est supprimé.",
       detail: x.extrait ? "« " + borne(x.extrait, 160) + " »" : "",
       reference: conteste ? (agent ? "Masqué" + (fem ? "e" : "") + " par l'agent" + (motif ? " (" + motif + ")" : "") + ". " : pilote ? "Masqué" + (fem ? "e" : "") + " par toi. " : "") + "Relis, puis tranche : ta décision est définitive."
         : agent ? "Il l'a fait seul. L'auteur est prévenu et a 30 jours pour contester ; passé ce délai, le masquage est acquis."
         : pilote ? "L'auteur est prévenu et a 30 jours pour contester. Un doigt qui a glissé ? « " + la + " rétablir » l'annule." : "",
-      gestes: [regler(corps("garder"), false), { libelle: la + " rétablir", corps: corps("retablir") }] });
+      // Une personne qui va mal ne se « règle » pas : le geste dit ce qu'il atteste (lu), pas ce qu'il range.
+      gestes: [detresse ? { libelle: "J'ai lu", principal: true, corps: corps("garder") } : regler(corps("garder"), false), { libelle: la + " rétablir", corps: corps("retablir") }] });
   }
   // Ce que l'agent a lu sans avoir le droit, ou la certitude, de masquer : à toi de regarder.
   // Une personne qui va mal ne se masque jamais pour cela : elle se lit, et vite. Une remontée dont
@@ -1225,7 +1232,8 @@ export function aFaire(d, maintenant = Date.now()) {
     const avis = (a) => ({ action: "moderation_avis", examen: x.examen, avis: a });
     ajoute({ id: "avoir:" + x.examen, prio: detresse ? 0 : 1, etiquette: detresse ? "À lire" : "À regarder", depuis: x.le || null,
       titre: detresse ? "Quelqu'un semble aller très mal"
-        : plafond ? "L'agent voulait masquer " + un + (cat ? " : " + cat : "")
+        : plafond || (x.raison === "modifie" && x.gravite === "grave") ? "L'agent voulait masquer " + un + (cat ? " : " + cat : "")
+        : x.raison === "inverse" ? "Un texte à l'affichage inversé dans " + un
         : PAS_LU_MOD.includes(x.raison) ? "L'agent n'a pas pu lire " + un
         : x.raison === "tronque" ? "L'agent n'a pas lu " + un + " en entier"
         : x.gravite === "grave" ? "L'agent trouve " + un + " grave" + (cat ? " : " + cat : "")
@@ -1254,9 +1262,11 @@ export function aFaire(d, maintenant = Date.now()) {
     // Il ne LIT plus (les quatre états qui colorent le voyant, `verdict`) : un problème, pas une information —
     // sans quoi le filet du voyant ajoutait sa ligne « À vérifier » et son bouton « Relancer l'analyse », qui
     // n'y peut rien. Ce qui lui manque ne passe pas par GitHub (`horsGithub`) : la ligne garde son texte.
-    const neLitPlus = ["injoignable", "plafond", "muet", "illisible"].includes(ag.etat);
+    // « lectures » : ses masques ne tiennent plus sur le fil — un problème aussi, que le voyant colore de même.
+    const neLitPlus = ["injoignable", "plafond", "muet", "illisible", "lectures"].includes(ag.etat);
     ajoute({ id: "agent-moderation", prio: neLitPlus ? 1 : 2, horsGithub: true, etiquette: "Modération", titre: "Agent de modération : " + borne(ag.titre, 60).charAt(0).toLowerCase() + borne(ag.titre, 60).slice(1), quoi: borne(ag.texte, 320),
-      reference: "Les signalements des membres et le masquage après 3 signalements continuent sans lui. Réglages › Modération automatique.", gestes: gestesAgent });
+      reference: ag.etat === "lectures" ? "Les publications masquées, elles, le restent : seuls les commentaires et les réponses sont touchés. Le geste : node scripts/appliquer-migration.mjs migrations/migration_moderation_agent_2026-12-23.sql --projet njkiyoklssvefstljemx"
+        : "Les signalements des membres et le masquage après 3 signalements continuent sans lui. Réglages › Modération automatique.", gestes: gestesAgent });
   }
   // Le palier de croissance (2026-11-01) : une bonne nouvelle, pas un problème. Pas de bouton à
   // presser ; l'accueil le montre dans la croissance la semaine où il est franchi (`franchi`).

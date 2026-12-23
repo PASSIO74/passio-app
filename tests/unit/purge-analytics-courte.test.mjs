@@ -168,6 +168,9 @@ test("⑥ aucun autre lecteur (une HEURISTIQUE, dite comme telle : elle attrape 
     // PR #753 (ouverte le 07/11) : le plafond passe en SQL, `plafond_consommer` — sa fenêtre est vérifiée ci-dessous.
     "migrations/migration_securite_lot1_2026-11-06.sql": "plafond_consommer : relit la dernière heure",
     "migrations/migration_pilotage_veille_secret_2026-11-16.sql": "edge_disponible est une configuration Vault ; aucune lecture des événements analytics edge_*",
+    // L'agent de modération (23/12) : son minuteur suit la même règle que la veille — posé seulement si Vault déclare
+    // que le projet sert ses fonctions (`pilotage_veille_edge_disponible`). Aucune ligne d'analytics n'est lue.
+    "migrations/migration_moderation_agent_2026-12-23.sql": "edge_disponible est la même configuration Vault, relue pour le minuteur de l'agent ; aucune lecture des événements analytics edge_*",
     // Signal `lenteur` (23/12) : `edge_logs` est le NOM D'UNE SOURCE des journaux de la passerelle (ClickHouse, lue par
     // l'API de gestion), pas une ligne `edge_*` d'analytics_events — la purge de 2 h ne la concerne pas.
     "scripts/veille-production.mjs": "edge_logs est la source des journaux de la passerelle ; aucune lecture des événements analytics edge_*",
@@ -190,9 +193,11 @@ test("⑥ aucun autre lecteur (une HEURISTIQUE, dite comme telle : elle attrape 
   for (const f of nommentNote) assert.ok(NOTE[f], f + " nomme `push_envoye` / EVT_ENVOI : un nouveau lecteur des notes — vérifier sa fenêtre contre la rétention (8 jours), puis l'inscrire ici avec sa raison");
   for (const f of ["supabase/functions/_shared/plafond.js", "supabase/functions/_shared/autonomie.js"]) assert.ok(nommentEdge.includes(f), f + " ne nomme plus `edge_` : relire ce verrou");
   // Cette homonymie n'autorise pas à ajouter un lecteur analytics dans le cron.
-  const cronSecret = lignesCode("migrations/migration_pilotage_veille_secret_2026-11-16.sql").join("\n");
-  assert.doesNotMatch(cronSecret, /\banalytics_events\b/i);
-  for (const mention of cronSecret.matchAll(/\bedge_[a-z_]+/g)) assert.equal(mention[0], "edge_disponible");
+  for (const migration of ["migrations/migration_pilotage_veille_secret_2026-11-16.sql", "migrations/migration_moderation_agent_2026-12-23.sql"]) {
+    const cronSecret = lignesCode(migration).join("\n");
+    assert.doesNotMatch(cronSecret, /\banalytics_events\b/i, migration);
+    for (const mention of cronSecret.matchAll(/\bedge_[a-z_]+/g)) assert.equal(mention[0], "edge_disponible", migration);
+  }
   // Même garde pour la veille : sa seule mention est le nom de la source de journaux, entre apostrophes dans du SQL ClickHouse.
   const veille = lignesCode("scripts/veille-production.mjs").join("\n");
   // Chaque occurrence de `edge` suivie d'un tiret bas — même échappé (`edge\_%`) — ou d'un joker (`edge%`) doit être
