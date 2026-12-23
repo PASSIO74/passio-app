@@ -9,7 +9,8 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import {
   TAUX_COMMISSION, prixEnCentimes, commissionCentimes, repartition, debutActivite, paiementOuvert,
-  remboursableParParticipant, encoderFormulaire, libellePlace, parametresSession, verifierSignatureStripe, lireEvenementStripe,
+  placePayee, encoderFormulaire, libellePlace, parametresSession, verifierSignatureStripe, lireEvenementStripe,
+  issueRemboursement, bilanRemboursements,
 } from "../../supabase/functions/_shared/paiements.js";
 
 const H = 3600 * 1000;
@@ -60,15 +61,18 @@ test("payer : seulement avant le début d'une activité non annulée", () => {
   assert.equal(paiementOuvert(null, T0), false);
 });
 
-test("se rembourser soi-même : jusqu'à 24 h avant, et toujours si l'activité est annulée", () => {
-  const a = { status: "active", date_at: "2027-01-10T12:00:00" };
-  assert.equal(remboursableParParticipant(a, T0 - 24 * H), true, "24 h pile : encore remboursable");
-  assert.equal(remboursableParParticipant(a, T0 - 24 * H + 1), false);
-  assert.equal(remboursableParParticipant(a, T0 - 72 * H), true);
-  assert.equal(remboursableParParticipant(a, T0 + H), false);
-  assert.equal(remboursableParParticipant({ ...a, status: "cancelled" }, T0 + H), true, "annulée : même après l'heure");
-  assert.equal(remboursableParParticipant({ status: "active" }, T0), false);
-  assert.equal(remboursableParParticipant(null, T0), false);
+test("une place payée : la fiche dit ce que la BASE a décidé, et pourquoi (la règle : tests/sql/migration-paiements-a-rendre.test.sh)", () => {
+  const J = "2027-01-09T12:00:00+00:00", dit = (paiement, status = "active") => placePayee({ status, paiement });
+  assert.deepEqual(dit({ remboursable: true, recours_jusqu_au: J, deplacee: false }), { maPlace: "paye", remboursable: true, jusqua: J });
+  assert.deepEqual(dit({ remboursable: true, recours_jusqu_au: J, deplacee: true }), { maPlace: "paye", remboursable: true, jusqua: J, deplacee: true });
+  assert.deepEqual(dit({ remboursable: false, recours_jusqu_au: J, deplacee: true }), { maPlace: "paye", remboursable: false });
+  for (const flou of [undefined, null, "true", 1]) assert.equal(dit({ remboursable: flou, recours_jusqu_au: J }).remboursable, false, "rien d'autre qu'un vrai « oui »");
+  // Annulée, ou sans date : remboursable, sans échéance à annoncer.
+  assert.deepEqual(dit({ remboursable: true, recours_jusqu_au: J, deplacee: true }, "cancelled"), { maPlace: "paye", remboursable: true });
+  assert.deepEqual(dit({ remboursable: true, recours_jusqu_au: null }), { maPlace: "paye", remboursable: true });
+  // Notée « à rendre » : l'argent est en route. Une app d'avant ce jour garde un bouton qui marche.
+  assert.deepEqual(dit({ remboursable: false, a_rendre_le: J, remboursement: "echoue" }), { maPlace: "paye", remboursable: true, aRendreDepuis: J });
+  assert.deepEqual(dit({ remboursable: true, recours_jusqu_au: J, remboursement: "echoue" }, "cancelled"), { maPlace: "paye", remboursable: false, nonAbouti: true });
 });
 
 test("le formulaire Stripe : clés imbriquées entre crochets, valeurs encodées, vides omis", () => {
@@ -119,19 +123,44 @@ test("la signature d'un webhook : le corps BRUT, le bon secret, moins de cinq mi
 
 test("les événements Stripe : une liste fermée ; « payé » exige payment_status = paid et la référence de la place", () => {
   const session = { id: "cs_1", payment_status: "paid", payment_intent: "pi_1", amount_total: 1500, metadata: { paiement_id: "pay_1" } };
-  assert.deepEqual(lireEvenementStripe({ type: "checkout.session.completed", account: "acct_1", data: { object: session } }),
-    { genre: "paye", paiementId: "pay_1", session: "cs_1", intention: "pi_1", compte: "acct_1", centimes: 1500 });
+  const paye = { type: "checkout.session.completed", account: "acct_1", created: 1766491200, data: { object: session } };
+  assert.deepEqual(lireEvenementStripe(paye), { genre: "paye", paiementId: "pay_1", session: "cs_1", intention: "pi_1", compte: "acct_1", centimes: 1500, le: 1766491200000 });
+  assert.equal(lireEvenementStripe({ ...paye, created: undefined }).le, 0, "sans heure : jamais « payée après le début »");
   assert.equal(lireEvenementStripe({ type: "checkout.session.completed", data: { object: { ...session, payment_status: "unpaid" } } }), null);
   assert.equal(lireEvenementStripe({ type: "checkout.session.completed", data: { object: { ...session, metadata: {} } } }), null);
   assert.deepEqual(lireEvenementStripe({ type: "checkout.session.expired", data: { object: session } }), { genre: "abandonne", paiementId: "pay_1", session: "cs_1" });
-  assert.deepEqual(lireEvenementStripe({ type: "charge.refunded", account: "acct_1", data: { object: { payment_intent: "pi_1", refunded: true } } }),
-    { genre: "rembourse", paiementId: null, intention: "pi_1", compte: "acct_1" });
-  assert.equal(lireEvenementStripe({ type: "charge.refunded", data: { object: { payment_intent: "pi_1", refunded: true, metadata: { paiement_id: "pay_1" } } } }).paiementId, "pay_1", "la référence de la place, quand Stripe la porte");
-  assert.equal(lireEvenementStripe({ type: "charge.refunded", data: { object: { payment_intent: "pi_1", refunded: false } } }), null, "remboursement partiel : la place reste payée");
+  // Les messages sur un remboursement disent quel paiement relire, rien d'autre : ni leur état, ni « total » ou « partiel ».
+  for (const type of ["charge.refunded", "refund.created", "refund.updated", "refund.failed"]) {
+    const lu = (o) => lireEvenementStripe({ type, account: "acct_1", data: { object: { payment_intent: "pi_1", ...o } } });
+    assert.deepEqual(lu({ refunded: false, status: "failed" }), { genre: "remboursement", paiementId: null, intention: "pi_1", compte: "acct_1" }, type);
+    assert.equal(lu({ metadata: { paiement_id: "pay_1" } }).paiementId, "pay_1", "la référence de la place, quand Stripe la porte");
+    assert.equal(lu({ payment_intent: null }), null, "sans paiement connu");
+  }
   assert.deepEqual(lireEvenementStripe({ type: "account.updated", data: { object: { id: "acct_1", charges_enabled: true, details_submitted: true } } }),
     { genre: "compte", compte: "acct_1", pret: true, dossier: true });
   assert.deepEqual(lireEvenementStripe({ type: "account.updated", data: { object: { id: "acct_1" } } }), { genre: "compte", compte: "acct_1", pret: false, dossier: false });
   for (const e of [null, {}, { type: "payment_intent.succeeded", data: { object: {} } }, { type: "account.updated" }, { type: 3, data: { object: {} } }]) {
     assert.equal(lireEvenementStripe(e), null);
   }
+});
+
+test("un remboursement chez Stripe : en attente de solde, en chemin, passé, en échec ; et ce que tous ensemble font d'une place", () => {
+  const issues = [[{ status: "pending", pending_reason: "insufficient_funds" }, "attend"], [{ status: "pending", pending_reason: "processing" }, "passe"], [{ status: "pending" }, "passe"],
+    [{ status: "succeeded" }, "passe"], [{ status: "failed", failure_reason: "insufficient_funds" }, "echoue"], [{ status: "canceled" }, "echoue"], [{ status: "requires_action" }, null], [{}, null]];
+  for (const [o, issue] of issues) assert.equal(issueRemboursement(o), issue, JSON.stringify(o));
+  const r = (amount, status, pending_reason) => ({ amount, status, pending_reason }), attente = [1500, "pending", "insufficient_funds"];
+  const bilan = (...l) => bilanRemboursements(l.map((x) => r(...x)), 1500);
+  assert.equal(bilan(), null);
+  for (const prix of [null, undefined, 0, "x"]) assert.equal(bilanRemboursements([], prix), null, "sans prix connu, rien n'est « rendu »");
+  assert.equal(bilan([1500, "succeeded"]), "rendu");
+  assert.equal(bilan([1500, "pending", "processing"]), "rendu");
+  assert.equal(bilan(attente), "attend");
+  assert.equal(bilan([1500, "failed"]), "echoue");
+  assert.equal(bilan([1500, "failed"], [1500, "succeeded"]), "rendu", "refait après un échec");
+  // En plusieurs fois : le prix entier, ou rien. Un morceau qui échoue défait l'ensemble.
+  assert.equal(bilan([500, "succeeded"]), null);
+  assert.equal(bilan([500, "succeeded"], [1000, "succeeded"]), "rendu");
+  assert.equal(bilan([500, "succeeded"], [1000, "pending", "insufficient_funds"]), "attend");
+  assert.equal(bilan([500, "succeeded"], [1000, "canceled"]), "echoue");
+  assert.equal(bilan([500, "failed"]), null, "un geste partiel qui échoue ne dit rien de la place");
 });

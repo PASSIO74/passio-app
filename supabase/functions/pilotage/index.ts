@@ -63,6 +63,7 @@ import { POLITIQUE, autoriser, resumerPolitique } from "../_shared/politique-aut
 import { BATTEMENT, AUTEUR_BATTEMENT, BATTEMENT_TOUTES_MS, contenuBattement, resumerBattement } from "../_shared/battement.js";
 import { EVT_ENVOI, TYPE_ACCUSE, ACTION_ACCUSE, DELAI_ACCUSE_MS, JUGEMENT_MAX_MS, FENETRE_RAPPELS_MS, FENETRE_APPELS_MS, UID_APPELS, NOTES_RAPPELS_MAX, NOTES_APPELS_MAX, FENETRE_NOTIFS_MS, UID_NOTIFS, NOTES_NOTIFS_MAX, PAQUET_RAPPELS, PLAFOND_PAQUET, adresseAccuse, pidNeuf, avecAccuse, bilanReception, serviceDe, pidsEnvoi, essaiDu } from "../_shared/reception.js";
 import { APPELS_ACTIFS } from "../_shared/appels.js";
+import { rendreLesPlaces } from "../_shared/stripe.js";
 
 const corsHeaders = {
   "X-Passio-Revision": REVISION,
@@ -196,7 +197,7 @@ async function veille(admin: Admin) {
   // Les signaux (pilotage_audience, 5 min) sont lus AVEC le reste : l'alerte
   // en a besoin (veille aveugle) et ne les attend pas plus que les autres.
   const t0 = Date.now();
-  const [sante, signalements, github, dispo, rapBrut, rempl, can, aud, parc] = await Promise.allSettled([lireSante(admin), lireSignalements(admin), lireGithub(), sonder(), avecDelai(rappels(admin), 20_000, { abandon: "delai" }), lireRemplissage(admin), lireCanari(admin), audience(admin, 300), lireParcoursVeille(admin)]);
+  const [sante, signalements, github, dispo, dues, rapBrut, rempl, can, aud, parc] = await Promise.allSettled([lireSante(admin), lireSignalements(admin), lireGithub(), sonder(), lirePlacesDues(admin), avecDelai(rappels(admin), 20_000, { abandon: "delai" }), lireRemplissage(admin), lireCanari(admin), audience(admin, 300), lireParcoursVeille(admin)]);
   const val = <T>(r: PromiseSettledResult<T>) => (r.status === "fulfilled" ? r.value : null);
   // Un tour coupé par la borne de 20 s est un ÉCHEC (sujet 156) : la sentinelle
   // d'`avecDelai` résout, elle ne rejette pas — sans cela, ni `rappels_echec` ni
@@ -214,7 +215,7 @@ async function veille(admin: Admin) {
   const parcoursVeille = val(parc);
   // La table de télémétrie (2026-11-21, T2) : son remplissage et la mémoire du canari entrent dans le voyant —
   // pleine, elle refuse les signaux de panne eux-mêmes, et tout ce qui est compté ci-dessus se tait.
-  const e = { sante: val(sante), signalements: val(signalements), github: val(github), aveugle: signaux && signaux.exact ? mesureAveugle(signaux) : null, parcours: parcoursVeille,
+  const e = { sante: val(sante), signalements: val(signalements), github: val(github), aveugle: signaux && signaux.exact ? mesureAveugle(signaux) : null, parcours: parcoursVeille, placesDues: val(dues),
     remplissage: val(rempl), canari: val(can) };
   // L'ALERTE D'ABORD : rien de ce qui suit (Netlify, GitHub, base) ne doit
   // pouvoir la retarder ni la faire taire.
@@ -315,6 +316,9 @@ async function veille(admin: Admin) {
   // L'essai des alertes (2026-11-07) : sans note d'envoi depuis 7 jours, rien ne
   // prouve que le téléphone sonnerait ; un essai part, de jour, et s'accuse.
   const essai = await etape(() => essayerAlertes(admin));
+  // L'argent des activités qui n'auront pas lieu (2026-12-23) : rendu ici, que le téléphone de l'organisateur
+  // ait fini ou non, que son compte existe encore ou non.
+  const remboursements = await etape(() => rembourserPlaces(admin));
   // Le battement EN DERNIER : il prouve que la veille est allée au bout, et dit
   // ce qu'elle a lu et décidé (_shared/battement.js). Son échec ne casse rien.
   const pol = resumerPolitique();
@@ -322,7 +326,7 @@ async function veille(admin: Admin) {
     // GitHub lu en partie et mémoire illisible sont des lectures manquées : le battement les dit « ko ».
     lectures: { sante, signalements, github: partielGh.length ? { status: "rejected" } : github, parcours: parc, disponibilite: dispo, rappels: rap, audience: aud,
       memoire: { status: memoire.illisible ? "rejected" : "fulfilled" }, remplissage: rempl, canari: can },
-    verdict: vt, sonne: d.sonner, gestes: { delestage, reveil, cadence, retour, canari, essai }, politique: pol, parcours: parcoursVeille,
+    verdict: vt, sonne: d.sonner, gestes: { delestage, reveil, cadence, retour, canari, essai, remboursements }, politique: pol, parcours: parcoursVeille,
     // La mesure d'échelle (2026-11-21, T3) : des NOMBRES, de quoi calibrer les taux (TAUX_VOYANT_PM).
     echelle: { ...(e.sante || {}), connectes5: connectes5(signaux) },
     revision: REVISION, dureeMs: Date.now() - t0,
@@ -395,6 +399,35 @@ async function lireRemplissage(admin: Admin) {
   }
   if (r.vivantes === null) throw new Error("remplissage de la télémétrie non mesuré (compte abandonné après " + REMPLISSAGE_DELAI_MS / 1000 + " s, ou réponse sans nombre)");
   return r;
+}
+
+// L'argent dû qui n'arrive pas : Stripe refuse depuis plus d'une heure (la veille essaie toutes les 5 minutes), ou le
+// remboursement accepté a échoué ensuite, et l'organisation n'a pas dit l'avoir rendu autrement en trois jours (un
+// mois après, c'est entre eux). Bornée : « combien », pas « lesquelles ». Sans la migration : rien n'est dû.
+const DUES_LUES_MAX = 50;
+async function lirePlacesDues(admin: Admin): Promise<number> {
+  const places = () => admin.from("event_paiements").select("id");
+  const [dues, rejetees] = await Promise.all([
+    places().eq("statut", "paye").lt("a_rendre_le", ilYa(3600e3)).limit(DUES_LUES_MAX),
+    places().eq("remboursement", "echoue").lt("remboursement_le", ilYa(3 * 864e5)).gt("remboursement_le", ilYa(30 * 864e5)).limit(DUES_LUES_MAX),
+  ]);
+  const error = dues.error || rejetees.error;
+  if (error) { if (colonneAbsente(error)) return 0; throw error; }
+  return dues.data.length + rejetees.data.length;
+}
+const colonneAbsente = (e: unknown) => ["42703", "42P01", "PGRST204", "PGRST205"].includes(String((e as { code?: string } | null)?.code || ""));
+/** Rembourse ce que la base dit devoir (_shared/stripe.js). Sans clé Stripe : rien. */
+async function rembourserPlaces(admin: Admin): Promise<Record<string, unknown>> {
+  const pol = autoriser(POLITIQUE, "rembourser_places");
+  if (!pol.ok) return { inactif: true, raison: "politique:" + pol.raison };
+  const cle = Deno.env.get("STRIPE_SECRET_KEY") || "";
+  if (!cle) return { inactif: true };
+  let r: { dues: number; rendues: number; refusees: number };
+  try { r = await rendreLesPlaces(admin, cle, { max: POLITIQUE.runbooks.rembourser_places.limites.parTour }); }
+  catch (err) { if (colonneAbsente(err)) return { raison: "migration absente" }; throw err; }
+  // Des nombres, jamais une personne ni un paiement : les refus de Stripe, eux, se lisent sous « stripe_refus ».
+  if (r.dues) console.log("places à rendre " + JSON.stringify(r));
+  return { ...r, ecrit: r.rendues > 0, raison: r.refusees ? "refuses:" + r.refusees : "rien" };
 }
 
 /** Rappels d'activité (J-3, J-1, H-2) sur les appareils des participants, appli fermée comprise. */
@@ -693,7 +726,7 @@ async function etat(admin: Admin, frais = false) {
     disponibilite: lireDisponibilite(admin), alertes: lireAlertes(admin), reglages: lireReglages(admin),
     historique: lireHistorique(admin), croissance: lireCroissance(admin), seuils: lireSeuils(admin),
     parcours: lireParcours(admin), battement: lireBattement(admin), reception: lireReception(admin),
-    relances: lireRelances(admin), fusionsArmees: lireFusionsArmees(admin),
+    relances: lireRelances(admin), fusionsArmees: lireFusionsArmees(admin), placesDues: lirePlacesDues(admin),
     remplissage: lireRemplissage(admin), canari: lireCanari(admin),
     // Le nombre seul : la liste se lit à la demande (action `connectes`).
     connectes: lireConnectesJour(admin).then(({ total, tronque, depuis }) => ({ total, tronque, depuis })),

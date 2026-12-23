@@ -531,6 +531,15 @@ export async function purgerCompte(admin, uid, options) {
   const objets = releve.objets || [];
   base.objets = objets.length;
 
+  // Les places qu'il a payées et qu'il aurait pu se faire rembourser (24 h avant) : après, il n'aura plus d'écran
+  // pour le demander (2026-12-23). La veille du pilotage rend l'argent. Un refus retient la purge — la personne
+  // recommence —, une fonction absente (migration pas appliquée) non.
+  try {
+    const pl = await admin.rpc("paiements_depart", { p_user_id: uid });
+    if (pl && pl.error && pl.error.code !== "PGRST202" && pl.error.code !== "42883") echecs.push(`paiements:depart (${pl.error.message || pl.error.code})`);
+    else if (pl && pl.data > 0) notes.push(`${pl.data} place(s) payée(s) à rembourser`);
+  } catch (e) { echecs.push(`paiements:depart (${(e && e.message) || "exception"})`); }
+
   // Son identifiant dans les activités des autres : `events.co_organizers` est un jsonb, invisible d'une
   // purge par colonne (audit du 2026-11-06, A-15). Fonction absente (lot 3 non appliqué) : on continue.
   try {

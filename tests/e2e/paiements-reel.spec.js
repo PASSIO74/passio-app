@@ -14,16 +14,23 @@
 //   ⑤ Léa lit qui a payé ; Ben, non ;
 //   ⑥ Ben annule : remboursé en entier, PUIS sa place est rendue ;
 //   ⑦ Léa annule sa sortie : la place payée est remboursée, la page de paiement ouverte est fermée ; une page
-//      ouverte ou payée PENDANT l'annulation ne prend l'argent de personne ;
-//   ⑧ à moins de 24 h, seule l'organisation rembourse ; une sortie supprimée se rembourse encore ;
-//   ⑨ trop de gestes en une minute : refusé, et l'app dit d'attendre.
+//      ouverte ou payée PENDANT l'annulation ne prend l'argent de personne ; son téléphone s'éteint avant de
+//      demander les remboursements : la base note la dette, la veille du pilotage la règle ;
+//   ⑧ à moins de 24 h, seule l'organisation rembourse — sauf si elle a changé la date ; son solde Stripe ne le
+//      couvre pas : le remboursement attend, chacun le lit, puis il part ;
+//   ⑨ qui perd sa place récupère son argent sans rien demander : Ben se désinscrit par le bouton ordinaire,
+//      Léa le retire à six heures du départ, la sortie est supprimée ; sa banque rejette le remboursement ;
+//   ⑩ trop de gestes en une minute : refusé, et l'app dit d'attendre.
 //
 // ⚠️ ELLE ÉCRIT : opt-in `PASSIO_E2E_MULTI`, et elle REFUSE toute autre cible que le staging, côté banc,
 // côté clé de service et côté page. `event_paiements` est une pièce comptable : personne n'en efface une
-// ligne, pas même la clé de service — chaque passage en laisse douze sur la copie, et c'est voulu.
+// ligne, pas même la clé de service — chaque passage en laisse une vingtaine sur la copie, et c'est voulu.
 // Fiche : docs/journal/serveur-securite-base.md, « 💳 PAIEMENTS ».
 // ═══════════════════════════════════════════════════════════════════════════
-const { test, expect } = require("@playwright/test");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+const { createClient } = require("@supabase/supabase-js");
+const { test, expect: attendre } = require("@playwright/test");
 const { cibleSupabase } = require("./cible-supabase");
 const { configAdmin } = require("./compte-e2e");
 const { signupUser } = require("./qa-helper");
@@ -31,10 +38,11 @@ const { STAGING, exigerCopie, chargerFonctionReelle, fermerReseau, brancherFonct
 const { BanqueSimulee } = require("./banque-simulee");
 
 const JOUR = 86400000;
+const expect = attendre.configure({ timeout: 20000 });   // la copie met parfois plus de cinq secondes à répondre (vu le 23/12)
 
 test("une place payée, remboursée, annulée : vraie app, vraie fonction, vraie base, deux vrais comptes", async ({ browser }, testInfo) => {
   test.skip(!process.env.PASSIO_E2E_MULTI, "écrit en base : opt-in PASSIO_E2E_MULTI, sur le staging seulement");
-  test.setTimeout(200000);   // trois essais au pire tiennent dans le job (30 min)
+  test.setTimeout(330000);   // environ quatre minutes sur la copie, quarante secondes sur une base locale
 
   const cfg = configAdmin(), cible = cibleSupabase();
   exigerCopie(cfg, cible);
@@ -98,6 +106,7 @@ test("une place payée, remboursée, annulée : vraie app, vraie fonction, vraie
     await expect(qui.page.locator("#eventDetailPage .event-detail-info-card")).toBeVisible();
   };
   const bloc = (qui) => qui.page.locator("#eventDetailPage .event-detail-info-card [data-paiement]");
+  const cloche = (qui, id) => qui.page.evaluate(async (i) => (await supa.from("notifications").select("content").eq("id", i)).data.map((n) => n.content).join(), id);
   // La fonction appelée par la vraie app, avec le jeton de la vraie session.
   const demander = (qui, corps) => qui.page.evaluate(async (c) => {
     const { data, error } = await supa.functions.invoke("paiements", { body: c });
@@ -105,22 +114,29 @@ test("une place payée, remboursée, annulée : vraie app, vraie fonction, vraie
     return { status: error.context && error.context.status, corps: error.context && await error.context.json() };
   }, corps);
   const venir = async (qui, attendu = "going") => {
-    await qui.page.evaluate(async (id) => { fusionnerEvenementsServeur((await supaLoadEvents(null, id)) || []); await setEventRsvp(id, "going"); }, eventId);
+    // Remboursé par un appel direct, sans passer par l'app : elle le croit encore inscrit.
+    await qui.page.evaluate(async (id) => { fusionnerEvenementsServeur((await supaLoadEvents(null, id)) || []); _setMyRsvpLocal(id, null); await setEventRsvp(id, "going"); }, eventId);
     expect(await inscription(qui), `${qui.nom} est inscrit·e en base`).toEqual([attendu]);
   };
-  const valider = async (orga, qui) => {
-    const r = await orga.page.evaluate(async ([e, u]) => { const x = await supa.rpc("valider_participant", { p_event_id: e, p_user_id: u, p_accepter: true }); return x.error ? x.error.message : x.data; }, [eventId, qui.uid]);
-    expect(r, `${orga.nom} valide ${qui.nom}`).toBe(true);
+  const valider = async (orga, qui, accepter = true) => {
+    const r = await orga.page.evaluate(async ([e, u, oui]) => { const x = await supa.rpc("valider_participant", { p_event_id: e, p_user_id: u, p_accepter: oui }); return x.error ? x.error.message : x.data; }, [eventId, qui.uid, accepter]);
+    expect(r, `${orga.nom} ${accepter ? "valide" : "retire"} ${qui.nom}`).toBe(true);
   };
   const changer = async (orga, champs) => {
     const r = await orga.page.evaluate(async ([e, c]) => { const x = await supa.from("events").update(c).eq("id", e).select("id"); return x.error ? x.error.message : x.data.length; }, [eventId, champs]);
     expect(r, "activité modifiée par l'organisatrice").toBe(1);
   };
+  // Le même geste venu d'ailleurs que l'app (modération, compte supprimé…) — et sans compter dans les 15 modifications
+  // par minute que la base accorde à Léa.
+  const changerSansElle = async (champs) => {
+    const r = await fetch(`${cfg.url}/rest/v1/events?id=eq.${eventId}`, { method: "PATCH", headers: { ...service, Prefer: "return=representation" }, body: JSON.stringify(champs) });
+    expect((await r.json()).length, "activité modifiée hors de l'app").toBe(1);
+  };
   const versLaBanque = async (qui, libelle, hote) => {
     await Promise.all([qui.page.waitForURL((u) => u.hostname === hote, { timeout: 30000 }), bloc(qui).getByRole("button", { name: libelle }).click()]);
     return qui.page.url();
   };
-  // Le plafond (12 gestes par minute et par compte) est éprouvé en ⑨ : ailleurs, il ne doit pas mesurer la vitesse du
+  // Le plafond (12 gestes par minute et par compte) est éprouvé en ⑩ : ailleurs, il ne doit pas mesurer la vitesse du
   // banc — ni ce qu'un passage précédent a consommé : le compteur vit en base, et ces comptes resservent.
   const oublierLesGestes = async (...qui) => {
     for (const x of qui) {
@@ -132,6 +148,12 @@ test("une place payée, remboursée, annulée : vraie app, vraie fonction, vraie
   try {
     const gestionnaire = await chargerFonctionReelle("paiements", { cfg, cible, env: { STRIPE_SECRET_KEY: banque.cle, STRIPE_WEBHOOK_SECRET: banque.secret, PASSIO_APP_URL: adresseApp } });
     const livrer = (o) => banque.livrer(URL_FN, gestionnaire, o);
+    // Ce que la veille du pilotage fait toutes les 5 minutes (`rembourserPlaces`) : le même module, la même clé de service.
+    const { rendreLesPlaces } = await import(pathToFileURL(path.join(__dirname, "../../supabase/functions/_shared/stripe.js")).href);
+    const veille = () => rendreLesPlaces(createClient(cfg.url, cfg.cle), banque.cle, { max: 50 });
+    // Ce qu'un passage coupé net a laissé « à rendre » : cette banque-ci ne le connaît pas, et la veille prend les plus
+    // anciennes d'abord — à la longue, elle ne verrait plus la nôtre.
+    await fetch(`${cfg.url}/rest/v1/event_paiements?statut=eq.paye&a_rendre_le=not.is.null`, { method: "PATCH", headers: service, body: JSON.stringify({ statut: "rembourse" }) });
     const [lea, ben] = await Promise.all([ouvrir("Léa", "Banc"), ouvrir("Ben", "Essai")]);
     await Promise.all([lea, ben].map((x) => brancherFonction(x.contexte, "paiements", gestionnaire)));
     await oublierLesGestes(lea, ben);
@@ -291,7 +313,7 @@ test("une place payée, remboursée, annulée : vraie app, vraie fonction, vraie
       const p = await derniere(), debit = banque.debits.get(p.stripe_payment_intent);
       expect([p.statut, debit.rembourse, debit.commissionRendue], "l'argent ET la commission sont rendus").toEqual(["rembourse", true, true]);
       await expect.poll(() => inscription(ben), { message: "la place est rendue en base" }).toEqual([]);
-      expect(await livrer(), "l'avis de la banque arrive après : sans effet").toEqual([200]);
+      expect(await livrer(), "les avis de la banque arrivent après : sans effet").toEqual([200, 200]);
       expect((await derniere()).rembourse_le).toBe(p.rembourse_le);
       expect(await demander(ben, { action: "rembourser", eventId }), "pas deux fois").toEqual({ status: 409, corps: { error: "aucune_place_payee" } });
       noter("⑥ fait");
@@ -356,21 +378,52 @@ test("une place payée, remboursée, annulée : vraie app, vraie fonction, vraie
       await livrer();
       const rendue = await derniere(), debit = banque.debits.get(rendue.stripe_payment_intent);
       expect([rendue.statut, debit.rembourse, debit.commissionRendue], "rendu d'office, commission comprise").toEqual(["rembourse", true, true]);
-      expect(await livrer(), "l'avis de remboursement qui suit : sans effet").toEqual([200]);
+      expect(await livrer(), "les avis de remboursement qui suivent : sans effet").toEqual([200, 200]);
       expect((await derniere()).rembourse_le).toBe(rendue.rembourse_le);
       await changer(lea, { status: "active" });
 
       // Léa rend l'argent depuis son espace Stripe, et l'avis « remboursé » arrive avant l'avis « payé ».
       const vite = await demander(ben, { action: "payer", eventId });
       banque.rembourser(banque.payer([...banque.pages.values()].find((x) => x.url === vite.corps.url).id).payment_intent);
-      expect(await livrer({ aLEnvers: true })).toEqual([200, 200]);
+      expect(await livrer({ aLEnvers: true })).toEqual([200, 200, 200]);
       expect((await derniere()).statut, "remboursée, pas payée pour toujours").toBe("rembourse");
+
+      // L'activité est annulée et aucun téléphone ne demande le remboursement. Réactivée aussitôt, elle ne doit rien.
+      await payerEncore();
+      expect((await derniere()).a_rendre_le).toBeNull();
+      await changerSansElle({ status: "cancelled" });
+      expect(Date.parse((await derniere()).a_rendre_le), "la base note la dette").toBeGreaterThan(t0);
+      await changerSansElle({ status: "active" });
+      expect((await derniere()).a_rendre_le).toBeNull();
+      await veille();
+      expect((await derniere()).statut, "réactivée à temps : la place reste payée").toBe("paye");
+      await changerSansElle({ status: "cancelled" });
+      await veille();
+      const reglee = await derniere(), rendu = banque.debits.get(reglee.stripe_payment_intent);
+      expect([reglee.statut, rendu.rembourse, rendu.commissionRendue], "rendue par la veille, commission comprise").toEqual(["rembourse", true, true]);
+      expect(await livrer()).toEqual([200, 200]);
+      await changerSansElle({ status: "active" });
       noter("⑦ fait");
     });
 
-    await test.step("⑧ à moins de 24 h, seule l'organisation rembourse ; une sortie supprimée se rembourse encore", async () => {
+    const dans = (heures) => ({ date_at: new Date(Date.now() + heures * 3600000).toISOString(), end_at: new Date(Date.now() + (heures + 2) * 3600000).toISOString() });
+    await test.step("⑧ à moins de 24 h, seule l'organisation rembourse — sauf si elle a changé la date", async () => {
+      // Payée pour dans cinq jours, avancée à ce soir : Ben n'a pas payé pour ça.
       await payerEncore();
-      await changer(lea, { date_at: new Date(Date.now() + 6 * 3600000).toISOString(), end_at: new Date(Date.now() + 8 * 3600000).toISOString() });
+      await changer(lea, dans(6));
+      await voirFiche(ben);
+      await expect(bloc(ben)).toContainText("L'organisateur a changé la date. Remboursable en entier jusqu'au");
+      // La sortie commence dans six heures, mais il garde les quatre jours qu'il avait pour changer d'avis.
+      expect(Math.round((Date.parse((await derniere()).recours_jusqu_au) - Date.now()) / 3600000)).toBe(96);
+      expect(await cloche(ben, "n_pi_payd_" + (await derniere()).id), "la base l'a prévenu elle-même").toContain("tu peux te faire rembourser ta place");
+      expect(await demander(ben, { action: "rembourser", eventId })).toEqual({ status: 200, corps: { ok: true } });
+      expect((await derniere()).statut).toBe("rembourse");
+      expect(await inscription(ben), "remboursé, il ne garde pas sa place, même sans l'app").toEqual([]);
+
+      // Payée pour ce soir, en le sachant : trop tard pour changer d'avis.
+      await venir(ben);
+      await valider(lea, ben);
+      await payerEncore();
       await voirFiche(ben);
       await expect(bloc(ben)).toContainText("seul l'organisateur peut te rembourser");
       expect(await demander(ben, { action: "rembourser", eventId })).toEqual({ status: 409, corps: { error: "delai_depasse" } });
@@ -378,26 +431,104 @@ test("une place payée, remboursée, annulée : vraie app, vraie fonction, vraie
       expect(await demander(lea, { action: "rembourser_place", eventId, userId: ben.uid }), "banque en panne : rien n'est dit remboursé").toEqual({ status: 502, corps: { error: "stripe_indisponible" } });
       expect((await derniere()).statut).toBe("paye");
       banque.enPanne = false;
-      expect(await demander(lea, { action: "rembourser_place", eventId, userId: ben.uid })).toEqual({ status: 200, corps: { ok: true } });
-      expect((await derniere()).statut).toBe("rembourse");
-
-      await changer(lea, { date_at: new Date(Date.now() + 5 * JOUR).toISOString(), end_at: new Date(Date.now() + 5 * JOUR + 7200000).toISOString() });
-      await payerEncore({ crueAbandonnee: true });
-      const r = await fetch(`${cfg.url}/rest/v1/events?id=eq.${eventId}`, { method: "DELETE", headers: service });
-      expect(r.ok).toBe(true);
-      expect(await demander(ben, { action: "rembourser", eventId }), "la pièce comptable survit à la sortie").toEqual({ status: 200, corps: { ok: true } });
-      expect((await derniere()).statut).toBe("rembourse");
+      // Le solde Stripe de Léa ne couvre pas ce remboursement : la banque le garde. Ses encaissements arrivent, il part.
+      banque.soldeVide = true;
+      expect(await demander(lea, { action: "rembourser_place", eventId, userId: ben.uid })).toEqual({ status: 200, corps: { ok: true, attend: true } });
+      expect(await livrer()).toEqual([200, 200]);
+      const garde = await derniere();
+      expect([garde.statut, garde.remboursement]).toEqual(["rembourse", "attend"]);
+      await voirFiche(ben);
+      await expect(bloc(ben)).toContainText("Remboursement demandé");
+      expect(await cloche(ben, "n_pi_pay_" + garde.id)).toContain("est demandé");
+      expect(await cloche(lea, "n_pi_paya_" + eventId)).toContain("ton solde Stripe disponible ne les couvre pas encore");
+      banque.approvisionner();
+      expect(await livrer()).toEqual([200]);
+      expect(await derniere()).toMatchObject({ id: garde.id, statut: "rembourse", rembourse_le: garde.rembourse_le, remboursement: null });
+      expect(await cloche(ben, "n_pi_pay_" + garde.id)).toContain("est remboursée en entier");
       noter("⑧ fait");
     });
 
-    await test.step("⑨ trop de gestes en une minute : refusé, et l'app dit d'attendre", async () => {
+    await test.step("⑨ qui perd sa place récupère son argent sans rien demander", async () => {
+      // La base note la dette ; Ben le lit ; la veille la règle, commission comprise ; sa cloche le lui dit.
+      const rendueSeule = async (pourquoi) => {
+        expect((await derniere()).a_rendre_le, `${pourquoi} : la base note la dette`).toBeTruthy();
+        await voirFiche(ben);
+        await expect(bloc(ben)).toContainText("Remboursement en cours");
+        await veille();
+        const p = await derniere(), debit = banque.debits.get(p.stripe_payment_intent);
+        expect([p.statut, debit.rembourse, debit.commissionRendue], pourquoi).toEqual(["rembourse", true, true]);
+        expect(await livrer()).toEqual([200, 200]);
+        const [avis] = await ben.page.evaluate(async (id) => (await supa.from("notifications").select("content, kind, seen").eq("id", id)).data, "n_pi_pay_" + p.id);
+        expect(avis, pourquoi).toMatchObject({ kind: "event_update", seen: false, content: expect.stringContaining("Sortie vélo payante e2e » est remboursée en entier") });
+      };
+      // Il se désinscrit par le bouton ordinaire, cinq jours avant.
+      await changerSansElle(dans(5 * 24));
+      await payerEncore();
+      await ben.page.evaluate((id) => setEventRsvp(id, null), eventId);
+      expect(await inscription(ben)).toEqual([]);
+      await rendueSeule("désinscrit à temps");
+
+      // Il se ravise, et Léa le valide avant que l'argent soit parti : ce qu'il a payé vaut encore.
+      await venir(ben);
+      await valider(lea, ben);
+      await payerEncore();
+      await ben.page.evaluate((id) => setEventRsvp(id, null), eventId);
+      expect((await derniere()).a_rendre_le).toBeTruthy();
+      await venir(ben);
+      await valider(lea, ben);
+      expect([(await derniere()).statut, (await derniere()).a_rendre_le]).toEqual(["paye", null]);
+      expect(await demander(ben, { action: "rembourser", eventId })).toEqual({ status: 200, corps: { ok: true } });
+
+      // Léa le retire à six heures du départ : lui ne pouvait plus rien demander. Sa banque rejette le remboursement :
+      // chacun le lit, et Léa note qu'elle l'a rendu autrement.
+      await changerSansElle(dans(6));
+      await venir(ben);
+      await valider(lea, ben);
+      await payerEncore();
+      await valider(lea, ben, false);
+      expect(await inscription(ben)).toEqual([]);
+      await rendueSeule("retiré par l'organisation");
+      const rejete = await derniere();
+      const tard = { id: "evt_tard", type: "charge.refunded", account: compteLea, data: { object: { payment_intent: rejete.stripe_payment_intent, refunded: true } } };
+      banque.rejeter(rejete.stripe_payment_intent);
+      expect(await livrer()).toEqual([200]);
+      expect((await gestionnaire(banque.message(URL_FN, tard))).status, "un « remboursé » en retard ne l'efface pas").toBe(200);
+      expect(await derniere()).toMatchObject({ id: rejete.id, statut: "paye", remboursement: "echoue" });
+      await voirFiche(ben);
+      await expect(bloc(ben)).toContainText("Remboursement non abouti");
+      expect(await demander(ben, { action: "rembourser", eventId })).toEqual({ status: 409, corps: { error: "remboursement_echoue" } });
+      await voirFiche(lea);
+      await bloc(lea).getByRole("button", { name: "Voir les paiements" }).click();
+      await lea.page.locator("#paiementRecettesListe").getByRole("button", { name: "Je l'ai remboursé" }).click();
+      await attendreMessage(lea, "C'est noté — la personne est prévenue");
+      expect(await derniere()).toMatchObject({ id: rejete.id, statut: "rembourse", remboursement: "autrement" });
+      expect(await cloche(ben, "n_pi_pay_" + rejete.id)).toContain("L’organisation indique t’avoir remboursé autrement");
+      expect(await cloche(lea, "n_pi_payo_" + rejete.id)).toContain("Rends-le à la personne autrement");
+
+      // Une autre sortie, supprimée sans un geste de plus : la pièce comptable lui survit.
+      const [ancienne, autre] = [eventId, "evpay2_" + Date.now().toString(36)];
+      expect(await lea.page.evaluate(async ([id, jour]) => (await supaPublishEvent({ id, title: "Sortie vélo payante e2e (2)", passion: "musique", city: "Annecy", emoji: "🎵", date: Date.now() + 5 * jour, price: 15 })) && await supaJoinEvent(id) !== false, [autre, JOUR])).toBe(true);
+      eventId = autre;
+      await fetch(`${cfg.url}/rest/v1/events?id=eq.${ancienne}`, { method: "DELETE", headers: service });
+      await venir(ben);
+      await valider(lea, ben);
+      await payerEncore({ crueAbandonnee: true });
+      const r = await fetch(`${cfg.url}/rest/v1/events?id=eq.${eventId}`, { method: "DELETE", headers: service });
+      expect(r.ok).toBe(true);
+      expect((await derniere()).a_rendre_le, "supprimée avant son début : la base note la dette").toBeTruthy();
+      expect(await demander(ben, { action: "rembourser", eventId }), "sans attendre la veille").toEqual({ status: 200, corps: { ok: true } });
+      expect((await derniere()).statut).toBe("rembourse");
+      noter("⑨ fait");
+    });
+
+    await test.step("⑩ trop de gestes en une minute : refusé, et l'app dit d'attendre", async () => {
       await oublierLesGestes(lea);
       const statuts = [];
       for (let i = 0; i < 13; i++) statuts.push((await demander(lea, { action: "compte" })).status);
       expect(statuts, "douze passent, le treizième est refusé").toEqual([...Array(12).fill(200), 429]);
       await lea.page.evaluate(() => { window.__messages.length = 0; return PassioPaiements.activerCompte(); });
       await attendreMessage(lea, "Trop de tentatives — réessaie dans un instant");
-      noter("⑨ fait");
+      noter("⑩ fait");
     });
   } finally {
     const effacer = (chemin) => fetch(cfg.url + "/rest/v1/" + chemin, { method: "DELETE", headers: { ...service, Prefer: "return=minimal" } }).catch(() => null);

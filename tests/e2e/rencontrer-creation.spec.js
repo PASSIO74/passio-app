@@ -227,6 +227,26 @@ test.describe("Rencontrer — créer, modifier, gérer une activité", () => {
     } finally { await ctx.close(); }
   });
 
+  test("④ bis — une sortie payée qui a eu lieu ne se redate pas : le motif est dit, et la date d'avant revient", async ({ browser }) => {
+    const srv = serveur(), hier = Date.now() - 86400000;
+    activite(srv, "evt_cre_4b", { date_at: iso(hier), end_at: iso(hier + 7200000), price: 15 });
+    // Miroir de `paiements_activite_deplacee` (migration_paiements_a_rendre_2026-12-23).
+    srv.avant = (req, url, m, body) => (m === "PATCH" && /\/rest\/v1\/events$/.test(url.pathname) && body && body.date_at && Date.parse(body.date_at) > Date.now())
+      ? json(400, { code: "P0001", message: "activite_payee_passee" }) : null;
+    const { ctx, page } = await compte(browser, srv);
+    try {
+      await charger(page, "evt_cre_4b");
+      const avant = await page.evaluate(() => _findCanonicalEvent("evt_cre_4b").date);
+      await page.evaluate(() => openCreateEvent("evt_cre_4b"));
+      await poser(page, "evDate", new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10));
+      await raz(page);
+      await page.evaluate(() => submitEvent("evt_cre_4b"));
+      await finiDePublier(page);
+      expect(await msgs(page)).toContain("Des places ont été payées pour cette sortie : crée une nouvelle activité pour la refaire");
+      expect(await page.evaluate(() => _findCanonicalEvent("evt_cre_4b").date), "l'écran ne montre pas une date que la base n'a pas").toBe(avant);
+    } finally { await ctx.close(); }
+  });
+
   test("⑤ n° 220 — sur l'appareil de création, une diffusion refusée se dit : à l'annulation comme à la modification", async ({ browser }) => {
     const srv = serveur();
     const { ctx, page } = await compte(browser, srv);

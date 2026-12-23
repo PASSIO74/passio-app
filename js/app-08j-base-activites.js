@@ -99,7 +99,7 @@ function _passionEvenementRefusee(event) {
 // un plafond, réseau présent. Le contrat booléen est GARDÉ (des appelants et des
 // bancs le lisent) ; le motif est posé à côté, par activité :
 // `window._evDernierRefus = { id, motif }`, remis à null à chaque appel.
-// Motifs : reseau · session · plafond · passion · coorganisation · droit ·
+// Motifs : reseau · session · plafond · passion · coorganisation · payee · droit ·
 // identifiant · contenu · introuvable (édition, 0 ligne) · compte · inconnu.
 // ⚠️ La barrière « compte en cours de suppression » lève le MÊME 42501 qu'un refus
 // de policy (migration_barriere_suppression) : les deux se lisent « droit ».
@@ -110,6 +110,7 @@ function _motifRefusEvenement(error) {
   var msg = String(error.message || "") + " " + String(error.details || "");
   if (code === "PGRST301" || /JWT/.test(msg)) return "session";
   if (/coorganisation_suspendue/.test(msg)) return "coorganisation";
+  if (/activite_payee_passee/.test(msg)) return "payee";
   if (code === "PT429" || /rate limit|trop de données écrites|table pleine/i.test(msg)) return "plafond";
   if (code === "23503" && /passion/i.test(msg)) return "passion";
   if (code === "42501") return "droit";

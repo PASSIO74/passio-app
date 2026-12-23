@@ -124,6 +124,7 @@ class Requete {
   order(colonne, { ascending = true } = {}) { this.ordres.push([colonne, ascending]); return this; }
   limit(n) { this.plafond = n; return this; }
   range(de, a) { this.plage = [de, a]; return this; }
+  maybeSingle() { this.unique = true; return this; }
   then(ok, ko) { return this._executer().then(ok, ko); }
 
   async _executer() {
@@ -173,7 +174,9 @@ class Requete {
     if (this.plage) lues = lues.slice(this.plage[0], this.plage[1] + 1);
     // max-rows du projet : PostgREST ne rend jamais plus, quoi que demande `.limit()`.
     lues = lues.slice(0, Math.min(this.plafond ?? Infinity, base.maxLignes));
-    return { data: lues.map((l) => projeter(l, this.colonnes)), error: null, count: this.options.count ? total : null };
+    if (this.unique && lues.length > 1) return { data: null, error: { code: "PGRST116", message: "JSON object requested, multiple (or no) rows returned" }, count: null };
+    const rendues = lues.map((l) => projeter(l, this.colonnes));
+    return { data: this.unique ? rendues[0] ?? null : rendues, error: null, count: this.options.count ? total : null };
   }
 }
 

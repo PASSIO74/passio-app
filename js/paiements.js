@@ -98,7 +98,8 @@
 
   // ── Le serveur ───────────────────────────────────────────────────────────
   // Rend { ok, data } ou { ok: false, code } — `code` est le motif FERMÉ du serveur
-  // (`delai_depasse`, `deja_paye`…), « reseau » si rien n'est revenu.
+  // (`delai_depasse`, `deja_paye`…), « reseau » si rien n'est revenu. `attente` : les secondes
+  // que le serveur demande de laisser passer (`plafond`) ; `jusqua` : la date qu'il oppose (`recours_ouvert`).
   function appeler(corps) {
     if (!pret()) return Promise.resolve({ ok: false, code: "indisponible" });
     var p;
@@ -109,7 +110,7 @@
       if (ctx && typeof ctx.json === "function") {
         if (ctx.status === 404) noterAbsente();
         return Promise.resolve().then(function () { return ctx.json(); }).then(function (j) {
-          return { ok: false, code: (j && typeof j.error === "string") ? j.error : "refus", status: ctx.status };
+          return { ok: false, code: (j && typeof j.error === "string") ? j.error : "refus", status: ctx.status, attente: Number(j && j.retry_after_s) || 0, jusqua: j && j.jusqua };
         }, function () { return { ok: false, code: "refus", status: ctx.status }; });
       }
       return { ok: false, code: "reseau" };
@@ -163,13 +164,25 @@
     confirmation_en_cours: "Un paiement est en cours de confirmation — patiente une minute",
     activite_fermee: "Cette activité n'accepte plus de paiement",
     organisateur_sans_compte: "L'organisation n'encaisse pas encore dans l'app",
-    delai_depasse: "À moins de 24 h du début, seul l'organisateur peut te rembourser",
+    delai_depasse: "Le délai est passé : seul l'organisateur peut te rembourser",
+    remboursement_echoue: "Ce remboursement n'a pas abouti — vois avec l'organisateur",
     aucune_place_payee: "Aucune place payée à rembourser",
     paiements_inactifs: "Les paiements ne sont pas encore ouverts",
     plafond: "Trop de tentatives — réessaie dans un instant",
+    prix_change: "Le prix vient de changer — relis-le avant de payer",
   };
+  function motif(r, defaut) {
+    // Le plafond d'une heure : « dans un instant » ferait réessayer pour rien.
+    if (r && r.code === "plafond" && r.attente > 90) return "Trop de tentatives — réessaie dans " + Math.ceil(r.attente / 60) + " minutes";
+    if (r && r.code === "recours_ouvert") return "Tu viens de changer la date : ceux qui ont payé peuvent se faire rembourser jusqu'au " + quand(r.jusqua) + ". Tu pourras la supprimer ensuite";
+    return MESSAGES[r && r.code] || defaut;
+  }
+  // « samedi 27 décembre à 14:00 », à l'heure de l'appareil.
+  function quand(iso) {
+    try { return new Date(iso).toLocaleString("fr-FR", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }); } catch (e) { return ""; }
+  }
   function direRefus(r, defaut) {
-    dire("⚠️ " + (MESSAGES[r && r.code] || defaut || "Paiement indisponible — réessaie"), "warning");
+    dire("⚠️ " + motif(r, defaut || "Paiement indisponible — réessaie"), "warning");
   }
 
   // On ne quitte l'app que vers Stripe : l'adresse vient du serveur, elle est vérifiée quand même.
@@ -209,7 +222,7 @@
         liberer();
         oublier(id);
         if (!r.ok) { direRefus(r, "Remboursement non enregistré — réessaie"); decorer(); return; }
-        dire("Place remboursée — le virement arrive sous 5 à 10 jours");
+        dire(r.data.attend ? "Remboursement demandé — il partira dès que le compte Stripe de l'organisateur le permettra" : "Place remboursée — le virement arrive sous 5 à 10 jours");
         // La place est rendue APRÈS le remboursement, jamais avant : un retrait sans remboursement serait une perte.
         try { if (typeof setEventRsvp === "function" && typeof myRsvp === "function" && myRsvp(id)) setEventRsvp(id, null); } catch (e) { fail("retrait", e); }
         decorer();
@@ -232,7 +245,7 @@
   function apresAnnulation(id) {
     var ev = activite(id);
     if (!pret() || !payante(ev)) return Promise.resolve({ bloque: false });
-    var tours = 0;
+    var tours = 0, attendent = 0;
     function lot() {
       return appeler({ action: "rembourser_tous", eventId: id }).then(function (r) {
         oublier(id);
@@ -242,16 +255,26 @@
           direRefus(r, "Remboursements non lancés — ouvre « Paiements » dans Gérer l'activité");
           return { bloque: true };
         }
+        attendent += Number(r.data.attendent) || 0;
         if (r.data.reste && r.data.echecs === 0 && ++tours < 20) return lot();
         if (r.data.echecs) {
           dire("⚠️ " + r.data.echecs + " remboursement" + (r.data.echecs > 1 ? "s n'ont" : " n'a") + " pas abouti — ouvre « Paiements » dans Gérer l'activité", "warning");
           return { bloque: true };
         }
-        if (r.data.rembourses || tours) dire("Les places payées sont remboursées");
+        if (r.data.rembourses || tours) dire(attendent ? "Remboursements demandés — ils partiront dès que ton solde Stripe les couvrira" : "Les places payées sont remboursées");
         return { bloque: false };
       });
     }
     return lot();
+  }
+
+  // Ce que la confirmation d'une annulation ou d'une suppression ajoute : l'argent part avec. Rien pour une sortie
+  // qu'on supprime après coup — elle a eu lieu, ses places restent payées.
+  function avertissement(id, suppression) {
+    var ev = activite(id);
+    if (!affichable() || !payante(ev) || !(service.etat && service.etat.actif)) return "";
+    if (suppression && Number(ev.date) <= Date.now() && ev.status !== "cancelled") return "";
+    return " Les places déjà payées seront remboursées.";
   }
 
   // ── Décoration ───────────────────────────────────────────────────────────
@@ -284,6 +307,13 @@
     return n;
   }
 
+  function nonAbouti() {
+    var b = bloc("non-abouti");
+    b.appendChild(titre("Remboursement non abouti"));
+    b.appendChild(note("L'argent est chez l'organisateur. Vois avec lui comment te le rendre."));
+    return b;
+  }
+
   // Ce que la fiche montre, selon l'état rendu par le serveur. `null` = rien.
   function blocFiche(id, e) {
     if (!e || !e.actif) return null;
@@ -303,14 +333,37 @@
       return b;
     }
     if (e.maPlace === "paye") {
+      // La base a noté qu'on te doit cet argent (activité annulée, participation retirée, départ à temps) :
+      // rien à demander, la surveillance le rend dans les minutes qui suivent.
+      if (e.aRendreDepuis) {
+        b = bloc("a-rendre");
+        b.appendChild(titre("Remboursement en cours"));
+        b.appendChild(note(Date.now() - Date.parse(e.aRendreDepuis) > 3600 * 1000
+          ? "Il n'est pas encore passé. Il est retenté automatiquement : tu n'as rien à faire."
+          : "Ta place t'est remboursée en entier, sans rien faire. Compte 5 à 10 jours pour voir l'argent sur ton compte."));
+        return b;
+      }
+      if (e.nonAbouti) return nonAbouti();
       b = bloc("payee");
       b.appendChild(titre("✓ Place payée"));
       if (e.remboursable) {
-        b.appendChild(note("Remboursable en entier jusqu'à 24 h avant le début."));
+        b.appendChild(note((e.deplacee ? "L'organisateur a changé la date. " : "") + "Remboursable en entier" + (e.jusqua ? " jusqu'au " + quand(e.jusqua) : "") + "."));
         b.appendChild(bouton("Annuler et être remboursé", "btn ghost block", function (x) { rembourser(id, x); }));
       } else {
-        b.appendChild(note("À moins de 24 h du début, seul l'organisateur peut te rembourser."));
+        b.appendChild(note("Le délai est passé : seul l'organisateur peut te rembourser."));
       }
+      return b;
+    }
+    // Remboursée (par l'organisation, ou d'office quand l'activité est annulée) : la fiche le dit. Une place
+    // payée qui disparaît sans un mot, c'est un argent qu'on croit perdu.
+    if (e.rembourseLe && !e.maPlace) {
+      if (e.remboursement === "echoue") return nonAbouti();
+      b = bloc("remboursee");
+      b.appendChild(titre(e.remboursement === "attend" ? "Remboursement demandé" : "✓ Place remboursée"));
+      b.appendChild(note(e.remboursement === "attend" ? "L'argent partira dès que le compte Stripe de l'organisateur le permettra. On te préviendra."
+        : e.remboursement === "autrement" ? "L'organisateur indique te l'avoir remboursée autrement que par carte. Si ce n'est pas le cas, écris-lui."
+          : "Le virement arrive sous 5 à 10 jours sur la carte qui a payé."));
+      if (e.peutPayer) b.appendChild(bouton("Payer de nouveau · " + euros(e.centimes), "btn ghost block", function (x) { payer(id, x); }));
       return b;
     }
     if (!e.payable) return null;
@@ -414,7 +467,7 @@
       var liste = document.getElementById("paiementRecettesListe");
       var pied = document.getElementById("paiementRecettesPied");
       if (!tete || !liste || !pied) return;
-      if (!r.ok) { tete.textContent = MESSAGES[r.code] || "Lecture impossible — réessaie"; return; }
+      if (!r.ok) { tete.textContent = motif(r, "Lecture impossible — réessaie"); return; }
       var d = r.data, places = Array.isArray(d.places) ? d.places : [];
       var payees = places.filter(function (p) { return p.statut === "paye"; });
       tete.textContent = payees.length
@@ -426,21 +479,33 @@
         var qui = noeud("div", null, p.nom || "Participant");
         qui.style.cssText = "font-size:14px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
         ligne.appendChild(qui);
-        if (p.statut === "paye") {
+        // L'argent n'est pas encore parti, ou il est revenu : ce qu'il reste à faire se lit sous la ligne.
+        var echoue = p.remboursement === "echoue";
+        var suite = echoue ? "Remboursement non abouti : l'argent est sur ton compte Stripe. Rends-le à la personne autrement."
+          : p.remboursement === "attend" ? "En attente : ton solde Stripe disponible ne couvre pas encore ce remboursement. Il partira avec tes prochains encaissements, ou dès que tu ajoutes de l'argent."
+            : p.aRendre ? "Remboursement en cours : il part dès que ton compte Stripe le permet." : "";
+        if (suite) {
+          ligne.style.flexWrap = "wrap";
+          var alerte = note(suite);
+          alerte.style.cssText += "flex-basis:100%;order:3;";
+          ligne.appendChild(alerte);
+        }
+        if (p.statut === "paye" || echoue) {
           var droite = noeud("div");
           droite.style.cssText = "display:flex;align-items:center;gap:8px;flex-shrink:0;";
           droite.appendChild(note(euros(p.centimes)));
-          droite.appendChild(bouton("Rembourser", "btn ghost", function (x) {
+          // Non abouti : le même remboursement échouerait encore. Reste à dire que c'est réglé — la personne en est prévenue.
+          droite.appendChild(bouton(echoue ? "Je l'ai remboursé" : "Rembourser", "btn ghost", function (x) {
             var liberer = occuper(x, "…");
-            appeler({ action: "rembourser_place", eventId: id, userId: p.userId }).then(function (v) {
+            appeler({ action: echoue ? "rembourse_autrement" : "rembourser_place", eventId: id, userId: p.userId }).then(function (v) {
               if (!v.ok) { liberer(); direRefus(v, "Remboursement non enregistré — réessaie"); return; }
-              dire("Place remboursée");
+              dire(echoue ? "C'est noté — la personne est prévenue" : v.data.attend ? "Remboursement demandé — il partira dès que ton solde Stripe le couvrira" : "Place remboursée");
               ouvrirRecettes(id);
             });
           }));
           ligne.appendChild(droite);
         } else {
-          ligne.appendChild(note("Remboursée"));
+          ligne.appendChild(note(p.remboursement === "autrement" ? "Remboursée autrement" : "Remboursée"));
         }
         liste.appendChild(ligne);
       });
@@ -498,6 +563,8 @@
     (function relire() {
       lireEtat(id, true).then(function (e) {
         if (e && e.maPlace === "paye") { dire("Paiement reçu — ta place est payée ✓"); decorer(); return; }
+        // Annulée, supprimée, ou participation retirée pendant qu'on payait : le serveur a rendu l'argent d'office.
+        if (e && e.rembourseLe && !e.maPlace) { dire("Trop tard pour cette activité — ta place t'est remboursée en entier", "warning"); decorer(); return; }
         if (tour < ATTENTE_WEBHOOK.length) { setTimeout(relire, ATTENTE_WEBHOOK[tour++]); return; }
         dire("Paiement en cours de confirmation — ta place s'affichera payée dans un instant");
         decorer();
@@ -528,6 +595,7 @@
     rembourser: rembourser,
     activerCompte: activerCompte,
     apresAnnulation: apresAnnulation,
+    avertissement: avertissement,
     ouvrirRecettes: ouvrirRecettes,
     decorer: decorer,
     // Pour les bancs : repartir d'un cache vide.

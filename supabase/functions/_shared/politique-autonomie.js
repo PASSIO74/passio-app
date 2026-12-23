@@ -125,6 +125,15 @@ export const POLITIQUE = Object.freeze({
       verification: "la marque `rappel_activite` existe ; un second tour ne renvoie rien", retour: "aucun nécessaire : un rappel ne modifie aucune donnée de l'utilisateur",
       escalade: "panne : marque `rappels_echec` (analytics_events)", appliquePar: "supabase/functions/_shared/rappels.js (envoyerRappels)",
     }),
+    rembourser_places: rb({
+      libelle: "Rendre l'argent d'une activité qui n'aura pas lieu", circuit: "A", autonome: true,
+      symptome: "une place payée porte `a_rendre_le` : activité annulée, supprimée avant son début, ou compte supprimé 24 h avant — marque posée par la BASE, jamais par un client",
+      action: "remboursement intégral chez Stripe, commission de PASSIO comprise, sur le compte de l'organisateur",
+      preconditions: ["clé Stripe posée", "place au statut « paye »", "marque `a_rendre_le` posée"], limites: { parTour: 10 },
+      verification: "la place passe à `rembourse` ; Stripe refuse un second remboursement (`charge_already_refunded`)",
+      retour: "aucun : un remboursement ne se reprend pas — d'où la marque posée par la base seule",
+      escalade: "refusé depuis plus d'une heure : ligne « À faire »", appliquePar: "supabase/functions/_shared/stripe.js (rendreLesPlaces)",
+    }),
     essai_alertes: rb({
       libelle: "Essayer les alertes du pilote quand rien ne les a prouvées depuis 7 jours", circuit: "A", autonome: true,
       symptome: "aucune note d'envoi du pilote depuis 7 jours : rien ne prouve que le téléphone sonnerait",

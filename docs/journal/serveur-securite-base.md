@@ -2690,6 +2690,8 @@ aucune clé Stripe). Mise en service, pas à pas : `docs/PAIEMENTS_STRIPE.md`.
 | Pièce | Rôle |
 |---|---|
 | `migrations/migration_paiements_stripe_2026-12-21.sql` | `paiement_comptes`, `event_paiements`, `paiement_contexte(text,text)` — rien d'existant n'est modifié |
+| `migrations/migration_paiements_a_rendre_2026-12-23.sql` | `recours_jusqu_au`, `a_rendre_le`, `remboursement` sur chaque place, tenus par sept déclencheurs (`events`, `accords`, `event_paiements`) et `paiements_depart(text)` : la BASE dit quelles places se rendent, et l'annonce |
+| `supabase/functions/_shared/stripe.js` | parler à Stripe : l'appel, fermer une page, rembourser une place, rendre les places dues (commun à `paiements` et à la veille de `pilotage`) |
 | `supabase/functions/_shared/paiements.js` | la logique PURE : prix → centimes, commission, fenêtres, signature du webhook, liste fermée des événements Stripe |
 | `supabase/functions/paiements/index.ts` | les deux portes : webhook Stripe (signature) et app (JWT) |
 | `js/paiements.js` | le client : DÉCORE la fiche, « Gérer l'activité » et le formulaire de création |
@@ -2738,6 +2740,58 @@ aucune clé Stripe). Mise en service, pas à pas : `docs/PAIEMENTS_STRIPE.md`.
   rien** : l'organisateur la lit dans son tableau de bord, et un débit d'un euro qui la porte, puis remboursé, faisait
   passer pour rendue une place dont il gardait l'argent (trouvé par la contre-revue). Une place payée ne se rembourse
   que par SON paiement ; pas encore payée, c'est Stripe qui dit si ce paiement est celui de notre page.
+- **L'argent d'une place perdue se rend tout seul** (2026-12-23). C'était un téléphone qui demandait les
+  remboursements. Que l'organisateur supprime son COMPTE, que l'app se ferme au milieu, qu'il RETIRE la veille quelqu'un
+  qui a payé, que la personne se désinscrive par le bouton ordinaire : l'argent restait chez lui. La BASE marque
+  désormais la place (`a_rendre_le`), quel que soit le chemin — activité annulée, ou supprimée avant d'avoir eu lieu ;
+  personne retirée ou bloquée par l'organisation avant le début ; personne partie d'elle-même, à temps. Le point
+  d'accroche est l'**accord** (`rencontres_prive.accords`) : on ne paie qu'avec lui, toute perte de place l'efface, et
+  le retrouver avant que l'argent soit parti rend la place. La veille du pilotage rembourse (10 par passage, toutes les
+  5 minutes, geste `rembourser_places` de la politique). Refusée par Stripe depuis plus d'une heure : une ligne
+  « À faire ». Qui supprime son compte suit la même règle (`paiements_depart`).
+- **La règle du participant est UNE date, tenue par la base** : `recours_jusqu_au`, 24 h avant le début. Quand
+  l'organisation change la date après qu'il a payé :
+  - **un délai ouvert ne se referme jamais**, une semaine au plus. Sans cela, ramener une sortie à « dans une minute »
+    gardait l'argent de qui n'ouvre pas l'app tous les jours ; et repousser d'un mois, puis revenir la veille à la date
+    payée, gardait celui de qui croyait la sortie dans un mois (trouvé par la contre-revue) ;
+  - **repoussée** d'une heure ou plus : 24 h pour réagir, jusqu'au nouveau début au plus (sinon on y va, puis on se fait
+    rembourser) ;
+  - **avancée** d'une heure ou plus : 24 h, même après le nouveau début, on a pu la manquer ;
+  - l'écart se mesure depuis la dernière date ANNONCÉE (`annoncee_le`, au départ celle qu'il a payée) : deux petits
+    décalages en font un grand, et corriger l'heure de dix minutes le dernier jour ne rouvre pas un vieux report.
+
+  La base le lui dit elle-même, avec la date limite (`n_pi_payd_<place>`), que l'app de l'organisateur prévienne ou non.
+  La fonction Edge LIT la règle dans `paiement_contexte`, les déclencheurs la suivent, la fiche la dit (« Remboursable en
+  entier jusqu'au… »).
+- ⚠️ **Une place payée vaut pour UNE sortie** (2026-12-23) : l'app appelle `rembourser_tous` avant de SUPPRIMER une
+  activité, et ranger une sortie passée remboursait tous ceux qui y étaient venus. « A eu lieu » se juge sur la date
+  ACTUELLE et sur le recours, jamais sur la date payée (une sortie avancée de J+5 à J+2, tenue, puis rangée remboursait
+  tout le monde). Avancée, elle ne se supprime pas tant que des gens peuvent réagir (409 `recours_ouvert`), et une date
+  tapée de travers se corrige jusque-là. Tenue, elle ne se redate pas ; à venir ou annulée, elle ne se range pas dans le
+  passé, où l'argent resterait sans que personne ait rien vu (`activite_payee_passee`). Payée alors qu'elle vient d'y
+  passer, elle est rendue d'office — jugé sur l'heure du PAIEMENT : Stripe livre deux fois, ou des jours après, et une
+  sortie déplacée puis tenue remboursait ceux qui y étaient venus. L'annuler après coup rembourse tout le monde, et la
+  confirmation le dit avant ; réactivée, elle retrouve ses places, sauf si sa date est passée pendant l'annulation.
+- **Un remboursement accepté par Stripe n'est pas encore un argent rendu** (`event_paiements.remboursement`) :
+  - **`attend`** : Stripe rembourse sur le solde DISPONIBLE de l'organisateur, pas sur ses encaissements des derniers
+    jours. S'il ne suffit pas, il garde la demande 45 jours au plus. Seul `pending_reason: insufficient_funds` compte : un
+    `pending` ordinaire est en chemin vers la banque ;
+  - **`echoue`** : carte fermée, 45 jours passés, ou annulé par l'organisateur dans Stripe. La place redevient payée, plus
+    rien n'essaie tout seul. Rien de noté au bout de trois jours : la ligne « À faire » du pilotage ;
+  - **`autrement`** : dans « Paiements », « Je l'ai remboursé ». C'est une déclaration, et la personne la lit comme telle.
+- ⚠️ **Le webhook ne croit pas ce que raconte un message sur un remboursement** : il relit chez Stripe
+  (`relireRemboursements`, tous les remboursements du paiement) et écrit l'état d'aujourd'hui. Les messages arrivent deux
+  fois ou dans le désordre : « en échec », puis un « remboursé » en retard, disait rendu un argent resté chez
+  l'organisateur. Deux lectures croisées : celle qui a lu trop tôt recommence (comparaison sur `maj`). Et si le message se
+  perd, la veille relit une fois par jour les remboursements qui attendent un solde.
+- **Remboursé à sa demande, on ne garde pas sa place** : la fonction retire l'inscription elle-même, sans compter sur
+  l'app pour le faire. Un appel direct gardait la place ET l'argent.
+- **Un avis dans la cloche à chaque étape** (`paiement_avis`) : `n_pi_pay_<place>` à la personne ; à l'organisateur quand il
+  peut agir, `n_pi_payo_<place>` (échec) ou un seul `n_pi_paya_<activité>` (son solde ne suffit pas, le cas ordinaire
+  d'une annulation), qui ouvrent ses paiements même si l'activité n'existe plus. Une place payée qui disparaît sans un
+  mot, c'est un argent qu'on croit perdu. Un avis qui ne s'écrit pas ne retient jamais l'état de l'argent.
+- ⚠️ **Ne plus rejouer `migration_paiements_stripe_2026-12-21.sql`** après celle du 23/12 : elle remettrait l'ancien
+  `paiement_contexte`, sans la règle — plus personne ne pourrait se faire rembourser seul.
 - Le client n'écrit un prix que par `fmtEventPrice` ; il ne quitte l'app que vers `checkout|connect|dashboard.stripe.com`.
 - **Fonction pas encore déployée (404)** : le client s'éteint douze heures sur l'appareil (`passio_paiements_absente`).
   Ordre de mise en ligne recommandé pour ne jamais passer par là : migration, puis fusion.
@@ -2747,25 +2801,25 @@ aucune clé Stripe). Mise en service, pas à pas : `docs/PAIEMENTS_STRIPE.md`.
 1. **CGU et mentions** (`js/legal-textes.js`) : aucun mot sur les paiements tant qu'ils ne sont pas allumés
    (« les CGU ne décrivent que ce que le code applique »). À écrire AVANT d'allumer : rôle de PASSIO
    (intermédiaire technique, l'organisateur est le vendeur), commission, remboursement, identité de la société.
-2. **Suppression du compte d'un organisateur** qui a des places payées à venir : ses activités partent avec lui
-   sans remboursement automatique (les participants peuvent encore se rembourser par l'action `rembourser`,
-   mais plus aucun écran ne la propose). À garder : refuser ou rembourser d'abord.
-3. **Export du compte** (RGPD) : les lignes `event_paiements` de la personne n'y figurent pas encore.
-4. **Pilotage** : aucun compteur (places payées, commission du mois, webhooks en échec). Stripe l'affiche déjà.
+2. ~~Suppression du compte d'un organisateur qui a des places payées à venir~~ : fait le 23/12 (« L'argent d'une
+   place perdue se rend tout seul »). ⚠️ Le webhook de Stripe doit aussi écouter `refund.created`, `refund.updated` et
+   `refund.failed` (`docs/PAIEMENTS_STRIPE.md`, étape 4) : sans eux, un remboursement en échec passe pour rendu.
+3. ~~Export du compte : les places payées n'y figuraient pas~~ : fait le 23/12 (`migration_export_paiements_2026-12-23.sql`,
+   `EN_PLUS_DE_LA_PURGE`). L'export se déduisait de la liste de PURGE, or une place payée ne se purge pas.
+4. **Pilotage** : aucun compteur (places payées, commission du mois, webhooks en échec). Stripe l'affiche déjà. Seuls
+   les remboursements qui n'aboutissent pas y ont leur ligne.
 5. **Notification à l'organisateur** quand une place est payée : non (il le lit dans « Paiements »).
 6. **Jamais payé contre le vrai Stripe** : le 21/12, l'essai s'est arrêté à l'inscription de l'organisateur
    (point 9). Le premier paiement se fait en mode test (`sk_test_…`, carte 4242 4242 4242 4242), étape 5 de
    `docs/PAIEMENTS_STRIPE.md`. Tout le reste du parcours est éprouvé sur la copie depuis le 23/12.
-7. **Se désinscrire par le bouton ordinaire, ou être retiré par l'organisation, ne rembourse pas tout seul** :
-   la fiche garde « ✓ Place payée » et son bouton de remboursement (délai de 24 h), l'organisation rembourse
-   depuis « Paiements ». À décider : rembourser d'office au retrait.
+7. ~~Se désinscrire par le bouton ordinaire, ou être retiré par l'organisation, ne rembourse pas tout seul~~ : fait le
+   23/12.
 8. **Contre-revue adverse du 21/12 (sous-agent `passio-red-team`, aucun P0)** — corrigé le jour même : plus de clé
    d'idempotence sur un remboursement (Stripe garde un ÉCHEC 24 h sous une clé), `compte` plafonné, `etat` muet pour
    qui n'est pas inscrit (activité privée), sessions ouvertes fermées à l'annulation. **Laissé, à décider** :
    le paiement n'est imposé par aucune barrière (une personne validée peut venir sans avoir payé : l'organisation
-   le lit dans « Paiements ») ; les litiges bancaires (`charge.dispute.*`) ne sont pas suivis ; la fenêtre des 24 h
-   lit la date ACTUELLE de l'activité (un organisateur qui avance la date la referme) ; `compte_lien` est ouvert à
-   tout compte ; `etat` n'est pas plafonné.
+   le lit dans « Paiements ») ; les litiges bancaires (`charge.dispute.*`) ne sont pas suivis ; `compte_lien` est
+   ouvert à tout compte ; `etat` n'est pas plafonné.
 9. **Premier essai réel (21/12, mode test)** : « Activer les paiements » répondait « Stripe indisponible ». Lu dans
    les journaux de Stripe : `POST /v1/accounts` → 400, « Stripe no longer recommends Accounts v1 » — une plateforme
    neuve ne crée ses comptes que par **Accounts v2** (`POST /v2/core/accounts`, JSON, en-tête `Stripe-Version`),
@@ -2789,14 +2843,6 @@ aucune clé Stripe). Mise en service, pas à pas : `docs/PAIEMENTS_STRIPE.md`.
    sinon un second passage dans la minute est refusé — un rouge une fois sur deux, mesuré.
    29 défauts réinjectés : les tests rapides les voient tous ; le parcours en voit 19 sur les 24 premiers (les autres
    sont des entrelacements qu'il ne provoque pas).
-12. **Côté app, quand elle pourra bouger** :
-   - une place payée puis remboursée d'office (sortie annulée pendant le paiement) : au retour de Stripe, l'app attend
-     « payé », puis dit « ta place s'affichera payée dans un instant » — faux. `etat` doit dire `rembourse`, et la fiche
-     l'afficher ;
-   - `prix_change` (« Le prix vient de changer — vérifie-le ») tombe sur « Paiement indisponible — réessaie » ;
-   - `plafond` dit « dans un instant » même quand c'est le plafond de l'HEURE (`retry_after_s` le dit).
-13. **Un remboursement accepté par Stripe, puis refusé des jours plus tard** (carte fermée) reste « remboursé » ici :
-   l'événement `refund.failed` n'est pas écouté. À brancher avec le premier vrai paiement.
 
 ## 🧹 L'HISTORIQUE DES TÂCHES pg_cron N'ÉTAIT JAMAIS PURGÉ — 75 Mo sur 189, purge planifiée à 7 jours (2026-12-21)
 

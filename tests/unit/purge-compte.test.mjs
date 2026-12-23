@@ -578,3 +578,28 @@ test("R31 ⑮ le plan tient chaque interaction à son fil : la cible seule ne va
     { ids: ["c_1", "c_2", "c_3", "c_4"], fil: null, sansFil: true },
   ]);
 });
+
+test("places payées (2026-12-23) : marquées « à rendre » avant que rien ne parte ; un refus retient la suppression, une fonction absente non", async () => {
+  const avec = (reponse) => {
+    const admin = fauxAdmin(baseComplete()), vraie = admin.rpc.bind(admin), appels = [];
+    admin.rpc = (nom, args) => {
+      if (nom !== "paiements_depart") return vraie(nom, args);
+      appels.push({ args, inscriptions: admin._t.event_attendees.some((x) => x.user_id === U), activites: admin._t.events.some((x) => x.author_id === U) });
+      return typeof reponse === "function" ? reponse() : Promise.resolve(reponse);
+    };
+    return { admin, appels };
+  };
+  const { admin, appels } = avec({ data: 2, error: null });
+  const r = await purgerCompte(admin, U);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(appels, [{ args: { p_user_id: U }, inscriptions: true, activites: true }], "une fois, avant le premier effacement");
+  assert.ok(r.notes.includes("2 place(s) payée(s) à rembourser"), JSON.stringify(r.notes));
+  // La base refuse : la personne recommence, sinon personne ne lui rendrait son argent.
+  for (const panne of [{ data: null, error: { code: "57014", message: "timeout" } }, () => { throw new Error("réseau"); }]) {
+    const x = await purgerCompte(avec(panne).admin, U);
+    assert.equal(x.ok, false);
+    assert.ok(x.echecs.some((e) => e.startsWith("paiements:depart")), JSON.stringify(x.echecs));
+  }
+  // La migration n'est pas appliquée : aucune place ne porte de marque, la suppression reste un droit.
+  for (const code of ["PGRST202", "42883"]) assert.equal((await purgerCompte(avec({ data: null, error: { code, message: "absente" } }).admin, U)).ok, true, code);
+});
