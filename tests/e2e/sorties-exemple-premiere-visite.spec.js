@@ -50,6 +50,12 @@ async function lectureSousAvis(page) {
       if (args[0] === null && args[1] === null && args[2] === true) {
         window.lecturesCatalogue++;
         window.retourCatalogue = retour;
+        // Pour éprouver aussi la garde de l'appelant, pouvoir retenir une
+        // liste complète APRÈS les contrôles de session du chargeur.
+        return retour.then(async sorties => {
+          if (window.avantFusion) await window.avantFusion;
+          return sorties;
+        });
       }
       return retour;
     };
@@ -126,6 +132,13 @@ for (const cas of [
     else await bouton.click();
     await page.evaluate(async cas => {
       if (cas.quitter) goTo("feed");
+      window.reponseCatalogue = Promise.resolve({ data: [], error: null });
+      if (cas.sortieTardive) {
+        window.avantFusion = new Promise(res => { window.livrerCatalogue = res; });
+        window.terminerCatalogue({ data: [{ id: "ev-ancienne-session", title: "Atelier",
+          date_at: new Date(Date.now() + 86400000).toISOString() }], error: null });
+        await window.retourCatalogue;
+      }
       if (cas.autreCompte || cas.allerRetour) {
         const precedent = MY_UID;
         MY_UID = "autre_compte";
@@ -135,11 +148,8 @@ for (const cas of [
           passioParticipation();
         }
       }
-      window.reponseCatalogue = Promise.resolve({ data: [], error: null });
-      if (cas.sortieTardive) {
-        window.terminerCatalogue({ data: [{ id: "ev-ancienne-session", title: "Atelier",
-          date_at: new Date(Date.now() + 86400000).toISOString() }], error: null });
-      } else if (cas.succes) window.terminerCatalogue({ data: [], error: null });
+      if (cas.sortieTardive) window.livrerCatalogue();
+      else if (cas.succes) window.terminerCatalogue({ data: [], error: null });
       else window.terminerCatalogue({ data: null, error: { message: "Panne en cours" } });
       await window.lectureEnCours;
     }, cas);

@@ -126,25 +126,32 @@ test('la participation automatique en échec ne masque pas une lecture et une fi
   assert.equal(await enAttente, false);
 });
 test('le refus efface la présence périmée, mais une lecture dépassée ne touche jamais une nouvelle inscription',async()=>{
- for(const cas of ['refus','réinscription','compte changé','fiche fermée','erreur réseau']){
+ for(const cas of ['refus','réinscription','accord plus récent','compte changé','session remplacée','fiche fermée','erreur réseau']){
   let repondre, rsvp='waitlist';
-  const ev={id:'e',attendees:['orga','moi'],counts:{going:2}};
+  const ev={id:'e',attendees:['orga','moi'],counts:{going:2},fromSupabase:true,_accesPrive:true,address:'Lieu',contact:'Contact'};
   const c=vm.createContext({window:{_supaReal:true,_openEventDetailId:'e'},MY_UID:'moi',
    state:{seed:{events:[ev]}},_compteAuthReel:()=>true,_identiteDivergeDeLaSession:()=>false,_lireEtatRedemande:async()=>undefined,
    myRsvp:()=>rsvp,_setMyRsvpLocal:(id,v)=>{rsvp=v},saveState(){},_patchEventCardJoin(){},_refreshEventDetailIfOpen(){},
    supa:{rpc:()=>new Promise(resolve=>{repondre=resolve})},
    supaLireParticipants:async()=>({listesLues:true,comptesLus:true,attByEvent:{e:['orga']},maybeByEvent:{},
     waitByEvent:{},checkedByEvent:{},countsByEvent:{e:{going:1}}})});
-  vm.runInContext("let _vueRefusSortie={id:'e',uid:'moi',lecture:0,refuse:false}; const _ecrituresRsvp=new Map();"
+  vm.runInContext(readFileSync(new URL('../../js/participation.js',import.meta.url),'utf8'),c);
+  vm.runInContext("let _numeroLectureSorties=0; let _vueRefusSortie={id:'e',uid:'moi',lecture:0,refuse:false}; const _ecrituresRsvp=new Map();"
     +fn('_relireRefusFiche')+fn('_suspendreLectureRefus')+fn('_poserListesRelues'),c);
   const lecture=c._relireRefusFiche('e');
   if(cas==='réinscription'){c._suspendreLectureRefus('e','moi');rsvp='going';}
+  if(cas==='accord plus récent'){
+   vm.runInContext("passioParticipation().cibleAcces('e', ++_numeroLectureSorties)",c);
+   rsvp='going';
+  }
+  if(cas==='session remplacée')vm.runInContext("MY_UID='autre'; passioParticipation(); MY_UID='moi'; passioParticipation();",c);
   if(cas==='compte changé') c._identiteDivergeDeLaSession=()=>true;
   if(cas==='fiche fermée') c.window._openEventDetailId=null;
   repondre(cas==='erreur réseau'?{error:{code:'offline'}}:{data:true});await lecture;
   assert.equal(vm.runInContext('_vueRefusSortie.refuse',c),cas==='refus',cas);
-  assert.equal(rsvp,cas==='refus'?null:cas==='réinscription'?'going':'waitlist',cas);
+  assert.equal(rsvp,cas==='refus'?null:['réinscription','accord plus récent'].includes(cas)?'going':'waitlist',cas);
   assert.equal(ev.attendees.includes('moi'),cas!=='refus',cas);
+  assert.deepEqual([ev._accesPrive,ev.address,ev.contact],cas==='refus'?[false,'','']:[true,'Lieu','Contact'],cas);
   assert.equal(ev.counts.going,cas==='refus'?1:2,cas);
  }
 });
@@ -155,7 +162,8 @@ test('deux lectures du même refus réconcilient les participants même si la pr
   state:{seed:{events:[ev]}},_compteAuthReel:()=>true,_identiteDivergeDeLaSession:()=>false,_lireEtatRedemande:async()=>undefined,
   myRsvp:()=>null,_patchEventCardJoin(){},_refreshEventDetailIfOpen(){},
   supa:{rpc:async()=>({data:true})},supaLireParticipants:()=>new Promise(resolve=>lectures.push(resolve))});
- vm.runInContext("let _vueRefusSortie={id:'e',uid:'moi',lecture:0,refuse:false}; const _ecrituresRsvp=new Map();"
+ vm.runInContext(readFileSync(new URL('../../js/participation.js',import.meta.url),'utf8'),c);
+ vm.runInContext("let _numeroLectureSorties=0; let _vueRefusSortie={id:'e',uid:'moi',lecture:0,refuse:false}; const _ecrituresRsvp=new Map();"
   +fn('_relireRefusFiche')+fn('_poserListesRelues'),c);
  const premier=c._relireRefusFiche('e');await new Promise(setImmediate);
  const second=c._relireRefusFiche('e');await new Promise(setImmediate);

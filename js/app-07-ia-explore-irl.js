@@ -1021,7 +1021,7 @@ function _etatParticipationAffiche(ev) {
   if (r !== "going") return r;
   if (!ev.fromSupabase || _canManageEvent(ev)) return "confirmee";
   const src = _sortiePourParticipation(_findCanonicalEvent(ev.id) || ev) || ev;
-  return (src._accesPrive === true || ev._accesPrive === true) ? "confirmee" : "demande";
+  return src._accesPrive === true ? "confirmee" : "demande";
 }
 // Les MÊMES mots sur la carte de la liste et au pied de la fiche.
 const LIBELLES_PARTICIPATION = {
@@ -4944,20 +4944,23 @@ async function _setEventRsvpUn(id, rsvp, marquer, actuelle) {
 // L'adresse et le contact suivent l'inscription : la base dit ce que ce compte peut voir maintenant.
 async function _majAdresseActivite(ev) {
   if (!window._supaReal || !ev || !ev.fromSupabase || typeof supaLireAdresses !== "function") return;
-  const { adresses, lu, parRpc } = await supaLireAdresses([ev.id]);
-  if (!lu) return;
-  const a = adresses[ev.id] || {};
-  const avant = ev._accesPrive;
-  ev.address = a.address || "";
-  ev.contact = a.contact || "";
-  ev._adresseInconnue = false;
+  const session = passioParticipation(), id = ev.id, lecture = ++_numeroLectureSorties;
+  const { adresses, lu, parRpc } = await supaLireAdresses([id]);
+  // La liste peut avoir remplacé l'objet pendant la lecture. Ne jamais
+  // ressusciter une activité retirée ni écrire dans la copie locale d'édition.
+  const { cible } = session.cibleAcces(id, lecture);
+  if (!cible) return;
+  const a = (lu && adresses[id]) || {};
+  const avant = cible._accesPrive;
+  cible.address = a.address || "";
+  cible.contact = a.contact || "";
+  cible._adresseInconnue = !lu;
   // La validation de ma demande se lit ici aussi (voir `_etatParticipationAffiche`).
-  ev._accesPrive = parRpc ? Object.prototype.hasOwnProperty.call(adresses, ev.id) : undefined;
-  saveState();
-  if (avant !== ev._accesPrive) {
+  cible._accesPrive = lu && parRpc ? Object.prototype.hasOwnProperty.call(adresses, id) : undefined;
+  if (avant !== cible._accesPrive) {
     try { if (window.PassioUIV4A2 && typeof PassioUIV4A2.refresh === "function") PassioUIV4A2.refresh(); } catch (e) {}
   }
-  _refreshEventDetailIfOpen(ev.id);
+  _refreshEventDetailIfOpen(id);
 }
 
 // La base peut-elle répondre à « une place vient-elle de se libérer ? » — une
@@ -5753,7 +5756,8 @@ async function _relireRefusFiche(id) {
       || !_compteAuthReel() || _identiteDivergeDeLaSession(vue.uid)
       || _ecrituresRsvp.has(JSON.stringify([vue.uid, id]))) return;
   const lecture = ++vue.lecture;
-  const actuelle = () => vue === _vueRefusSortie && lecture === vue.lecture && vue.uid === MY_UID
+  const session = passioParticipation(), lectureAcces = ++_numeroLectureSorties;
+  const actuelle = () => session.actuelle() && vue === _vueRefusSortie && lecture === vue.lecture && vue.uid === MY_UID
     && _compteAuthReel() && !_identiteDivergeDeLaSession(vue.uid) && window._openEventDetailId === id;
   try {
     const {data, error} = await supa.rpc("mon_refus_demande_sortie", {p_event_id: id});
@@ -5761,15 +5765,25 @@ async function _relireRefusFiche(id) {
     // n° 212 (2026-11-28) : la base borne la redemande (une seule, 24 h après le
     // refus ; aucune après deux). Ce qui reste possible se lit ICI, pour que le pied
     // le dise AVANT l'appui — `undefined` = inconnu (RPC absente, panne) : on garde.
-    const redemandeAvant = JSON.stringify(vue.redemande || null);
-    if (data || vue.redemande) {
-      const r = await _lireEtatRedemande(id);
-      if (!actuelle()) return;
-      if (r !== undefined) vue.redemande = r;
+    const redemande = data || vue.redemande ? await _lireEtatRedemande(id) : undefined;
+    if (!actuelle()) return;
+    // Un refus explicite retire aussi le lieu de l'ancienne participation.
+    // L'absence de refus, elle, n'accorde aucun accès.
+    let lieuRetire = false;
+    if (data) {
+      const { cible, accordPlusRecent } = session.cibleAcces(id, lectureAcces);
+      if (accordPlusRecent) return;
+      if (cible) {
+        lieuRetire = !!(cible.address || cible.contact || cible._accesPrive);
+        cible.address = cible.contact = "";
+        cible._accesPrive = false;
+        cible._adresseInconnue = true;
+      }
     }
-    const redemandeChange = JSON.stringify(vue.redemande || null) !== redemandeAvant;
+    const redemandeChange = redemande !== undefined && JSON.stringify(vue.redemande || null) !== JSON.stringify(redemande || null);
+    if (redemande !== undefined) vue.redemande = redemande;
     const perime = data && !!myRsvp(id);
-    const changement = vue.refuse !== data || perime || redemandeChange;
+    const changement = vue.refuse !== data || perime || redemandeChange || lieuRetire;
     if (!changement && (!data || vue.participantsRelus)) return;
     if (changement) vue.participantsRelus = false;
     vue.refuse = data;

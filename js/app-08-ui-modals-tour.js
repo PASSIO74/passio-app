@@ -11759,7 +11759,7 @@ function requetePageAgenda(q, filtre, apres) {
 }
 async function supaLoadEvents(authorId, eventId, signalerErreur = false, pageAgenda = null, priveesProfil = false) {
   const lecture = ++_numeroLectureSorties;
-  const etat = state, compte = MY_UID;
+  const session = passioParticipation();
   if (eventId != null && !LIEN_COURT_ID_RE.test(eventId)) return [];
   // L'identifiant entre dans un filtre `or(...)` de PostgREST : une virgule ou
   // une parenthèse y ajouterait une condition. On n'accepte qu'un id simple.
@@ -11834,7 +11834,10 @@ async function supaLoadEvents(authorId, eventId, signalerErreur = false, pageAge
         } else if (r2.error) console.warn("supaLoadEvents (récentes):", r2.error.message);
       } catch (e) { console.warn("supaLoadEvents (récentes):", e && e.message); }
     }
+    if (!session.actuelle()) return [];
+    const lectureAcces = ++_numeroLectureSorties;
     const { adresses, lu: adressesLues, parRpc: adressesParRpc } = await supaLireAdresses(rows.map(r => r.id));
+    if (!session.actuelle()) return [];
     const profs = await _resolveProfilesByIds(rows.map(r => r.organizer_id || r.author_id));
     // Charger les vrais participants (compteurs/avatars cross-compte). Sans ça,
     // supaLoadEvents renvoyait attendees:[] → tout événement affichait "0 inscrit"
@@ -11842,8 +11845,8 @@ async function supaLoadEvents(authorId, eventId, signalerErreur = false, pageAge
     // lecture en échec laisse les listes vides : les activités, déjà chargées,
     // survivent sans leurs participants.
     const { attByEvent, maybeByEvent, waitByEvent, checkedByEvent, countsByEvent, listesLues, comptesLus } = await supaLireParticipants(rows.map(r => r.id));
-    if (state !== etat || MY_UID !== compte) return [];
-    return rows.map(r => ({
+    if (!session.actuelle()) return [];
+    const sorties = rows.map(r => ({
       id: r.id,
       authorId: r.author_id,
       organizerId: r.organizer_id || r.author_id,
@@ -11896,6 +11899,7 @@ async function supaLoadEvents(authorId, eventId, signalerErreur = false, pageAge
       _lectureSortie: lecture, _listesLues: listesLues, _comptesLus: comptesLus,
       fromSupabase: true,
     }));
+    return session.noterListe(sorties, lectureAcces);
   } catch(e) {
     if (eventId != null || signalerErreur) throw e;
     return [];
@@ -11909,7 +11913,7 @@ async function supaLoadEvents(authorId, eventId, signalerErreur = false, pageAge
 // Rend `true` si ce qui s'affiche a changé — l'appelant ne repeint qu'alors.
 function _evenementsSig(evs) {
   return (evs || []).map(function (e) {
-    return e ? [e.id, e.title, e.date, e.status, e.updatedAt, e._accesPrive,
+    return e ? [e.id, e.title, e.date, e.status, e.updatedAt, e._accesPrive, e._adresseInconnue,
       (e.attendees || []).length, (e.maybes || []).length, (e.waitlist || []).length,
       e.counts ? [e.counts.going, e.counts.maybe, e.counts.waitlist, e.counts.checked_in, e.counts.confirmes].join(",") : ""].join("|") : "";
   }).sort().join("~");
@@ -11919,10 +11923,22 @@ function fusionnerEvenementsServeur(evs) {
   const sessionRsvp = passioParticipation();
   const arr = state.seed.events || (state.seed.events = []);
   const avant = _evenementsSig(arr);
+  // La décision d'accès peut rester la même alors que le lieu a changé.
+  // Comparer les valeurs de la fiche ouverte avant toute mutation en place,
+  // sans faire entrer l'adresse ni le contact dans la signature de la liste.
+  const idFiche = window._openEventDetailId;
+  const fiche = () => idFiche && arr.find(ev => ev && ev.id === idFiche);
+  const { address, contact } = fiche() || {};
   evs.forEach(function (ev) {
     const i = arr.findIndex(function (e) { return e && e.id === ev.id; });
     const precedente = arr[i];
-    if (sessionRsvp.sortieDepassee(ev) || (precedente && precedente._lectureSortie > ev._lectureSortie)) return;
+    if (sessionRsvp.sortieDepassee(ev)) return;
+    if (precedente && precedente._lectureSortie > ev._lectureSortie) {
+      // Une requête de liste lente peut avoir lu les droits en dernier.
+      sessionRsvp.fusionnerAcces(precedente, ev);
+      return;
+    }
+    if (!sessionRsvp.fusionnerAcces(ev, precedente)) return;
     if (ev._comptesLus === false && ev._listesLues === false && ev.organizerId === MY_UID && _compteAuthReel()) {
       // Une lecture partielle peut rafraîchir la sortie. Conserver seulement les
       // nombres connus de l'organisateur, jamais une ancienne liste de noms.
@@ -11941,7 +11957,8 @@ function fusionnerEvenementsServeur(evs) {
       if (locale && Array.isArray(locale.coOrganizers) && locale.coOrganizers.length) locale.coOrganizers = [];
     }
   });
-  const change = _evenementsSig(arr) !== avant;
+  const apres = fiche();
+  const change = _evenementsSig(arr) !== avant || !!(apres && (apres.address !== address || apres.contact !== contact));
   // ⚠️ LA FICHE OUVERTE SE REPEINT EN ENTIER (2026-11-27, sujet 205). Le seul
   // rafraîchissement d'UI-4B ne touchait que la ligne des places : une activité
   // annulée pendant qu'on la regarde gardait « Je participe », « Discussion des
