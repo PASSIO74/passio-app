@@ -90,16 +90,17 @@ test("① les catégories, les types, les origines : mêmes listes des deux côt
   for (const signe of ["\\u00AD", "\\u034F", "\\u200B-\\u200D", "\\u2060-\\u2064", "\\uFEFF", "\\U000E0000-\\U000E007F"]) assert.ok(horsEmpreinte.includes(signe), signe);
   for (const marque of ["202A", "202B", "202C", "202D", "202E", "2066", "2067", "2068", "2069", "200E", "200F", "061C"]) assert.ok(!horsEmpreinte.toUpperCase().includes(marque), "U+" + marque + " compte dans l'empreinte");
   // MORCELÉ : quatre morceaux, et la cible le DIT. Un morceau va jusqu'à TROIS signes sur l'image (une syllabe), deux
-  // ailleurs (un partage porte des prénoms et des villes de trois lettres) — signes VISIBLES : on retire les blancs, les
-  // signes sans largeur et les marques de sens AVANT de mesurer (« j » + deux signes invisibles ne fait pas trois signes).
+  // ailleurs (un partage porte des prénoms et des villes de trois lettres). On compte les LETTRES et les CHIFFRES (encadrés
+  // compris), pas ce qui reste après avoir retiré une liste de signes invisibles : il en reste toujours un hors de la liste
+  // (le blanc braille, des voyelles khmères, des sélecteurs mongols — la version d'avant se contournait ainsi).
   assert.match(cible, /v_morceaux := coalesce\(public\.moderation_morceaux\(v_incr, 3\), 0\) \+ coalesce\(public\.moderation_morceaux\(v_vlog, 2\), 0\);/);
   assert.match(cible, /v_morceaux := v_morceaux \+ coalesce\(public\.moderation_morceaux\(public\.moderation_json\(v_partage\), 2\), 0\);/);
   assert.match(cible, /if auteur is not null and v_morceaux >= 4 then tronque := true; end if;/);
   const morceaux = corps("moderation_morceaux");
-  const retires = /regexp_replace\(l\.t,\s+'\[\[:space:\]([^\]]+)\]\+',\s+'', 'g'\) as net/.exec(morceaux);
-  assert.ok(retires, "les invisibles sont retirés avant de mesurer");
-  for (const signe of ["\\u00A0", "\\u00AD", "\\u034F", "\\u061C", "\\u2000-\\u200F", "\\u2028-\\u202F", "\\u205F-\\u2064", "\\u2066-\\u206F", "\\u3000", "\\u3164", "\\uFE00-\\uFE0F", "\\uFEFF", "\\U000E0000-\\U000E007F"]) assert.ok(retires[1].includes(signe), signe);
-  assert.match(morceaux, /char_length\(s\.net\) between 1 and least\(greatest\(coalesce\(p_max, 2\), 1\), 6\)\s+and \(s\.net ~ '\[\[:alnum:\]\]' or s\.net ~ '\[\\u2460-\\u24FF\\u3200-\\u32FF\\U0001F100-\\U0001F2FF\]'\)\s+and s\.net !~ '\^\[\\U0001F1E6-\\U0001F1FF\]\{2\}\$';/);
+  assert.ok(morceaux.includes(String.raw`regexp_replace(regexp_replace(l.t, '[\u115F\u1160\u3164\uFFA0]+', '', 'g'),`), "les remplisseurs coréens (des LETTRES pour Unicode, qui ne s'affichent pas) sont retirés d'abord");
+  assert.ok(morceaux.includes(String.raw`'[^[:alnum:]\u2460-\u24FF\u3200-\u32FF\U0001F100-\U0001F2FF]+', '', 'g') as net`), "ne restent que les lettres, les chiffres et les encadrés");
+  assert.ok(!/\[\[:space:\]/.test(morceaux), "plus de liste de blancs à tenir à jour");
+  assert.match(morceaux, /char_length\(s\.net\) between 1 and least\(greatest\(coalesce\(p_max, 2\), 1\), 6\)\s+and s\.net !~ '\^\[\\U0001F1E6-\\U0001F1FF\]\{2\}\$';/);
   assert.match(morceaux, /coalesce\(lower\(c\.k\), ''\) <> all \(array\['a', 'b', 'licence', 'version'\]\)/, "« Oui », « Non », « 4.0 » : posés par l'app, ils ne comptent pas");
   // Les incrustations sont lues dans l'ordre où elles S'AFFICHENT (de haut en bas, puis de gauche à droite) ; une place
   // donnée autrement que par un nombre ne se range pas — la cible le DIT.
@@ -197,13 +198,19 @@ test("④ ce que la migration ne donne PAS à l'agent", () => {
   for (const f of ["moderation_poser_masque(text,text,text,text)", "moderation_cible(text,text)", "moderation_apercu(text,text)", "moderation_signalements_de(text,text,boolean)"]) {
     assert.ok(code.includes("revoke all on function public." + f + " from service_role"), f + " : pas même service_role");
   }
-  // LIRE EN ENTIER n'est pas une porte sur toute la base : seulement une cible qui a un DOSSIER (examen, masque, signalement),
-  // en lecture seule (STABLE : la fonction ne peut rien écrire), et jamais pour un client.
+  // LIRE EN ENTIER n'est pas une porte sur toute la base : seulement une cible qui a un DOSSIER (une remontée ou un masquage
+  // de l'agent, un masque, un signalement), en lecture seule (STABLE : la fonction ne peut rien écrire), et jamais pour un
+  // client. ⚠️ « L'agent l'a lu » ne fait PAS un dossier : il lit tout — un examen conclu « rien » n'ouvre rien.
   const lire = corps("moderation_lire");
   assert.match(lire, /returns jsonb\s+language plpgsql\s+stable\s+security definer\s+set search_path = ''/);
-  assert.match(lire, /if not exists \(select 1 from public\.moderation_examens e where e\.target_type = p_type and e\.target_id = p_id\)\s+and not exists \(select 1 from public\.contenus_masques m where m\.target_type = p_type and m\.target_id = p_id\)\s+and not exists \(select 1 from public\.moderation_signalements_de\(p_type, p_id, false\)\) then\s+return jsonb_build_object\('ok', false, 'raison', 'sans_dossier'\);/);
+  assert.match(lire, /if not exists \(select 1 from public\.moderation_examens e where e\.target_type = p_type and e\.target_id = p_id and e\.suite <> 'rien'\)\s+and not exists \(select 1 from public\.contenus_masques m where m\.target_type = p_type and m\.target_id = p_id\)\s+and not exists \(select 1 from public\.moderation_signalements_de\(p_type, p_id, false\)\) then\s+return jsonb_build_object\('ok', false, 'raison', 'sans_dossier'\);/);
   assert.ok(lire.indexOf("'sans_dossier'") < lire.indexOf("public.moderation_cible(p_type, p_id)"), "le dossier est vérifié AVANT de lire la cible");
   assert.ok(!/\b(insert|update|delete)\b/i.test(lire), "elle n'écrit rien");
+  // Ce à quoi il répond est rendu EN ENTIER (la cible n'en garde que 600 signes, pour le modèle) ; au-delà de sa borne, elle le DIT.
+  assert.match(lire, /'contexte', left\(coalesce\(v_contexte, ''\), 20000\), 'contexte_coupe', char_length\(coalesce\(v_contexte, ''\)\) > 20000,/);
+  // L'aperçu porte la MARQUE du contenu, au signe près : l'écran sait par elle qu'une lecture entière est périmée.
+  assert.ok(corps("moderation_apercu").includes(String.raw`'marque', md5(c.texte || E'\x1f' || coalesce(c.annexes, '') || E'\x1f' || coalesce(c.contexte, '')))`));
+  assert.match(corps("moderation_etat"), /'type', a\.t, 'id', a\.id, 'marque', public\.moderation_apercu\(a\.t, a\.id\) ->> 'marque'\)/, "l'avis d'un signalement porte la marque de sa cible");
   assert.match(code, /'moderation_apercu\(text,text\)', 'moderation_lire\(text,text\)',/, "toutes deux dans la liste des droits retirés aux clients");
   // Les déclencheurs de file n'échouent jamais vers l'appelant.
   for (const f of ["moderation_mettre_en_file", "moderation_signalement_en_file"]) assert.match(corps(f), /exception when others then\s+raise warning/, f);
@@ -245,11 +252,21 @@ test("⑤ au moment de masquer, la base ne croit pas son appelant", () => {
   // pendant chaque lecture suffisait à n'être jamais lu). Une réécriture ne remet PAS ce compte à zéro.
   assert.match(c, /update public\.moderation_file set jetes = jetes \+ 1 where target_type = p_type and target_id = p_id returning jetes into v_jetes;\s+if coalesce\(v_jetes, 0\) >= 3 then\s+update public\.moderation_file set jetes = 0 where target_type = p_type and target_id = p_id;\s+insert into public\.moderation_examens \(target_type, target_id, origine, detresse, suite, raison, revision\)\s+values \(p_type, p_id, v_origine, false, 'a_voir', 'instable', left\(p_revision, 60\)\);/);
   assert.ok(!/jetes/.test(corps("moderation_mettre_en_file")), "le déclencheur de mise en file ne touche pas au compte des lectures jetées");
-  // Ce que l'agent voulait masquer, et un texte réécrit sans cesse, restent à l'écran tant que le pilote n'a pas répondu,
-  // même relus « rien » depuis ; des deux, c'est ce qu'il voulait masquer qui est montré.
-  assert.match(corps("moderation_etat"), /voulus as \(\s+select distinct on \(e\.target_type, e\.target_id\) e\.\*\s+from public\.moderation_examens e\s+where e\.raison in \('modifie', 'instable'\) and e\.suite = 'a_voir' and e\.avis is null and not e\.detresse\s+order by e\.target_type, e\.target_id, \(e\.raison = 'modifie'\) desc, e\.examine_le desc, e\.id desc/);
-  // Sur la carte d'un signalement, ce que l'agent VOULAIT prime sur la relecture du texte neuf.
-  assert.match(corps("moderation_etat"), /juges as \(\s+select v\.target_type, v\.target_id, v\.gravite, v\.categorie, v\.confiance, v\.raison, v\.examine_le from voulus v\s+union all\s+select d\.target_type, d\.target_id, d\.gravite, d\.categorie, d\.confiance, d\.raison, d\.examine_le from dernier d\s+where not exists \(select 1 from voulus v where v\.target_type = d\.target_type and v\.target_id = d\.target_id\)/);
+  // Ce que l'agent voulait masquer reste à l'écran tant que le pilote n'a pas répondu, même relu « rien » depuis.
+  const etat = corps("moderation_etat");
+  assert.match(etat, /voulus as \(\s+select distinct on \(e\.target_type, e\.target_id\) e\.\*\s+from public\.moderation_examens e\s+where e\.raison = 'modifie' and e\.suite = 'a_voir' and e\.avis is null and not e\.detresse\s+order by e\.target_type, e\.target_id, e\.examine_le desc, e\.id desc/);
+  // Un texte réécrit sans cesse aussi — mais il CÈDE à toute remontée plus récente du même contenu : montré à sa place, il
+  // cachait un verdict « grave, peu sûr » derrière une carte sans gravité, rangée en dernière classe.
+  assert.match(etat, /instables as \(\s+select distinct on \(e\.target_type, e\.target_id\) e\.\*\s+from public\.moderation_examens e\s+where e\.raison = 'instable' and e\.suite = 'a_voir' and e\.avis is null and not e\.detresse\s+and not exists \(select 1 from dernier d where d\.target_type = e\.target_type and d\.target_id = e\.target_id\s+and d\.suite = 'a_voir' and d\.avis is null\)/);
+  assert.match(etat, /select t\.\* from instables t\s+where not exists \(select 1 from public\.contenus_masques m where m\.target_type = t\.target_type and m\.target_id = t\.target_id\)\s+and not exists \(select 1 from detresses x where x\.suite = 'a_voir' and x\.target_type = t\.target_type and x\.target_id = t\.target_id\)\s+and not exists \(select 1 from voulus v where v\.target_type = t\.target_type and v\.target_id = t\.target_id\)/);
+  // Sur la carte d'un signalement : ce que l'agent VOULAIT, puis « réécrit sans cesse » s'il n'a pas cédé, sinon la dernière lecture.
+  assert.match(etat, /juges as \(\s+select v\.target_type, v\.target_id, v\.gravite, v\.categorie, v\.confiance, v\.raison, v\.examine_le from voulus v\s+union all\s+(?:--[^\n]*\n\s+)?select t\.target_type, t\.target_id, t\.gravite, t\.categorie, t\.confiance, t\.raison, t\.examine_le from instables t\s+where not exists \(select 1 from voulus v where v\.target_type = t\.target_type and v\.target_id = t\.target_id\)\s+union all\s+(?:--[^\n]*\n\s+)?select d\.target_type, d\.target_id, d\.gravite, d\.categorie, d\.confiance, d\.raison, d\.examine_le from dernier d\s+where not exists \(select 1 from voulus v where v\.target_type = d\.target_type and v\.target_id = d\.target_id\)\s+and not exists \(select 1 from instables t where t\.target_type = d\.target_type and t\.target_id = d\.target_id\)/);
+  // Chaque classe a SES places (trente détresses, dix pour chacune des trois autres) : aucune ne prend celles d'une autre.
+  assert.match(etat, /row_number\(\) over \(partition by v\.classe order by v\.rang, v\.examine_le, v\.id\) as place from vues v\) w\s+where \(w\.classe = 0 and w\.place <= 30\) or \(w\.classe <> 0 and w\.place <= 10\)\) x\)/);
+  // Un verdict JETÉ libère la réservation (un texte VIDÉ pendant l'examen ne revient pas en file de lui-même : la ligne restait
+  // « prise, pas conclue », ce que le module lit comme une base en panne) ; une lecture ABOUTIE clôt le compte des jetées.
+  assert.match(c, /perform public\.moderation_compter\(f\.auteur, f\.voie\);\s+(?:--[^\n]*\n\s+)+update public\.moderation_file set pris_le = null where target_type = p_type and target_id = p_id;/);
+  assert.match(c, /elsif \(v_touche or v_change\) and not v_pose then\s+(?:--[^\n]*\n\s+)+update public\.moderation_file set jetes = 0 where target_type = p_type and target_id = p_id;\s+else/);
   assert.ok(avant("v_change := case", POSE) && avant("select * into c from public.moderation_cible(p_type, p_id);", "v_change := case"));
   // Retouché ou changé sans aboutir à un masque : le texte neuf n'a pas été lu — il RESTE en file.
   assert.match(c, /elsif \(v_touche or v_change\) and not v_pose then/);

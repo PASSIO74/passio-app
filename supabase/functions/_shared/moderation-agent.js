@@ -731,7 +731,7 @@ export function resumerAgent(e, clePosee, maintenant = new Date()) {
   if (!b) return { etat: "attente", couleur: "gris", titre: "Pas encore passé", texte: "Il passe dès qu'il y a quelque chose à lire, et au moins deux fois par heure. Si cette ligne ne change pas d'ici une heure, son minuteur n'est pas posé." };
   if (vu > 2 * 3600e3) return { etat: "muet", couleur: "orange", titre: "Muet", texte: "Aucun passage depuis plus de deux heures : le minuteur ou la fonction ne tourne pas." };
   // Son dernier passage n'a pas pu lire sa file, ou n'a rien pu écrire : il ne lit pas, quoi que dise le reste.
-  if (b.etat === "base_illisible") return { etat: "base", couleur: "orange", titre: "Il n'arrive pas à lire sa file", texte: "Il n'a pas pu prendre ou conclure ses lectures en base, et des textes pris attendent toujours leur conclusion. Rien n'est masqué, rien n'est perdu. Si cette ligne dure plus de dix minutes, la base refuse ses appels (une fonction manquante ou changée) : rejoue la migration de l'agent." };
+  if (b.etat === "base_illisible") return { etat: "base", couleur: "orange", titre: "Il n'arrive pas à lire sa file", texte: "Il n'a pas pu lire sa file, y prendre ses textes ou en écrire les conclusions : des textes peuvent attendre. Rien n'est masqué, rien n'est perdu. Si cette ligne dure plus de dix minutes, la base refuse ses appels (une fonction manquante ou changée) : rejoue la migration de l'agent." };
   if (et && !FORMES.includes(et.forme)) return { etat: "injoignable", couleur: "orange", titre: "Le modèle ne répond pas", texte: "La clé est refusée, le crédit est épuisé ou le service est en panne (" + String(et.panne || "?").replace(/[^a-z0-9_]/gi, "").slice(0, 20) + "). Ce qui se publie attend dans sa file : rien n'est masqué, rien n'est perdu. Il réessaie seul : dans les dix minutes tant que des textes attendent, sinon à la demi-heure." };
   if (!etalonnageValide(et, maintenant)) {
     const d = et ? `${Number(et.faux_positifs) || 0} contenu(s) normal(aux) jugé(s) grave(s), ${Number(et.reussite) || 0} % des graves reconnus, ${Number(et.detresses_ratees) || 0} détresse(s) manquée(s)` : "pas encore passé";
@@ -775,9 +775,18 @@ const texteBorne = (v, n) => String(v == null ? "" : v).replace(CONTROLES, "").s
 //   (4) un morceau = un rôle d'une liste fermée ; les libellés (« Sur l'image », « En réponse à ») sont posés par
 //       l'écran, à part du texte de l'auteur — un contenu ne peut pas écrire les siens.
 // Un extrait partiel ne se décide pas à l'aveugle : l'écran offre « Lire en entier » (`lectureEntiere`).
+//   (5) une ligne faite seulement de blancs ou de signes qui ne s'affichent pas (le « blanc braille » U+2800, des
+//       sélecteurs…) est une ligne VIDE, et des lignes vides qui se suivent n'en font pas un écran : deux cents
+//       de ces lignes entre une phrase aimable et une menace poussaient la menace quatre écrans plus bas, sur une
+//       carte « entière » — donc sans « Extrait partiel » — au-dessus de « La rétablir ».
 const signes = (t) => Array.from(String(t == null ? "" : t));
-/** Ce qui se montre d'un texte : sans signe invisible, échappements décodés. */
-const montrable = (v) => nettoyer(decoderEchappements(v));
+const LIGNE_BLANCHE = /^(?:(?!\n)[\p{White_Space}\p{Default_Ignorable_Code_Point}\p{Cf}\p{Cc}\u2800])+$/gmu;
+/** Les lignes qui ne montrent rien deviennent des lignes vides (que `nettoyer` ramène ensuite à deux au plus). */
+export const sansLignesBlanches = (t) => String(t == null ? "" : t).replace(FINS_DE_LIGNE, "\n").replace(LIGNE_BLANCHE, "");
+/** Ce qui se montre d'un texte : sans signe invisible, échappements décodés, lignes blanches réduites. */
+const montrable = (v) => nettoyer(sansLignesBlanches(decoderEchappements(v)));
+/** La MARQUE d'un contenu (`moderation_apercu`) : ce qui dit à l'écran qu'une lecture entière est périmée. */
+const marqueSure = (v) => (typeof v === "string" && /^[0-9a-f]{32}$/.test(v) ? v : null);
 /** Signes montrés sur une carte : [début, fin] du texte, des textes joints, du contexte. */
 export const APERCU = Object.freeze({ texte: Object.freeze([300, 150]), joints: Object.freeze([200, 100]), contexte: Object.freeze([160, 0]) });
 export const ROLES_LECTURE = Object.freeze(["texte", "envers_texte", "joints", "envers_joints", "contexte"]);
@@ -819,7 +828,8 @@ export function lectureApercu(x) {
   const it = montrer("texte", "envers_texte", apercuChamp(o.debut, o.fin, o.long, APERCU.texte));
   const ij = montrer("joints", "envers_joints", apercuChamp(o.joints_debut, o.joints_fin, o.joints_long, APERCU.joints));
   montrer("contexte", null, apercuChamp(o.contexte, "", o.contexte_long, APERCU.contexte));
-  return { parties, partiel, inverse: it || ij };
+  const marque = marqueSure(o.marque);
+  return { parties, partiel, inverse: it || ij, ...(marque ? { marque } : {}) };
 }
 /**
  * La lecture ENTIÈRE d'une cible (`moderation_lire`) : tout ce que la base en lit, nettoyé, sauts de ligne gardés,
@@ -830,17 +840,18 @@ export function lectureEntiere(d) {
   const parties = [];
   const un = (role, roleEnvers, v) => {
     const brut = decoderEchappements(typeof v === "string" ? v : "");
-    const net = nettoyer(brut);
+    const net = montrable(brut);
     if (net) parties.push({ role, texte: net });
     if (!roleEnvers || !aDesInversions(brut)) return false;
-    const r = retourner(brut).trim();
+    const r = nettoyer(sansLignesBlanches(retourner(brut)));
     if (r) parties.push({ role: roleEnvers, texte: r });
     return true;
   };
   const it = un("texte", "envers_texte", d.texte), ij = un("joints", "envers_joints", d.joints);
   un("contexte", null, d.contexte);
-  // `tronque` : la base elle-même n'a pas tout lu (au-delà de 20 000 signes, trop profond, illisible comme JSON).
-  return { parties, partiel: d.tronque === true, inverse: it || ij };
+  // `tronque` : la base elle-même n'a pas tout lu (au-delà de 20 000 signes, trop profond, illisible comme JSON) ;
+  // `contexte_coupe` : ce à quoi il répond dépasse ce qu'elle rend. Dans les deux cas, ce n'est PAS tout.
+  return { parties, partiel: d.tronque === true || d.contexte_coupe === true, inverse: it || ij };
 }
 const typeSur = (t) => (TYPES.includes(t) ? t : "post");
 const entier = (v, min, max) => (Number.isInteger(v) && v >= min && v <= max ? v : null);
@@ -862,8 +873,10 @@ export function lireEtat(brut, clePosee, maintenant = new Date()) {
       if (!/^(post|comment)\|.{1,120}$/.test(cle) || !v || typeof v !== "object") continue;
       avis[cle] = { gravite: GRAVITES.includes(v.gravite) ? v.gravite : null, categorie: libelleCategorie(v.categorie) ? v.categorie : null, categorieLibelle: v.categorie === "aucune" ? "" : libelleCategorie(v.categorie),
         confiance: entier(v.confiance, 0, 100), raison: libelleRaison(v.raison) ? v.raison : null, raisonLibelle: libelleRaison(v.raison), detresse: v.detresse === true,
-        // La cible, pour que le pilote puisse la LIRE depuis la carte du signalement (`moderation_lire`).
-        ...(TYPES.includes(v.type) && typeof v.id === "string" && v.id && v.id.length <= 120 ? { type: v.type, id: texteBorne(v.id, 120) } : {}) };
+        // La cible, pour que le pilote puisse la LIRE depuis la carte du signalement (`moderation_lire`), et sa
+        // marque : la lecture qu'il en a faite ne reste affichée que tant que le contenu n'a pas changé.
+        ...(TYPES.includes(v.type) && typeof v.id === "string" && v.id && v.id.length <= 120 ? { type: v.type, id: texteBorne(v.id, 120) } : {}),
+        ...(marqueSure(v.marque) ? { marque: v.marque } : {}) };
     }
   }
   return {
@@ -876,9 +889,9 @@ export function lireEtat(brut, clePosee, maintenant = new Date()) {
       motif: libelleCategorie(m.motif) ? m.motif : null, motifLibelle: libelleCategorie(m.motif), signaleurs: nombre(m.signaleurs), le: texteBorne(m.le, 40) || null,
       conteste: !!m.conteste_le, detresse: m.detresse === true, lecture: lectureApercu(m),
     })),
-    // Jusqu'à trente détresses, PUIS dix remontées jugées, PUIS dix textes qu'il n'a pas pu lire sûrement
-    // (`moderation_etat`) : les unes ne prennent pas la place des autres.
-    aVoir: liste(e.a_voir).slice(0, 50).map((x) => ({
+    // Jusqu'à trente détresses, PUIS dix « voulait masquer », PUIS dix remontées jugées, PUIS dix textes qu'il
+    // n'a pas pu lire sûrement (`moderation_etat`) : les unes ne prennent pas la place des autres.
+    aVoir: liste(e.a_voir).slice(0, 60).map((x) => ({
       examen: entier(x.examen, 1, Number.MAX_SAFE_INTEGER), type: typeSur(x.type), id: texteBorne(x.id, 120),
       categorie: libelleCategorie(x.categorie) ? x.categorie : null, categorieLibelle: x.categorie === "aucune" ? "" : libelleCategorie(x.categorie),
       gravite: GRAVITES.includes(x.gravite) ? x.gravite : null, confiance: entier(x.confiance, 0, 100),

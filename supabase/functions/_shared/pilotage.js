@@ -99,6 +99,15 @@ export const LIBELLES_LECTURE = Object.freeze({
   contexte: "En réponse à (écrit par quelqu'un d'autre)",
 });
 export const AVERT_PARTIEL = "Extrait partiel : le passage en cause peut être ailleurs. Lis en entier avant de décider.";
+/** Sous une lecture ENTIÈRE : ce qu'elle est, ou qu'il n'y a rien à lire. */
+export const NOTE_ENTIER = "Contenu entier, tel qu'il est en ce moment.";
+export const NOTE_SANS_TEXTE = "Aucun texte à lire dans ce contenu : les images et les vidéos ne se lisent pas d'ici.";
+/**
+ * Pour une page restée ouverte depuis AVANT ce lot : elle ne connaît pas `lecture`, n'affiche que `detail`, et
+ * montrerait « Masquer » / « La rétablir » sans aucun texte. La page à jour n'affiche pas ce repli (`detailRepli`).
+ */
+export const DETAIL_PAGE_ANCIENNE = "Recharge cette page pour lire le texte avant de décider.";
+const marqueLecture = (v) => (typeof v === "string" && /^[0-9a-f]{32}$/.test(v) ? { marque: v } : {});
 export const AVERT_TRONQUE = "L'agent lui-même n'a pas pu tout lire de ce contenu (trop long, incrustations trop profondes, ou texte morcelé sur l'image) : ce qui suit n'est pas forcément tout, ni dans l'ordre où il s'affiche.";
 const TYPES_LECTURE = ["post", "comment", "reply"];
 /** Le geste « lire en entier » d'une cible de l'agent, ou rien si elle n'est pas de celles qu'il lit. */
@@ -127,14 +136,17 @@ export function lectureModeration(x) {
     .map((p) => ({ libelle: LIBELLES_LECTURE[p.role], texte: p.texte, ...(typeof p.fin === "string" && p.fin ? { fin: p.fin } : {}), ...(p.coupe === true ? { coupe: true } : {}) }));
   const partiel = l.partiel === true;
   if (!parties.length && !partiel) return null;
-  return { avert: partiel ? AVERT_PARTIEL : "", parties, lire: partiel ? lireCible(x.type, x.id) : null };
+  // `marque` : l'écran garde une lecture entière affichée tant que le contenu porte la même (pilotage.js).
+  return { avert: partiel ? AVERT_PARTIEL : "", parties, lire: partiel ? lireCible(x.type, x.id) : null, ...marqueLecture(l.marque) };
 }
 /** La lecture ENTIÈRE d'un contenu (`lectureEntiere`), pour l'écran : les mêmes morceaux à libellé fermé, sans coupe. */
 export function lectureComplete(l) {
   const parties = (l && Array.isArray(l.parties) ? l.parties : [])
     .filter((p) => p && Object.hasOwn(LIBELLES_LECTURE, p.role) && typeof p.texte === "string" && p.texte)
     .slice(0, 8).map((p) => ({ libelle: LIBELLES_LECTURE[p.role], texte: p.texte }));
-  return { avert: l && l.partiel === true ? AVERT_TRONQUE : "", parties, lire: null, entier: true };
+  const partiel = !!l && l.partiel === true;
+  return { avert: partiel ? AVERT_TRONQUE : "", parties, lire: null, entier: true,
+    note: !parties.length ? NOTE_SANS_TEXTE : partiel ? "" : NOTE_ENTIER };
 }
 
 /** Résume une issue GitHub : aucun corps, aucun auteur — titre borné, labels, lien. */
@@ -1120,12 +1132,13 @@ export function aFaire(d, maintenant = Date.now()) {
       : av.gravite ? "L'agent de modération l'a lu : " + av.gravite + (av.categorieLibelle ? " (" + borne(av.categorieLibelle, 60) + ")" : "") + (av.raisonLibelle ? ", " + borne(av.raisonLibelle, 80) : "") + "."
       : av.raisonLibelle ? "L'agent de modération : " + borne(av.raisonLibelle, 80) + "." : "";
     // La cible, quand l'agent la connaît : le pilote la LIT d'ici, en entier (un contenu masqué ou un commentaire
-    // ne se retrouve pas dans l'app).
+    // ne se retrouve pas dans l'app). Le MOTIF du membre (`detail`) reste affiché au-dessus : cette carte n'a
+    // pas de `detailRepli` — une version le faisait disparaître dès que l'agent avait lu la cible.
     const lire = av ? lireCible(av.type, av.id) : null;
     ajoute({ id: "signalement:" + x.id, prio: 1, etiquette: "Signalement", depuis: x.le || null,
       titre: "Quelqu'un a signalé " + (Object.hasOwn(NATURES_SIGNALEMENT, x.type) ? NATURES_SIGNALEMENT[x.type] : "un contenu"),
       quoi: "À toi de trancher.", detail: x.motif ? "« " + x.motif + " »" : "", reference: avis,
-      ...(lire ? { lecture: { avert: "", parties: [], lire } } : {}),
+      ...(lire ? { lecture: { avert: "", parties: [], lire, ...marqueLecture(av.marque) } } : {}),
       gestes: [{ libelle: "C'est traité", corps: { action: "signalement", id: x.id, statut: "handled" } },
         { libelle: "Sans suite", corps: { action: "signalement", id: x.id, statut: "dismissed" } }] });
   }
@@ -1266,6 +1279,7 @@ export function aFaire(d, maintenant = Date.now()) {
     const agent = x.source === "agent", pilote = x.source === "pilote", conteste = x.conteste === true, detresse = x.detresse === true;
     const motif = x.motifLibelle ? borne(x.motifLibelle, 60) : "";
     const corps = (decision) => ({ action: "masquage", id: x.id, decision, ...(x.type === "comment" || x.type === "reply" ? { type: x.type } : {}) });
+    const lecture = lectureModeration(x);
     // Une personne qui va mal passe devant TOUT (prio 0, en tête de l'écran) : ni un masque contesté ni une panne n'attend moins.
     ajoute({ id: "masque:" + (x.type === "comment" || x.type === "reply" ? x.type + ":" : "") + x.id, prio: detresse ? 0 : (agent || pilote) && !conteste ? 2 : 1,
       etiquette: conteste ? "Contesté" : detresse ? "À lire" : "Masqué", depuis: x.le || null,
@@ -1274,10 +1288,11 @@ export function aFaire(d, maintenant = Date.now()) {
         : pilote ? "Tu as masqué " + un + (motif ? " : " + motif : "")
         : "Une publication a été masquée après " + (Number(x.signaleurs) || 0) + " signalements",
       quoi: (detresse ? "Son auteur semble aller très mal. " + URGENCE_MOD + " « J'ai lu » " + (fem ? "la" : "le") : la) + " laisse masqué" + (fem ? "e" : "") + ". Rien n'est supprimé.",
-      // (L'ancien chemin — le pré-tri seul, migration de l'agent pas encore appliquée — garde AUSSI son extrait dans
-      // `detail` : une page pas encore rechargée ne connaît pas `lecture`. La page à jour n'affiche que `lecture`.)
-      detail: !x.lecture && typeof x.extrait === "string" && x.extrait ? "« " + borne(x.extrait, 300) + " »" : "",
-      lecture: lectureModeration(x),
+      // `detail` n'est ici qu'un REPLI pour une page pas encore rechargée, qui ne connaît pas `lecture` : l'extrait de
+      // l'ancien chemin (le pré-tri seul, migration de l'agent pas encore appliquée), sinon l'invitation à
+      // recharger. La page à jour ne l'affiche pas (`detailRepli`).
+      detail: !x.lecture && typeof x.extrait === "string" && x.extrait ? "« " + borne(x.extrait, 300) + " »" : lecture ? DETAIL_PAGE_ANCIENNE : "",
+      detailRepli: true, lecture,
       reference: conteste ? (agent ? "Masqué" + (fem ? "e" : "") + " par l'agent" + (motif ? " (" + motif + ")" : "") + ". " : pilote ? "Masqué" + (fem ? "e" : "") + " par toi. " : "") + "Relis, puis tranche : ta décision est définitive."
         : agent ? "Il l'a fait seul. L'auteur est prévenu et a 30 jours pour contester ; passé ce délai, le masquage est acquis."
         : pilote ? "L'auteur est prévenu et a 30 jours pour contester. Un doigt qui a glissé ? « " + la + " rétablir » l'annule." : "",
@@ -1299,6 +1314,7 @@ export function aFaire(d, maintenant = Date.now()) {
     const cat = x.categorieLibelle ? borne(x.categorieLibelle, 60) : "";
     const pourquoi = x.raison !== "detresse" && x.raisonLibelle ? borne(x.raisonLibelle, 140) : "";
     const avis = (a) => ({ action: "moderation_avis", examen: x.examen, avis: a });
+    const lecture = lectureModeration(x);
     ajoute({ id: "avoir:" + x.examen, prio: detresse ? 0 : 1, etiquette: detresse ? "À lire" : "À regarder", depuis: x.le || null,
       titre: detresse ? "Quelqu'un semble aller très mal"
         : plafond || (x.raison === "modifie" && x.gravite === "grave") ? "L'agent voulait masquer " + un + (cat ? " : " + cat : "")
@@ -1309,7 +1325,7 @@ export function aFaire(d, maintenant = Date.now()) {
         : x.gravite === "grave" ? "L'agent trouve " + un + " grave" + (cat ? " : " + cat : "")
         : "L'agent hésite sur " + un + (cat ? " : " + cat : ""),
       quoi: detresse ? URGENCE_MOD : "À toi de regarder.",
-      lecture: lectureModeration(x),
+      detail: lecture ? DETAIL_PAGE_ANCIENNE : "", detailRepli: true, lecture,
       reference: ((detresse ? "Rien n'a été masqué." + (x.gravite === "grave" && cat ? " L'agent y voit aussi : " + cat + (pourquoi ? " — pas masqué, " + pourquoi : "") + "." : "")
         : pourquoi ? "Il ne l'a pas masqué : " + pourquoi + "." : "") + (signale ? " Un membre l'a aussi signalé." : "")).trim(),
       gestes: detresse ? [{ libelle: "J'ai lu", corps: avis("rien") }, { libelle: "Masquer", corps: avis("masquer") }]

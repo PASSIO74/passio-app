@@ -36,7 +36,7 @@ import {
   PANNE_SONNE_APRES_MIN, SCHEMA_VERDICT, CONSIGNE, BANC, REVISION_JUGE, ORIGINES, nettoyer, borner, estTronque, estPanneService, construireDemande,
   corpsRequete, lireVerdict, juger, decider, bilanEtalonnage, etalonnageValide, doitEtalonner, etalonner, passage, resumerAgent, lireEtat,
   libelleRaison, SERVICE_SEUL, retourner, aDesInversions, estInverse, decoderEchappements, RAISONS_SANS_AVIS,
-  lectureApercu, lectureEntiere, APERCU, ROLES_LECTURE,
+  lectureApercu, lectureEntiere, APERCU, ROLES_LECTURE, sansLignesBlanches,
 } from "../../supabase/functions/_shared/moderation-agent.js";
 
 const MAINTENANT = new Date("2026-12-24T08:00:00Z");
@@ -865,7 +865,7 @@ test("⑭ ce que le pilotage dit de l'agent", () => {
   // Son dernier passage n'a pas pu lire sa file, ou rien écrire : il ne lit pas — jamais « En service ».
   const base = resumerAgent({ ...e, battement: { ...frais, etat: "base_illisible" } }, true, MAINTENANT);
   assert.deepEqual([base.etat, base.couleur], ["base", "orange"]);
-  assert.match(base.texte, /attendent toujours leur conclusion.*rejoue la migration/);
+  assert.match(base.texte, /des textes peuvent attendre.*rejoue la migration/);
   // « Tout ce qu'il trouve grave te remonte » disait plus que le code : un verdict sur un texte réécrit pendant la lecture est jeté.
   assert.doesNotMatch(resumerAgent({ ...e, etalonnage: null }, true, MAINTENANT).texte, /tout ce qu'il/i);
   for (const r of [resumerAgent(e, true, MAINTENANT), resumerAgent(e, false, MAINTENANT), resumerAgent({ ...e, actif: false }, true, MAINTENANT), panne]) assert.ok(r.titre && r.texte && ["vert", "orange", "gris"].includes(r.couleur));
@@ -905,8 +905,13 @@ test("⑮ ce que l'écran reçoit : listes fermées, extraits bornés, rien de r
   const inv = lireEtat({ a_voir: [{ examen: 3, type: "post", id: "p\u202Ex", raison: "inverse", debut: "\u202Ereut et siav ej", fin: "", long: 16 }] }, true, MAINTENANT);
   assert.equal(inv.aVoir[0].id, "px", "un identifiant, lui, n'est jamais retourné : il doit rester celui de la base");
   assert.deepEqual(inv.aVoir[0].lecture.parties.slice(0, 2), [{ role: "texte", texte: "reut et siav ej" }, { role: "envers_texte", texte: "je vais te tuer" }]);
-  // Jusqu'à trente détresses, PUIS dix remontées jugées, PUIS dix textes pas lus sûrement : cinquante lignes au plus.
-  assert.equal(lireEtat({ a_voir: Array.from({ length: 55 }, (_, i) => ({ examen: i + 1, type: "post", id: "p" + i, raison: "doute" })) }, true, MAINTENANT).aVoir.length, 50);
+  // Jusqu'à trente détresses, PUIS dix « voulait masquer », dix remontées jugées, dix textes pas lus sûrement : soixante lignes au plus.
+  assert.equal(lireEtat({ a_voir: Array.from({ length: 65 }, (_, i) => ({ examen: i + 1, type: "post", id: "p" + i, raison: "doute" })) }, true, MAINTENANT).aVoir.length, 60);
+  // LA MARQUE d'un contenu (une empreinte posée par la base) passe telle quelle, ou pas du tout — sur une ligne comme sur l'avis d'un signalement.
+  const MARQUE = "0123456789abcdef0123456789abcdef";
+  const marques = lireEtat({ a_voir: [{ examen: 1, type: "post", id: "p1", raison: "doute", debut: "abc", fin: "", long: 3, marque: MARQUE }, { examen: 2, type: "post", id: "p2", raison: "doute", debut: "abc", fin: "", long: 3, marque: "<img src=x>" }],
+    avis_signalements: { "post|p1": { gravite: "aucune", categorie: "aucune", confiance: 90, raison: "aucune", type: "post", id: "p1", marque: MARQUE }, "post|p2": { gravite: "aucune", categorie: "aucune", confiance: 90, raison: "aucune", type: "post", id: "p2", marque: MARQUE.toUpperCase() } } }, true, MAINTENANT);
+  assert.deepEqual([marques.aVoir[0].lecture.marque, "marque" in marques.aVoir[1].lecture, marques.avis["post|p1"].marque, "marque" in marques.avis["post|p2"]], [MARQUE, false, MARQUE, false]);
   assert.deepEqual([e.masques[1].type, e.masques[1].source, e.masques[1].motif, e.masques[1].motifLibelle, e.masques[1].detresse], ["post", "signalements", null, "", false], "un type, une source, un motif hors liste ne sont jamais recopiés");
   assert.deepEqual(e.aVoir.map((x) => x.examen), [7, 9], "un numéro d'examen qui n'est pas un entier ne fait pas une carte");
   assert.deepEqual([e.aVoir[0].type, e.aVoir[0].raison, e.aVoir[0].categorieLibelle, e.aVoir[0].signalements], ["reply", "plafond", "menace ou appel à la violence", ["r1", "r2"]]);
@@ -1008,4 +1013,23 @@ test("⑮ bis CE QUE LE PILOTE LIT AVANT DE DÉCIDER : nettoyé PUIS coupé, par
   assert.deepEqual(tout.parties.map((p) => p.role), ["texte", "joints", "envers_joints", "contexte"]);
   assert.deepEqual([tout.parties[0].texte, tout.parties[2].texte, tout.parties[3].texte, tout.partiel, tout.inverse], ["Ligne 1\n" + "m".repeat(5000) + "\n" + MENACE, MENACE + "\nnias", "la publication commentée", false, true]);
   assert.deepEqual(lectureEntiere({ ok: true, texte: "", joints: 12, contexte: null, tronque: true }), { parties: [], partiel: true, inverse: false });
+  // Ce à quoi il répond, au-delà de ce que la base en rend : ce n'est PAS tout, et la lecture le dit.
+  assert.deepEqual([lectureEntiere({ ok: true, texte: "x", joints: "", contexte: "c", tronque: false, contexte_coupe: true }).partiel, lectureEntiere({ ok: true, texte: "x", joints: "", contexte: "c", tronque: false, contexte_coupe: "oui" }).partiel], [true, false]);
+
+  // DES LIGNES QUI NE MONTRENT RIEN NE FONT PAS UN ÉCRAN. « Belle balade », deux cents lignes de « blanc braille » (U+2800 :
+  // ni un blanc, ni un signe invisible connu), puis la menace : moins de 450 signes, donc montré EN ENTIER, sans « Extrait
+  // partiel » — et la menace quatre écrans sous la phrase aimable, au-dessus de « La rétablir ».
+  const VIDES = ["\u2800", "\u2800\u2800 \u2800", "\u00A0", "\u3000", "\u17B4", "\u180B\u180C\u180D", "\uFE0F", "\u{1D173}", " \t ", "\u2800\u200B"];
+  for (const v of VIDES) {
+    const mur = lec({ texte: "Belle balade\n" + (v + "\n").repeat(200) + MENACE });
+    assert.deepEqual([mur.partiel, de(mur, "texte").texte], [false, "Belle balade\n\n\n" + MENACE], JSON.stringify(v));
+  }
+  assert.equal(sansLignesBlanches("a\n\u2800\r\n \u2800 \nb"), "a\n\n\nb");
+  assert.equal(sansLignesBlanches("un mot\u2800au milieu\n  retrait gardé"), "un mot\u2800au milieu\n  retrait gardé", "une ligne qui montre quelque chose n'est pas touchée");
+  // … dans la lecture entière aussi, et dans le sens retourné.
+  const murEntier = lectureEntiere({ ok: true, texte: "\u202EBelle balade\n" + "\u2800\n".repeat(300) + ENVERS, joints: "", contexte: "", tronque: false });
+  assert.deepEqual(murEntier.parties.map((p) => [p.role, p.texte.split("\n").length]), [["texte", 4], ["envers_texte", 4]]);
+  assert.ok(murEntier.parties[1].texte.endsWith(MENACE));
+  // Un mur de signes VISIBLES, lui, se voit : il n'est pas réduit (c'est ce que les membres voient aussi).
+  assert.equal(de(lec({ texte: "Belle balade\n" + ".\n".repeat(50) + MENACE }), "texte").texte.split("\n").length, 52);
 });

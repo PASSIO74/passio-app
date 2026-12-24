@@ -511,12 +511,17 @@
     if (!lecture || typeof lecture !== "object") return null;
     const parties = (l) => (Array.isArray(l.parties) ? l.parties : []).filter((p) => p && typeof p.texte === "string" && typeof p.libelle === "string");
     if (!lecture.avert && !parties(lecture).length && !lecture.lire) return null;
+    // Une lecture entière reste affichée d'une relecture à l'autre TANT QUE le contenu est le même : c'est sa
+    // MARQUE (une empreinte du contenu, posée par la base) qui le dit — pas l'extrait, qu'une réécriture au
+    // milieu d'un long texte ne change pas, et que la carte d'un signalement n'a pas. Sans marque, rien n'est gardé.
+    const marque = typeof lecture.marque === "string" && lecture.marque ? lecture.marque : "";
     const source = JSON.stringify(lecture);
     const z = el("div", "ligne-lecture");
     const peindre = (l) => {
       while (z.firstChild) z.removeChild(z.firstChild);
       z.classList.toggle("entiere", l.entier === true);
       if (l.avert) z.append(el("p", "lecture-avert", l.avert));
+      if (typeof l.note === "string" && l.note) z.append(el("p", "lecture-note", l.note));
       parties(l).forEach((p) => {
         const m = el("div", "lecture-partie");
         m.append(el("span", "lecture-libelle", p.libelle), el("blockquote", "lecture-texte", p.texte));
@@ -536,7 +541,7 @@
           const r = await appeler({ action: "moderation_lire", type: String(lire.type || ""), id: String(lire.id || "") });
           if (!r || !r.lecture || !Array.isArray(r.lecture.parties)) throw new Error("réponse illisible");
           const entiere = { ...r.lecture, entier: true, lire: null };
-          if (id) {
+          if (id && marque) {
             lecturesEntieres.set(id, { source, lecture: entiere });
             if (lecturesEntieres.size > 30) lecturesEntieres.delete(lecturesEntieres.keys().next().value);
           }
@@ -545,7 +550,8 @@
       });
       z.append(b);
     };
-    const gardee = id ? lecturesEntieres.get(id) : null;
+    const gardee = id && marque ? lecturesEntieres.get(id) : null;
+    if (id && gardee && gardee.source !== source) lecturesEntieres.delete(id);
     peindre(gardee && gardee.source === source ? gardee.lecture : lecture);
     return z;
   }
@@ -559,8 +565,10 @@
     const vus = [titre];
     if (x.quoi) vus.push(el("span", "ligne-quoi", x.quoi));
     const lecture = blocLecture(x.id, x.lecture);
-    // Ce qu'un contenu donne à lire passe par `lecture` (jamais borné) ; `detail` n'en est que le repli d'une page ancienne.
-    if (x.detail && !lecture) vus.push(el("span", "ligne-detail", x.detail));
+    // Ce qu'un contenu donne à lire passe par `lecture` (jamais borné). Sur une carte de l'agent, `detail` n'en est
+    // que le repli pour une page ancienne (`detailRepli`) ; sur celle d'un signalement, c'est le MOTIF du membre :
+    // il reste affiché, avec « Lire le contenu » dessous.
+    if (x.detail && !(lecture && x.detailRepli === true)) vus.push(el("span", "ligne-detail", x.detail));
     const suite = [];
     if (x.reference) suite.push(el("span", "ligne-reference", x.reference));
     if (autres.length || url) {
@@ -571,8 +579,10 @@
     }
     // Replié quand un bouton suffit, ou qu'une machine s'en occupe. Une décision qu'aucune
     // machine ne prend (un signalement) et un geste « pour info » gardent tout sous les yeux.
+    // ⚠️ Une carte qui donne un contenu à LIRE ne se replie jamais, et ses décisions viennent APRÈS le texte : dans
+    // un repli, « La rétablir » se trouvait au-dessus du texte — on rétablissait sans avoir fait défiler.
     let visible;
-    if ((principal || x.enCours) && suite.length) {
+    if ((principal || x.enCours) && suite.length && !lecture) {
       const repli = el("details", "ligne-texte");
       visible = el("summary");
       visible.append(...vus);
@@ -582,6 +592,11 @@
       repli.open = lignesOuvertes.has(x.id);
       repli.addEventListener("toggle", () => { if (repli.open) lignesOuvertes.add(x.id); else lignesOuvertes.delete(x.id); });
       c.append(repli);
+    } else if (lecture && principal) {
+      // Un bouton principal à droite du titre : le texte prend toute la largeur DESSOUS, et les autres décisions après lui.
+      visible = el("div", "ligne-texte");
+      visible.append(...vus);
+      c.append(visible);
     } else {
       visible = el("div", "ligne-texte");
       // Le texte AVANT les boutons : on lit, puis on décide.
@@ -590,8 +605,10 @@
     }
     const b = principal ? boutonPrincipal(principal, visible) : null;
     if (b) c.append(b);
-    // Carte repliable (un bouton principal à droite) : le texte reste sous les yeux, HORS du repli, sur toute la largeur.
-    if (lecture && !lecture.parentNode) { lecture.classList.add("large"); c.append(lecture); }
+    if (lecture && !lecture.parentNode) {
+      lecture.classList.add("large"); c.append(lecture);
+      if (suite.length) { const apres = el("div", "ligne-texte ligne-apres"); apres.append(...suite); c.append(apres); }
+    }
     return c;
   }
 
