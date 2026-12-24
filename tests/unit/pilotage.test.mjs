@@ -1073,10 +1073,19 @@ test("㊸ une réparation qui n'a rien donné ne reste pas « en cours » pour t
 
 test("㊹ un voyant orange ou rouge a toujours une ligne : pannes du serveur, Sentinelle muette, le filet", () => {
   const relance = (x) => x.gestes[0].corps;
-  const serveur = (veille) => aFaire({ gestesGithub: true, sante: { api5xx15: 2 }, github: { issues: [], runs: { veille }, aReparer: [] } }, MAINTENANT_AF).find((x) => x.id === "serveur");
+  const serveur = (veille, demandee, api5xx15 = 2) => aFaire({ gestesGithub: true, relances: demandee ? { veille: demandee } : {}, sante: { api5xx15 }, github: { issues: [], runs: { veille }, aReparer: [] } }, MAINTENANT_AF).find((x) => x.id === "serveur");
   assert.deepEqual(relance(serveur({ etat: "completed", conclusion: "success", le: "2026-10-23T09:00:00Z" })), { action: "relancer", cible: "veille" });
-  assert.equal(serveur({ etat: "in_progress", le: "2026-10-23T11:59:00Z" }).enCours, true);
-  assert.equal(serveur({ etat: "completed", conclusion: "success", le: "2026-10-23T11:55:00Z" }).prio, 2, "elle vient de vérifier");
+  // Le passage AUTOMATIQUE de la veille (toutes les 35 min environ depuis le 2026-12-24) ne calme rien : ni
+  // récent, ni en cours, il ne retire le bouton ou la priorité. Mutation : remettre l'âge du run → rougit.
+  for (const auto of [{ etat: "in_progress", cree: "2026-10-23T11:59:00Z", le: "2026-10-23T11:59:00Z" }, { etat: "completed", conclusion: "success", cree: "2026-10-23T11:54:00Z", le: "2026-10-23T11:55:00Z" }]) {
+    const x = serveur(auto, null, 40);
+    assert.equal(x.prio, 0); assert.ok(!x.enCours);
+    assert.deepEqual(relance(x), { action: "relancer", cible: "veille" });
+  }
+  // La relance DEMANDÉE par le pilote, elle, se suit : en cours, puis vérifié.
+  const demandee = "2026-10-23T11:54:00Z";
+  assert.equal(serveur({ etat: "in_progress", cree: "2026-10-23T11:54:05Z", le: "2026-10-23T11:54:05Z" }, demandee).enCours, true);
+  assert.equal(serveur({ etat: "completed", conclusion: "success", cree: "2026-10-23T11:54:05Z", le: "2026-10-23T11:55:00Z" }, demandee).prio, 2, "elle vient de vérifier");
   const muette = (extra = {}) => aFaire({ gestesGithub: true, github: { issues: [], runs: { sentinelle: { etat: "completed", conclusion: "success", le: MUTE_LE } }, aReparer: [], ...extra } }, MAINTENANT_AF).find((x) => x.id === "sentinelle:muette");
   assert.deepEqual(relance(muette()), { action: "relancer", cible: "sentinelle" });
   assert.equal(muette({ pause: true }), undefined, "le pilote l'a mise en pause : elle se tait à sa demande");

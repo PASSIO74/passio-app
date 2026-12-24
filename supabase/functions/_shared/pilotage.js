@@ -1127,12 +1127,14 @@ export function aFaire(d, maintenant = Date.now()) {
   // Les pannes du serveur : la veille les lit (la Sentinelle ne lit que les erreurs de l'app).
   const pannes = Number(d && d.sante && d.sante.api5xx15) || 0;
   if (pannes > 0) {
-    const rv = runs.veille;
+    // Seule la relance DEMANDÉE par le pilote calme cette ligne (2026-12-24). La veille passe maintenant
+    // d'elle-même toutes les 35 min environ : son passage récent, ou en cours, retirait le bouton et la
+    // priorité d'une panne grave près de la moitié du temps — et « réussi » dit qu'elle a lu, pas que tout va bien.
     const srV = suivi("veille");
-    const verifiee = !!(rv && rv.conclusion === "success" && maintenant - dateUtc(rv.le) < 15 * 60e3);
-    const encours = !!(rv && rv.etat && rv.etat !== "completed") || enVol(srV);
+    const verifiee = !!srV && srV.etat === "faite";
+    const encours = enVol(srV);
     const base = { id: "serveur", etiquette: pannes + " fois", titre: "Le serveur a échoué " + pannes + " fois en 15 min" };
-    if (encours) ajoute({ ...base, prio: 1, enCours: true, quoi: enVol(srV) ? quoiVol(srV, "La surveillance") : "La surveillance vérifie." });
+    if (encours) ajoute({ ...base, prio: 1, enCours: true, quoi: quoiVol(srV, "La surveillance") });
     else if (verifiee) ajoute({ ...base, prio: 2, quoi: "La surveillance vient de vérifier." });
     else ajoute({ ...base, prio: pannes >= 5 ? 0 : 1, quoi: quoiRate(srV, "La surveillance vérifie tout."), gestes: relancer("veille") });
   }

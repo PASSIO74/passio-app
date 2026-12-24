@@ -3791,6 +3791,17 @@ commente `[VEILLE MUETTE]` à chacun).
 - Écran : une carte « Robot visiteur » parmi les machines (`pilotage/pilotage.js`), avec l'âge de son
   dernier passage. « Inconnu » : la fonction ne l'a pas lu, ou ne le rend pas encore.
 
+**Dans le même lot : la veille vérifie que le jeton peut ÉCRIRE.** `GET /user` répond 200 à un jeton
+privé de toute permission : le 23/11 la chaîne était morte, jeton « ok ». La sonde repose maintenant,
+avec `SENTINELLE_TOKEN`, le label `tableau` que l'issue nº 504 porte déjà — une vraie écriture qui ne
+change rien. 403 ou 404 : ALERTE, avec les permissions à rendre ; un 403 de débit est « non lu ». Elle
+ne prouve que la permission *Issues*, pas *Pull requests*.
+
+**Effet de bord trouvé en relecture, corrigé.** La ligne « Le serveur a échoué N fois » se calmait
+(plus de bouton, priorité basse) dès que la veille était passée depuis moins de 15 min ou tournait :
+rare à trois passages par jour, presque la moitié du temps à un toutes les 35 min. Seule la relance
+DEMANDÉE par le pilote la calme désormais (`pilotage.test.mjs` ㊹).
+
 **Trois choix à ne pas rouvrir sans relire ceci.**
 1. **La pause du pilote ne les suspend pas.** Elle suspend ce qui AGIT — enquêtes, correctifs. Ces
    deux-là lisent et préviennent, et c'est pendant une pause qu'on a le plus besoin d'eux. C'était déjà
@@ -3818,7 +3829,8 @@ comme `sentinelle_cadence`.
 - **Aucune alarme « muette » pour ces deux-là.** Si la relance s'arrête (jeton `PILOTAGE_GITHUB_TOKEN`
   expiré — la ligne « jeton » du pilotage le dit —, GitHub qui refuse, workflow désactivé), ils
   retombent au rythme du cron sans qu'une ligne « À faire » le dise : l'écran montre l'âge de leur
-  dernier passage, le battement dit pourquoi la relance n'est pas partie. Pour la Sentinelle, trois
+  dernier passage ; le battement dit un refus au tour où il arrive, puis `plafond` jusqu'à l'heure
+  suivante — un `plafond` qui revient sans passage récent est un refus. Pour la Sentinelle, trois
   heures sans passage font une ligne et un voyant orange ; le même montage ici touche le voyant,
   `aFaire` et son filet — un lot à part.
 - **Un workflow sans AUCUN passage lu ne se relance pas** : une liste vide se lit comme une lecture

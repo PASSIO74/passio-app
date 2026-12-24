@@ -632,6 +632,22 @@ test("jetons : 401 GitHub = ALERTE ; 10 j = ATTENTION ; 2 j = ALERTE ; Netlify 4
   assert.equal(signalJetons({ ...ok, supabase: { statut: 401 } }).etat, "alert");
 });
 
+test("jetons : vivant mais plus AUTORISÉ à écrire = ALERTE avec les permissions à rendre ; droit non lu = `unknown` ; sonde absente = inchangé", () => {
+  // Mutations : retirer 404 ; `alert` → `warn` ; un droit non lu passé « ok » → rougissent.
+  const m = (ecriture) => ({ github: { statut: 200, joursRestants: null, ecriture }, supabase: { statut: 200 }, netlify: { statut: 200 } });
+  for (const e of [403, 404]) {
+    const s = signalJetons(m(e));
+    assert.equal(s.etat, "alert");
+    assert.match(s.texte, new RegExp("ne peut plus écrire \\(HTTP " + e));
+    assert.match(s.geste, /Issues et Pull requests en lecture-écriture/);
+  }
+  assert.equal(signalJetons(m(200)).etat, "ok");
+  assert.match(signalJetons(m(200)).texte, /droit d'écrire sur les issues : ok/);
+  for (const e of [0, 422, 503]) { assert.equal(signalJetons(m(e)).etat, "unknown"); assert.doesNotMatch(signalJetons(m(e)).texte, /issues : ok/); }
+  assert.equal(signalJetons(m(undefined)).etat, "ok");
+  assert.equal(signalJetons({ ...m(0), netlify: { statut: 401 } }).etat, "alert", "une alerte l'emporte");
+});
+
 test("jetons : un jeton NON LU (statut 0 = réseau muet, 503, 429, absent) n'est jamais « ok » : le signal passe `unknown`, l'alerte l'emporte", () => {
   // Mutation : `lu = (x) => !!x && x.statut >= 200 && x.statut < 300` → `lu = () => true` (statut 0 passe ok) → rougit.
   const ok = { github: { statut: 200, joursRestants: 70 }, supabase: { statut: 200 }, netlify: { statut: 200 } };

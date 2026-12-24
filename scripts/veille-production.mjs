@@ -623,6 +623,16 @@ export function signalJetons(m) {
     else if (j < JETON_WARN_J) { if (etat !== "alert") etat = "warn"; lignes.push(`SENTINELLE_TOKEN expire dans ${j} j`); }
     else lignes.push(`SENTINELLE_TOKEN : ${j} j`);
   } else lignes.push("SENTINELLE_TOKEN : sans date d'expiration lisible");
+  // Vivant ne veut pas dire AUTORISÉ (2026-12-24) : `ecriture` = statut d'un label reposé à l'identique sur le
+  // tableau. 403/404 : le jeton n'écrit plus sur les issues du dépôt, la Sentinelle ne peut plus rien ouvrir.
+  if (lu(m.github) && m.github.ecriture !== undefined) {
+    const e = m.github.ecriture;
+    if (e === 403 || e === 404) {
+      etat = "alert"; lignes.push(`SENTINELLE_TOKEN ne peut plus écrire (HTTP ${e})`);
+      gestes.push("github.com/settings/tokens → SENTINELLE_TOKEN : accès au dépôt PASSIO74/passio-app, permissions Issues et Pull requests en lecture-écriture (nouvelle valeur ? la coller dans Settings > Secrets > SENTINELLE_TOKEN)");
+    } else if (e >= 200 && e < 300) lignes.push("droit d'écrire sur les issues : ok");
+    else { lignes.push(`droit d'écrire : non lisible (HTTP ${e})`); if (etat === "ok") etat = "unknown"; }
+  }
   if (mort(m.supabase)) { etat = "alert"; lignes.push("SUPABASE_ACCESS_TOKEN refusé"); gestes.push("supabase.com/dashboard/account/tokens → nouveau jeton, puis Settings > Secrets > SUPABASE_ACCESS_TOKEN"); }
   else if (!lu(m.supabase)) nonLu("SUPABASE_ACCESS_TOKEN", m.supabase);
   else lignes.push("SUPABASE_ACCESS_TOKEN : ok");
