@@ -309,7 +309,7 @@ test.describe("UI-6 — composer de publication", () => {
       expect(m.dansLeCadre, "le composer sort du cadre").toBe(true);
       expect(m.minHauteur, "cible tactile").toBeGreaterThanOrEqual(44);
 
-      const categories = page.getByRole("group", { name: "Que veux-tu partager ?" }).getByRole("button");
+      const categories = page.getByRole("group", { name: "Quel échange aimerais-tu lancer ?" }).getByRole("button");
       await expect(categories).toHaveCount(4);
       const positions = await categories.evaluateAll((boutons) => boutons.map((bouton) => {
         const cadre = bouton.getBoundingClientRect();

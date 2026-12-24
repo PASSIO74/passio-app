@@ -25,10 +25,11 @@ const { bootOnboarded } = require("./app-helper");
 // Rangée de pastilles attendue : libellé visible → valeur publiée.
 // LOT-15 (CRE-C06) : l'ORDRE du rail du Fil — Expériences · Conseils · À faire ensemble.
 const PASTILLES = [
-  { label: "Expériences", value: "creation" },
-  { label: "Conseils", value: "learn" },
-  { label: "À faire ensemble", value: "irl" },
-  { label: "Sans étiquette", value: "all" },
+  // 2026-12-24 : libellés « intention d'échange » ; valeurs inchangées.
+  { label: "Échanger", value: "creation" },
+  { label: "Demander conseil", value: "learn" },
+  { label: "Se retrouver", value: "irl" },
+  { label: "Partage libre", value: "all" },
 ];
 
 async function ouvrirStudio(page) {
@@ -47,7 +48,7 @@ test.describe("Studio — moods alignés sur les intentions du Fil", () => {
     await bootOnboarded(page, null, 1);
     await ouvrirStudio(page);
 
-    const pills = page.getByRole("group", { name: "Que veux-tu partager ?" }).getByRole("button");
+    const pills = page.getByRole("group", { name: "Quel échange aimerais-tu lancer ?" }).getByRole("button");
     await expect(pills).toHaveCount(PASTILLES.length);
     expect((await pills.allTextContents()).map((t) => t.trim()))
       .toEqual(PASTILLES.map((p) => p.label));
@@ -80,7 +81,7 @@ test.describe("Studio — moods alignés sur les intentions du Fil", () => {
 
     await expect(page.locator("#postMoodRow .pill.active")).toHaveCount(1);
     await expect(page.locator("#postMoodRow .pill.active")).toHaveAttribute("data-postmood", "creation");
-    await expect(page.getByRole("button", { name: "Expériences", exact: true, pressed: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Échanger", exact: true, pressed: true })).toBeVisible();
   });
 
   test("l’exemple suit la catégorie sans modifier le texte en cours", async ({ page }) => {
@@ -88,15 +89,15 @@ test.describe("Studio — moods alignés sur les intentions du Fil", () => {
     await ouvrirStudio(page);
 
     const message = page.getByRole("textbox", { name: "Ton message" });
-    const categories = page.getByRole("group", { name: "Que veux-tu partager ?" });
+    const categories = page.getByRole("group", { name: "Quel échange aimerais-tu lancer ?" });
     await expect(message).toHaveAttribute("placeholder", /Le déclic/);
     await expect(message).toHaveValue("");
 
     const texte = "Mon message en cours\navec sa deuxième ligne.";
     await message.fill(texte);
     for (const [categorie, exemple] of [
-      ["Conseils", /Mon astuce/], ["À faire ensemble", /Qui veut se retrouver/],
-      ["Sans étiquette", ""], ["Expériences", /Le déclic/],
+      ["Demander conseil", /par quoi commencer/], ["Se retrouver", /Qui veut se retrouver/],
+      ["Partage libre", ""], ["Échanger", /Le déclic/],
     ]) {
       await categories.getByRole("button", { name: categorie, exact: true }).click();
       await expect(message).toHaveValue(texte);
@@ -113,7 +114,7 @@ test.describe("Studio — moods alignés sur les intentions du Fil", () => {
 
     await page.locator('#postMoodRow .pill[data-postmood="irl"]').click();
     await expect(page.locator('#postMoodRow .pill[data-postmood="irl"]')).toHaveClass(/active/);
-    await expect(page.locator('#postMoodRow [aria-pressed="true"]')).toHaveText("À faire ensemble");
+    await expect(page.locator('#postMoodRow [aria-pressed="true"]')).toHaveText("Se retrouver");
     await expect(page.locator("#postMoodRow .pill.active")).toHaveCount(1);
 
     await page.fill("#postText", "On se retrouve au studio de répétition");
@@ -151,7 +152,7 @@ test.describe("Studio — moods alignés sur les intentions du Fil", () => {
     await bootOnboarded(page, null, 2);
     await ouvrirStudio(page);
     await page.locator("#postPassion").selectOption("sport", { force: true });
-    await page.getByRole("button", { name: "À faire ensemble", exact: true }).click();
+    await page.getByRole("button", { name: "Se retrouver", exact: true }).click();
     await page.getByRole("textbox", { name: "Ton message" }).fill("Qui vient marcher samedi ?");
     await page.evaluate(() => {
       window.supaPublishPostWithRetry = () => new Promise(resolve => { window.confirmerPost = resolve; });
@@ -174,7 +175,7 @@ test.describe("Studio — moods alignés sur les intentions du Fil", () => {
   test("un verdict tardif respecte le départ du fil", async ({ page }) => {
     await bootOnboarded(page);
     await ouvrirStudio(page);
-    await page.getByRole("button", { name: "À faire ensemble", exact: true }).click();
+    await page.getByRole("button", { name: "Se retrouver", exact: true }).click();
     await page.getByRole("textbox", { name: "Ton message" }).fill("Une balade ensemble ?");
     await page.evaluate(() => {
       window.supaPublishPostWithRetry = () => new Promise(resolve => { window.confirmerPost = resolve; });
@@ -195,7 +196,7 @@ test.describe("Studio — moods alignés sur les intentions du Fil", () => {
   test("la proposition est facultative et réservée aux invitations confirmées", async ({ page }) => {
     await bootOnboarded(page);
     const suite = page.locator("#studioSuiteSortie");
-    for (const [categorie, confirme] of [["Conseils", true], ["À faire ensemble", false], ["À faire ensemble", true]]) {
+    for (const [categorie, confirme] of [["Demander conseil", true], ["Se retrouver", false], ["Se retrouver", true]]) {
       await ouvrirStudio(page);
       await page.getByRole("button", { name: categorie, exact: true }).click();
       await page.getByRole("textbox", { name: "Ton message" }).fill("Un nouveau message de test.");
@@ -204,7 +205,7 @@ test.describe("Studio — moods alignés sur les intentions du Fil", () => {
         window.supaLoadPosts = async () => [];
         await publishPost();
       }, confirme);
-      if (categorie === "À faire ensemble" && confirme) {
+      if (categorie === "Se retrouver" && confirme) {
         await suite.getByRole("button", { name: "Plus tard" }).click();
       }
       await expect(suite).toHaveCount(0);
@@ -231,7 +232,7 @@ test.describe("Studio — moods alignés sur les intentions du Fil", () => {
     });
     expect(etat.mood).toBe("all");
     expect(etat.actives).toEqual(["all"]);
-    await expect(page.locator('#postMoodRow [aria-pressed="true"]')).toHaveText("Sans étiquette");
+    await expect(page.locator('#postMoodRow [aria-pressed="true"]')).toHaveText("Partage libre");
     await expect(page.locator("#postText")).toHaveValue("Ancien brouillon");
     await expect(page.locator("#postText")).toHaveAttribute("placeholder", "");
   });

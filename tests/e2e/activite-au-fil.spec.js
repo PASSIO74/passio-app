@@ -78,7 +78,7 @@ async function simulerLienStudio(page, reponseLien, confirmation = false) {
 
 async function publierMessageEnsemble(page) {
   await page.evaluate(() => goTo("studio"));
-  await page.getByRole("button", { name: "À faire ensemble", exact: true }).click();
+  await page.getByRole("button", { name: "Se retrouver", exact: true }).click();
   await page.getByRole("textbox", { name: "Ton message" }).fill("Qui vient marcher samedi ?");
   await page.getByRole("button", { name: "Publier", exact: true }).click();
 }
