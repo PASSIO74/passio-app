@@ -33,7 +33,7 @@ test.describe("cible Supabase — un autre projet que la production, sur demande
     await bootOnboarded(page, null, 1, { sansIsolationDesDonnees: true });
     const r = await lire(page);
     expect(r.url).toBe(PROD);
-    expect(r.anon).toMatch(/^eyJ/);
+    expect(r.anon).toMatch(/^(eyJ|sb_publishable_)/);   // l'ancien format ou le nouveau, jamais une clé secrète
   });
 
   test("② une cible complète posée avant app-08 est prise par le SDK ET par la télémétrie", async ({ page }) => {
