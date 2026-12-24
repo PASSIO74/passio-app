@@ -100,7 +100,7 @@ export const POLITIQUE = Object.freeze({
       preconditions: ["jeton GitHub posé", "dernier passage lu et terminé"],
       limites: { intervalleMin: 30, apresEchecMin: 120, parHeure: 2 },
       verification: "un run démarre (204), puis l'âge du dernier passage repasse sous 30 min", retour: "aucun : lancer une lecture ne change rien en production",
-      escalade: "aucune alarme dédiée : l'écran du pilotage montre l'âge de sa dernière exécution (carte « Veille de production ») et le battement garde le dernier résultat (un refus de GitHub s'y lit une fois, puis « plafond » jusqu'à l'heure suivante) ; le cron de GitHub reste le filet", appliquePar: "supabase/functions/_shared/autonomie.js (doitCadencerVeilleur)",
+      escalade: "aucune alarme dédiée : l'écran du pilotage montre l'âge de sa dernière exécution (carte « Veille de production ») et le battement garde le dernier résultat (un refus de GitHub s'y lit une ou deux fois, puis « plafond » jusqu'à l'heure suivante) ; le cron de GitHub reste le filet", appliquePar: "supabase/functions/_shared/autonomie.js (doitCadencerVeilleur)",
     }),
     cadence_visiteur: rb({
       libelle: "Faire passer le robot visiteur chaque heure, que GitHub serve son horaire ou non", circuit: "A", autonome: true,

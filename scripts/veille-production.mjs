@@ -629,7 +629,7 @@ export function signalJetons(m) {
     const e = m.github.ecriture;
     if (e === 403 || e === 404) {
       etat = "alert"; lignes.push(`SENTINELLE_TOKEN ne peut plus écrire (HTTP ${e})`);
-      gestes.push("github.com/settings/tokens → SENTINELLE_TOKEN : accès au dépôt PASSIO74/passio-app, permissions Issues et Pull requests en lecture-écriture (nouvelle valeur ? la coller dans Settings > Secrets > SENTINELLE_TOKEN)");
+      gestes.push("github.com/settings/tokens → SENTINELLE_TOKEN : accès au dépôt PASSIO74/passio-app, permissions Issues et Pull requests en lecture-écriture (nouvelle valeur ? la coller dans Settings > Secrets > SENTINELLE_TOKEN) ; si le tableau (issue nº 504) a été supprimé, c'est la sonde qu'il faut corriger");
     } else if (e >= 200 && e < 300) lignes.push("droit d'écrire sur les issues : ok");
     else { lignes.push(`droit d'écrire : non lisible (HTTP ${e})`); if (etat === "ok") etat = "unknown"; }
   }

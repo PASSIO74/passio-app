@@ -3829,8 +3829,8 @@ comme `sentinelle_cadence`.
 - **Aucune alarme « muette » pour ces deux-là.** Si la relance s'arrête (jeton `PILOTAGE_GITHUB_TOKEN`
   expiré — la ligne « jeton » du pilotage le dit —, GitHub qui refuse, workflow désactivé), ils
   retombent au rythme du cron sans qu'une ligne « À faire » le dise : l'écran montre l'âge de leur
-  dernier passage ; le battement dit un refus au tour où il arrive, puis `plafond` jusqu'à l'heure
-  suivante — un `plafond` qui revient sans passage récent est un refus. Pour la Sentinelle, trois
+  dernier passage ; le battement dit un refus une fois (robot) ou deux (veille), puis `plafond` jusqu'à
+  l'heure suivante — un `plafond` qui revient sans passage récent : un refus, ou le plafond en panne. Pour la Sentinelle, trois
   heures sans passage font une ligne et un voyant orange ; le même montage ici touche le voyant,
   `aFaire` et son filet — un lot à part.
 - **Un workflow sans AUCUN passage lu ne se relance pas** : une liste vide se lit comme une lecture
