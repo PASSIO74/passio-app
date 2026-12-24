@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import crypto from "node:crypto";
 import {
-  REVEIL, RETOUR, CADENCE, CONCLUSIONS_CASSEES, EVT, enquetesEnCours, doitReveillerSentinelle, doitCadencerSentinelle, empreinte, decideRetour, deploiementsProduction,
+  REVEIL, RETOUR, CADENCE, CADENCES_VEILLEURS, CONCLUSIONS_CASSEES, EVT, enquetesEnCours, doitReveillerSentinelle, doitCadencerSentinelle, doitCadencerVeilleur, empreinte, decideRetour, deploiementsProduction,
   choisirPrecedent, continuerPagination, reveilsEpuises, idGeste, commitCourt, modeRetour, corpsProposition, TITRE_PROPOSITION,
   prendreCreneau,
 } from "../../supabase/functions/_shared/autonomie.js";
@@ -227,8 +227,8 @@ test("⑪ lirePrecedent pagine comme la référence et saute les versions retir�
 });
 
 test("⑫ les marques ont UNE orthographe, lue et écrite par les mêmes constantes ; le réveil respecte ses deux plafonds (mutations : lire « retour_arriere », ignorer le plafond)", () => {
-  assert.doesNotMatch(FN, /"(sentinelle_reveil|sentinelle_cadence|retour_propose|retour_manuel|retour_echec|retour_incertain)"/, "jamais une marque écrite en dur");
-  assert.deepEqual(Object.values(EVT), ["sentinelle_reveil", "sentinelle_cadence", "retour_propose", "retour_manuel", "retour_echec", "retour_incertain"]);
+  assert.doesNotMatch(FN, /"(sentinelle_reveil|sentinelle_cadence|retour_propose|retour_manuel|retour_echec|retour_incertain|veilleur_cadence)"/, "jamais une marque écrite en dur");
+  assert.deepEqual(Object.values(EVT), ["sentinelle_reveil", "sentinelle_cadence", "retour_propose", "retour_manuel", "retour_echec", "retour_incertain", "veilleur_cadence"]);
   const s = corpsDe("reveillerSentinelle");
   const plafond = position(s, 'if (!plafond.ok) return { raison: "plafond" };', "plafond horaire");
   const quota = position(s, 'if (er || reveilsEpuises(reveils24h ?? NaN)) return { raison: "quota_du_jour" };', "quota du jour");
@@ -450,11 +450,13 @@ test("⑳ cadence : relancer dès que le dernier passage TERMINÉ a une heure ; 
   assert.equal(CADENCE.apresEchecMs, 2 * 3600e3);
   assert.equal(doitCadencerSentinelle({ pause: true, dernierRun: fini(600), maintenant: T0 }).raison, "pause", "la pause du pilote gagne");
   for (const etat of ["queued", "in_progress", "waiting", "pending", undefined]) {
-    assert.equal(doitCadencerSentinelle({ dernierRun: { etat, le: ilYa(600) }, maintenant: T0 }).raison, "run_en_cours", "un passage pas terminé (" + etat + ") : on attend");
+    assert.deepEqual(doitCadencerSentinelle({ dernierRun: { etat, le: ilYa(600) }, maintenant: T0 }), { relancer: false, raison: "run_en_cours" }, "un passage pas terminé (" + etat + ") : on attend");
   }
-  assert.equal(doitCadencerSentinelle({ dernierRun: null, maintenant: T0 }).raison, "run_illisible", "GitHub illisible : rien à l'aveugle");
-  assert.equal(doitCadencerSentinelle({ dernierRun: { etat: "completed", le: "pas une date" }, maintenant: T0 }).raison, "run_illisible");
-  assert.equal(doitCadencerSentinelle({ dernierRun: { etat: "completed" }, maintenant: T0 }).raison, "run_illisible");
+  // Le verdict ENTIER, pas sa seule raison (réinjection du 23/12 : « date illisible → relancer: true » passait).
+  const ILLISIBLE = { relancer: false, raison: "run_illisible" };
+  assert.deepEqual(doitCadencerSentinelle({ dernierRun: null, maintenant: T0 }), ILLISIBLE, "GitHub illisible : rien à l'aveugle");
+  assert.deepEqual(doitCadencerSentinelle({ dernierRun: { etat: "completed", le: "pas une date" }, maintenant: T0 }), ILLISIBLE);
+  assert.deepEqual(doitCadencerSentinelle({ dernierRun: { etat: "completed" }, maintenant: T0 }), ILLISIBLE);
   assert.equal(doitCadencerSentinelle({}).relancer, false);
   assert.equal(doitCadencerSentinelle().relancer, false);
 });
@@ -479,7 +481,7 @@ test("㉑ cadence, câblage : après le réveil, sous la politique, un plafond E
   const r = position(v, "const reveil = await etape(() => reveillerSentinelle(", "réveil");
   const c = position(v, "const cadence = await etape(() => cadencerSentinelle(admin, e.github as GhEtat | null, reveil));", "cadence");
   assert.ok(r < c, "la cadence lit ce que le réveil vient de faire");
-  assert.match(v, /gestes: \{ delestage, reveil, cadence, retour, canari, essai, remboursements \}/, "le battement dit ce que la cadence a fait");
+  assert.match(v, /gestes: \{ delestage, reveil, cadence, cadenceVeille, cadenceVisiteur, retour, canari, essai, remboursements \}/, "le battement dit ce que la cadence a fait");
 });
 
 // La cadence rend le dernier passage toujours récent (< ~65 min) : à 45 min de garde, le réveil ne
@@ -501,4 +503,111 @@ test("㉒ avec la cadence, le réveil part dans le quart d'heure d'un incident, 
   // Et un plancher : au moins un tour de veille, le temps que GitHub liste le passage qu'il vient d'accepter.
   assert.ok(REVEIL.runRecentMs >= tick, "la garde du réveil couvre au moins un tour de veille");
   assert.deepEqual([...CONCLUSIONS_CASSEES], [...CONCLUSIONS_ECHEC], "un passage « cassé » se juge comme à l'écran");
+});
+
+// ─── ④ Les veilleurs passent à l'heure, eux aussi (2026-12-24) ───────────────────────────────
+// La veille de production et le robot visiteur n'avaient que le cron de GitHub. Mesuré le 23/12 : la
+// veille servie 2,8 fois par jour sur 48 demandées (écart médian 7,9 h, pire 26,6 h, sur ses 100
+// derniers passages planifiés) ; le robot, 2 passages planifiés en 17 heures.
+// Mutations éprouvées : donner à l'un l'intervalle de l'autre, `<` → `<=` à l'intervalle pile, une clé
+// hors liste qui relance, relancer en cours ou à l'aveugle, la pause qui suspend (㉓) ; la politique
+// retirée ou échangée, le plafond retiré ou partagé entre les deux, la marque avant le 204, un second
+// appel à `cadencerVeilleur` sans politique, l'étape retirée de la veille ou du battement (㉔).
+test("㉓ veilleurs : la veille de production à 30 min, le robot visiteur à l'heure ; liste fermée, jamais en cours ni à l'aveugle, espacés après un échec — et la pause ne les suspend PAS", () => {
+  const fini = (min, extra = {}) => ({ etat: "completed", conclusion: "success", le: ilYa(min), ...extra });
+  const d = (cle, dernierRun) => doitCadencerVeilleur({ cle, dernierRun, maintenant: T0 });
+  assert.deepEqual(Object.keys(CADENCES_VEILLEURS), ["veille", "visiteur"], "liste fermée : deux veilleurs");
+  assert.deepEqual({ ...CADENCES_VEILLEURS.veille }, { fichier: "veille-production.yml", intervalleMs: 30 * 60e3, apresEchecMs: 2 * 3600e3, parHeure: 2 });
+  assert.deepEqual({ ...CADENCES_VEILLEURS.visiteur }, { fichier: "robot-visiteur.yml", intervalleMs: 60 * 60e3, apresEchecMs: 2 * 3600e3, parHeure: 1 });
+  assert.ok(Object.isFrozen(CADENCES_VEILLEURS) && Object.isFrozen(CADENCES_VEILLEURS.veille) && Object.isFrozen(CADENCES_VEILLEURS.visiteur));
+  // Chacun son intervalle (mutation : donner au robot celui de la veille → le robot relancé à 31 min rougit).
+  assert.deepEqual(d("veille", fini(29)), { relancer: false, raison: "run_recent" });
+  assert.equal(d("veille", fini(30)).relancer, true, "30 min pile : c'est l'heure");
+  assert.match(d("veille", fini(31)).raison, /^dernier passage il y a 31 min$/);
+  assert.equal(d("veille", fini(8 * 60)).relancer, true, "le cas mesuré le 23/12 : près de 8 h sans passage");
+  assert.deepEqual(d("visiteur", fini(31)), { relancer: false, raison: "run_recent" }, "le robot passe à l'heure, pas à la demi-heure");
+  assert.deepEqual(d("visiteur", fini(59)), { relancer: false, raison: "run_recent" });
+  assert.equal(d("visiteur", fini(60)).relancer, true);
+  for (const cle of Object.keys(CADENCES_VEILLEURS)) {
+    // Un passage CASSÉ espace la relance à 2 h : chaque passage rouge est un e-mail de GitHub, et la veille
+    // commente [VEILLE MUETTE] à chacun. Annulé ou sauté n'est pas cassé : l'intervalle normal.
+    for (const conclusion of CONCLUSIONS_CASSEES) {
+      assert.deepEqual(d(cle, fini(90, { conclusion })), { relancer: false, raison: "echec_recent" }, cle + " · " + conclusion);
+      assert.equal(d(cle, fini(119, { conclusion })).relancer, false, cle + " · " + conclusion);
+      assert.equal(d(cle, fini(120, { conclusion })).relancer, true, cle + " · " + conclusion);
+    }
+    assert.match(d(cle, fini(130, { conclusion: "failure" })).raison, /^dernier passage \(en échec\) il y a 130 min$/);
+    for (const conclusion of ["cancelled", "skipped", "neutral", null]) assert.equal(d(cle, fini(61, { conclusion })).relancer, true, cle + " · " + conclusion);
+    for (const etat of ["queued", "in_progress", "waiting", "pending", undefined]) {
+      assert.deepEqual(d(cle, { etat, le: ilYa(600) }), { relancer: false, raison: "run_en_cours" }, cle + " : un passage pas terminé (" + etat + "), on attend");
+    }
+    // Le verdict ENTIER : une raison juste sur un `relancer: true` lancerait à l'aveugle.
+    const ILLISIBLE = { relancer: false, raison: "run_illisible" };
+    assert.deepEqual(d(cle, null), ILLISIBLE, cle + " : GitHub illisible, rien à l'aveugle");
+    assert.deepEqual(d(cle, undefined), ILLISIBLE);
+    assert.deepEqual(d(cle, "completed"), ILLISIBLE);
+    assert.deepEqual(d(cle, { etat: "completed", le: "pas une date" }), ILLISIBLE);
+    assert.deepEqual(d(cle, { etat: "completed" }), ILLISIBLE);
+    assert.deepEqual(d(cle, { etat: "completed", le: null }), ILLISIBLE);
+    // La pause du pilote suspend ce qui AGIT ; un veilleur lit et prévient (mutation : `if (pause) return` → rougit).
+    assert.equal(doitCadencerVeilleur({ cle, pause: true, dernierRun: fini(61), maintenant: T0 }).relancer, true, cle + " : la pause ne le suspend pas");
+    assert.equal(CADENCES_VEILLEURS[cle].apresEchecMs, 2 * 3600e3);
+  }
+  // Liste FERMÉE : aucune autre clé ne relance quoi que ce soit, pas même une propriété héritée.
+  for (const cle of ["sentinelle", "deploy", "securite", "toString", "constructor", "__proto__", "hasOwnProperty", "", " veille", "VEILLE", null, undefined, 0, 1, {}, ["veille"]]) {
+    assert.deepEqual(doitCadencerVeilleur({ cle, dernierRun: fini(600), maintenant: T0 }), { relancer: false, raison: "hors_liste" }, String(cle));
+  }
+  assert.equal(doitCadencerVeilleur({}).relancer, false);
+  assert.equal(doitCadencerVeilleur().relancer, false);
+  // Sans horloge donnée, celle du système : un passage d'il y a dix ans est dû, un passage de maintenant ne l'est pas.
+  assert.equal(doitCadencerVeilleur({ cle: "veille", dernierRun: { etat: "completed", conclusion: "success", le: "2016-01-01T00:00:00Z" } }).relancer, true);
+  assert.equal(doitCadencerVeilleur({ cle: "veille", dernierRun: { etat: "completed", conclusion: "success", le: new Date().toISOString() } }).raison, "run_recent");
+});
+
+test("㉔ veilleurs, câblage : chacun sous SA politique avant tout, un plafond EN BASE à SA clé avant le dispatch, la marque après le 204 ; seule la branche part vers GitHub", () => {
+  for (const [fn, id, cle] of [["cadencerVeille", "cadence_veille", "veille"], ["cadencerVisiteur", "cadence_visiteur", "visiteur"]]) {
+    const s = corpsDe(fn);
+    const pol = position(s, `const pol = autoriser(POLITIQUE, "${id}");`, fn + " : sa politique");
+    const refus = position(s, 'if (!pol.ok) return { raison: "politique:" + pol.raison };', fn + " : politique refusée");
+    const geste = position(s, `return await cadencerVeilleur(admin, etatGh, "${cle}");`, fn + " : son veilleur");
+    assert.ok(pol < refus && refus < geste, fn + " : la politique d'abord");
+    assert.equal((s.match(/autoriser\(/g) || []).length, 1, fn + " : une seule politique consultée");
+    assert.equal((s.match(/cadencerVeilleur\(/g) || []).length, 1, fn + " : un seul veilleur lancé");
+  }
+  // Le geste lui-même n'est appelé que par ces deux fonctions : jamais sans politique.
+  assert.equal((FN.match(/cadencerVeilleur\(/g) || []).length, 3, "sa déclaration et ses deux appels");
+  const s = corpsDe("cadencerVeilleur");
+  const jeton = position(s, "if (!JETON_GH) return { inactif: true };", "sans jeton, rien");
+  const illisible = position(s, 'if (!etatGh || !etatGh.runs) return { raison: "github_illisible" };', "GitHub illisible, rien — et c'est dit");
+  const regle = position(s, "const regle = CADENCES_VEILLEURS[cle];", "sa règle");
+  const decision = position(s, "doitCadencerVeilleur({ cle, dernierRun: etatGh.runs[cle] || null })", "décision pure, sur SON dernier passage");
+  const attend = position(s, "if (!d.relancer) return { raison: d.raison };", "pas dû : rien");
+  const plafond = position(s, 'verifierPlafondEnBase(admin, "systeme:" + cle + "-cadence", cle + "-cadence", { parMinute: 1, parHeure: regle.parHeure })', "plafond horaire en base, à sa clé");
+  const refus = position(s, 'if (!plafond.ok) return { raison: "plafond" };', "plafond refusé");
+  const dispatch = position(s, "/actions/workflows/${regle.fichier}/dispatches", "dispatch de SON workflow");
+  const ok204 = position(s, 'if (r.status !== 204) return { raison: "refus_github_" + r.status };', "seul un 204 est un départ");
+  const marque = position(s, "event: EVT.cadenceVeilleur, properties: { cle, raison: d.raison }", "marque, avec la clé");
+  assert.ok(jeton < illisible && illisible < regle && regle < decision && decision < attend && attend < plafond && plafond < refus && refus < dispatch && dispatch < ok204 && ok204 < marque);
+  assert.match(s, /body: JSON\.stringify\(\{ ref: "main" \}\)/, "seule la branche part : aucune donnée de production vers GitHub");
+  assert.equal((s.match(/await gh\(/g) || []).length, 1, "un seul appel à GitHub");
+  assert.doesNotMatch(s, /pause/, "la pause n'entre pas dans ce geste");
+  // Le robot visiteur est LU avec les autres passages, sur main, par son fichier de la liste fermée.
+  assert.match(FN, /run\("visiteur", CADENCES_VEILLEURS\.visiteur\.fichier\)/, "le dernier passage du robot est lu");
+  assert.match(FN, /runs: \{ sentinelle, veille, deploy, securite, fonctions, visiteur \}/, "et rendu avec les autres");
+  // Dans la veille : APRÈS tout ce qui compte davantage — l'alerte, le délestage, le réveil, les
+  // remboursements (un GitHub muet coûte 10 s par appel : il ne doit retarder que le battement) — et
+  // AVANT le battement, qui dit ce que chaque cadence a fait. Mutation : les remonter avant les
+  // remboursements → rougit.
+  const v = FN.slice(FN.indexOf("async function veille("), FN.indexOf("/** Rappels d'activité"));
+  const sonne = position(v, "envoyes = await sonnerPilote(admin,", "l'alerte au pilote");
+  const dernier = Math.max(...["delestageAuto(admin", "reveillerSentinelle(admin", "cadencerSentinelle(admin", "proposerRetour(admin", "emettreCanari()", "noterCanari(admin", "essayerAlertes(admin", "rembourserPlaces(admin"]
+    .map((g) => position(v, "await etape(() => " + g, "étape " + g)));
+  const cv = position(v, "const cadenceVeille = await etape(() => cadencerVeille(admin, e.github as GhEtat | null));", "étape de la veille de production");
+  const cr = position(v, "const cadenceVisiteur = await etape(() => cadencerVisiteur(admin, e.github as GhEtat | null));", "étape du robot visiteur");
+  const battre = position(v, "const battement = await etape(() => battre(admin,", "le battement");
+  const bat = position(v, "gestes: { delestage, reveil, cadence, cadenceVeille, cadenceVisiteur, retour, canari, essai, remboursements }", "le battement dit ce que chaque cadence a fait");
+  assert.ok(sonne < dernier && dernier < cv && cv < cr && cr < battre && battre < bat, "après tous les autres gestes, avant le battement");
+  // Et rien ne s'intercale entre eux et le battement : une étape ajoutée là attendrait derrière GitHub.
+  const ligneRobot = "const cadenceVisiteur = await etape(() => cadencerVisiteur(admin, e.github as GhEtat | null));";
+  assert.doesNotMatch(v.slice(cr + ligneRobot.length, battre), /await etape\(/, "une nouvelle étape se range AVANT les veilleurs");
 });

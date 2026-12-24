@@ -58,7 +58,7 @@ journal `migrations_appliquees`), et l'état a été relu en base le même jour 
 | Fonction | Mécanisme | Cadence réelle | Ce qu'il fait seul |
 |---|---|---|---|
 | Voir | veille `pilotage` (pg_cron) | 5 min (tenu) | verdict, push téléphone sur passage au rouge, site injoignable, retour au vert |
-| Voir | `veille-production.yml` | 2 à 5 h (cron GitHub servi à 4–25 %) | 8 signaux : flux de télémétrie, inscriptions, erreurs, API, déploiement bloqué, crons, base, jetons |
+| Voir | `veille-production.yml` | 30 min depuis le 2026-12-24 (relancée par la veille `pilotage`, runbook `cadence_veille`) ; au cron GitHub seul : 2,8 passages par jour (mesuré le 23/12) | 8 signaux : flux de télémétrie, inscriptions, erreurs, API, déploiement bloqué, crons, base, jetons |
 | Réparer | Sentinelle autonome | 4 à 8 fois/jour | enquête → Claude → PR → auto-fusion bornée (2 fichiers, 60 lignes) → déploiement → « déployé » sur l'issue |
 | Réparer | bouton « Réparer » du pilotage | à la demande | ouvre une issue `[RÉPARER]` confiée à Claude (PR non auto-fusionnée) |
 | Contenir | **délestage automatique** (nouveau) | 5 min | ralentit toute l'app avant le mur, redescend seul |
@@ -105,7 +105,7 @@ les relire sur la page Pricing de chaque service le jour du geste.**
 |---|---|---|---|---|
 | **Connexions temps réel** (Supabase) | pic 84 (20/09) | **500** (spend cap actif = mur dur) | socket au repos ; **délestage auto à 80 / 95 %** | jauge orange (70 %) : couper le spend cap avec une alerte de budget, ou acheter des connexions (~10 $ / 1 000 de pic) |
 | **E-mails d'inscription** | Brevo gratuit | **300/jour**, et **30/h** côté Supabase | Google en tête ; bandeau distant « passe par Google » | avant toute campagne : Brevo payant ou Resend (~10–25 €/mois pour 20 000–50 000 e-mails), relever « emails per hour » dans Supabase → Rate Limits ; ajouter Apple Sign-In (gratuit) |
-| **Puissance de la base** | Micro : ~400 req/s, 60 connexions | latence > 1 s vers 2 000–4 000 connectés (déduit du banc 14/09) | compteurs en une lecture, cadences adaptatives, **délestage sur pannes 5xx** | p95 API > 1 s ou 5xx récurrents : passer en Small (~15 $/mois) puis Medium (~60 $/mois) — un clic, quelques minutes d'indisponibilité |
+| **Puissance de la base** | **Small depuis le 23/12** (90 connexions, débit non re-mesuré) ; avant, « Micro » — en fait une Nano de 0,5 Go : ~400 req/s, 60 connexions | latence > 1 s vers 2 000–4 000 connectés (déduit du banc 14/09) | compteurs en une lecture, cadences adaptatives, **délestage sur pannes 5xx** | p95 API > 1 s ou 5xx récurrents : Small fait le 23/12, ensuite Medium (~60 $/mois) — un clic, quelques minutes d'indisponibilité |
 | **Bande passante de l'app** (Netlify) | gratuit, 100 Go/mois | **mesuré** : 0,75 Mo compressé par téléchargement complet (app.js 392 Ko + page ~250 Ko + styles ~110 Ko), re-téléchargé à **chaque déploiement** (~50/mois) | cache du service worker entre deux déploiements | **le mur le plus probable** : 25 000 appareils × 30 versions/mois × 0,75 Mo ≈ 560 Go/mois (estimé). Grouper les déploiements (voir §5), puis Netlify Pro (~19 $/mois, 1 To) ou Cloudflare Pages (bande passante sans plafond) |
 | **Télémétrie reçue** (nouveau mur trouvé ce jour) | quelques dizaines de lignes/min | **3 000 insertions/min, toutes origines** (`trg_debit_global`, anti-abus du 11/09) — au-delà les lots sont REFUSÉS : le pilotage devient aveugle en pointe ; et chaque insertion recompte la dernière minute (coût CPU quadratique sous charge) | jauge « Télémétrie reçue » + voyant orange « les chiffres sous-estiment » (nouveau) | **P1 avant 10 000 actifs** : limiteur par compte/appareil compté par lot (déclencheur par instruction), plafond global relevé ; n'importe qui peut aujourd'hui saturer ce plafond et aveugler le pilotage |
 | **Télémétrie dans la base** | 69 Mo de base au 19/09 | 8 Go (Pro) | échantillon des lectures (1/10), **÷2 / ÷4 sous délestage**, purge pg_cron | estimé : ~25 lignes × 470 o par session → 0,5 à 0,7 Go/jour à 30 000 actifs ; à 7 jours de rétention, ~4–5 Go + index : **réduire à 3 jours et agréger** (lot P1 §5) |
@@ -155,6 +155,9 @@ les relire sur la page Pricing de chaque service le jour du geste.**
    un cron GitHub servi 4 à 8 fois par jour.
    ✅ **Et depuis le 2026-11-21, la cadence** : la même veille relance le passage dès que le dernier est
    terminé depuis 1 h (runbook `cadence_sentinelle`) — le cron horaire n'était servi que 3,7 fois par jour.
+   ✅ **Et depuis le 2026-12-24, les veilleurs** : la même veille relance la veille de production (30 min,
+   `cadence_veille`) et le robot visiteur (1 h, `cadence_visiteur`), que GitHub ne servait que quelques fois
+   par jour — sans les suspendre pendant une pause : ils lisent et préviennent, ils n'agissent pas.
 6. ✅ **Priorité par personnes touchées — c'était déjà le cas** : `classer()` et `classerApi()`
    (`scripts/sentinelle-detecter.mjs`) trient les candidats par comptes distincts, puis par occurrences.
    La première version de ce plan le comptait à tort comme « à faire ».

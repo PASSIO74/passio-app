@@ -43,6 +43,10 @@ name: Robot visiteur
 # production — c'est elle qui ouvre la [VEILLE], donc le « Régler » du pilotage.
 # `workflow_dispatch` est l'un des deux événements qu'un GITHUB_TOKEN a le droit
 # de produire ; ce job n'a que ce droit, et ne lit ni le dépôt ni la page.
+# Depuis le 2026-12-24, la veille du pilotage (pg_cron, 5 min) relance ce
+# parcours par `workflow_dispatch` dès que le dernier passage est terminé depuis
+# une heure (runbook `cadence_visiteur`) : le cron ci-dessous n'a servi que deux
+# passages dans les 17 heures suivant sa mise en ligne. Il reste le filet.
 # ═══════════════════════════════════════════════════════════════════════════
 
 on:

@@ -26,6 +26,11 @@
 // horaire ~25 %, un cron 4 h ~75 % — écarts de 2 à 5 h. Tous les seuils
 // temporels ci-dessous tolèrent donc un trou de plusieurs heures : une alarme
 // qui crie à tort finit par ne plus être lue.
+// Depuis le 2026-12-24, la veille du pilotage (pg_cron) relance ce passage dès
+// que le dernier est terminé depuis 30 min (`cadence_veille`,
+// supabase/functions/_shared/autonomie.js). Les seuils ne bougent pas : cette
+// relance peut s'arrêter (jeton, GitHub), et le cron redevient alors la seule
+// horloge — 2,8 passages par jour, écart médian 7,9 h (mesuré le 23/12).
 //
 //   node scripts/veille-production.mjs            → verdict lisible
 //   node scripts/veille-production.mjs --json     → même verdict en JSON (workflow)
@@ -618,6 +623,16 @@ export function signalJetons(m) {
     else if (j < JETON_WARN_J) { if (etat !== "alert") etat = "warn"; lignes.push(`SENTINELLE_TOKEN expire dans ${j} j`); }
     else lignes.push(`SENTINELLE_TOKEN : ${j} j`);
   } else lignes.push("SENTINELLE_TOKEN : sans date d'expiration lisible");
+  // Vivant ne veut pas dire AUTORISÉ (2026-12-24) : `ecriture` = statut d'un label reposé à l'identique sur le
+  // tableau. 403/404 : le jeton n'écrit plus sur les issues du dépôt, la Sentinelle ne peut plus rien ouvrir.
+  if (lu(m.github) && m.github.ecriture !== undefined) {
+    const e = m.github.ecriture;
+    if (e === 403 || e === 404) {
+      etat = "alert"; lignes.push(`SENTINELLE_TOKEN ne peut plus écrire (HTTP ${e})`);
+      gestes.push("github.com/settings/tokens → SENTINELLE_TOKEN : accès au dépôt PASSIO74/passio-app, permissions Issues et Pull requests en lecture-écriture (nouvelle valeur ? la coller dans Settings > Secrets > SENTINELLE_TOKEN) ; si le tableau (issue nº 504) a été supprimé, c'est la sonde qu'il faut corriger");
+    } else if (e >= 200 && e < 300) lignes.push("droit d'écrire sur les issues : ok");
+    else { lignes.push(`droit d'écrire : non lisible (HTTP ${e})`); if (etat === "ok") etat = "unknown"; }
+  }
   if (mort(m.supabase)) { etat = "alert"; lignes.push("SUPABASE_ACCESS_TOKEN refusé"); gestes.push("supabase.com/dashboard/account/tokens → nouveau jeton, puis Settings > Secrets > SUPABASE_ACCESS_TOKEN"); }
   else if (!lu(m.supabase)) nonLu("SUPABASE_ACCESS_TOKEN", m.supabase);
   else lignes.push("SUPABASE_ACCESS_TOKEN : ok");
@@ -1105,8 +1120,9 @@ export function verdictVeille(mesures, now) {
     ...tri.filter((s) => !HORS_ISSUE.has(s.cle)).map((s) => `- ${SYMBOLE[s.etat]} **${s.cle}** — ${s.texte}`),
     "",
     "Cette issue est ouverte par `.github/workflows/veille-production.yml` et se referme",
-    "d'elle-même quand plus aucun signal n'est en alerte. Un cron GitHub est servi toutes",
-    "les 2 à 5 h en pratique : un retour au vert peut mettre quelques heures à se voir.",
+    "d'elle-même quand plus aucun signal n'est en alerte. La veille du pilotage relance ce",
+    "passage toutes les 30 minutes ; si cette relance s'arrête, le cron de GitHub ne le sert",
+    "que quelques fois par jour : un retour au vert peut alors mettre des heures à se voir.",
     "Aucun identifiant, aucun e-mail n'y figure : le dépôt est public.",
   ].join("\n") : "";
   const etatCopie = signaux.find((s) => s.cle === "copie").etat;

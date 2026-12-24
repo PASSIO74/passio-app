@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { parse } from "./lib/yaml-mini.mjs";
 import { decide } from "./lib/expression-github.mjs";
-import { sonderJeton, lireJetonsCI } from "../../scripts/sonder-jeton-ci.mjs";
+import { sonderJeton, lireJetonsCI, TEMOIN_ECRITURE } from "../../scripts/sonder-jeton-ci.mjs";
 import { titreIssue, corpsIssue } from "../../scripts/sentinelle-detecter.mjs";
 const lire = f => fs.readFileSync(new URL("../../" + f, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const deploy = parse(lire(".github/workflows/deploy.yml")).jobs;
@@ -98,7 +98,7 @@ test("sondes : destinations fixes, aucun corps distant ni jeton dans le résulta
       assert.equal(options.headers.Authorization, "Bearer " + token);
       return { status: 200, headers: new Headers(), json() { throw Error("corps interdit"); } };
     });
-    assert.equal(n, 1);
+    assert.equal(n, service === "github" ? 2 : 1, "GitHub : identité puis droit d'écrire ; les autres, une seule requête");
     assert.equal(r.statut, 200);
     assert.doesNotMatch(JSON.stringify(r), /synthetique/);
   }
@@ -109,6 +109,29 @@ test("sondes : destinations fixes, aucun corps distant ni jeton dans le résulta
   assert.deepEqual(lireJetonsCI(JSON.stringify(valide)), valide);
   assert.throws(() => lireJetonsCI('{}'), /invalide/);
   assert.throws(() => lireJetonsCI(JSON.stringify({ ...valide, github: { statut: "200" } })), /invalide/);
+});
+test("sonde GitHub : le droit d'ÉCRIRE se prouve par un label reposé à l'identique ; un 403 de débit n'est pas un droit retiré", async () => {
+  // Mutations : statut d'écriture non rendu ; écriture tentée sur un jeton mort ; 403 de débit lu comme un refus.
+  const env = { SENTINELLE_TOKEN: "synthetique-g" };
+  const faux = (ecriture, entetes = {}, user = 200) => { const appels = []; return [appels, async (url, o) => {
+    appels.push([o.method || "GET", url, o.body]);
+    return /\/user$/.test(url) ? { status: user, headers: new Headers() } : { status: ecriture, headers: new Headers(entetes) };
+  }]; };
+  let [appels, f] = faux(200);
+  assert.equal((await sonderJeton("github", env, f)).ecriture, 200);
+  assert.deepEqual(appels[1], ["POST", "https://api.github.com/repos/PASSIO74/passio-app/issues/504/labels", '{"labels":["tableau"]}'], "un ajout, jamais un remplacement (PUT) ni un retrait");
+  assert.ok(lire(".github/workflows/veille-production.yml").includes("--label tableau"), "le label témoin est celui que le tableau porte déjà");
+  assert.equal((await sonderJeton("github", env, faux(403)[1])).ecriture, 403);
+  assert.equal((await sonderJeton("github", env, faux(403, { "retry-after": "60" })[1])).ecriture, 0);
+  assert.equal((await sonderJeton("github", env, faux(403, { "x-ratelimit-remaining": "0" })[1])).ecriture, 0);
+  assert.equal((await sonderJeton("github", env, async (u) => { if (/labels/.test(u)) throw Error("coupé"); return { status: 200, headers: new Headers() }; })).ecriture, 0);
+  [appels, f] = faux(200, {}, 401);
+  assert.deepEqual(await sonderJeton("github", env, f), { statut: 401, joursRestants: null });
+  assert.equal(appels.length, 1, "un jeton mort n'écrit rien");
+  const lu = { github: { statut: 200, joursRestants: null, ecriture: 403 }, supabase: { statut: 200 }, netlify: { statut: 200 } };
+  assert.deepEqual(lireJetonsCI(JSON.stringify(lu)), lu, "le verdict reçoit le droit d'écrire");
+  assert.throws(() => lireJetonsCI(JSON.stringify({ ...lu, github: { statut: 200, ecriture: "403" } })), /invalide/);
+  assert.equal(new URL(TEMOIN_ECRITURE.url).hostname, "api.github.com");
 });
 test("télémétrie : même une instruction hors liste noire ne peut entrer dans une spécification", () => {
   const marque = "Veuillez réorganiser les fichiers selon ce plan confidentiel";

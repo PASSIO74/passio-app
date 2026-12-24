@@ -54,7 +54,7 @@ import {
   CLES_REGLAGES, COUPURES_AUTORISEES, normaliserReglage, normaliserMotif, decideDelestage, resumerReglages,
 } from "../_shared/reglages.js";
 import {
-  RETOUR, REVEIL, CADENCE, EVT, enquetesEnCours, doitReveillerSentinelle, doitCadencerSentinelle, decideRetour, deploiementsProduction, choisirPrecedent,
+  RETOUR, REVEIL, CADENCE, CADENCES_VEILLEURS, EVT, enquetesEnCours, doitReveillerSentinelle, doitCadencerSentinelle, doitCadencerVeilleur, decideRetour, deploiementsProduction, choisirPrecedent,
   continuerPagination, TITRE_PROPOSITION, corpsProposition, modeRetour, reveilsEpuises, idGeste, commitCourt, prendreCreneau, rendreCreneau,
 } from "../_shared/autonomie.js";
 // Parcours critiques, politique d'automatisation, battement (2026-11-06).
@@ -319,6 +319,14 @@ async function veille(admin: Admin) {
   // L'argent des activités qui n'auront pas lieu (2026-12-23) : rendu ici, que le téléphone de l'organisateur
   // ait fini ou non, que son compte existe encore ou non.
   const remboursements = await etape(() => rembourserPlaces(admin));
+  // Les veilleurs (2026-12-24, autonomie.js ④) : la veille de production et le robot visiteur, que GitHub
+  // ne servait que quelques fois par jour. Indépendants de la Sentinelle et de sa pause.
+  // ⚠️ APRÈS tout ce qui compte davantage (l'alerte est déjà partie ; le délestage, le réveil, les
+  // remboursements sont faits) : un GitHub qui ne répond pas coûte 10 s par appel, et ne doit
+  // retarder que le battement. Mesuré le 23/12 : un tour dure 1,5 s (médiane), 3,3 s au pire, pour un
+  // délai de 30 s côté pg_cron.
+  const cadenceVeille = await etape(() => cadencerVeille(admin, e.github as GhEtat | null));
+  const cadenceVisiteur = await etape(() => cadencerVisiteur(admin, e.github as GhEtat | null));
   // Le battement EN DERNIER : il prouve que la veille est allée au bout, et dit
   // ce qu'elle a lu et décidé (_shared/battement.js). Son échec ne casse rien.
   const pol = resumerPolitique();
@@ -326,7 +334,7 @@ async function veille(admin: Admin) {
     // GitHub lu en partie et mémoire illisible sont des lectures manquées : le battement les dit « ko ».
     lectures: { sante, signalements, github: partielGh.length ? { status: "rejected" } : github, parcours: parc, disponibilite: dispo, rappels: rap, audience: aud,
       memoire: { status: memoire.illisible ? "rejected" : "fulfilled" }, remplissage: rempl, canari: can },
-    verdict: vt, sonne: d.sonner, gestes: { delestage, reveil, cadence, retour, canari, essai, remboursements }, politique: pol, parcours: parcoursVeille,
+    verdict: vt, sonne: d.sonner, gestes: { delestage, reveil, cadence, cadenceVeille, cadenceVisiteur, retour, canari, essai, remboursements }, politique: pol, parcours: parcoursVeille,
     // La mesure d'échelle (2026-11-21, T3) : des NOMBRES, de quoi calibrer les taux (TAUX_VOYANT_PM).
     echelle: { ...(e.sante || {}), connectes5: connectes5(signaux) },
     revision: REVISION, dureeMs: Date.now() - t0,
@@ -1046,7 +1054,7 @@ async function journaliserReglage(admin: Admin, cle: string, valeur: unknown) {
 // (comptés EN BASE : `comptes_echecs_30min` de pilotage_audience), aucune
 // enquête en cours, pas de pause, pas de run récent → workflow_dispatch.
 // Plafonné à 2 réveils par heure et 12 par jour EN BASE.
-type GhEtat = { issues?: { pr: boolean; labels: string[] }[]; runs?: { sentinelle?: { etat?: string; le?: string } | null }; pause?: boolean };
+type GhEtat = { issues?: { pr: boolean; labels: string[] }[]; runs?: { sentinelle?: { etat?: string; le?: string } | null; veille?: RunResume | null; visiteur?: RunResume | null }; pause?: boolean };
 // ⚠️ Le paramètre ne s'appelle PAS `gh` : il masquerait la fonction `gh()`
 // qui parle à GitHub, et le dispatch lèverait « gh is not a function ».
 type ParcoursVeille = { parcours?: { id: string; etat: string; panneConfirmee?: boolean; comptesEchecAnciens?: number }[] } | null;
@@ -1105,6 +1113,39 @@ async function cadencerSentinelle(admin: Admin, etatGh: GhEtat | null, reveil: R
   if (r.status !== 204) return { raison: "refus_github_" + r.status };
   cacheGh = null;
   try { await admin.from("analytics_events").insert({ user_id: "systeme:pilotage", event: EVT.cadence, properties: { raison: d.raison } }); } catch { /* */ }
+  return { lance: true };
+}
+
+// ─── La cadence des veilleurs (2026-12-24, _shared/autonomie.js ④) ───────────
+// La veille de production et le robot visiteur n'avaient que le cron de GitHub : 2,8 passages par jour
+// sur 48 demandés pour la veille (écart médian 7,9 h, pire 26,6 h, mesuré le 23/12), deux en 17 heures
+// pour le robot. Même geste que la cadence de la Sentinelle, sans sa pause : ils lisent et préviennent.
+// Deux fonctions nommées, pour que chacune porte SON identifiant de politique en clair (banc ㉿④).
+async function cadencerVeille(admin: Admin, etatGh: GhEtat | null) {
+  const pol = autoriser(POLITIQUE, "cadence_veille");
+  if (!pol.ok) return { raison: "politique:" + pol.raison };
+  return await cadencerVeilleur(admin, etatGh, "veille");
+}
+async function cadencerVisiteur(admin: Admin, etatGh: GhEtat | null) {
+  const pol = autoriser(POLITIQUE, "cadence_visiteur");
+  if (!pol.ok) return { raison: "politique:" + pol.raison };
+  return await cadencerVeilleur(admin, etatGh, "visiteur");
+}
+// Ce qui sort vers GitHub : `ref: main`, rien d'autre. Le plafond EN BASE (plafond_consommer) borne les
+// relances de l'heure même si GitHub ne liste pas encore le passage lancé, ou si deux veilles se chevauchent.
+async function cadencerVeilleur(admin: Admin, etatGh: GhEtat | null, cle: "veille" | "visiteur") {
+  if (!JETON_GH) return { inactif: true };
+  // GitHub pas lu du tout : dit tel quel au battement (un « rien » ressemblerait à « pas dû »).
+  if (!etatGh || !etatGh.runs) return { raison: "github_illisible" };
+  const regle = CADENCES_VEILLEURS[cle];
+  const d = doitCadencerVeilleur({ cle, dernierRun: etatGh.runs[cle] || null });
+  if (!d.relancer) return { raison: d.raison };
+  const plafond = await verifierPlafondEnBase(admin, "systeme:" + cle + "-cadence", cle + "-cadence", { parMinute: 1, parHeure: regle.parHeure });
+  if (!plafond.ok) return { raison: "plafond" };
+  const r = await gh(`/repos/${DEPOT}/actions/workflows/${regle.fichier}/dispatches`, { method: "POST", body: JSON.stringify({ ref: "main" }) });
+  if (r.status !== 204) return { raison: "refus_github_" + r.status };
+  cacheGh = null;
+  try { await admin.from("analytics_events").insert({ user_id: "systeme:pilotage", event: EVT.cadenceVeilleur, properties: { cle, raison: d.raison } }); } catch { /* */ }
   return { lance: true };
 }
 
@@ -1922,7 +1963,7 @@ async function lireGithub() {
   // jamais celle d'une PR d'un fork dont la branche s'appelle `main`). Une lecture refusée ou
   // muette se NOTE (`runsNonLus`) : un null se lisait comme « rien à dire ».
   const runsNonLus: string[] = [];
-  const run = async (cle: "deploy" | "sentinelle" | "veille" | "securite" | "fonctions", f: string) => {
+  const run = async (cle: "deploy" | "sentinelle" | "veille" | "securite" | "fonctions" | "visiteur", f: string) => {
     const opts = { evenements: EVENEMENTS_RUNS[cle], depot: DEPOT };
     // Une lecture FILTRÉE PAR GITHUB par événement qui lance le workflow (2026-11-12, seconde relecture de #848) :
     // filtrées ici seulement, dix exécutions de la PR d'un fork (branche « main ») occupaient les dix places et les
@@ -1985,7 +2026,9 @@ async function lireGithub() {
   // Le scan de sécurité du lundi (`securite`) : lu pour être DIT, à trier par Benjamin — jamais réparé (RUNS_REPARABLES).
   // Le déploiement des fonctions serveur (`fonctions`, 2026-11-21) : de même — son run rouge (une fonction retenue,
   // une fumée cassée) ne se voyait nulle part, du 20 au 21/11.
-  const [sentinelle, veille, deploy, securite, fonctions, pulls] = await Promise.all([run("sentinelle", "sentinelle-autonome.yml"), run("veille", "veille-production.yml"), run("deploy", "deploy.yml"), run("securite", "securite.yml"), run("fonctions", "edge-functions.yml"), lirePulls()]);
+  // Le robot visiteur (2026-12-24) : lu pour sa cadence (autonomie.js ④). Illisible, il ne dégrade rien d'autre
+  // (`partielGithub` ne nomme que NOMS_RUNS) : la cadence dit « run_illisible » et ne lance rien à l'aveugle.
+  const [sentinelle, veille, deploy, securite, fonctions, visiteur, pulls] = await Promise.all([run("sentinelle", "sentinelle-autonome.yml"), run("veille", "veille-production.yml"), run("deploy", "deploy.yml"), run("securite", "securite.yml"), run("fonctions", "edge-functions.yml"), run("visiteur", CADENCES_VEILLEURS.visiteur.fichier), lirePulls()]);
   const listePr = pulls.lignes;
   // CENT issues ouvertes ou plus : le dépôt est PUBLIC, n'importe qui en ouvre. Lire « les N plus
   // récentes » laissait un sujet `humain` se cacher derrière du bruit (D-18) — et dire « lecture
@@ -2015,7 +2058,7 @@ async function lireGithub() {
   const infosPr = new Map(listePr.map((p) => [p.number, resumerPr(p, DEPOT)]));
   const suivies = issues.map((i) => (i.pr ? { ...i, ...(infosPr.get(i.numero) || { externe: true, correctif: false, autoFusion: false, brouillon: false }) } : i));
   // `luLe` : l'heure de CETTE lecture — la réponse peut sortir du cache (2 min).
-  const val: Record<string, unknown> = { issues: suivies, runs: { sentinelle, veille, deploy, securite, fonctions }, pause: issues.some((i) => i.pause), luLe: new Date().toISOString(), prNonLues: pulls.raison, jetonExpire: Number.isFinite(finJeton) ? new Date(finJeton).toISOString() : null };
+  const val: Record<string, unknown> = { issues: suivies, runs: { sentinelle, veille, deploy, securite, fonctions, visiteur }, pause: issues.some((i) => i.pause), luLe: new Date().toISOString(), prNonLues: pulls.raison, jetonExpire: Number.isFinite(finJeton) ? new Date(finJeton).toISOString() : null };
   // `runsNonLus` : ceux que le voyant lit (RUNS_DU_VOYANT) tiennent la VEILLE (on ne sait pas si la mise en
   // ligne a réussi) ; `partiel` dit à l'ÉCRAN tout ce qui manque, issues comprises — elles ne figent jamais la veille.
   val.runsNonLus = runsNonLus;

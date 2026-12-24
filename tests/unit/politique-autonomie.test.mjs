@@ -16,8 +16,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { POLITIQUE, validerPolitique, autoriser, resumerPolitique, CIRCUITS } from "../../supabase/functions/_shared/politique-autonomie.js";
-import { REVEIL, RETOUR, CADENCE, modeRetour } from "../../supabase/functions/_shared/autonomie.js";
-import { SENTINELLE_MUETTE_MS } from "../../supabase/functions/_shared/pilotage.js";
+import { REVEIL, RETOUR, CADENCE, CADENCES_VEILLEURS, modeRetour } from "../../supabase/functions/_shared/autonomie.js";
+import { SENTINELLE_MUETTE_MS, EVENEMENTS_RUNS } from "../../supabase/functions/_shared/pilotage.js";
 import { SEUILS_DELESTAGE } from "../../supabase/functions/_shared/reglages.js";
 
 const R = POLITIQUE.runbooks;
@@ -138,4 +138,43 @@ test("⑩ cadence de la Sentinelle : intervalle et plafond déclarés = ceux que
   // L'escalade déclarée est celle que l'écran applique : au-delà, la Sentinelle est dite muette.
   assert.match(r.escalade, new RegExp("plus de " + SENTINELLE_MUETTE_MS / 3600e3 + " h"));
   assert.ok(SENTINELLE_MUETTE_MS >= 2 * CADENCE.intervalleMs + 30 * 60e3, "une cadence manquée (GitHub lent) ne rend pas le voyant orange");
+});
+
+// Les veilleurs (2026-12-24) : la veille de production et le robot visiteur, relancés par la veille
+// du pilotage. Leurs bornes déclarées SONT celles du code, et la pause ne les suspend pas.
+// Mutations éprouvées : `suspenduParPause: true` sur l'un des deux runbooks → ⑪ rougit ;
+// `parHeure: 3` dans la politique → ⑪ rougit ; un plafond écrit en dur dans la fonction → ⑪ rougit ;
+// échanger les deux identifiants dans le câblage → ⑪ rougit.
+test("⑪ cadence des veilleurs : intervalle, espacement après un échec et plafond déclarés = ceux que le code applique ; circuit A, autonomes, PAS suspendus par la pause", () => {
+  assert.deepEqual(Object.keys(CADENCES_VEILLEURS), ["veille", "visiteur"]);
+  assert.deepEqual(Object.keys(R).filter((id) => /^cadence_/.test(id)), ["cadence_sentinelle", "cadence_veille", "cadence_visiteur"], "trois cadences au catalogue, pas une de plus");
+  for (const [cle, regle] of Object.entries(CADENCES_VEILLEURS)) {
+    const id = "cadence_" + cle, r = R[id];
+    assert.ok(r, id + " : au catalogue");
+    assert.equal(r.circuit, "A", id);
+    assert.equal(r.autonome, true, id);
+    assert.equal(r.suspenduParPause, false, id + " : un veilleur lit et prévient, la pause ne le suspend pas");
+    assert.deepEqual(Object.keys(r.limites).sort(), ["apresEchecMin", "intervalleMin", "parHeure"], id);
+    assert.equal(r.limites.intervalleMin * 60e3, regle.intervalleMs, id);
+    assert.equal(r.limites.apresEchecMin * 60e3, regle.apresEchecMs, id);
+    assert.equal(r.limites.parHeure, regle.parHeure, id);
+    // Le plafond horaire laisse passer la cadence, sans plus : 60 min / intervalle.
+    assert.equal(regle.parHeure, 3600e3 / regle.intervalleMs, id + " : le plafond = le nombre de passages attendus dans l'heure");
+    assert.ok(r.action.startsWith("workflow_dispatch de " + regle.fichier + " : "), id + " : l'action nomme le workflow relancé");
+    assert.match(r.symptome, new RegExp("terminé depuis plus de " + r.limites.intervalleMin + " min — " + r.limites.apresEchecMin + " min s'il a cassé"), id);
+    assert.match(r.appliquePar, /^supabase\/functions\/_shared\/autonomie\.js \(doitCadencerVeilleur\)$/, id);
+    assert.deepEqual([...r.preconditions], ["jeton GitHub posé", "dernier passage lu et terminé"], id + " : ni pause ni réveil dans ses conditions");
+    assert.equal(autoriser(POLITIQUE, id).ok, true, id);
+    assert.equal(autoriser(POLITIQUE, id, { pause: true }).ok, true, id + " : autorisé même en pause");
+    assert.equal(autoriser(avec({ mode: "observation" }), id).raison, "observation", id + " : en observation, rien ne part");
+    assert.equal(autoriser(avecRb(id, { autonome: false }), id).raison, "sensible", id);
+    // Un passage relancé (`workflow_dispatch`) est LU comme un passage planifié : sinon la cadence relancerait sans fin.
+    assert.deepEqual([...EVENEMENTS_RUNS[cle]], ["schedule", "workflow_dispatch"], cle + " : ses passages lus");
+  }
+  const idx = fs.readFileSync("supabase/functions/pilotage/index.ts", "utf8");
+  // Le plafond appliqué est celui de la règle, à la clé du veilleur — jamais un nombre en dur.
+  assert.match(idx, /verifierPlafondEnBase\(admin, "systeme:" \+ cle \+ "-cadence", cle \+ "-cadence", \{ parMinute: 1, parHeure: regle\.parHeure \}\)/, "plafond horaire de chaque veilleur");
+  // Chaque fonction de câblage consulte SON runbook, et lance SON veilleur.
+  assert.match(idx, /async function cadencerVeille\(admin: Admin, etatGh: GhEtat \| null\) \{\n  const pol = autoriser\(POLITIQUE, "cadence_veille"\);\n  if \(!pol\.ok\) return \{ raison: "politique:" \+ pol\.raison \};\n  return await cadencerVeilleur\(admin, etatGh, "veille"\);\n\}/);
+  assert.match(idx, /async function cadencerVisiteur\(admin: Admin, etatGh: GhEtat \| null\) \{\n  const pol = autoriser\(POLITIQUE, "cadence_visiteur"\);\n  if \(!pol\.ok\) return \{ raison: "politique:" \+ pol\.raison \};\n  return await cadencerVeilleur\(admin, etatGh, "visiteur"\);\n\}/);
 });

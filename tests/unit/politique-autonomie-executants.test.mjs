@@ -23,6 +23,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { POLITIQUE } from "../../supabase/functions/_shared/politique-autonomie.js";
 import { MAX_ENQUETES, RECIDIVE_SEUIL, corpsIssue } from "../../scripts/sentinelle-detecter.mjs";
+import { CADENCES_VEILLEURS } from "../../supabase/functions/_shared/autonomie.js";
+import { VISITEUR } from "../../scripts/veille-production.mjs";
 
 const R = POLITIQUE.runbooks;
 
@@ -81,4 +83,36 @@ test("⑧ chaque « appliquePar » désigne un fichier qui existe", () => {
     const f = r.appliquePar.split(" ")[0];
     assert.ok(fs.existsSync(f), `${id} : ${f} n'existe pas`);
   }
+});
+
+// Les veilleurs (2026-12-24) : la veille du pilotage relance deux workflows de GitHub. Ce que la
+// politique promet d'eux se vérifie dans LEURS fichiers. Mutations éprouvées : retirer
+// `workflow_dispatch:` d'un des deux workflows → ⑨ rougit ; retirer son groupe de concurrence → ⑨
+// rougit ; porter `VISITEUR.warn` à 6 sans toucher la politique → ⑨ rougit.
+test("⑨ cadence des veilleurs : chaque workflow relancé existe, accepte un lancement à la demande et ne tourne jamais deux fois à la fois ; l'escalade déclarée du robot est celle que la veille de production applique", () => {
+  for (const [cle, regle] of Object.entries(CADENCES_VEILLEURS)) {
+    const chemin = ".github/workflows/" + regle.fichier;
+    assert.ok(fs.existsSync(chemin), cle + " : " + chemin + " n'existe pas");
+    const w = fs.readFileSync(chemin, "utf8");
+    const declencheurs = w.slice(w.indexOf("\non:\n"), w.indexOf("\nconcurrency:\n"));
+    assert.ok(w.indexOf("\non:\n") > 0 && w.indexOf("\nconcurrency:\n") > w.indexOf("\non:\n"), cle + " : `on:` puis `concurrency:`");
+    assert.match(declencheurs, /\n  workflow_dispatch:\n/, cle + " : sans `workflow_dispatch`, la relance de la veille rendrait 422");
+    assert.match(declencheurs, /\n  schedule:\n    - cron: "/, cle + " : le cron de GitHub reste le filet");
+    // Une relance qui arrive pendant un passage ATTEND son tour : jamais deux passages à la fois, et
+    // jamais un passage en cours interrompu.
+    const concurrence = w.slice(w.indexOf("\nconcurrency:\n"), w.indexOf("\npermissions:\n"));
+    assert.match(concurrence, /\n  group: /, cle + " : un groupe de concurrence");
+    assert.match(concurrence, /\n  cancel-in-progress: false\n/, cle + " : un passage en cours va au bout");
+  }
+  assert.equal(VISITEUR.workflow + ".yml", CADENCES_VEILLEURS.visiteur.fichier, "le robot relancé est celui que la veille de production surveille");
+  assert.ok(VISITEUR.evenements.includes("workflow_dispatch"), "un passage relancé rajeunit le signal `visiteur`");
+  assert.match(R.cadence_visiteur.escalade, new RegExp("attention à " + VISITEUR.warn + " h, alerte à " + VISITEUR.alert + " h dans la veille de production \\(signal `visiteur`\\)"));
+  // Après un passage cassé, la relance espacée reste SOUS l'attention « robot muet » : l'échec garde sa seule alerte.
+  assert.ok(CADENCES_VEILLEURS.visiteur.apresEchecMs + 30 * 60e3 <= VISITEUR.warn * 3600e3);
+  // La veille de production n'a PAS d'alarme « muette » (dit tel quel) : ce que l'escalade promet, c'est une
+  // carte de l'écran qui montre l'âge de sa dernière exécution — elle existe, sous ce nom.
+  assert.match(R.cadence_veille.escalade, /^aucune alarme dédiée : l'écran du pilotage montre l'âge de sa dernière exécution \(carte « Veille de production »\)/);
+  const page = fs.readFileSync("pilotage/pilotage.js", "utf8");
+  assert.match(page, /const NOMS = \{ sentinelle: "Sentinelle", veille: "Veille de production", /, "la carte « Veille de production » de l'écran");
+  assert.match(page, /carte\(NOMS\[k\], mot, "dernière exécution " \+ ilYA\(r\.le\), coul\)/, "elle montre l'âge du dernier passage");
 });
