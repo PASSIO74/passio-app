@@ -1451,9 +1451,6 @@ async function openComments(postId) {
             ? _renderCommentsList(post.comments, postId)
             : '<div class="empty"><div class="empty-icon">💭</div><div class="empty-title">Lance la discussion</div></div>');
         }
-        // Mettre à jour le titre
-        const title = document.querySelector(".modal-title");
-        if (title) title.textContent = `Discussion (${nbCommentairesPost(post)})`;
       }
     } catch(e) {}
   } else if (typeof supa === "undefined" || !supa || typeof MY_UID === "undefined" || !MY_UID) {
@@ -1572,15 +1569,13 @@ function submitComment(postId) {
   }
   // FLUIDITÉ (façon Instagram/Facebook) : NE PAS fermer la discussion. On vide le
   // champ, on ré-affiche le fil (rapide, scroll préservé) avec le nouveau
-  // commentaire mis en avant, et on met à jour le compteur du titre. Le compteur
+  // commentaire mis en avant. Le compteur
   // 💬 de la carte du fil est rafraîchi en arrière-plan (la modale reste au-dessus).
   var _ta = document.getElementById("newComment");
   if (_ta) { _ta.value = ""; try { autoResizeTextarea(_ta); } catch (e) {} }
   if (typeof _refreshCommentThreadUINow === "function") _refreshCommentThreadUINow(postId);
   var _box = document.getElementById("commentsBox");
   if (_box) { _box.scrollTop = 0; _flashNewComment(_box, _cid); } // nouveau = en tête (unshift)
-  var _tt = document.querySelector(".modal-title");
-  if (_tt) _tt.textContent = "Discussion (" + nbCommentairesPost(post) + ")"; // LOT-50 (FIL-C05) : une seule forme
   if (typeof _syncComposerSendState === "function") _syncComposerSendState(_ta);
   // Compteur 💬 de la carte/du détail patché EN PLACE (fini le renderFeed complet
   // derrière la modale : ~100 ms de rebuild du fil à CHAQUE commentaire publié).
@@ -2478,13 +2473,6 @@ function _refreshCommentThreadUINow(threadId) {
     if (window._openCommentsPostId === threadId) {
       var box = document.getElementById("commentsBox");
       if (box) _setThreadHtml(box, _renderCommentsList(thread.comments, threadId));
-      // Le titre suit l'autorité du compte (une réponse ou un GIF confirmé,
-      // une ligne retirée : la liste bouge, le titre aussi).
-      if (thread.kind === "post" && typeof nbCommentairesPost === "function" && typeof findPostAnywhere === "function") {
-        var _titre = document.querySelector("#commentsModal .modal-title, .modal-title");
-        var _postTitre = findPostAnywhere(threadId);
-        if (_titre && _postTitre && /^Discussion/.test(_titre.textContent || "")) _titre.textContent = "Discussion (" + nbCommentairesPost(_postTitre) + ")";
-      }
     }
   } catch(e) {}
   // ⚠️ La feuille de commentaires d'ÉTAPE (`#stepCommentsBox`, `kind: "step"`) a

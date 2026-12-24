@@ -18,7 +18,7 @@ test("① la page d'une publication titre « Discussion » même avec des répon
 });
 
 test("② « Discussion » est la seule forme écrite par le code", () => {
-  const sources = ["js/app-02-state-utils.js", "js/app-04-comments-shop.js"].map((f) => lireSource(f)).join("\n");
-  expect(sources).not.toMatch(/"Discussion (?:· |\()/);
+  const sources = ["js/app-02-state-utils.js", "js/app-04-comments-shop.js", "js/app-08-ui-modals-tour.js"].map((f) => lireSource(f)).join("\n");
+  expect(sources).not.toMatch(/["`]Discussion (?:· |\()/);
   expect(sources).not.toMatch(/Commentaires \(\$\{/);
 });

@@ -1217,7 +1217,6 @@ async function _rtCommentaireRecu(r) {
       try {
         if (window._openCommentsPostId === r.post_id && document.getElementById("commentsBox") && typeof _renderCommentsList === "function") {
           document.getElementById("commentsBox").innerHTML = _renderCommentsList(post.comments, r.post_id);
-          var _t = document.querySelector(".modal-title"); if (_t) _t.textContent = "Discussion (" + (typeof nbCommentairesPost === "function" ? nbCommentairesPost(post) : post.comments.length) + ")";
         }
       } catch(e) {}
       // Page détail (#postDetailComments) + autres surfaces via le refresh unifié.

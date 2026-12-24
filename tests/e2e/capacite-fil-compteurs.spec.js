@@ -265,7 +265,7 @@ test("la discussion se charge par pages de 30, les plus récents d'abord, puis �
   expect(r.dernier).toBe("c_015");
   expect(r.suite).toEqual({ created_at: "2026-09-21T11:00:15", id: "c_015" });
   expect(r.total).toBe(45);
-  expect(r.titre).toBe("Discussion (45)");
+  expect(r.titre).toBe("Discussion");
   expect(r.bouton).toContain("15 restants");
   const page1 = await lectures(page, "post_comments");
   // `limite + 1` demandées (31), 30 gardées : la 31ᵉ prouve qu'il reste une page.
@@ -431,7 +431,7 @@ test("chemin d'avant (fonction absente) : ouvrir une discussion de 45 ne fait pa
   expect(r.charges).toBe(30);
   expect(r.total).toBe(45);
   expect(r.affiche).toBe(45);
-  expect(r.titre).toBe("Discussion (45)");
+  expect(r.titre).toBe("Discussion");
   expect(r.bouton).toContain("15 restants");
 });
 
@@ -592,7 +592,7 @@ test("mon commentaire confirmé devient serveur et entre dans le total : jamais 
   expect(r.local).toBe(2);
   expect(r.confirme).toEqual({ affiche: 2, total: 2, serveur: true });
   expect(r.apresFilet).toEqual({ affiche: 2, total: 2 });
-  expect(r.reouverture).toEqual({ affiche: 2, titre: "Discussion (2)" });
+  expect(r.reouverture).toEqual({ affiche: 2, titre: "Discussion" });
 });
 
 test("réouvrir après 20 s ne jette pas les pages déjà chargées, et un total multiple de 30 n'affiche pas de bouton vide", async ({ page }) => {
@@ -639,7 +639,7 @@ test("ma propre publication : le total exact atteint la copie userPosts, et la d
   });
   expect(r.copieUserPosts).toBe(true);
   expect(r.total).toBe(45); expect(r.affiche).toBe(45);
-  expect(r.ouverture.titre).toBe("Discussion (45)"); expect(r.ouverture.bouton).toContain("15 restants");
+  expect(r.ouverture.titre).toBe("Discussion"); expect(r.ouverture.bouton).toContain("15 restants");
   expect(r.coherence).toEqual({ carte: 45, mien: 45, pagesCarte: 30 });
 });
 
@@ -685,7 +685,7 @@ test("ma publication : la liste persistée par l'ancien client (sans drapeau) ne
   });
   expect(r.total).toBe(45);
   expect(r.affiche).toBe(45); expect(r.carte).toBe(45); expect(r.html).toBeUndefined();
-  expect(r.ouverture).toEqual({ charges: 30, doublons: 30, affiche: 45, titre: "Discussion (45)" });
+  expect(r.ouverture).toEqual({ charges: 30, doublons: 30, affiche: 45, titre: "Discussion" });
 });
 
 test("une réponse confirmée par la file devient serveur sans entrer dans le total de premier niveau", async ({ page }) => {
@@ -703,7 +703,7 @@ test("une réponse confirmée par la file devient serveur sans entrer dans le to
     return { avant, apres: { affiche: nbCommentairesPost(p), total: p.commentsTotal, serveur: parent.replies[0].fromSupabase === true, titre: document.querySelector(".modal-title").textContent } };
   });
   expect(r.avant).toEqual({ affiche: 2, total: 1 });
-  expect(r.apres).toEqual({ affiche: 2, total: 1, serveur: true, titre: "Discussion (2)" });
+  expect(r.apres).toEqual({ affiche: 2, total: 1, serveur: true, titre: "Discussion" });
 });
 
 test("un GIF posté depuis la carte passe par la file : en attente, puis confirmé une seule fois", async ({ page }) => {
@@ -778,7 +778,7 @@ test("un commentaire supprimé en base par son auteur ne revient pas à la réou
     return { avant, apres, paginee: { charges: w.comments.length, revenu: w.comments.some(c => c.id === "c_044"), affiche: nbCommentairesPost(w), total: w.commentsTotal, suite: w._commentsSuite } };
   });
   expect(r.avant).toEqual({ charges: 5, affiche: 5 });
-  expect(r.apres).toEqual({ charges: 3, ids: ["d_1", "d_2", "d_3"], affiche: 3, total: 3, titre: "Discussion (3)" });
+  expect(r.apres).toEqual({ charges: 3, ids: ["d_1", "d_2", "d_3"], affiche: 3, total: 3, titre: "Discussion" });
   expect(r.paginee).toEqual({ charges: 44, revenu: false, affiche: 44, total: 44, suite: null });
 });
 
