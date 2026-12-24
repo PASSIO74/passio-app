@@ -29,7 +29,7 @@ async function preparer(page, n = 55, staging = false, testerCartesFil = true) {
       avatar_url: null, passion_id: "photo", passions: [], bio: "Une bio" };
     // ⚠️ Le banc ne dépend PAS de l'état du projet distant (2026-09-21) :
     // `fil_compteurs` appliquée sur staging, le vrai `supa.rpc` répondait
-    // et le fil ne lisait plus `post_likes` — trois cas « hydratation
+    // et le fil ne lisait plus les commentaires en repli — trois cas « hydratation
     // périmée » attendaient une lecture qui ne venait plus (3 × 45 s en CI).
     // Le RPC est simulé : absent par défaut (chemin d'avant, ce que ces cas
     // mesurent), présent pour le cas `compte_pendant_rpc`.
@@ -457,17 +457,18 @@ test("une ancienne page en vol ne remplace pas le curseur d'une tête rafraîchi
   expect(new Set(r.ids).size).toBe(110);
 });
 
-for (const course of ["compte_pendant_likes", "purge_pendant_likes", "generation_pendant_profils", "compte_pendant_rpc"]) {
+for (const course of ["compte_pendant_commentaires", "purge_pendant_commentaires", "generation_pendant_profils", "compte_pendant_rpc"]) {
   test("une hydratation devenue périmée ne publie ni posts ni profils : " + course, async ({ page }) => {
     await preparer(page);
     const r = await page.evaluate(async (scenario) => {
       if (scenario === "compte_pendant_rpc") window.__rpcPresent = true;
+      // Le repli charge les commentaires avant de résoudre le profil de leur auteur.
+      const table = scenario === "generation_pendant_profils" ? "profiles" : (scenario === "compte_pendant_rpc" ? "rpc/fil_compteurs" : "post_comments");
       let signaler, liberer;
       const commencee = new Promise(resolve => { signaler = resolve; });
       window.__retenirReponse = (req, res) => {
         if (req.table === "post_comments") res = { data: [{ id: "commentaire_retarde", post_id: "capacite_050",
           author_id: __profil.id, content: "Commentaire", created_at: "2026-09-20T12:00:00" }], error: null };
-        const table = scenario === "generation_pendant_profils" ? "profiles" : (scenario === "compte_pendant_rpc" ? "rpc/fil_compteurs" : "post_likes");
         if (req.table === table) {
           signaler();
           return new Promise(resolve => { liberer = () => resolve(res); });
@@ -475,8 +476,10 @@ for (const course of ["compte_pendant_likes", "purge_pendant_likes", "generation
         return res;
       };
       const lecture = supaLoadPosts(0, null, { generation: _feedRefreshGeneration });
-      await commencee;
-      if (scenario === "compte_pendant_likes" || scenario === "compte_pendant_rpc") MY_UID = "autre_compte";
+      // Une étape supprimée du chargeur doit échouer explicitement au lieu d'attendre 45 s.
+      const retenue = await Promise.race([commencee.then(() => true), lecture.then(() => false)]);
+      if (!retenue) throw new Error("Hydratation terminée sans lecture de " + table);
+      if (scenario === "compte_pendant_commentaires" || scenario === "compte_pendant_rpc") MY_UID = "autre_compte";
       if (scenario === "generation_pendant_profils") stopFeedRefreshLoop();
       else _clearProfileCache();
       _feedPagination = null;
