@@ -46,6 +46,7 @@
 - 🪞 LA COPIE DE TEST A DÉCROCHÉ DEUX FOIS EN SILENCE — REMISE À NIVEAU D'UN DOUBLE-CLIC, COMPARÉE À CHAQUE VEILLE (2026-12-22)
 - 🚦 UN CHANGEMENT DE BASE PASSE PAR LA COPIE DE TEST, PUIS PAR LA PRODUCTION (2026-12-22, le soir)
 - 🧪 LES FONCTIONS SERVEUR PASSENT PAR LA COPIE DE TEST — ELLE SERVAIT ENCORE LE CODE DU 18/11 (2026-12-23)
+- 🧪 TROIS FONCTIONS SERVEUR ÉPROUVÉES SUR UNE VRAIE BASE : EXPORT, NOTIFICATIONS, ASSISTANT (2026-12-24)
 
 ---
 
@@ -3020,3 +3021,24 @@ Banc : `tests/unit/fonctions-copie-d-abord.test.mjs` (la décision, puis le scri
 faux réseau) et `deploiement-fonctions` ⑦ bis (le job de production, avec un refus). `edge-functions-verrous` ⑩
 exige désormais une suite pour chaque script d'un job que la production ATTEND, pas seulement pour ceux du job qui
 déploie.
+
+## 🧪 TROIS FONCTIONS SERVEUR ÉPROUVÉES SUR UNE VRAIE BASE : EXPORT, NOTIFICATIONS, ASSISTANT (2026-12-24)
+
+Deuxième des trois filets de code prévus pour la grande échelle. `paiements` et `delete-account` touchaient
+déjà la vraie base de la copie de test ; `export-account`, `notify-call` et `ask-ai` ne connaissaient que des
+bases imaginées par leurs bancs. Un droit retiré, une colonne renommée ou un déclencheur changé les cassait
+sans un rouge.
+
+`tests/e2e/fonctions-reelles.spec.js` (projet `prod`, staging seulement) exécute le vrai `index.ts` de la
+branche avec les jetons de deux vrais comptes, par `fonction-reelle.js` :
+- **sans jeton**, les trois refusent ;
+- **notifications** : rien sans lien ; un abonnement écrit par l'app fait naître la notification par le
+  déclencheur, la push part une fois avec le texte du serveur (jamais celui de la requête), et plus rien
+  après un blocage ;
+- **export** : la ligne de profil du demandeur, ses abonnements, rien de l'autre compte, un seul instantané,
+  aucune table en erreur ;
+- **assistant** : douze questions simultanées, huit acceptées et quatre refusées — le plafond compte en base.
+
+**Imités** : le service push et l'API de l'assistant ; le reste du réseau est fermé. **Restent hors de ce
+filet** : `private-media` (sa fumée le sonde sur la copie), `pilotage` et `commercial` (appelées par
+l'horloge de la base et le pilote, bancs `*-chemins` seulement). Le moteur est Node, pas Deno.
