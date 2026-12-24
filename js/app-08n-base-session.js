@@ -828,60 +828,6 @@ async function supaInit(ouverture) {
 
     console.log("\u2705 [INIT] Initialisation Supabase compl\u00e8te");
     window._supaInitTerminee = true; // lu par les bancs : la chaîne de démarrage ne lit plus rien
-    return;
-    if (supaPosts.length) {
-      // Sync les posts likés depuis Supabase
-      const likedFromSupa = supaPosts.filter(p => p.liked).map(p => p.id);
-      if (likedFromSupa.length) {
-        state.user.likedPosts = [...new Set([...(state.user.likedPosts || []), ...likedFromSupa])];
-      }
-      // Dédupliquer : les posts Supabase remplacent les locaux avec le même id
-      const supaIds = new Set(supaPosts.map(p => p.id));
-      const localOnly = (state.seed.posts || []).filter(p => !supaIds.has(p.id));
-      state.seed.posts = [...supaPosts, ...localOnly];
-    }
-    if (supaStories.length) {
-      const supaStoryIds = new Set(supaStories.map(s => s.id));
-      const localStories = (state.seed.stories || []).filter(s => !supaStoryIds.has(s.id));
-      state.seed.stories = [...supaStories, ...localStories];
-    }
-    if (supaEvents.length) {
-      const supaEvIds = new Set(supaEvents.map(e => e.id));
-      const localEvents = (state.seed.events || []).filter(e => !supaEvIds.has(e.id));
-      state.seed.events = [...supaEvents, ...localEvents];
-    }
-    // Fusionne les notifications (priorit\u00e9 Supabase si fromSupabase)
-    if (supaNotifs.length) {
-      const localOnly = (state.notifications || []).filter(n => !n.fromSupabase);
-      state.notifications = [...supaNotifs, ...localOnly].slice(0, 50);
-    }
-    // Fusionne les follows
-    if (supaFollowing.length) {
-      state.user.following = [...new Set([...(state.user.following || []), ...supaFollowing])];
-    }
-    // Fusionne les events rejoints
-    if (supaJoined.length) {
-      state.user.joinedEvents = [...new Set([...(state.user.joinedEvents || []), ...supaJoined])];
-    }
-    // Fusionne + déduplique les conversations Supabase
-    if (supaConvs && supaConvs.length) {
-      const localConvs = getConversations();
-      const supaConvIds = new Set(supaConvs.map(c => c.id));
-      const localOnly = localConvs.filter(c => !supaConvIds.has(c.id) && !SEED_CONVERSATIONS.find(s => s.id === c.id));
-      const merged = [...supaConvs, ...localOnly];
-      conversationsState = deduplicateConversations(merged);
-      _primeProfileCache(conversationsState); // pré-remplir cache → 0 requête lors de la réception
-      saveConversations();
-    } else {
-      conversationsState = deduplicateConversations(getConversations());
-      _primeProfileCache(conversationsState);
-      saveConversations();
-    }
-    saveState();
-    try { renderEverything(); } catch(e) { console.warn("supaInit render error:", e); }
-    try { supaSubscribe(); } catch(e) {}
-    // Sauvegarder immédiatement avant fermeture de page (flush le debounce)
-    window.addEventListener("beforeunload", saveConversationsNow, { once: false });
   } catch(e) { console.warn("supaInit error:", e); }
 }
 

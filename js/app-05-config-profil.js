@@ -2948,16 +2948,6 @@ function sendMessage(convId) {
   sendMessageFp(convId);
 }
 
-// Filtres messagerie, deux niveaux indépendants
-document.addEventListener("click", (e) => {
-  const passionTile = e.target.closest("[data-msgpassion]");
-  if (passionTile) {
-    msgPassionFilter = passionTile.getAttribute("data-msgpassion");
-    renderMessages();
-    return;
-  }
-});
-
 // ======== BOBINES (REELS) ========
 const REELS_PAUSE_AT = 15;
 const reelsState = {
