@@ -46,6 +46,7 @@
 - 🖼️ « LE CONTENU MET DU TEMPS À S'AFFICHER » — L'INTERFACE ÉTAIT FLUIDE, C'ÉTAIENT LES PHOTOS PROTÉGÉES (2026-12-11)
 - 🌍 LE COURTIER DES MÉDIAS S'EXÉCUTE PRÈS DE LA BASE, PLUS PRÈS DU RELAIS — ET POURQUOI RIEN N'A ÉTÉ PARALLÉLISÉ (2026-12-11)
 - 🫨 LES À-COUPS DE LA BASE — DIX MINUTES LENTES EN 24 H : CE QUI EST MESURÉ, ET CE QUI NE L'EST PAS (2026-12-23)
+- 🔤 CHAQUE NOM UTILISÉ PAR L'APP EXISTE — L'AUDIT DES NOMS (2026-12-24)
 
 ---
 
@@ -3849,3 +3850,22 @@ comme facteur : chercher pourquoi la connexion se coupe toutes les dix à vingt 
 dix minutes lentes, 186 réponses, jusqu'à 14,3 s. Production toujours en Small, sans redémarrage depuis
 le 23/12 15:33:37 UTC. **Ce que ça ne dit pas encore** : 17 h, dont une nuit, c'est court — un calme de
 six heures et demie avait déjà été vu avant le changement. Le signal `lenteur` continue de compter.
+
+## 🔤 CHAQUE NOM UTILISÉ PAR L'APP EXISTE — L'AUDIT DES NOMS (2026-12-24)
+
+Premier des trois filets de code prévus pour la grande échelle. L'app partage 2 590 fonctions globales
+entre 87 scripts : renommer ou retirer l'une d'elles casse un bouton sans qu'aucun contrôle ne rougisse.
+
+**`scripts/audit-noms.js`** analyse le code (`acorn`, déjà installé par `terser`) et résout chaque nom dans
+ses portées. Deux pannes bloquent la CI : un nom qui n'existe nulle part ; une fonction globale écrasée
+par `X = valeur` sans `window.` — la forme qu'`audit-globals.js` ne lit pas (la forme `window.X = …` a
+cassé le bouton « Message » du 22/11 au 13/12). Un nom gardé (`typeof X`, `window.X`) dans le même
+fichier est admis. Les `onclick` restent l'affaire d'`audit-handlers.js`.
+
+**Premier passage** : aucune panne vivante, deux morceaux de code mort, retirés — un écouteur
+`[data-msgpassion]` dont plus rien n'émet l'attribut, et 53 lignes après le `return` de `supaInit`.
+
+**Où** : `npm run verif`, et en CI dans `gates-artefact` (le job qui fait `npm ci`), banc
+`tests/ci/audit-noms.test.mjs` d'abord. **Limites** : il ne voit ni `window["x"]()`, ni une fonction
+appelée avec les mauvais arguments, ni une fonction remplacée par une AUTRE fonction. Une API du
+navigateur absente de sa liste fermée le fait rougir : l'y ajouter.

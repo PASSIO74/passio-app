@@ -1080,6 +1080,14 @@ jobs:
       # (scripts/build.js, étape 6 ter) — avant, seul le déploiement la passait à
       # html-minifier-terser, après tous les tests. La fumée (smoke.spec.js) démarre
       # l'application sur cette page minifiée : titre, écrans, aucune erreur de page.
+      # Chaque nom utilisé par l'app existe, aucune fonction globale n'est écrasée (2026-12-24). Ici et non dans
+      # `governance` : l'audit lit le code avec `acorn`, que seul `npm ci` installe. Le banc d'abord, puis l'app.
+      - name: Audit des noms (fonctions fantômes ou écrasées)
+        run: |
+          set -euo pipefail
+          node --test tests/ci/audit-noms.test.mjs
+          node scripts/audit-noms.js
+
       - name: Gates artefact production
         env:
           PASSIO_CIBLE: dist
