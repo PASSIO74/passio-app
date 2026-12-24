@@ -204,8 +204,16 @@ const loader = ""
   + "  }\n"
   + "})();\n"
   + "</script>";
-const debutBloc = "<script>window.__passioBlocPret(); delete window.__passioBlocPret;</script>";
-html = html.slice(0, startMark) + debutBloc + html.slice(endMark + "<!-- BUILD:APP-END -->".length);
+// Le premier module après le bloc est déjà intégré à la page. Placer le
+// signal en tête de sa balise, avant son code, sans ajouter de script inline
+// ni dépendre du succès de ce module. Le préchargement reste après la CSS.
+const suite = html.slice(endMark + "<!-- BUILD:APP-END -->".length);
+const premier = suite.match(/<script src="(js\/[^"]+)"><\/script>/);
+if (!premier || premier.index !== suite.indexOf("<script")) {
+  throw new Error("Un module local est attendu juste après le bloc app");
+}
+const debutBloc = "<script>window.__passioBlocPret(); delete window.__passioBlocPret;\n";
+html = html.slice(0, startMark) + suite.replace(premier[0], () => debutBloc + read(premier[1]) + "\n</script>");
 html = html.replace(EMOJI_TAG, "<!-- emoji-misc.js + passion-context.js : inclus dans le 9e script (app/app-09-…) -->");
 
 // 2. CSS : EXTERNALISÉ dans dist/styles.css (avant le 2026-07-15 : inline dans le
