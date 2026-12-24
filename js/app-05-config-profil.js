@@ -3997,6 +3997,7 @@ function openReelComments(postId) {
 
     // Stocker le postId courant
     window.currentReelCommentPostId = postId;
+    _poserAmorcesCommentaire(document.getElementById("reelCommentInput"), findPostAnywhere(postId));
     // Charger les commentaires : d'abord ce qu'on a (aperçus, locaux), puis la
     // première page serveur — le fil ne porte plus que DEUX aperçus (2026-09-21).
     loadReelComments(postId);
@@ -4007,6 +4008,7 @@ function openReelComments(postId) {
 
     // Focus sur l'input
     setTimeout(() => {
+      if (!panel.classList.contains("open") || window.currentReelCommentPostId !== postId) return;
       const input = document.getElementById("reelCommentInput");
       if (input) {
         input.focus();
@@ -4146,6 +4148,7 @@ function loadReelComments(postId) {
 function autoResizeReelCommentInput() {
   const input = document.getElementById("reelCommentInput");
   if (!input) return;
+  _syncComposerSendState(input);
   input.style.height = "auto";
   input.style.height = Math.min(input.scrollHeight, 100) + "px";
 }
@@ -4190,7 +4193,7 @@ function submitReelComment() {
   // l'action après coup. Rend `true` — donc inerte — hors mode invité.
   if (window.requireAuthentication && !requireAuthentication("commenter")) return;
   const input = document.getElementById("reelCommentInput");
-  if (!input || !window.currentReelCommentPostId) return;
+  if (!input || !window.currentReelCommentPostId || _amorceSeule(input)) return;
 
   const text = input.value.trim();
   if (!text) {
@@ -4262,6 +4265,7 @@ function submitReelComment() {
 
   input.value = "";
   input.style.height = "auto";
+  _syncComposerSendState(input);
   window.replyingToCommentIdx = null;
   window.replyingToPostId = null;
   loadReelComments(postId);

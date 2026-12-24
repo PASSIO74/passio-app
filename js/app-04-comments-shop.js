@@ -1410,7 +1410,7 @@ async function openComments(postId) {
   proposerDepuisDiscussion(postId);
   // Bouton d'envoi désactivé tant que le champ est vide (état initial).
   var _nc = document.getElementById("newComment");
-  if (_nc) _syncComposerSendState(_nc);
+  _poserAmorcesCommentaire(_nc, post);
   // Le sujet privé de cette discussion (`fil:<id>`, app-08) : la demande part
   // AVANT la lecture ci-dessous, qui finit donc le plus souvent après lui.
   try { if (typeof _filsRtReconcilier === "function") _filsRtReconcilier(); } catch (e) {}
@@ -1527,7 +1527,9 @@ function submitComment(postId) {
   // EXPLIQUE l'action puis propose la création de compte ; il ne rejoue jamais
   // l'action après coup. Rend `true` — donc inerte — hors mode invité.
   if (window.requireAuthentication && !requireAuthentication("commenter")) return;
-  const text = $("#newComment").value.trim();
+  const champ = document.getElementById("newComment");
+  if (!champ || _amorceSeule(champ)) return;
+  const text = champ.value.trim();
   if (text.length < 2) { toast("Écris au moins 2 caractères"); return; }
   if (contientInterdit(text)) { toast(MESSAGE_CONTENU_INTERDIT, "warning"); return; }
   let post = findPostAnywhere(postId);
@@ -1591,14 +1593,68 @@ function submitComment(postId) {
 function _syncComposerSendState(ta) {
   if (!ta) return;
   try {
+    if (ta._amorces) ta._amorces.hidden = !!ta.value;
+    if (!ta.value) ta._amorceChoisie = "";
     var tools = ta.nextElementSibling;
-    var send = tools && tools.querySelector ? tools.querySelector(".btn.primary") : null;
+    if (ta.id === "newComment" && tools && tools.classList.contains("cmt-compteur")) tools = tools.nextElementSibling;
+    var send = ta.id === "reelCommentInput" ? ta.parentElement.querySelector(".reel-comments-send")
+      : (tools && tools.querySelector ? tools.querySelector(".btn.primary") : null);
     if (!send) return;
-    var empty = !ta.value.trim();
+    var empty = !ta.value.trim() || _amorceSeule(ta);
     send.disabled = empty;
     send.style.opacity = empty ? "0.45" : "1";
     send.style.pointerEvents = empty ? "none" : "auto";
   } catch (e) {}
+}
+
+// Deux pistes facultatives, communes au fil et aux bobines. Le texte de la
+// publication n'entre jamais dans les boutons. Les points restent hors du champ.
+function _poserAmorcesCommentaire(champ, post) {
+  if (!champ) return;
+  const bobine = champ.id === "reelCommentInput";
+  const ancre = bobine ? champ.parentElement : champ;
+  // Le lecteur réutilise le même champ. Retirer seulement une amorce intacte
+  // en changeant de bobine, jamais le texte écrit par le membre.
+  if (champ._amorces) {
+    champ._amorces.remove();
+    champ._amorces = null;
+    if (_amorceSeule(champ)) champ.value = "";
+    champ._amorceChoisie = "";
+    _syncComposerSendState(champ);
+  }
+  if (!post || (window.PassioFirstRun && PassioFirstRun.estVisiteur())) return;
+  const choix = post.mood === "learn" ? ["Je te conseille", "J’ai testé"]
+    : post.mood === "irl" ? ["Je suis dispo", "On pourrait"]
+    : post.mood === "creation" ? ["De mon côté,", "Tu as essayé"]
+    : ["Ça me rappelle", "Je me demande"];
+  const ligne = document.createElement("div");
+  ligne.className = "cmt-amorces";
+  ligne.setAttribute("role", "group");
+  ligne.setAttribute("aria-label", "Commencer une réponse");
+  choix.forEach(function (debut) {
+    const bouton = document.createElement("button");
+    bouton.type = "button";
+    bouton.textContent = debut.replace(/,$/, "") + "…";
+    bouton.setAttribute("aria-controls", champ.id);
+    // Garder le clavier ouvert si le membre a déjà touché le champ.
+    bouton.addEventListener("pointerdown", function (e) { e.preventDefault(); });
+    bouton.addEventListener("click", function () {
+      if (champ.value || champ._amorces !== ligne) return;
+      champ._amorceChoisie = debut;
+      champ.value = debut + " ";
+      champ.focus();
+      champ.setSelectionRange(champ.value.length, champ.value.length);
+      champ.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    ligne.appendChild(bouton);
+  });
+  champ._amorces = ligne;
+  ancre.before(ligne);
+  _syncComposerSendState(champ);
+}
+
+function _amorceSeule(champ) {
+  return !!champ._amorceChoisie && champ.value.trim() === champ._amorceChoisie;
 }
 
 // Met brièvement en avant le commentaire fraîchement inséré (feedback optimiste).
@@ -3270,6 +3326,7 @@ function _cmtInsertAtCursor(inp, text) {
     } else { inp.value += text; }
   } catch (err) { inp.value += text; }
   inp.focus();
+  if (inp._amorces) _syncComposerSendState(inp);
   if (typeof autoResizeTextarea === "function") { try { autoResizeTextarea(inp); } catch (e) {} }
 }
 

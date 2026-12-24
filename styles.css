@@ -13412,6 +13412,31 @@ button, a, label, select, summary,
 .cmt-compteur.plein { color: #b45309; font-weight: 700; }
 /* FIL-C11 : « Publier » à 46 px ; actions d'un commentaire à 44 px de large. */
 .cmt-publier { min-height: 46px; }
+/* Laisser la saisie et le bouton Publier visibles sur les petits écrans. */
+#commentsBox.cmt-fil-liste:has(~ .cmt-amorces) {
+  max-height: min(58vh, 520px, max(110px, 86vh - 274px));
+}
+.cmt-amorces:not([hidden]) {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.reel-comments-input-section .cmt-amorces { margin-bottom: 0; }
+.cmt-amorces button {
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--accent-tile);
+  color: var(--accent-2);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.cmt-amorces button:active { background: var(--accent-tile-on); }
 .comment-actions .comment-action {
   min-width: 44px;
   display: inline-flex;
