@@ -592,16 +592,6 @@ function addGifToComment(postId, commentId, gifUrl) {
   return false;
 }
 
-// Réagir à un POST du fil : même panneau segmenté unifié (😊 Emoji | 🎬 GIF).
-function showEmojiPickerForPost(postId, event) {
-  if (typeof emojiReactPanel === "function") {
-    return emojiReactPanel(event,
-      function(e){ addEmojiToPost(postId, e); },
-      function(url){ addGifToPost(postId, url); });
-  }
-  return false;
-}
-
 // Réagir à un ÉVÉNEMENT IRL : même panneau segmenté unifié (😊 Emoji | 🎬 GIF).
 // Tap emoji = réaction (❤️ → like, géré par applyEventEmojiReaction) ; pick GIF = réaction GIF.
 function showEmojiPickerForEvent(eventId, event) {
@@ -670,39 +660,6 @@ function _syncReactionEmoji(cible, postId, emoji) {
   _fileReactions[cible] = geste;
   geste.then(function () { if (_fileReactions[cible] === geste) delete _fileReactions[cible]; });
   return geste;
-}
-
-function addEmojiToPost(postId, emoji) {
-  console.log("✨ addEmojiToPost:", postId, emoji);
-  var post = findPostAnywhere(postId);
-  if (!post) return false;
-  // post.reactions peut être un OBJET (réactions agrégées de bobines/messages) →
-  // le forcer en tableau, sinon .push/.splice plantait et l'emoji « ne marchait pas ».
-  if (!Array.isArray(post.reactions)) post.reactions = [];
-
-  var res = _applyOneReaction(post.reactions, emoji, "emoji_reaction");
-  // Sync Supabase (convention : comment_id === post_id ⇒ réaction portée par le
-  // POST lui-même). On efface d'abord MES réactions (journal append-only) puis on
-  // (ré)insère la nouvelle — sauf toggle off. Chargée par supaLoadPosts, propagée
-  // par realtime:comment_interactions.
-  var _geste = _syncReactionEmoji(postId, postId, res.removedSame ? "" : emoji);
-  if (!res.removedSame) _notifyPostReaction(post, emoji, _geste);
-
-  if (typeof saveState === "function") saveState();
-  updatePostReactionsUI(postId);
-  return false;
-}
-
-// Notifie l'auteur du post d'une réaction reçue (cross-compte uniquement), au
-// verdict de l'insertion de la réaction : `ecriture` est la file de
-// `_syncReactionEmoji`, qui rend le booléen de `supaCommentInteract` (SRV-02).
-function _notifyPostReaction(post, face, ecriture) {
-  try {
-    var me = (typeof MY_UID !== "undefined" && MY_UID) ? MY_UID : "me";
-    if (post && post.authorId && post.authorId !== me && post.fromSupabase && typeof notifierApresEcriture === "function") {
-      notifierApresEcriture(ecriture, post.authorId, "like", post.id, "a réagi " + face + " à ton post");
-    }
-  } catch(e) {}
 }
 
 function showGifPickerForPost(postId, event) {
@@ -788,17 +745,6 @@ function _postGifComment(threadId, gifUrl) {
 function addGifToPost(postId, gifUrl) {
   console.log("🎬 addGifToPost → commentaire:", postId);
   return _postGifComment(postId, gifUrl);
-}
-
-// Met à jour EN PLACE la pastille « 😍 N » du post (fil + détail + carte carnet),
-// même présentation que les réactions de commentaire. Patch ciblé (pas de re-render).
-function updatePostReactionsUI(postId) {
-  if (typeof _postReactChipHtml !== "function") return;
-  // `CSS.escape` : `posts.id` est un texte choisi par son auteur — un guillemet
-  // faisait lever le sélecteur (E-08 ; appelé aussi par le retrait en direct, R37).
-  document.querySelectorAll('[data-postchip="' + CSS.escape(String(postId)) + '"]').forEach(function(h){
-    h.innerHTML = _postReactChipHtml(postId);
-  });
 }
 
 function addEmojiToComment(postId, commentId, emoji) {

@@ -713,7 +713,6 @@ async function supaInit(ouverture) {
     // 2. D\u00c9MARRER LE REFRESH AUTOMATIQUE DU FEED
     // Cela garantit que les posts d'autres utilisateurs apparaissent en temps quasi-r\u00e9el
     startFeedRefreshLoop();
-    startPostLikeRefresh();
 
     // 3. Les autres requ\u00eates peuvent attendre (moins critiques)
     setTimeout(() => {

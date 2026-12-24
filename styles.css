@@ -1161,7 +1161,18 @@
     .post-action:hover { color: var(--text); background: var(--bg-soft); }
     .post-action:active { transform: scale(0.94); }
 
-    .post-action.liked { color: #ef4444; }
+    .post-echange { justify-content: space-between; gap: 8px; }
+    .post-echange .post-action {
+      min-height: 44px; margin: 0; border: 0; padding: 8px 12px;
+      font: 700 14px/1.3 var(--v2-titre, system-ui); background: transparent;
+      color: var(--text-dim); border-radius: 14px;
+    }
+    .post-echange .post-action[data-cmtcount] {
+      flex: 1; background: var(--accent-tile); color: var(--accent-2);
+    }
+    .post-echange .post-action:hover { background: var(--bg-tint); }
+    .post-echange .post-action::after { display: none; }
+    .post .comment-actions button.comment-action { border: 0; background: transparent; color: var(--accent-2); font-weight: 700; }
 
     .post-action svg { width: 17px; height: 17px; display: block; }
 
@@ -13138,8 +13149,6 @@ button, a, label, select, summary,
 /* 2026-11-14 (retour de Benjamin) : le cœur d'une publication aimée est ROUGE,
    comme celui d'un commentaire (❤️) — le violet ne se lisait pas comme « aimé ».
    Icône #ef4444 ; nombre #dc2626 (4,8:1 sur blanc, AA). */
-.post-action.liked { color: #ef4444; }
-.post-action.liked .pa-n { color: #dc2626; }
 
 /* LOT-8 (SOC-C01) : 44 px de cible pour les commandes fréquentes qui n'en
    avaient pas. Les commandes de TEXTE grandissent ; les ICÔNES gardent leur
@@ -14539,7 +14548,6 @@ body.passio-hors-ligne #conv-fullpage .conv-fp-head::after {
 
 /* 2026-11-23 (retour de Benjamin) : une publication qui a des j'aime montre un
    coeur ROUGE plein, meme quand le j'aime vient d'un autre compte. */
-.post-action .pa-ico.pa-coeur-rouge { color: #ef4444; }
 #prochaineSortie:not([hidden]) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -15499,41 +15507,6 @@ label.field > span.ev-champ-erreur {
 /* « Aimé par … » et feuille « J'aime » (2026-12-03) — qui a aimé une publication,
    comme Instagram. La ligne est un vrai bouton de 44 px de haut (cible tactile),
    texte à l'encre, jamais à la couleur seule. */
-.post-aime-par-holder:empty { display: none; }
-.post-aime-par {
-  /* 2026-12-03 (Benjamin : « écris en plus petit ») : 12 px, grisé (--muted), une ligne
-     discrète. La cible tactile reste de 44 px grâce au ::after (inset négatif). */
-  position: relative; display: block; width: 100%; min-height: 28px; margin: 0; padding: 0 2px;
-  background: none; border: none; text-align: left; cursor: pointer;
-  color: var(--muted); font-weight: 600; font-size: 10px; line-height: 28px; font-family: inherit;
-  /* 2026-12-16 (2) : sur le téléphone de Benjamin, 10 px puis 5 px s'affichaient IDENTIQUES (~16 px) :
-     l'agrandissement automatique du texte de Chrome Android (réglage « Mise à l'échelle du texte »)
-     gonfle d'autant plus un texte qu'il est petit. On le coupe ICI seulement, et la taille vraie est
-     la moitié de ce qui s'affichait : 8 px. Mesuré en production : la règle servie valait bien 5 px. */
-  -webkit-text-size-adjust: none; text-size-adjust: none;
-  /* 2026-12-15 (Benjamin : « Aimé par toi doit être sous les like et plus petit de partout ») : 11 px, puis 10 px (« encore plus petit », même jour).
-     2026-12-16 (Benjamin, capture Android : « beaucoup trop gros, fais-le 2 fois plus petit ») : 5 px. */
-}
-.post-aime-par::after { content: ""; position: absolute; left: 0; right: 0; top: 0; bottom: -14px; } /* vers le BAS seulement (au-dessus : le cœur), et pas au-delà des 16 px de marge de la carte, que content-visibility découpe */
-.post-aime-par:hover, .post-aime-par:focus-visible { text-decoration: underline; }
-/* 2026-12-16 (3) : Benjamin, deux photos : « sur ordinateur c'est beaucoup trop petit (8 px) et sur mobile
-   rien n'a changé ». Son téléphone impose une TAILLE MINIMALE de police (le « 3 j » à 11 px s'y affiche
-   aussi gros que « Aimé par ») : aucune font-size plus petite n'y passe, text-size-adjust non plus.
-   Ordinateur : 10 px (borne du test post-likers ⑨). Tactile : le texte est écrit à 16 px (au-dessus de tout minimum) puis RÉDUIT
-   visuellement par transform, que le minimum ne touche pas : ~10 px à l'œil
-   (0.45 = ~7 px, « trop petit » le soir même : 0.62 ; « un peu plus gros » le 17/12 : 0.75, ~12 px).
-   La boîte garde 28 px de layout, d'où la marge négative ; la cible tactile (::after) est agrandie
-   d'autant, la réduction la divisant aussi. */
-@media (pointer: coarse) {
-  .post-aime-par {
-    font-size: 16px; width: 134%; transform: scale(0.75); transform-origin: 0 0;
-    margin-bottom: -7px;
-  }
-  .post-aime-par::after { bottom: -12px; }
-}
-.likers-liste { gap: 6px; }
-.likers-suivre { flex-shrink: 0; min-height: 44px; padding: 0 14px; border-radius: 14px; font-size: 13px; font-weight: 700; }
-#likersPlus[hidden] { display: none !important; }
 
 
 /* ═══ NAV-PILULE:DEBUT — barre du bas en pilule flottante, app plein écran (2026-12-03) ═══
@@ -16067,9 +16040,9 @@ label.field > span.ev-champ-erreur {
     border-radius: 0;
     box-shadow: none;
   }
-  :root.passio-ui-v2 #postDetailContent > .post:not(.post--activite) > .dbl-like { margin-left: -16px; margin-right: -16px; }
-  :root.passio-ui-v2 #postDetailContent > .post > .dbl-like > .post-media { border: 0; border-radius: 0 !important; }
-  :root.passio-ui-v2 #postDetailContent > .post > .dbl-like > :not(.post-media) { margin-left: 16px; margin-right: 16px; }
+  :root.passio-ui-v2 #postDetailContent > .post:not(.post--activite) > .post-detail-media { margin-left: -16px; margin-right: -16px; }
+  :root.passio-ui-v2 #postDetailContent > .post > .post-detail-media > .post-media { border: 0; border-radius: 0 !important; }
+  :root.passio-ui-v2 #postDetailContent > .post > .post-detail-media > :not(.post-media) { margin-left: 16px; margin-right: 16px; }
   :root.passio-ui-v2 #postDetailContent > .post > .post-citee:not(.post-citee--activite) { margin-left: -16px; margin-right: -16px; border-width: 1px 0; border-radius: 0; }
 }
 /* ══════ CONTENU-SANS-BORDURE : FIN ══════ */

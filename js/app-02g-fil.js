@@ -734,7 +734,7 @@ function setupMoodButtons() {
 // Signaux :
 //   • fraîcheur — dominante (décroissance douce τ≈48 h) : le fil reste vivant
 //   • affinité — +1 passion que JE pratique (profil), +1 auteur que je suis
-//   • engagement — likes + 2×commentaires + réactions, log-compressé, plafonné
+//   • échange — un coup de pouce borné à la première réponse et aux sorties compatibles
 // ⚠️ Les scores utilisent le MÊME bucket 5 min que le guard _feedDomSig de
 // renderFeed → l'ordre est STABLE dans la fenêtre du guard (pas de repaint
 // parasite entre deux rendus rapprochés). Ne pas remplacer nowBucket par un
@@ -809,29 +809,23 @@ function feedPostScore(p, nowBucket, myPassions, followingSet, signalSet) {
   // court-circuite tout le classement en amont.
   if (p.passion && signalSet && signalSet.has(p.passion)) affinity += 0.6;
 
-  // Engagement : commentaires > réactions ; log-compressé, plafonné (un vieux
-  // post viral ne doit pas écraser la fraîcheur).
-  var likes = p.likes || 0;
-  var comments = (typeof nbCommentairesPost === "function") ? nbCommentairesPost(p) : (p.comments || []).length;
-  var reactions = Array.isArray(p.reactions) ? p.reactions.length : 0;
-  var engagement = Math.min(3, Math.log(1 + likes + 2 * comments + reactions));
+  // Favoriser le premier échange sans donner de prime au volume de réponses.
+  // Le montant maximal reste sous l'ancien plafond de 0,36. Aucune source
+  // ni aucun droit d'accès supplémentaire, jamais de demande de localisation.
+  var vraie = p._source !== "seed" && !_estMonPost(p);
+  var premiereReponse = vraie && ageHours < 48 && !nbCommentairesPost(p) ? 0.18 * recency : 0;
+  var rencontre = 0;
+  var ev = vraie && _idSortieDuPost(p) && _sortieDuPost(p);
+  if (ev && ev.date > nowBucket * 300000 && !ev.cancelled) {
+    var choixHoraire = irlTimeFilter || irlDateFilters.size || irlDistanceFilter;
+    var proche = _eventDistanceKm(ev);
+    if ((choixHoraire || (proche != null && proche <= 25)) && _filterIrlEvents([ev]).length) {
+      rencontre = 0.16;
+    }
+  }
 
   // ── « JE VIENS DE PUBLIER » : GARANTIE DE VISIBILITÉ, BORNÉE ───────────────
-  //
-  // Sans ce terme, une publication toute neuve ne peut PAS gagner : elle a la
-  // fraîcheur maximale mais un engagement NUL, quand n'importe quelle
-  // publication un peu établie plafonne l'engagement dès ~20 j'aime. Mesuré le
-  // 2026-09-02 avec un compte « musique » : la publication de l'utilisateur
-  // sortait 25e sur 40, et `renderFeed` n'en peint que 20 — donc INVISIBLE.
-  // L'utilisateur publie, et ne voit rien.
-  //
-  // ⚠️ Le défaut ne vient PAS du contenu de démonstration, il vient du barème.
-  // Le socle l'a seulement rendu ATTEIGNABLE en ajoutant des publications
-  // fraîches et engageantes : avant, la publication neuve sortait 20e, soit la
-  // toute dernière carte peinte. Elle tenait à une place. Corriger le socle
-  // sans corriger le barème aurait rendu les tests verts en laissant le
-  // produit à une publication du même défaut.
-  //
+  // La publication de son auteur reste visible dès l'envoi, même sur un fil chargé.
   // ⚠️ BORNÉ DANS LE TEMPS, et c'est ce qui le rend acceptable : passé le
   // délai, le bonus disparaît entièrement et le fil redevient exactement
   // celui d'avant. Il ne s'agit pas de promouvoir mes publications, il s'agit
@@ -849,7 +843,7 @@ function feedPostScore(p, nowBucket, myPassions, followingSet, signalSet) {
   var suivieEtFraiche = (ageHours < FEED_SUIVI_HEURES && p._source !== "seed"
     && p.authorId && followingSet.has(p.authorId) && !mienneEtFraiche) ? FEED_SUIVI_BONUS : 0;
 
-  return recency * 1.0 + affinity * 0.35 + engagement * 0.12 + mienneEtFraiche + suivieEtFraiche;
+  return recency + affinity * 0.35 + premiereReponse + rencontre + mienneEtFraiche + suivieEtFraiche;
 }
 // Ordre du Fil (2026-10-24) : date décroissante, ex-æquo départagés par
 // l'identifiant pour un ordre stable d'un rendu à l'autre. Un post sans date
@@ -1651,8 +1645,7 @@ function _feedWindowCardSig(p) {
   // Un changement de photo ne touche pas forcément les compteurs. Ne pas
   // recopier les données d'une photo locale en base64 dans la signature.
   const image = typeof p.image === "string" && !p.image.startsWith("data:") ? p.image : "";
-  return p.id + ":" + (p.likes || 0) + ":" + nbCommentairesPost(p)
-       + ":" + (Array.isArray(p.reactions) ? p.reactions.length : 0)
+  return p.id + ":" + nbCommentairesPost(p)
        + ":" + JSON.stringify([p.type, p.cover, image])
        + (p.eventId ? ":event:" + p.eventId : "") + signaturePublicationCitee(p);
 }
@@ -2662,21 +2655,6 @@ function renderFeed() {
   }
 }
 
-// Met à jour en place le compteur de like d'un post dans le DOM (fil + détail),
-// sans reconstruire tout le fil. Utilisé par les canaux realtime (like d'un AUTRE
-// compte) : avant, chaque like reçu déclenchait un renderFeed() complet (~34ms +
-// re-décodage des images + scroll qui saute). post.liked = MON état (inchangé par
-// le like d'autrui), on le préserve.
-function patchPostLikeDom(post) {
-  if (!post) return;
-  var liked = !!post.liked;
-  var sel = '.post[data-postid="' + post.id + '"] .post-action[data-action="like"]';
-  document.querySelectorAll(sel).forEach(function(span){
-    peindreLikePost(span, liked, post.likes || 0);
-  });
-  peindreAimePar(post.id, liked, post.likes || 0);
-}
-
 // renderFeed() différé + coalescé, et SEULEMENT si le fil est visible. Pour les
 // événements realtime peu fréquents (nouveau post) : évite de reconstruire le fil
 // à chaque insert et de le faire pour rien quand on est sur un autre écran.
@@ -2791,55 +2769,11 @@ function renderPostCover(p, passion) {
   </div>`;
 }
 
-// ════════════════════════════════════════════════════════════════════════
-// LIKES CROSS-COMPTE SUR LES COMMENTAIRES (IRL & CDV) — table comment_likes.
-// Compteurs partagés et visibles par TOUS. Cache mémoire window._commentLikeData
-// = { id: {count, liked} }, hydraté depuis Supabase à l'ouverture d'un fil.
-// + tri des commentaires (récents / plus aimés).
-// ════════════════════════════════════════════════════════════════════════
-function commentLikeInfo(id) {
-  window._commentLikeData = window._commentLikeData || {};
-  return window._commentLikeData[id] || { liked: false, count: 0 };
-}
-// NB : le bouton like inline (commentLikeBtnHtml) et son handler (toggleCommentLike)
-// ont été retirés le 2026-08-04 — code mort : plus aucune surface ne les émettait
-// depuis l'unification des likes de commentaires via comment_interactions
-// (cf. _cl/sortComments plus bas qui lisent c.likes). commentLikeInfo/_commentLikeData
-// restent utilisés comme repli de l'ancien cache comment_likes.
-// Hydrate les compteurs réels depuis Supabase pour un lot d'ids, puis re-render.
-async function hydrateCommentLikes(ids, rerender) {
-  ids = (ids || []).filter(Boolean);
-  if (!ids.length || typeof supaLoadCommentLikes !== "function" || !window._supaReal) return;
-  try {
-    var data = await supaLoadCommentLikes(ids);
-    if (!data) return;
-    window._commentLikeData = window._commentLikeData || {};
-    Object.keys(data).forEach(function(id) { window._commentLikeData[id] = data[id]; });
-    if (typeof rerender === "function") rerender();
-  } catch (e) {}
-}
-function sortComments(list, mode) {
-  var arr = (list || []).slice();
-  // Likes : système unifié (c.likes via comment_interactions) avec repli sur l'ancien
-  // cache comment_likes ; date : at (IRL/CDV) ou createdAt (fil).
-  function _cl(c) { return (c.likes != null) ? c.likes : ((typeof commentLikeInfo === "function" ? commentLikeInfo(c.id).count : 0) || 0); }
-  function _at(c) { return c.at || c.createdAt || 0; }
-  if (mode === "liked") {
-    arr.sort(function(a, b) { return _cl(b) - _cl(a) || _at(b) - _at(a); });
-  } else {
-    arr.sort(function(a, b) { return _at(b) - _at(a); }); // récents d'abord
-  }
-  return arr;
-}
-// Barre de tri (pills) réutilisable. `current` = "recent"|"liked", `onpick` = nom
-// d'une fonction globale recevant le mode.
-function commentSortBarHtml(current, onpick) {
-  current = current || "recent";
-  function pill(mode, label) {
-    var active = current === mode;
-    return '<button onclick="' + onpick + '(\'' + escapeJsArg(mode) + '\')" style="background:' + (active ? "var(--accent)" : "var(--bg-deep)") + ';color:' + (active ? "#fff" : "var(--muted)") + ';border:none;border-radius:999px;font-size:11px;font-weight:700;padding:4px 10px;cursor:pointer;">' + label + '</button>';
-  }
-  return '<div style="display:flex;gap:6px;margin-bottom:8px;">' + pill("recent", "Récents") + pill("liked", "Aimés") + '</div>';
+// L'ordre de lecture ne dépend plus des réactions des anciens clients.
+function sortComments(list) {
+  return (list || []).slice().sort(function(a, b) {
+    return (b.at || b.createdAt || 0) - (a.at || a.createdAt || 0);
+  });
 }
 
 // Rend UNE carte de post sans jamais faire echouer tout le fil : un post
@@ -2868,18 +2802,14 @@ function _feedCompteursFrais(p) {
     var vrai = findPostAnywhere(p.id);
     if (!vrai) return p;
     var nbC = (vrai.comments || []).length, nbCp = (p.comments || []).length;
-    var nbR = Array.isArray(vrai.reactions) ? vrai.reactions.length : -1;
-    var nbRp = Array.isArray(p.reactions) ? p.reactions.length : -1;
-    if ((vrai.likes || 0) === (p.likes || 0) && nbC === nbCp && nbR === nbRp && vrai.commentsTotal === p.commentsTotal) return p;
+    if (nbC === nbCp && vrai.commentsTotal === p.commentsTotal) return p;
     var copie = Object.assign({}, p);
-    copie.likes = vrai.likes;
     if (vrai.comments) copie.comments = vrai.comments;
     // Le total exact vit sur la copie `supabasePosts` ; `findPostAnywhere`
     // préfère `userPosts` (mes publications), qui ne l'a pas toujours : on
     // garde le plus grand connu, jamais on ne le jette.
     var totalMax = [vrai.commentsTotal, p.commentsTotal].filter(Number.isSafeInteger);
     if (totalMax.length) copie.commentsTotal = Math.max.apply(null, totalMax);
-    if (Array.isArray(vrai.reactions)) copie.reactions = vrai.reactions;
     return copie;
   } catch (e) { return p; }
 }
@@ -2897,29 +2827,6 @@ function imageFilIndisponible(img) {
     boite.textContent = "Image indisponible";
     img.parentNode.replaceChild(boite, img);
   } catch (e) {}
-}
-
-// FIL-C03 (audit UX/UI du 2026-11-10) : MON j'aime, tel que l'écran doit le
-// peindre. `state.user.likedPosts` est l'état local ; la lecture du fil porte
-// aussi `liked` (= `aime`, lu en base pour MOI). Sur un appareil neuf, la liste
-// locale est vide : le cœur restait gris quelques secondes et un toucher
-// envoyait un SECOND j'aime. Une copie serveur qui dit « aimé » est adoptée
-// dans la liste — sauf pendant une écriture de j'aime en vol sur ce post, où
-// l'intention locale fait foi (jamais re-déduire l'écriture d'une lecture).
-function postAimeParMoi(p) {
-  if (!p || !p.id) return false;
-  var list = (state.user && state.user.likedPosts) || [];
-  if (list.indexOf(p.id) > -1) return true;
-  try {
-    var enVol = typeof _postLikeRefreshEntries !== "undefined" && _postLikeRefreshEntries.get(p.id);
-    if (enVol && enVol.pending) return false;
-    var copies = typeof _postLikeCopies === "function" ? _postLikeCopies(p.id) : [p];
-    var aime = (copies.length ? copies : [p]).some(function (c) { return c && c.fromSupabase && c.liked === true; });
-    if (!aime) return false;
-    if (!state.user.likedPosts) state.user.likedPosts = [];
-    state.user.likedPosts.push(p.id);
-    return true;
-  } catch (e) { return false; }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -3233,8 +3140,6 @@ function renderPostHTML(p) {
     photoUrl: _cuAuthor.photoUrl || p.authorAvatar || null,  // 📷 photo de profil (live > snapshot)
   };
   const passion = passionById(p.passion);
-  const liked = postAimeParMoi(p);
-  const likeClass = liked ? "liked" : "";
 
   const media = mediaPublicationFilHTML(p, passion);
 
@@ -3252,8 +3157,6 @@ function renderPostHTML(p) {
     // state.user.id, parfois vide) → comparer likedBy à TOUTES mes identités,
     // sinon le ❤️ de l'aperçu du fil repassait en 🤍 (like « qui ne marche pas »).
     const _cSelfIds = [(typeof MY_UID !== "undefined" && MY_UID) ? MY_UID : null, state.user?.id, "me"].filter(Boolean);
-    const cLiked = (c.likedBy || []).some(x => _cSelfIds.indexOf(x) > -1);
-    const cLikes = c.likes || 0;
     // « ▼ N réponses » compte aussi les réactions emoji de `c.replies` : celle
     // d'un compte BLOQUÉ n'y entre pas, même règle que la pastille
     // (`_reponsesComptees`, app-04). Réponses texte et GIF inchangés.
@@ -3270,14 +3173,7 @@ function renderPostHTML(p) {
         <div class="comment-text">${_texteApercuCommentaire(c.text)}</div>
         <div class="comment-meta">${fmtTime(c.createdAt)}</div>
         <div class="comment-actions">
-          <span class="comment-action ${cLiked ? "liked" : ""}" role="button" aria-label="J'aime ce commentaire${cLikes > 0 ? " — " + cLikes : ""}" data-cmtlike="${escapeHtml(c.id)}" onclick="return likeComment('${escapeJsArg(p.id)}','${escapeJsArg(c.id)}', event);">
-            ${coeurCommentaire(cLiked, cLikes)}${cLikes > 0 ? " " + cLikes : ""}
-          </span>${/* LOT-30 (audit UX/UI du 2026-11-10, FIL-C26) : l'aperçu est servi
-            SANS interactions (`fil_compteurs`) — un commentaire aimé y lisait
-            « 🤍 0 ». Zéro ne s'écrit plus : un nombre n'apparaît que s'il vient
-            d'une lecture. */ ""}
-          <span class="comment-action" role="button" aria-label="Répondre" onclick="return replyToComment('${escapeJsArg(p.id)}','${escapeJsArg(c.id)}','${escapeJsArg(cu.name)}', event);" title="Répondre">💬</span>
-          <span class="comment-action" role="button" aria-label="Réagir" onclick="return showEmojiPickerForComment('${escapeJsArg(p.id)}','${escapeJsArg(c.id)}', event);" title="Emoji & GIF">😊</span>
+          <button type="button" class="comment-action" onclick="return replyToComment('${escapeJsArg(p.id)}','${escapeJsArg(c.id)}','${escapeJsArg(cu.name)}', event);">Répondre</button>
           ${cRep.lien}
         </div>
         ${cRep.bloc}
@@ -3366,16 +3262,10 @@ function renderPostHTML(p) {
     ${_citee}
     <div class="post-media-porte" onclick="ouvrirMediaFilPleinEcran(event,'${escapeJsArg(p.id)}','${FEED_POST_OPEN_FN}')" style="cursor:pointer;">${media}</div>
 
-    <div class="post-actions">
-      <span class="post-action ${likeClass}" data-action="like"${attrsLikePost(liked, p.likes || 0)} onclick="likePost('${escapeJsArg(p.id)}', false, this)">${contenuLikePost(liked, p.likes || 0)}</span>
-      <span class="post-action" data-cmtcount="${escapeHtml(p.id)}"${attrsCommentairesPost(nbCommentairesPost(p))} onclick="openComments('${escapeJsArg(p.id)}')">${contenuCommentairesPost(nbCommentairesPost(p))}</span>
-      <span class="post-action" role="button" tabindex="0" onclick="return showEmojiPickerForPost('${escapeJsArg(p.id)}', event);" title="Réagir avec un emoji ou un GIF" aria-label="Réagir">${contenuReagirPost()}</span>
-      <span class="post-action" onclick="event.stopPropagation();sharePost('${escapeJsArg(p.id)}')" title="Partager" aria-label="Partager">
-        ${shareIconSvg(18)}
-      </span>
-      <span class="post-react-chip-holder" data-postchip="${escapeHtml(p.id)}" style="margin-left:auto;">${_postReactChipHtml(p.id)}</span>
+    <div class="post-actions post-echange">
+      <button type="button" class="post-action" data-cmtcount="${escapeHtml(p.id)}"${attrsCommentairesPost()} onclick="openComments('${escapeJsArg(p.id)}')">${contenuCommentairesPost()}</button>
+      <button type="button" class="post-action" onclick="event.stopPropagation();sharePost('${escapeJsArg(p.id)}')" aria-label="Partager">${shareIconSvg(18)} Partager</button>
     </div>
-    ${ligneAimeParHTML(p, liked)}
 
     ${typeof feedIrlBridgeCtaHtml === "function" ? feedIrlBridgeCtaHtml(p) : ""}
 
@@ -3446,7 +3336,6 @@ async function openPost(id) {
     // plus tôt, montrait avec son avatar (2026-11-10, mesuré sur les exemples).
     : (function(){ const cu = userById(post.authorId) || {}; return post.authorName ? { id: post.authorId, passions: cu.passions, passion: cu.passion || post.passion, name: post.authorName, profileEmoji: post.authorEmoji || cu.profileEmoji || "✨", avatar: post.authorColor || cu.avatar || "#8b5cf6", photoUrl: cu.photoUrl || post.authorAvatar || null } : cu; })();
   const passion = passionById(post.passion);
-  const liked = postAimeParMoi(post);
 
   // Media (réutilise la logique de renderPostHTML)
   let media = "";
@@ -3485,22 +3374,14 @@ async function openPost(id) {
         ${citation ? "" : _moodTagHTML(post.mood)}
       </div>
       ${citation || `<div class="post-body" style="white-space:pre-wrap;">${typeof corpsPublicationHTML === "function" ? corpsPublicationHTML(post.text || "", post) : escapeHtml(post.text || "")}</div>`}
-      ${media ? `<div class="dbl-like" ondblclick="_dblLikeDetail('${escapeJsArg(id)}', event)" title="Double-clic pour aimer ❤️">${media}</div>` : ""}
-      <div class="post-actions">
-        <span class="post-action ${liked ? "liked" : ""}"${attrsLikePost(liked, post.likes || 0)} onclick="event.stopPropagation(); likePostDetail('${escapeJsArg(id)}', this);">
-          ${contenuLikePost(liked, post.likes || 0)}
-        </span>
-        <span class="post-action" data-cmtcount="${escapeHtml(id)}"${attrsCommentairesPost(nbCommentairesPost(post))} onclick="openComments('${escapeJsArg(id)}')">${contenuCommentairesPost(nbCommentairesPost(post))}</span>
-        <span class="post-action" role="button" tabindex="0" onclick="return showEmojiPickerForPost('${escapeJsArg(id)}', event);" title="Réagir avec un emoji ou un GIF" aria-label="Réagir">${contenuReagirPost()}</span>
-        <span class="post-action" onclick="event.stopPropagation();sharePost('${escapeJsArg(id)}')" title="Partager" aria-label="Partager">
-          ${shareIconSvg(18)}
-        </span>
-        <span class="post-react-chip-holder" data-postchip="${escapeHtml(id)}" style="margin-left:auto;">${_postReactChipHtml(id)}</span>
+      ${media ? `<div class="post-detail-media">${media}</div>` : ""}
+      <div class="post-actions post-echange">
+        <button type="button" class="post-action" data-cmtcount="${escapeHtml(id)}"${attrsCommentairesPost()} onclick="openComments('${escapeJsArg(id)}')">${contenuCommentairesPost()}</button>
+        <button type="button" class="post-action" onclick="event.stopPropagation();sharePost('${escapeJsArg(id)}')" aria-label="Partager">${shareIconSvg(18)} Partager</button>
       </div>
-      ${ligneAimeParHTML(post, liked)}
     </div>
     <div style="margin-top:8px;">
-      <div class="post-page-intertitre">Discussion (${nbCommentairesPost(post)})</div>
+      <div class="post-page-intertitre">Discussion</div>
       <div id="postDetailComments" data-thread="${escapeHtml(id)}">${allComments || '<div class="post-page-vide">Aucun commentaire — sois le premier 💬</div>'}</div>
       <button type="button" class="btn primary post-page-ecrire" onclick="openComments('${escapeJsArg(id)}')">Écrire un commentaire</button>
     </div>
@@ -3562,21 +3443,6 @@ async function _loadPostDetailComments(id, post) {
   } catch(e) {}
 }
 
-// Like depuis la vue détail d'un post : délègue au likePost() canonique
-// (cherche dans seed + userPosts + supabasePosts via findPostAnywhere, sync
-// Supabase, notif auteur) puis met à jour le bouton EN PLACE — sans re-render
-// global. Remplace l'ancien handler inline dupliqué qui oubliait supabasePosts
-// (cf. CLAUDE.md) et désynchronisait le compteur → « double like ».
-function likePostDetail(id, el) {
-  likePost(id, true); // skipRender : on est en vue détail, pas dans le fil
-  const liked = state.user.likedPosts.includes(id);
-  const p = findPostAnywhere(id);
-  const n = p ? (p.likes || 0) : 0;
-  if (el) {
-    peindreLikePost(el, liked, n);
-  }
-  peindreAimePar(id, liked, n);
-}
 
 // ═══════════════════════════════════════════════════════════════════════════
 // LOT-39 (audit UX/UI du 2026-11-10, FIL-C23, MSG-C82) : PICTOGRAMMES DE FONCTION
