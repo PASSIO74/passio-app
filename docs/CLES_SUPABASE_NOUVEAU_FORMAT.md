@@ -27,12 +27,19 @@ Le gain de sécurité vient avec : le nouveau format permet plusieurs clés secr
      migration (ajouter `apikey`) **avant** de changer la clé publique rangée dans le coffre.
    - `scripts/create-buckets-auto.html` et `scripts/setup-storage.html` : outils d'installation de l'époque, à la
      main dans un navigateur, où une clé secrète nouvelle est refusée. Ne plus s'en servir.
-2. **`verify_jwt`** : la documentation dit que la plateforme laisse passer les nouvelles clés, sans que cela
-   prouve qui appelle. `pilotage` et `commercial` vérifient leur propre secret (`x-passio-veille`) ; à éprouver
-   sur la copie.
-3. **Les apps déjà installées** gardent l'ancienne clé publique jusqu'à leur mise à jour : on ne désactive
+2. **Les fonctions serveur (`verify_jwt`)** : les sources se contredisent. La documentation dit que la nouvelle
+   clé passe ; `sw.js` et `_shared/reception.js` notent depuis le 07/11 qu'elle est refusée en Bearer
+   (« Invalid JWT ») et ne l'envoient qu'en `apikey`. **À trancher par un essai sur la copie** avant de toucher
+   aux tâches de l'horloge. `pilotage` et `commercial` vérifient de toute façon leur propre secret.
+3. **Du code lit la clé comme un JWT.** `veille-production.yml` y cherchait l'ancien format et serait tombé le
+   jour du changement : corrigé le 24/12, avec un test. Restent, à reprendre au moment de la bascule :
+   - gardes « copie seulement » qui décodent la clé, et refusent donc la nouvelle (échec fermé) :
+     `tests/e2e/medias-fermes-helper.js`, `refDeLaCle` (`scripts/lib/village100.mjs`,
+     `village-10-comptes.spec.js`, `village-rencontrer.spec.js`) ;
+   - `tests/unit/private-media-relay.test.mjs` et `tests/unit/apercu-liens.test.mjs`.
+4. **Les apps déjà installées** gardent l'ancienne clé publique jusqu'à leur mise à jour : on ne désactive
    l'ancien format qu'après avoir vu leurs versions s'éteindre dans la télémétrie.
-4. **Connexions temps réel** sans compte limitées à 24 h : sans effet, un visiteur n'ouvre pas de socket.
+5. **Connexions temps réel** sans compte limitées à 24 h : sans effet, un visiteur n'ouvre pas de socket.
 
 ## L'ordre proposé
 1. **Copie de test** : créer les nouvelles clés, y passer les suites, réparer ce qui casse.
