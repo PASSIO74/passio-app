@@ -1140,6 +1140,8 @@ disaient encore « à titre non professionnel » : faux depuis l'immatriculation
   ni raison sociale, mais nom, adresse, téléphone, SIRET et RCS. Un champ vide s'affiche « [à compléter] ».
 - Adresse et portable publics : choix explicite de Benjamin, une domiciliation lui ayant été proposée.
 - CGU et politique passent en version 2026-12-24 (identité de l'éditeur). Le service reste gratuit et sans
-  encaissement : les articles 2, 7 et 10 ne changent pas, et devront changer AVANT le premier paiement réel.
+  encaissement : les articles 2, 7 et 10 ne
+  changent pas ici. Ils devront changer AVANT le premier paiement réel ; les art. 10 et 11 sont à faire relire dès
+  maintenant (éditeur professionnel face à des consommateurs).
 - Le jour d'une vraie société : `"societe"` et ses huit champs.
 - Verrous : `cgu-consentement.spec.js` ⑧ ter (champs vides visibles, échappement) et ⑧ quater (identité en ligne).

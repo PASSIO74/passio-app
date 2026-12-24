@@ -27,7 +27,7 @@ trompe. Elle n'a qu'une source désormais : `PASSIO_EDITEUR` (app-02 jusqu'au 20
 
 La première version affichait **huit « [à compléter] »** parce qu'elle supposait
 un éditeur **professionnel**. Il n'y a pas de société : PASSIO est édité par une
-**personne physique, à titre non professionnel**. Ce régime-là ne demande pas ces
+**personne physique, à titre non professionnel** (jusqu'au 2026-12-24 ; depuis, un entrepreneur individuel, voir le tableau). Ce régime-là ne demande pas ces
 huit champs — **annoncer huit manquements là où la loi n'en constate aucun est
 une deuxième façon de dire faux**, exactement symétrique de la première.
 
@@ -255,6 +255,7 @@ chemin : `confirmation-email.spec.js` (coche la case par un vrai clic) et
 
 ## 7. Ce qui reste ouvert
 
+0. **Depuis le 2026-12-24, l'éditeur est un PROFESSIONNEL** : faire relire par un juriste les art. 10 et 11 des CGU (exonération large, garantie due par le membre : risque de clauses abusives face à un consommateur) et l'obligation d'un médiateur de la consommation, sans attendre le premier paiement.
 1. **Le jour où une société existe** : basculer `PASSIO_EDITEUR.regime` sur
    `"societe"` et renseigner les huit champs. **Obligatoire dès le premier
    encaissement**, pas plus tard.
