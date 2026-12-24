@@ -156,9 +156,6 @@ async function bootOnboarded(page, errors, nProfiles = 1, opts = {}) {
     };
     window.__vraiSupaPublishPost = window.supaPublishPostWithRetry;
     window.supaPublishPostWithRetry = async () => false;
-    // ⚠️ supaSetPostLike doit répondre { ok:true } : un like dont l'écriture
-    // serveur n'est pas confirmée est désormais ANNULÉ à l'écran.
-    window.supaSetPostLike = async () => ({ ok: true, error: null });
     window.supaAddComment = () => {};
     window.supaInsertNotif = () => {};
     window.supaUpsertProfile = async () => {};

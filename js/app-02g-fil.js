@@ -3173,7 +3173,7 @@ function renderPostHTML(p) {
         <div class="comment-text">${_texteApercuCommentaire(c.text)}</div>
         <div class="comment-meta">${fmtTime(c.createdAt)}</div>
         <div class="comment-actions">
-          <button type="button" class="comment-action" onclick="return replyToComment('${escapeJsArg(p.id)}','${escapeJsArg(c.id)}','${escapeJsArg(cu.name)}', event);">Répondre</button>
+          <button type="button" class="comment-action" aria-label="Répondre" title="Répondre" onclick="return replyToComment('${escapeJsArg(p.id)}','${escapeJsArg(c.id)}','${escapeJsArg(cu.name)}', event);">Répondre</button>
           ${cRep.lien}
         </div>
         ${cRep.bloc}

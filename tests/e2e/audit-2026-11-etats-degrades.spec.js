@@ -91,16 +91,7 @@ async function banc(page, plan = {}) {
     window.supaInsertNotif = async () => null;
     window.supaUpsertProfile = async () => {};
     window.supaTrack = async () => null;
-    // `supaSetPostLike` a été remplacé par un stub : on recharge la vraie
-    // définition depuis le source de l'application (fonction globale d'app-03).
-    delete window.supaSetPostLike;
   });
-  // La vraie `supaSetPostLike` est une déclaration de script : la supprimer de
-  // window n'y touche pas si elle est non configurable → on la ré-injecte.
-  const src = await page.evaluate(async () => { const r = await fetch("js/app-03-posts-vlogs.js"); return r.text(); });
-  const debut = src.indexOf("async function supaSetPostLike(");
-  const fin = src.indexOf("\nfunction likePost(");
-  await page.evaluate((code) => { (0, eval)(code.replace("async function supaSetPostLike(", "window.supaSetPostLike = async function(")); }, src.slice(debut, fin));
   // Un post d'AUTRUI (serveur) dans le fil, un événement d'autrui dans Rencontrer.
   await page.evaluate(([pid, eid, autre]) => {
     state.supabasePosts = [{ id: pid, authorId: autre, authorName: "Camille", authorEmoji: "🎨", authorColor: "#7c3aed", passion: "musique", mood: "all", type: "text", text: "Publication de Camille pour l'audit", createdAt: Date.now() - 60000, timestamp: Date.now() - 60000, likes: 2, liked: false, comments: [], fromSupabase: true }];
@@ -122,40 +113,12 @@ const compter = (journal, m, table) => journal.filter((e) => e.m === m && e.tabl
 test.describe("AUDIT D — états dégradés (faux serveur, SDK réel)", () => {
   test.setTimeout(90000);
 
-  // ── LIKE ──────────────────────────────────────────────────────────────────
-  test("like · 500 sur post_likes : l'optimiste est annulé, un toast le dit, l'état local ne garde pas le like", async ({ page }) => {
-    const { journal } = await banc(page, { regle: (e) => (e.table === "post_likes" && e.m === "POST") ? { status: 500, body: { message: "boom" } } : null });
-    // L'optimiste se lit DANS LE MÊME TOUR que le clic : le faux serveur répond
-    // en quelques millisecondes, et l'annulation suit aussitôt.
-    const pendant = await page.evaluate((pid) => { likePost(pid); return state.user.likedPosts.includes(pid); }, POST_AUTRUI);
-    expect(pendant, "affichage optimiste immédiat").toBe(true);
-    await page.waitForFunction((pid) => !state.user.likedPosts.includes(pid), POST_AUTRUI, { timeout: 8000 });
-    const t = await toasts(page);
-    expect(t.join(" | ")).toMatch(/j'aime n'a pas pu être enregistré/);
-    const local = await etatLocal(page);
-    expect((local.user.likedPosts || []).includes(POST_AUTRUI)).toBe(false);
-    expect(compter(journal, "POST", "post_likes")).toBe(1);
-    const coeur = await page.evaluate((pid) => { const b = document.querySelector('#feedList article.post[data-postid="' + pid + '"] .post-action[data-action="like"]'); return b ? b.getAttribute("aria-pressed") : null; }, POST_AUTRUI);
-    // LOT-8 (FIL-C02) : l'état « aimé » est exposé par aria-pressed (icône SVG).
-    expect(coeur, "le cœur du fil est repeint « non aimé »").toBe("false");
+  test("réseau coupé, aucun chemin d’écriture de like ne subsiste", async ({ page }) => {
+    await banc(page);
+    expect(await page.evaluate(() => [typeof likePost, typeof supaSetPostLike])).toEqual(["undefined", "undefined"]);
+    await expect(page.locator("#feedList .post [data-cmtcount]").first()).toBeVisible();
   });
 
-  test("like · double clic en 50 ms : une seule écriture part (anti double-clic 800 ms)", async ({ page }) => {
-    const { journal } = await banc(page);
-    await page.evaluate((pid) => { likePost(pid); setTimeout(() => likePost(pid), 50); }, POST_AUTRUI);
-    await page.waitForTimeout(1200);
-    expect(compter(journal, "POST", "post_likes") + compter(journal, "DELETE", "post_likes")).toBe(1);
-    expect(await page.evaluate((pid) => state.user.likedPosts.includes(pid), POST_AUTRUI)).toBe(true);
-  });
-
-  test("like · coupure réseau : l'optimiste est annulé et le toast paraît", async ({ page }) => {
-    await banc(page, { regle: (e) => (e.table === "post_likes") ? { abort: true } : null });
-    await page.evaluate((pid) => likePost(pid), POST_AUTRUI);
-    await page.waitForFunction((pid) => !state.user.likedPosts.includes(pid), POST_AUTRUI, { timeout: 8000 });
-    expect((await toasts(page)).join(" | ")).toMatch(/n'a pas pu être enregistré/);
-  });
-
-  // ── RSVP ──────────────────────────────────────────────────────────────────
   test("RSVP · 500 sur event_attendees : l'inscription optimiste est annulée, message « non enregistrée »", async ({ page }) => {
     const { journal } = await banc(page, { regle: (e) => (e.table === "event_attendees" && (e.m === "POST" || e.m === "PATCH")) ? { status: 500, body: { message: "boom" } } : null });
     await page.evaluate(() => { try { admissionLireStatut = async () => "off"; } catch (e) {} window._admissionStatut = "off"; });

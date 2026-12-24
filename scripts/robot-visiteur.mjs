@@ -14,7 +14,7 @@
 // arrive par un lien.
 //
 // CE QU'IL FAIT. Un appareil vierge ouvre le site, parcourt le fil, ouvre une
-// publication, un profil, touche « J'aime » (la porte du compte doit s'ouvrir,
+// publication, un profil, touche « Répondre » (la porte du compte doit s'ouvrir,
 // puis le formulaire), va sur Rencontrer, ouvre une activité, fait le tour de
 // la barre du bas. Chaque geste est fait DEUX fois : le bouton « Message » du
 // 22/11 répondait au premier toucher et mourait au second.
@@ -232,7 +232,7 @@ function retenirEcritures() {
 
 /**
  * EXÉCUTÉE DANS LA PAGE : où toucher ? Rend des cibles dont le point de toucher est VÉRIFIÉ.
- *  · `quoi: "fil"` → { publication: {id, x, y}|null, auteurs: [id…] (trois au plus, noms distincts), aimer: id|null,
+ *  · `quoi: "fil"` → { publication: {id, x, y}|null, auteurs: [id…] (trois au plus, noms distincts), repondre: id|null,
  *    vues: nombre, obstacle: texte }, les vraies publications d'abord, les exemples ensuite ;
  *  · `quoi: "activites"` → { activite: {id, x, y}|null, cartes: nombre, obstacle: texte }.
  * Un identifiant sert de sélecteur : on n'en accepte que la forme simple (`motif`).
@@ -272,20 +272,20 @@ export function reperer({ quoi, motif }) {
   }
   const posts = [...document.querySelectorAll("#feedList .post[data-postid]")].filter((p) => re.test(p.getAttribute("data-postid") || ""));
   const exemple = (p) => !!p.querySelector(".fr-demo-tag");
-  let publication = null, aimer = null;
+  let publication = null, repondre = null;
   const auteurs = [], noms = new Set();
   // Le texte de la publication ELLE-MÊME : un repartage n'en a pas (il ne porte que la carte de son original).
   const corpsDe = (p) => [...p.querySelectorAll(".post-body")].find((c) => !c.closest(".post-citee")) || null;
   for (const p of [...posts.filter((x) => !exemple(x)), ...posts.filter(exemple)]) {
     const id = p.getAttribute("data-postid");
-    if (!aimer && visible(p.querySelector("[data-action='like']"))) aimer = id;
+    if (!repondre && visible(p.querySelector("[data-cmtcount]"))) repondre = id;
     const nom = ((p.querySelector(".post-header .post-author-name") || {}).textContent || "").trim();
     // La publication d'une Page (`data-page`, js/pages-pro.js) ouvre la Page, pas un profil : ce n'est pas un auteur à ouvrir.
     if (auteurs.length < 3 && nom && !noms.has(nom) && !p.hasAttribute("data-page") && visible(p.querySelector(".post-header .avatar"))) { noms.add(nom); auteurs.push(id); }
     if (!publication) { const pt = pointLibre(corpsDe(p)); if (pt) publication = { id, ...pt }; }
-    if (publication && aimer && auteurs.length >= 3) break;
+    if (publication && repondre && auteurs.length >= 3) break;
   }
-  return { publication, auteurs, aimer, vues: posts.length, obstacle: publication ? "" : obstacle };
+  return { publication, auteurs, repondre, vues: posts.length, obstacle: publication ? "" : obstacle };
 }
 
 /**
@@ -430,7 +430,7 @@ export async function parcourir(page, { url, delais = DELAIS, journal = () => {}
 
   // Où toucher : relu avant CHAQUE étape — le fil se repeint (rafraîchissement, retour d'un écran),
   // et une publication choisie plus tôt peut ne plus être à l'écran.
-  const RIEN = { publication: null, auteurs: [], aimer: null, vues: 0, obstacle: "" };
+  const RIEN = { publication: null, auteurs: [], repondre: null, vues: 0, obstacle: "" };
   let cibles = RIEN;
   const preparer = async () => {
     if (!propre) propre = await repartir();
@@ -452,7 +452,7 @@ export async function parcourir(page, { url, delais = DELAIS, journal = () => {}
       const prete = await preparer();
       if (figee) { const e = { id, ok: false, motif: "fige", ms: 0, detail: "la page ne répond plus (au moment de choisir où toucher)" }; etapes.push(e); journal(e); return; }
       if (!prete) return nonJouee(id, "le site n'a pas redémarré après l'échec précédent");
-      const trouve = besoin === "publication" ? cibles.publication : besoin === "auteurs" ? cibles.auteurs.length : besoin === "aimer" ? cibles.aimer : true;
+      const trouve = besoin === "publication" ? cibles.publication : besoin === "auteurs" ? cibles.auteurs.length : besoin === "repondre" ? cibles.repondre : true;
       if (!trouve) return nonJouee(id, `le fil ne montre rien où faire ce geste (${cibles.vues || 0} publication(s) lue(s)${cibles.obstacle ? `, recouvert par ${cibles.obstacle}` : ""})`);
     }
     propre = await jouer(id, fn);
@@ -493,17 +493,20 @@ export async function parcourir(page, { url, delais = DELAIS, journal = () => {}
   });
 
   // ── ⑤ La porte du compte mène au formulaire ────────────────────────────────
-  await etape("inscription", "aimer", async () => {
-    const aime = publication(cibles.aimer).locator('[data-action="like"]').first();
-    const porte = () => attendre(() => { const s = document.querySelector("#modalContent .fr-gate-stay"); return !!document.querySelector("#modalBackdrop.active") && !!s && s.getBoundingClientRect().height > 0; }, delais.geste, "la porte du compte");
-    await geste(aime, porte, "« J'aime » sans compte");
-    await geste(page.locator("#modalContent .fr-gate-stay").first(), modaleFermee, "« Continuer à explorer »");
-    await geste(aime, porte, "second « J'aime » sans compte");
+  await etape("inscription", "repondre", async () => {
+    const repondre = publication(cibles.repondre).locator("[data-cmtcount]").first();
+    const porte = () => attendre(() => {
+      const s = document.querySelector("#modalContent button[onclick*='allerInscription'][onclick*='commenter']");
+      return !!document.querySelector("#modalBackdrop.active") && !!s && s.getBoundingClientRect().height > 0;
+    }, delais.geste, "la discussion et la proposition de créer un compte");
+    await geste(repondre, porte, "« Répondre » sans compte");
+    await fermerModale("fermer la discussion");
+    await geste(repondre, porte, "second « Répondre » sans compte");
     const formulaire = () => attendre(() => {
       const vu = (e) => !!e && e.getBoundingClientRect().height > 0;
       return !!document.querySelector("#onboarding.active") && vu(document.getElementById("authSubmitBtn")) && vu(document.getElementById("authPrenom"));
     }, delais.geste, "le formulaire d'inscription");
-    await geste(page.locator("#modalContent button.btn.primary").first(), formulaire, "« Créer mon compte »");
+    await geste(page.locator("#modalContent button[onclick*='allerInscription'][onclick*='commenter']").first(), formulaire, "« Créer mon compte »");
     // On ne saisit RIEN : le formulaire doit s'afficher, c'est tout. Puis on revient explorer.
     await geste(page.locator("#frBackToExplore").first(), () => attendre(() => !document.querySelector("#onboarding.active") && !!document.querySelector("#screen-feed.active"), delais.geste, "retour au fil"), "« Continuer à explorer » depuis le formulaire");
   });

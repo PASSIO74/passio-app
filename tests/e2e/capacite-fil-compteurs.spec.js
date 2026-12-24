@@ -36,7 +36,7 @@ async function preparer(page, opts = {}) {
   await page.waitForFunction(() => window._supaInitTerminee === true || !window._supaReal, null, { timeout: 15000 }).catch(() => {});
   await page.evaluate((opts) => {
     stopFeedRefreshLoop();
-    stopPostLikeRefresh();
+
     _clearProfileCache();
     window._cmtThreadLoadedAt = {};
     _feedPagination = null;
@@ -155,8 +155,8 @@ test("une page de fil = une lecture groupée, aucune liste de likes/commentaires
       p0: { likes: p0.likes, liked: p0.liked, total: p0.commentsTotal, apercus: p0.comments.map((c) => c.id), auteurs: p0.comments.map((c) => c.authorName), reactions: p0.reactions.map((x) => x.text), affiche: nbCommentairesPost(p0) },
       p1: { likes: p1.likes, liked: p1.liked, total: p1.commentsTotal, apercus: p1.comments.length, affiche: nbCommentairesPost(p1) },
       // LOT-8 (FIL-C02) : le nombre est porté par `data-n` (icône SVG, plus d'emoji).
-      compteurCarte: "💬 " + carte.querySelector('[data-cmtcount="fil_00"]').getAttribute("data-n"),
-      likeCarte: (carte.querySelector('[data-action="like"]').getAttribute("aria-pressed") === "true" ? "❤️ " : "🤍 ") + carte.querySelector('[data-action="like"]').getAttribute("data-n"),
+      compteurCarte: carte.querySelector('[data-cmtcount="fil_00"]').textContent.trim(),
+      likeCarte: !!carte.querySelector('[data-action="like"]'),
     };
   });
   expect(r.n).toBe(20);
@@ -164,10 +164,8 @@ test("une page de fil = une lecture groupée, aucune liste de likes/commentaires
   expect(r.tables).toEqual(["posts", "profiles", "comment_interactions"]); // profils des auteurs d'aperçus + interactions des aperçus (2026-11-13), une requête chacun
   expect(r.p0).toEqual({ likes: 12, liked: true, total: 45, apercus: ["c_044", "c_043"], auteurs: ["Dominique", "Camille"], reactions: ["😍"], affiche: 45 });
   expect(r.p1).toEqual({ likes: 0, liked: false, total: 1, apercus: 1, affiche: 1 });
-  expect(r.compteurCarte).toBe("💬 45");
-  // Le cœur de la carte suit `state.user.likedPosts` (état du compte), pas
-  // `post.liked` : c'est le compte qui est mesuré ici.
-  expect(r.likeCarte).toMatch(/ 12$/);
+  expect(r.compteurCarte).toBe("Répondre");
+  expect(r.likeCarte).toBe(false);
 });
 
 test("fonction absente (PGRST202) : repli sur les lectures d'avant, mémorisé pour la session", async ({ page }) => {
@@ -183,12 +181,12 @@ test("fonction absente (PGRST202) : repli sur les lectures d'avant, mémorisé p
       p0: { likes: p0.likes, liked: p0.liked, total: p0.commentsTotal, nb: p0.comments.length, affiche: nbCommentairesPost(p0) } };
   });
   expect(r.rpcApres1).toBe(1);
-  expect(r.lecturesApres1).toEqual(["posts", "post_likes", "post_comments", "comment_interactions", "profiles", "comment_interactions"]);
+  expect(r.lecturesApres1).toEqual(["posts", "post_comments", "comment_interactions", "profiles", "comment_interactions"]);
   expect(r.rpcApres2).toBe(1); // pas de second essai dans la session
-  expect(r.lectures2).toEqual(["posts", "post_likes", "post_comments", "comment_interactions", "comment_interactions"]); // profils en cache
+  expect(r.lectures2).toEqual(["posts", "post_comments", "comment_interactions", "comment_interactions"]); // profils en cache
   expect(r.memo).toBeTruthy();
-  // Chemin d'avant : la liste entière, et le compte est sa longueur.
-  expect(r.p0).toEqual({ likes: 12, liked: true, total: undefined, nb: 45, affiche: 45 });
+  // Chemin d'avant : les commentaires restent disponibles sans interroger les likes.
+  expect(r.p0).toEqual({ likes: 0, liked: false, total: undefined, nb: 45, affiche: 45 });
 });
 
 for (const mode of ["erreur", "reseau"]) {
@@ -244,7 +242,7 @@ test("sans SDK réel, le chemin d'avant est pris sans appel RPC", async ({ page 
     return { rpc: __rpc.length, tables: __lectures.map((q) => q.table) };
   });
   expect(r.rpc).toBe(0);
-  expect(r.tables).toEqual(["posts", "post_likes", "post_comments", "comment_interactions", "profiles"]); // sans SDK réel, les interactions des aperçus ne sont pas lues
+  expect(r.tables).toEqual(["posts", "post_comments", "comment_interactions", "profiles"]); // sans SDK réel, les interactions des aperçus ne sont pas lues
 });
 
 test("la discussion se charge par pages de 30, les plus récents d'abord, puis « précédents » avec un curseur", async ({ page }) => {
@@ -368,9 +366,9 @@ test("les signatures de rendu du fil citent l'autorité du compte, pas la longue
   // longueur de `comments` (deux aperçus, constante) ignorerait un nouveau total.
   const fs = require("fs");
   const src = lireSource("js/app-02-state-utils.js");
-  // Hors définition : les quatre LECTEURS (deux signatures, carte, ranking).
+  // Hors définition : la signature de carte et la priorité à la première réponse.
   const occurrences = src.split("nbCommentairesPost(p)").length - 1 - src.split("function nbCommentairesPost(p)").length + 1;
-  expect(occurrences).toBeGreaterThanOrEqual(4);
+  expect(occurrences).toBeGreaterThanOrEqual(2);
   for (const fn of ["_feedWindowCardSig", "feedPostScore"]) {
     const debut = src.indexOf("function " + fn);
     const corps = src.slice(debut, src.indexOf("\nfunction ", debut + 1));
@@ -686,7 +684,7 @@ test("ma publication : la liste persistée par l'ancien client (sans drapeau) ne
     return out;
   });
   expect(r.total).toBe(45);
-  expect(r.affiche).toBe(45); expect(r.carte).toBe(45); expect(r.html).toBe("45");
+  expect(r.affiche).toBe(45); expect(r.carte).toBe(45); expect(r.html).toBeUndefined();
   expect(r.ouverture).toEqual({ charges: 30, doublons: 30, affiche: 45, titre: "Discussion (45)" });
 });
 
@@ -750,7 +748,7 @@ test("ma publication : supprimer un commentaire décrémente le total sur TOUTES
   });
   expect(r.mien).toEqual({ total: 0, affiche: 0 });
   expect(r.carte).toEqual({ total: 0, affiche: 0 });
-  expect(r.html).toBe("0");
+  expect(r.html).toBeUndefined();
 });
 
 test("un commentaire supprimé en base par son auteur ne revient pas à la réouverture, ni dans le total", async ({ page }) => {
@@ -805,8 +803,8 @@ test("aperçus du fil : les réponses et les « j'aime » d'un commentaire sont 
       lus,
       reponses: p0.comments[0].replies.length, likes: p0.comments[0].likes,
       lienReponses: (c0.querySelector(".comment-reply-count") || {}).textContent,
-      coeur: c0.querySelector("[data-cmtlike]").textContent.replace(/\s+/g, " ").trim(),
-      bulle: carte.querySelector('[data-cmtcount="fil_00"]').getAttribute("data-n"),
+      coeur: !!c0.querySelector("[data-cmtlike]"),
+      bulle: carte.querySelector('[data-cmtcount="fil_00"]').textContent.trim(),
       voisin: p0.comments[1].replies,
     };
     // Lecture suivante en ÉCHEC : ce qui était connu reste (l'objet est refait à chaque tour).
@@ -819,16 +817,16 @@ test("aperçus du fil : les réponses et les « j'aime » d'un commentaire sont 
     const carte2 = document.createElement("div"); carte2.innerHTML = renderPostHTML(inconnu);
     out.cache = !!userById("compte_hors_cache");
     out.pseudo = carte2.querySelector(".comment-author").textContent;
-    out.reponseA = carte2.querySelector('[aria-label="Répondre"]').getAttribute("onclick").includes("'Romain'");
+    out.reponseA = carte2.querySelector('.comment-action[aria-label="Répondre"]').getAttribute("onclick").includes("'Romain'");
     return out;
   });
   // Une seule lecture, bornée aux aperçus peints : 2 (fil_00) + 1 (fil_01).
   expect(r.lus).toEqual([3]);
   expect(r.reponses).toBe(4);
   expect(r.likes).toBe(7);
-  expect(r.lienReponses).toBe("▼ 4 réponses");
-  expect(r.coeur).toBe("🤍 7");   // sept j'aime d'autres comptes, pas le mien : cœur blanc
-  expect(r.bulle).toBe("49"); // 45 commentaires + 4 réponses, comme sur la page de la publication
+  expect(r.lienReponses).toBe("▼ Voir les réponses");
+  expect(r.coeur).toBe(false);
+  expect(r.bulle).toBe("Répondre");
   expect(r.voisin).toBeUndefined(); // un aperçu sans interaction reste tel quel
   expect(r.apresPanne).toEqual({ reponses: 4, likes: 7 });
   expect(r.cache).toBe(false);
@@ -839,7 +837,7 @@ test("aperçus du fil : les réponses et les « j'aime » d'un commentaire sont 
 // 2026-11-13, suite : « fais comme Facebook et Instagram » — les réponses se
 // déplient SOUS le commentaire, dans la carte, sans ouvrir la discussion ; une
 // réponse écrite depuis la carte y apparaît aussitôt.
-test("carte du fil : « ▼ N réponses » déplie les réponses sur place, et une réponse écrite s'y ajoute", async ({ page }) => {
+test("carte du fil : « ▼ Voir les réponses » déplie les réponses sur place, et une réponse écrite s'y ajoute", async ({ page }) => {
   await preparer(page);
   const r = await page.evaluate(async () => {
     const ligne = (kind, user, i, payload) => ({ id: "ci_" + kind + i, comment_id: "c_044", post_id: "fil_00", user_id: user, kind, payload: payload || null, created_at: "2026-09-21T13:00:0" + i + "+00:00" });
@@ -872,7 +870,7 @@ test("carte du fil : « ▼ N réponses » déplie les réponses sur place, et u
     hote.remove();
     return out;
   });
-  expect(r.replie).toEqual({ lien: "▼ 2 réponses", visible: false, lignes: expect.any(Array) });
+  expect(r.replie).toEqual({ lien: "▼ Voir les réponses", visible: false, lignes: expect.any(Array) });
   expect(r.deplie.lien).toBe("▲ Masquer les réponses");
   expect(r.deplie.visible).toBe(true);
   expect(r.deplie.lignes).toHaveLength(2);
@@ -882,5 +880,5 @@ test("carte du fil : « ▼ N réponses » déplie les réponses sur place, et u
   expect(r.apresReponse.visible).toBe(true);
   expect(r.apresReponse.lignes).toHaveLength(3);
   expect(r.apresReponse.lignes[2]).toContain("Merci !");
-  expect(r.rereplie).toEqual({ lien: "▼ 3 réponses", visible: false, lignes: expect.any(Array) });
+  expect(r.rereplie).toEqual({ lien: "▼ Voir les réponses", visible: false, lignes: expect.any(Array) });
 });

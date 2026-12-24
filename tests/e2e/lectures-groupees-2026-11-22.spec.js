@@ -26,7 +26,7 @@ async function demarrer(page) {
   await page.waitForFunction(() => window._supaInitTerminee === true || !window._supaReal, null, { timeout: 15000 }).catch(() => {});
   await page.evaluate((moi) => {
     stopFeedRefreshLoop();
-    stopPostLikeRefresh();
+
     MY_UID = moi; window.MY_UID = moi;
     window._supaReal = true;
     window._lecturesGroupeesIndispo = {};

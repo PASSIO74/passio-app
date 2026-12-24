@@ -1046,7 +1046,7 @@ function _apercuReponsesHtml(postId, c, selfIds) {
     + reps.map(function (r) { return _reponseLigneHtml(postId, r); }).join("") + '</div>';
   return { lien: lien, bloc: bloc };
 }
-function _libelleApercuReponses(n) { return "▼ " + n + " réponse" + (n > 1 ? "s" : ""); }
+function _libelleApercuReponses(n) { return n > 1 ? "▼ Voir les réponses" : "▼ Voir la réponse"; }
 // Une réponse ajoutée (ou confirmée, retirée) se voit aussi sous l'aperçu de la
 // carte : on repeint en place le lien et le bloc de chaque copie de l'aperçu.
 function _rafraichirApercusCarte(threadId, comments) {

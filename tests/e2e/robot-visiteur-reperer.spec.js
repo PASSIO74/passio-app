@@ -24,8 +24,8 @@ const robot = () => import("../../scripts/robot-visiteur.mjs");
 test("« où toucher ? » : un point n'est bon que si le toucher atteint la cible elle-même ET que le geste le plus proche est le sien — ni celui d'un enfant, ni celui d'un parent (une carte citée), ni ce qui recouvre, ni une cible sans hauteur ; un identifiant douteux n'est jamais un sélecteur", async ({ page }) => {
   const { reperer } = await robot();
   const MOTIF = "^[A-Za-z0-9_-]{1,80}$";
-  const style = "<style>body{margin:0;font:16px/1.4 sans-serif}.post{display:block;margin:0 0 12px}.post-body{display:block;width:360px}.avatar{display:inline-block;width:40px;height:40px}[data-action=like]{display:inline-block;width:40px;height:24px}.event-card{display:block;width:360px;height:120px;margin-bottom:12px}</style>";
-  const post = (id, corps, { exemple = false, nom = "Auteur " + id, page: pageId = "" } = {}) => `<article class="post" data-postid="${id}"${pageId ? ` data-page="${pageId}"` : ""}><div class="post-header"><span class="avatar"></span><span class="post-author-name">${nom}</span>${exemple ? '<span class="fr-demo-tag">Exemple</span>' : ""}</div>${corps}<span data-action="like"></span></article>`;
+  const style = "<style>body{margin:0;font:16px/1.4 sans-serif}.post{display:block;margin:0 0 12px}.post-body{display:block;width:360px}.avatar{display:inline-block;width:40px;height:40px}[data-cmtcount]{display:inline-block;width:40px;height:24px}.event-card{display:block;width:360px;height:120px;margin-bottom:12px}</style>";
+  const post = (id, corps, { exemple = false, nom = "Auteur " + id, page: pageId = "" } = {}) => `<article class="post" data-postid="${id}"${pageId ? ` data-page="${pageId}"` : ""}><div class="post-header"><span class="avatar"></span><span class="post-author-name">${nom}</span>${exemple ? '<span class="fr-demo-tag">Exemple</span>' : ""}</div>${corps}<span data-cmtcount></span></article>`;
   const fil = (posts) => page.setContent(`${style}<div id="feedList">${posts.join("")}</div>`);
   const lire = (quoi = "fil") => page.evaluate(reperer, { quoi, motif: MOTIF });
 
@@ -33,7 +33,7 @@ test("« où toucher ? » : un point n'est bon que si le toucher atteint la cibl
   await fil([post("exemple-1", '<div class="post-body" onclick="0" style="height:60px">exemple</div>', { exemple: true }), post("vraie-1", '<div class="post-body" onclick="0" style="height:60px">texte</div>')]);
   let c = await lire();
   expect(c.publication).toEqual({ id: "vraie-1", x: 180, y: 30 });
-  expect(c.aimer).toBe("vraie-1");
+  expect(c.repondre).toBe("vraie-1");
   expect(c.auteurs).toEqual(["vraie-1", "exemple-1"]);
   expect([c.vues, c.obstacle]).toEqual([2, ""]);
 
@@ -78,8 +78,8 @@ test("« où toucher ? » : un point n'est bon que si le toucher atteint la cibl
   expect(c.publication).toBe(null);
   expect(c.vues).toBe(1);
   expect(c.obstacle).toBe("div#voilex.c1");
-  // Les auteurs et « J'aime » se jugent à leur taille : c'est le toucher, plus tard, qui attend que le voile parte.
-  expect([c.auteurs, c.aimer]).toEqual([["dessous"], "dessous"]);
+  // Les auteurs et « Répondre » se jugent à leur taille : c'est le toucher, plus tard, qui attend que le voile parte.
+  expect([c.auteurs, c.repondre]).toEqual([["dessous"], "dessous"]);
 
   // ⑥ Un identifiant qui n'a pas la forme simple n'entre dans aucun sélecteur ; trois auteurs au plus, de noms distincts.
   const simple = (id, nom, plus = {}) => post(id, '<div class="post-body" onclick="0" style="height:40px">t</div>', { nom, ...plus });
@@ -94,7 +94,7 @@ test("« où toucher ? » : un point n'est bon que si le toucher atteint la cibl
   await fil([simple("page-1", "Atelier", { page: "pg1" }), simple("page-2", "Club", { page: "pg2" }), simple("perso", "Ana")]);
   c = await lire();
   expect(c.auteurs).toEqual(["perso"]);
-  expect([c.publication.id, c.aimer]).toEqual(["page-1", "page-1"]);
+  expect([c.publication.id, c.repondre]).toEqual(["page-1", "page-1"]);
 
   // ⑦ Les activités : la carte elle-même, pas le bouton qu'elle porte ; sans carte, rien — et le nombre de cartes vues.
   await page.setContent(`${style}<div id="screen-irl"><div class="event-card" data-evid="ev 1" onclick="0"></div><div class="event-card" role="button" data-evid="ev-2" onclick="0" style="position:relative"><button style="position:absolute;left:120px;top:40px;width:120px;height:40px">Rejoindre</button></div></div>`);

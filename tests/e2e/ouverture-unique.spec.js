@@ -48,8 +48,8 @@ for (const [ancre, lent] of [["", false], ["#messages", false], ["", true], ["#m
       await page.waitForFunction(() => window._supaInitTerminee, null, { timeout: 30000 });
       expect(await page.evaluate(() => ({
         abonne: !!window._supaSubscribed, repos: !!window._rtRepos?.arme,
-        fil: !!_feedRefreshInterval, likes: !!_postLikeRefreshRunning,
-      }))).toEqual({ abonne: true, repos: true, fil: true, likes: true });
+        fil: !!_feedRefreshInterval, likes: typeof startPostLikeRefresh,
+      }))).toEqual({ abonne: true, repos: true, fil: true, likes: "undefined" });
       // Les deux lectures sont planifiées après le premier affichage du fil.
       await expect.poll(() => [...notifications], { timeout: 15000 }).toEqual(expect.arrayContaining(["eq.message", "neq.message"]));
       await expect(page.locator(ancre ? "#screen-messages.active" : "#screen-feed.active")).toHaveCount(1);

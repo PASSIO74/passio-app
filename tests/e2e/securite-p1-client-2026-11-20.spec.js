@@ -25,7 +25,7 @@ async function demarrer(page) {
   await page.waitForFunction(() => window._supaInitTerminee === true || !window._supaReal, null, { timeout: 15000 }).catch(() => {});
   await page.evaluate((moi) => {
     stopFeedRefreshLoop();
-    stopPostLikeRefresh();
+
     localStorage.setItem(IRL_DIGEST_KEY, _isoWeekKey());
     MY_UID = moi; window.MY_UID = moi;
     window._supaReal = true;
@@ -98,7 +98,7 @@ test("fil : fil_compteurs en échec → aucun repli coûteux, et le filet compte
     return out;
   });
   expect(r.sain).toBe(40);
-  // Avant le correctif : ["posts", "post_likes", "post_comments", "comment_interactions"].
+  // Avant le correctif : ["posts", "post_comments", "comment_interactions"].
   expect(r.tables).toEqual(["posts"]);
   expect(r.likes).toBe(40);   // compteur affiché conservé, jamais remis à 0
   expect(r.total).toBe(3);
@@ -115,251 +115,15 @@ test("fil : la fonction ABSENTE (PGRST202) garde le chemin d'avant — seul cas 
     await supaLoadPosts();
     return __lectures.map((q) => q.table).slice(0, 4);
   });
-  expect(r).toEqual(["posts", "post_likes", "post_comments", "comment_interactions"]);
+  expect(r).toEqual(["posts", "post_comments", "comment_interactions"]);
 });
 
 // ── D14-01 : les compteurs des cartes ───────────────────────────────────────
-async function cartes(page, n) {
-  await page.evaluate(() => { stopFeedRefreshLoop(); stopPostLikeRefresh(); });
-  // Figer avant d'armer les compteurs : les allers-retours avec Chromium
-  // peuvent dépasser les 50 ms de stabilisation quand la machine est chargée.
-  const debut = Date.now();
-  await page.clock.install({ time: new Date(debut) });
-  await page.clock.pauseAt(new Date(debut + 60000));
-  await page.evaluate((n) => {
-    stopFeedRefreshLoop();
-    stopPostLikeRefresh();
-    _postLikeRefreshNextAt = 0;
-    _postLikeRefreshPhaseIdentity = null;
-    _postLikeRefreshEntries.clear();
-    _postLikeRefreshPas = POST_LIKE_REFRESH_MS;
-    _postLikeRefreshEchecs = 0;
-    Math.random = () => 0.5;
-    window.delestageFacteur = () => 1;
-    state.user.likedPosts = [];
-    state.user.blocked = [];
-    window.__counts = {};
-    window.__erreur = false;
-    window.__heads = 0;
-    state.supabasePosts = Array.from({ length: n }, (_, i) => ({
-      id: "carte_" + i, authorId: "auteur_carte", passion: "musique", mood: "all",
-      text: "Carte " + i, likes: 4, liked: false, comments: [], fromSupabase: true, createdAt: Date.now(), type: "text",
-    }));
-    state.supabasePosts.forEach((p) => { __counts[p.id] = 9; });
-    const stage = document.createElement("div");
-    stage.id = "cartes-stage";
-    stage.style.cssText = "position:fixed;inset:90px 20px 90px;overflow:auto;z-index:250000;background:white;";
-    document.body.appendChild(stage);
-    const style = document.createElement("style");
-    style.textContent = "#cartes-stage .post {height:100px!important;min-height:100px!important;overflow:hidden;content-visibility:visible!important;contain-intrinsic-size:none!important;margin:0!important;animation:none!important;} #cartes-stage .post-header{display:none} #cartes-stage .post-body{padding:2px}";
-    document.head.appendChild(style);
-    stage.innerHTML = state.supabasePosts.map(renderPostHTML).join("");
-    __repondre = (req) => {
-      if (req.table === "post_likes" && req.options && req.options.head) { __heads++; return { data: null, count: 1, error: null }; }
-      return { data: [], error: null };
-    };
-    supa.rpc = (fn, args) => {
-      __rpc.push({ fn, ids: (args && args._post_ids || []).slice(), at: Date.now() });
-      const rendre = (res) => ({ select() { return this; }, abortSignal: () => Promise.resolve(res), then: (ok, ko) => Promise.resolve(res).then(ok, ko) });
-      if (fn !== "fil_likes_visibles" && fn !== "fil_compteurs") return rendre({ data: null, error: null });
-      if (__erreur) return rendre(__erreur === true ? { data: null, error: { code: "57014", message: "statement timeout" } } : __erreur);
-      return rendre({ data: args._post_ids.map((id) => ({ post_id: id, likes: __counts[id] })), error: null });
-    };
-    startPostLikeRefresh();
-  }, n);
-  await page.clock.runFor(50);
-}
-async function passer(page, ms) { await page.clock.fastForward(ms); await page.evaluate(() => Promise.resolve()); }
-
-// Les mêmes cartes sont relues par le parcours complet, dont le RPC et les
-// filtres de génération restent ceux du produit. Seul le transport est simulé.
-async function brancherFilCartes(page) {
-  await page.evaluate(() => {
-    const posts = state.supabasePosts.map((p) => ({
-      id: p.id, author_id: p.authorId, content: p.text, passion_id: "musique",
-      created_at: "2026-11-24T10:00:00Z", profiles: { username: "Auteur" },
-    }));
-    const repondre = __repondre;
-    __repondre = (req) => req.table === "posts" ? { data: posts, error: null } : repondre(req);
-    const rpc = supa.rpc;
-    window.__modeFil = "ok";
-    supa.rpc = (nom, args) => {
-      if (nom !== "fil_compteurs") return rpc(nom, args);
-      window.__debutFil = Date.now();
-      const lignes = args._post_ids.map(id => ({ post_id: id, likes: 0, aime: false, commentaires: 0, apercus: [], reactions: [] }));
-      if (__modeFil === "partiel") { lignes[1].likes = null; lignes[2].likes = -1; lignes.pop(); }
-      if (__modeFil === "erreur") return Promise.resolve({ error: { code: "57014" }, status: 503 });
-      if (__modeFil === "absent") return Promise.resolve({ error: { code: "PGRST202" }, status: 404 });
-      if (__modeFil === "retenu") return new Promise(resolve => { window.__libererFil = () => resolve({ data: lignes, error: null }); });
-      return Promise.resolve({ data: lignes, error: null });
-    };
-    window.__relireFil = async () => { state.supabasePosts = await supaLoadPosts(); };
-  });
-}
-
-test("fraîcheur du fil : zéro valide, aucun appel avant 15 s, puis un appel à la première expiration", async ({ page }) => {
+test("les cartes ne lancent plus de lecture indépendante pour des likes", async ({ page }) => {
   await demarrer(page);
-  await cartes(page, 3);
-  await brancherFilCartes(page);
-  await page.evaluate(() => __relireFil());
-  await passer(page, await page.evaluate(() => _postLikeRefreshNextAt - Date.now() + 1));
-  expect(await page.evaluate(() => ({ appels: __rpc.length, likes: state.supabasePosts.map(p => p.likes), echeance: _postLikeRefreshNextAt - __debutFil })))
-    .toEqual({ appels: 0, likes: [0, 0, 0], echeance: 15000 });
-  await passer(page, await page.evaluate(() => _postLikeRefreshNextAt - Date.now() + 1));
-  expect(await page.evaluate(() => __rpc.map(x => x.ids))).toEqual([["carte_0", "carte_1", "carte_2"]]);
+  expect(await page.evaluate(() => [typeof startPostLikeRefresh, typeof _postLikeLireGroupe, typeof supaGetLikeCount]))
+    .toEqual(["undefined", "undefined", "undefined"]);
 });
-
-for (const mode of ["partiel", "absent", "erreur"]) {
-  test("fraîcheur du fil (" + mode + ") : les cartes sans compteur exact restent à relire", async ({ page }) => {
-    await demarrer(page);
-    // Quatre cartes dont seule la première est fraîche : la quatrième doit
-    // prendre la place libérée dans le lot de trois.
-    await cartes(page, mode === "partiel" ? 4 : 3);
-    await brancherFilCartes(page);
-    await page.evaluate(async mode => { __modeFil = mode; await __relireFil(); }, mode);
-    await passer(page, await page.evaluate(() => _postLikeRefreshNextAt - Date.now() + 1));
-    expect(await page.evaluate(() => __rpc.map(x => x.ids))).toEqual([mode === "partiel" ? ["carte_1", "carte_2", "carte_3"] : ["carte_0", "carte_1", "carte_2"]]);
-  });
-}
-
-test("fraîcheur du fil : une réponse de plus de 15 s ne prolonge pas la lecture des cartes", async ({ page }) => {
-  await demarrer(page);
-  await cartes(page, 1);
-  await brancherFilCartes(page);
-  await page.evaluate(() => { stopPostLikeRefresh(); __modeFil = "retenu"; window.__lectureEnCours = __relireFil(); });
-  await page.waitForFunction(() => typeof window.__libererFil === "function");
-  await passer(page, 16000);
-  await page.evaluate(async () => { __libererFil(); await __lectureEnCours; startPostLikeRefresh(); });
-  await passer(page, 300);
-  expect(await page.evaluate(() => __rpc.map(x => x.ids))).toEqual([["carte_0"]]);
-});
-
-test("fraîcheur du fil : copie divergente, geste et changement de compte invalident la preuve", async ({ page }) => {
-  await demarrer(page);
-  await cartes(page, 2);
-  await brancherFilCartes(page);
-  const r = await page.evaluate(async (autre) => {
-    await __relireFil();
-    const frais = id => !!_postLikeFilFraisJusqua(id, _postLikeEntry(id), Date.now());
-    const avant = frais("carte_0");
-    window._feedExtraPosts = [{ ...state.supabasePosts[1], likes: 31 }];
-    const copie = frais("carte_1");
-    const token = _postLikeMutationBegin("carte_0");
-    // Cette seconde lecture se termine pendant une écriture : elle ne peut
-    // renouveler la preuve, ni avant ni après la fin de l'intention locale.
-    await __relireFil();
-    const pendant = frais("carte_0");
-    _postLikeMutationEnd("carte_0", token);
-    const apres = frais("carte_0");
-    window._feedExtraPosts = [];
-    const avantCompte = frais("carte_1");
-    MY_UID = autre; window.MY_UID = autre;
-    return { avant, copie, pendant, apres, avantCompte, autreCompte: frais("carte_1") };
-  }, AUTRE);
-  expect(r).toEqual({ avant: true, copie: false, pendant: false, apres: false, avantCompte: true, autreCompte: false });
-});
-
-test("cartes : un seul appel likes pour trois cartes, aucun HEAD, et mon état aimé reste local", async ({ page }) => {
-  await demarrer(page);
-  await cartes(page, 3);
-  await passer(page, await page.evaluate(() => _postLikeRefreshNextAt - Date.now() + 1));
-  const r = await page.evaluate(() => ({
-    rpc: __rpc.map((x) => ({ fn: x.fn, ids: x.ids.slice().sort() })),
-    heads: __heads,
-    likes: state.supabasePosts.map((p) => p.likes),
-    aime: state.user.likedPosts.length,
-  }));
-  // Avant le correctif : 3 HEAD `count=exact` (contrôle par ligne de `post_likes`) et aucun appel groupé.
-  expect(r.rpc).toEqual([{ fn: "fil_likes_visibles", ids: ["carte_0", "carte_1", "carte_2"] }]);
-  expect(r.heads).toBe(0);
-  expect(r.likes).toEqual([9, 9, 9]);
-  expect(r.aime).toBe(0);
-});
-
-test("cartes : ancienne base, réponse du fil réduite aux likes, puis nouvelle lecture après expiration du mémo", async ({ page }) => {
-  await demarrer(page);
-  const r = await page.evaluate(async () => {
-    const appels = [];
-    let migree = false;
-    supa.rpc = (nom, args) => {
-      const appel = { nom, ids: args._post_ids };
-      appels.push(appel);
-      const lignes = [{ post_id: "a,b", likes: migree ? 8 : 0 }];
-      const resultat = nom === "fil_likes_visibles" && !migree
-        ? { data: null, error: { code: "PGRST202" }, status: 404 }
-        : { data: lignes, error: null, status: 200 };
-      return {
-        select(cols) { appel.cols = cols; return this; },
-        abortSignal() { return Promise.resolve(resultat); },
-      };
-    };
-    const lire = async () => (await _postLikeLireGroupe(["a,b"])).counts.get("a,b");
-    const compteurs = [await lire(), await lire()];
-    window[POST_LIKE_RPC_ABSENTE + "Le"] -= FIL_COMPTEURS_ABSENTE_TTL_MS + 1;
-    migree = true;
-    compteurs.push(await lire());
-    return { appels, compteurs, absenceFil: _filCompteursMemoAbsence() };
-  });
-  const nouveau = { nom: "fil_likes_visibles", ids: ["a,b"] };
-  const ancien = { nom: "fil_compteurs", ids: ["a,b"], cols: "post_id,likes" };
-  expect(r).toEqual({ appels: [nouveau, ancien, ancien, nouveau], compteurs: [0, 0, 8], absenceFil: false });
-});
-
-test("cartes : un quota, un refus ou une panne du RPC des likes ne relance ni le fil ni les HEAD", async ({ page }) => {
-  await demarrer(page);
-  const sorties = await page.evaluate(async () => {
-    const sorties = [];
-    for (const [status, code] of [[429, "PGRST202"], [503, "PGRST202"], [403, "42501"]]) {
-      const appels = [];
-      supa.rpc = (nom) => { appels.push(nom); return Promise.resolve({ error: { code }, status }); };
-      const lu = await _postLikeLireGroupe(["une"]);
-      sorties.push({ appels, erreur: lu.error, absenceLikes: _memoRpcAbsenteActif(POST_LIKE_RPC_ABSENTE), absenceFil: _filCompteursMemoAbsence() });
-    }
-    return sorties;
-  });
-  for (const r of sorties) expect(r).toEqual({ appels: ["fil_likes_visibles"], erreur: true, absenceLikes: false, absenceFil: false });
-});
-
-test("cartes : un échec recule, et le retour au premier plan ne remet PAS le recul à zéro", async ({ page }) => {
-  await demarrer(page);
-  await cartes(page, 1);
-  await passer(page, await page.evaluate(() => _postLikeRefreshNextAt - Date.now() + 1));
-  await page.evaluate(() => { __erreur = true; });
-  await passer(page, await page.evaluate(() => _postLikeRefreshNextAt - Date.now() + 1));
-  const apresEchec = await page.evaluate(() => ({ echecs: _postLikeRefreshEchecs, dans: _postLikeRefreshNextAt - Date.now(), likes: state.supabasePosts[0].likes }));
-  expect(apresEchec.echecs).toBe(1);
-  expect(apresEchec.dans).toBeGreaterThanOrEqual(29000); // 15 s × 2, gigue au milieu
-  expect(apresEchec.likes).toBe(9);                       // une erreur ne devient jamais un zéro
-  const appels = await page.evaluate(() => __rpc.length);
-  // Passer en arrière-plan puis revenir, et le réseau qui « revient » :
-  await page.evaluate(() => {
-    // La carte reste visible pendant la panne. La lecture de secours de la
-    // tête échoue aussi : une page vide réussie confirmerait son retrait.
-    const repondre = __repondre;
-    __repondre = (req) => req.table === "posts"
-      ? { data: null, status: 503, error: { code: "57P03", message: "Base indisponible" } }
-      : repondre(req);
-    __lectures.length = 0;
-    Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
-    document.dispatchEvent(new Event("visibilitychange"));
-    Object.defineProperty(document, "hidden", { configurable: true, get: () => false });
-    document.dispatchEvent(new Event("visibilitychange"));
-    window.dispatchEvent(new Event("online"));
-  });
-  await expect.poll(() => page.evaluate(() => __lectures.filter(q => q.table === "posts").length)).toBe(1);
-  const apresRetour = await page.evaluate(() => ({ echecs: _postLikeRefreshEchecs, dans: _postLikeRefreshNextAt - Date.now() }));
-  // Avant le correctif : echecs remis à 0 et rendez-vous ramené à ≤ 16,5 s.
-  expect(apresRetour.echecs).toBe(1);
-  expect(apresRetour.dans).toBeGreaterThanOrEqual(29000);
-  await passer(page, 16500);
-  expect(await page.evaluate(() => __rpc.length)).toBe(appels); // rien n'est reparti avant la fin du recul
-  // Une lecture réussie, elle, remet le compte à zéro.
-  await page.evaluate(() => { __erreur = false; __counts.carte_0 = 11; });
-  await passer(page, await page.evaluate(() => _postLikeRefreshNextAt - Date.now() + 1));
-  expect(await page.evaluate(() => ({ echecs: _postLikeRefreshEchecs, likes: state.supabasePosts[0].likes }))).toEqual({ echecs: 0, likes: 11 });
-});
-
-// ── Contre-revue du 2026-11-20 : erreur durable, recul partagé ──────────────
 const UNE_LIGNE = [{ id: "f_d", author_id: "auteur_f", passion_id: "photo", mood: "all", content: "D", created_at: "2026-11-20T10:00:00", media_url: null, profiles: { username: "A", emoji: "📷", color: "#123456", avatar_url: null, is_private: false } }];
 
 test("fil : une erreur DURABLE (42501, PGRST203) prend le chemin d'avant, ne recule pas et ne fige pas le filet", async ({ page }) => {
@@ -383,7 +147,7 @@ test("fil : une erreur DURABLE (42501, PGRST203) prend le chemin d'avant, ne rec
     return { sorties, charge };
   }, UNE_LIGNE);
   // Avant : ["posts"] seul, 0 j'aime pour toute publication neuve, et recul jusqu'à 10 min.
-  for (const s of r.sorties) expect(s).toEqual({ tables: ["posts", "post_likes", "post_comments", "comment_interactions"], echecs: 0, seq: 0, memo: true });
+  for (const s of r.sorties) expect(s).toEqual({ tables: ["posts", "post_comments", "comment_interactions"], echecs: 0, seq: 0, memo: true });
   expect(r.charge).toEqual([true, true, true, true, true]);
   // Revue second modèle : un 5xx reste passager même avec un SQLSTATE, et les
   // codes d'indisponibilité ou de verrou le sont aussi (avant : « absente » 1 h).
@@ -420,65 +184,6 @@ test("fil : l'ATTENTE du recul fait reculer le filet sans prolonger le recul ; u
   expect(r.echecsApres).toBe(1);
 });
 
-test("recul dédié : un 403 des likes ralentit le compteur seul, son succès respecte une panne du fil", async ({ page }) => {
-  await demarrer(page);
-  await cartes(page, 1);
-  await page.evaluate(() => { __erreur = { data: null, error: { code: "42501" }, status: 403 }; });
-  await passer(page, await page.evaluate(() => _postLikeRefreshNextAt - Date.now() + 1));
-  const apresRefus = await page.evaluate(() => ({
-    echecsLikes: _postLikeRefreshEchecs, attenteLikes: _postLikeRefreshNextAt - Date.now(),
-    echecsFil: _filCompteursEchecs, essaiFil: _filCompteursProchainEssai, likes: state.supabasePosts[0].likes,
-  }));
-  expect(apresRefus).toMatchObject({ echecsLikes: 1, echecsFil: 0, essaiFil: 0, likes: 4 });
-  expect(apresRefus.attenteLikes).toBeGreaterThanOrEqual(29000);
-  const prochainEssaiFil = await page.evaluate(() => {
-    __erreur = false;
-    _filCompteursEchecs = 2;
-    return _filCompteursProchainEssai = Date.now() + 120000;
-  });
-  await passer(page, apresRefus.attenteLikes + 1);
-  expect(await page.evaluate(() => ({
-    appels: __rpc.map(x => x.fn), echecsLikes: _postLikeRefreshEchecs, likes: state.supabasePosts[0].likes,
-    echecsFil: _filCompteursEchecs, essaiFil: _filCompteursProchainEssai,
-  }))).toEqual({ appels: ["fil_likes_visibles", "fil_likes_visibles"], echecsLikes: 0, likes: 9, echecsFil: 2, essaiFil: prochainEssaiFil });
-});
-
-test("ancien serveur, recul partagé : un échec des cartes fait reculer le fil, un succès des cartes le lève", async ({ page }) => {
-  await demarrer(page);
-  await cartes(page, 1);
-  await page.evaluate(() => _memoRpcAbsentePoser(POST_LIKE_RPC_ABSENTE));
-  await passer(page, await page.evaluate(() => _postLikeRefreshNextAt - Date.now() + 1));
-  await page.evaluate(() => { __erreur = true; });
-  await passer(page, await page.evaluate(() => _postLikeRefreshNextAt - Date.now() + 1));
-  const apresEchecCartes = await page.evaluate(async () => {
-    const avant = __rpc.length;
-    await _chargerComplementsFil(["carte_0"]);
-    return { echecsFil: _filCompteursEchecs, enRecul: _filCompteursEnRecul(), appelsFil: __rpc.length - avant };
-  });
-  // Avant : le fil ignorait l'échec des cartes et rappelait la fonction aussitôt.
-  expect(apresEchecCartes).toEqual({ echecsFil: 1, enRecul: true, appelsFil: 0 });
-  await page.evaluate(() => { __erreur = false; });
-  await passer(page, await page.evaluate(() => _postLikeRefreshNextAt - Date.now() + 1));
-  expect(await page.evaluate(() => ({ echecs: _filCompteursEchecs, enRecul: _filCompteursEnRecul() }))).toEqual({ echecs: 0, enRecul: false });
-});
-
-test("ancien serveur, recul partagé : pendant le recul du fil, les cartes n'appellent pas la fonction", async ({ page }) => {
-  await demarrer(page);
-  await cartes(page, 1);
-  await page.evaluate(() => {
-    _memoRpcAbsentePoser(POST_LIKE_RPC_ABSENTE);
-    _filCompteursEchecs = 1; _filCompteursProchainEssai = Date.now() + 60000;
-  });
-  await passer(page, 20000);
-  const r = await page.evaluate(() => ({ appels: __rpc.length, heads: __heads, dans: _postLikeRefreshNextAt - Date.now() }));
-  expect(r.appels).toBe(0);
-  expect(r.heads).toBe(0);
-  expect(r.dans).toBeGreaterThan(30000); // rendez-vous à la fin du recul partagé
-  await passer(page, r.dans + 1);
-  expect(await page.evaluate(() => __rpc.map(x => x.fn))).toEqual(["fil_compteurs"]);
-});
-
-// ── D10-01 (préparation) : diffusion tronquée ───────────────────────────────
 async function conversationDeGroupe(page) {
   await page.evaluate(({ autre }) => {
     window._openedConvId = null;

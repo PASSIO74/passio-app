@@ -15,7 +15,7 @@
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
 
-test("① FIL-C03 : un j'aime lu en base est peint, et le toucher le retire", async ({ page }) => {
+test("① d’anciens likes en base restent sans effet sur la carte et le profil", async ({ page }) => {
   await bootOnboarded(page);
   const r = await page.evaluate(() => {
     const id = "5d0c1f7e-0000-4000-8000-0000000018a1";
@@ -28,15 +28,9 @@ test("① FIL-C03 : un j'aime lu en base est peint, et le toucher le retire", as
     box.innerHTML = renderPostHTML(findPostAnywhere(id));
     const peint = !!box.querySelector(".post-action.liked");
     const adopte = state.user.likedPosts.includes(id);
-    // Le toucher : l'état VU est « aimé » → l'intention est de RETIRER.
-    likePost(id, true);
-    const p = findPostAnywhere(id);
-    return { peint, adopte, apres: state.user.likedPosts.includes(id), likes: p.likes };
+    return { peint, adopte, action: box.querySelector("[data-cmtcount]").textContent.trim() };
   });
-  expect(r.peint, "le cœur est rouge dès la première peinture").toBe(true);
-  expect(r.adopte, "la liste locale s'aligne sur la base").toBe(true);
-  expect(r.apres, "le toucher retire le j'aime").toBe(false);
-  expect(r.likes, "aucun j'aime de trop : 5 → 4").toBe(4);
+  expect(r).toEqual({ peint: false, adopte: false, action: "Répondre" });
 });
 
 test("② FIL-C07 : un commentaire masqué ne revient pas à la relecture", async ({ page }) => {
@@ -101,7 +95,7 @@ test("⑤ FIL-C12 / C05 : la page « Publication » dit « Discussion » et offr
   const pageDetail = page.locator("#postDetailPage");
   await expect(pageDetail).toBeVisible();
   await expect(pageDetail).toContainText("Publication");
-  await expect(pageDetail.locator(".post-page-intertitre")).toContainText("Discussion (");
+  await expect(pageDetail.locator(".post-page-intertitre")).toHaveText("Discussion");
   await expect(pageDetail).not.toContainText("Commentaires (");
   const ecrire = pageDetail.getByRole("button", { name: "Écrire un commentaire" });
   await expect(ecrire).toBeVisible();

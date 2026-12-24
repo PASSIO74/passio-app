@@ -229,7 +229,7 @@ async function preparer(page, opts = {}) {
 }
 
 test.describe("RV-39 — les réactions d'autrui sur mes publications suivent le serveur", () => {
-  test("① la réaction d'un autre compte, rendue par fil_compteurs, apparaît sur la pastille de ma publication, repeinte en place", async ({ page }) => {
+  test("① la réaction d'un autre compte, rendue par fil_compteurs, reste privée et ne crée aucune pastille sur ma publication", async ({ page }) => {
     await preparer(page);
     const avant = await page.evaluate(() => {
       __poserCarte("post_rv39");
@@ -249,7 +249,7 @@ test.describe("RV-39 — les réactions d'autrui sur mes publications suivent le
       };
     });
     expect(r.lus).toBe(1);
-    expect(r.pastille, "la carte déjà à l'écran montre la réaction d'Alice").toBe("😍 1");
+    expect(r.pastille).toBe("");
     expect(r.reactions).toEqual([{ auteur: ALICE, texte: "😍", ci: null }]);
     expect(r.copieLocale).toBe(true);
 
@@ -261,7 +261,7 @@ test.describe("RV-39 — les réactions d'autrui sur mes publications suivent le
       return { reactions: __reactions(__maCopie()), pastille: __pastille("post_rv39") };
     }, [ALICE]);
     expect(tardif.reactions, "aucun doublon, et l'entrée apprend son identifiant").toEqual([{ auteur: ALICE, texte: "😍", ci: "ci_A" }]);
-    expect(tardif.pastille).toBe("😍 1");
+    expect(tardif.pastille).toBe("");
   });
 
   test("② au tour du filet : ma réaction optimiste reste, ma ligne en cours de retrait ne revient pas, et un second tour ne change plus rien", async ({ page }) => {
@@ -285,8 +285,8 @@ test.describe("RV-39 — les réactions d'autrui sur mes publications suivent le
       { auteur: ALICE, texte: "😍", ci: null },
       { auteur: MOI, texte: "🙂", ci: null },
     ]);
-    expect(r.pastille, "la carte déjà à l'écran, repeinte en place").toBe("😍 2");
-    expect(r.mienne, "la pastille sait que j'ai réagi").toBe(true);
+    expect(r.pastille).toBe("");
+    expect(r.mienne).toBe(false);
 
     // Second tour, rien n'a changé en base : rien ne doit changer ici non plus.
     await page.evaluate(() => { window.__tableau = __maCopie().reactions; __repeintes.length = 0; feedFiletReveiller(true); });
@@ -335,7 +335,7 @@ test.describe("RV-39 — les réactions d'autrui sur mes publications suivent le
     expect(r.miennes).toEqual([{ auteur: ALICE, texte: "😍", ci: "ci_A" }]);
     expect(r.serveur, "la copie serveur apprend l'identifiant que fil_compteurs ne rend pas").toEqual([{ auteur: ALICE, texte: "😍", ci: "ci_A" }]);
     expect(r.indexee, "prémisse : l'index ne la connaît pas").toBe(false);
-    expect(r.pastille).toBe("😍 1");
+    expect(r.pastille).toBe("");
     expect(apres, "retirée des deux copies, sans relire").toEqual({ pastille: "", lectures: 0, miennes: 0, serveur: 0 });
   });
 
@@ -365,7 +365,7 @@ test.describe("RV-39 — les réactions d'autrui sur mes publications suivent le
       { auteur: ALICE, texte: "😍", ci: null },
       { auteur: BOB, texte: "🎉", ci: "ci_B" },
     ]);
-    expect(r.premier.pastille).toBe("😍 2");
+    expect(r.premier.pastille).toBe("");
     expect(r.second, "le tour suivant le relit : la même entrée, sans doublon").toEqual([
       { auteur: ALICE, texte: "😍", ci: null },
       { auteur: BOB, texte: "🎉", ci: "ci_B" },
@@ -443,7 +443,7 @@ test.describe("RV-39 — les réactions d'autrui sur mes publications suivent le
     }, [MAL]);
     expect(r.ordre, "ma copie suit le serveur, dans l'ordre des instants (le compte bloqué y entre, comme dans la copie serveur)").toEqual(["🙂", "🤬", "😍"]);
     expect(r.reacteurs, "mais il ne compte pas, ni sur la pastille ni dans la liste des réacteurs").toEqual(["🙂", "😍"]);
-    expect(r.pastille, "« 🙂 » en tête : la plus ancienne des deux réactions à égalité").toBe("🙂 2");
+    expect(r.pastille).toBe("");
   });
 
   test("⑦ un retrait reçu PENDANT la lecture ne revient pas, résolu par l'index comme par la recherche à l'écran", async ({ page }) => {
@@ -459,7 +459,7 @@ test.describe("RV-39 — les réactions d'autrui sur mes publications suivent le
       state.supabasePosts = await supaLoadPosts();
       return { avant, miennes: __reactions(__maCopie()), serveur: __reactions(__copieServeur()), pastille: __pastille("post_rv39") };
     }, [ALICE]);
-    expect(parIndex.avant).toEqual({ pastille: "😍 1", indexee: true });
+    expect(parIndex.avant).toEqual({ pastille: "", indexee: true });
     expect(parIndex, "l'instantané la portait encore : elle ne revient ni sur ma copie ni sur la copie serveur")
       .toMatchObject({ miennes: [], serveur: [], pastille: "" });
 
@@ -476,7 +476,7 @@ test.describe("RV-39 — les réactions d'autrui sur mes publications suivent le
       state.supabasePosts = await supaLoadPosts();
       return { avant, miennes: __reactions(__maCopie()), serveur: __reactions(__copieServeur()), pastille: __pastille("post_rv39") };
     }, [ALICE, Date.parse("2026-11-05T09:10:00Z")]);
-    expect(parEcran.avant).toEqual({ pastille: "🌻 1", indexee: false });
+    expect(parEcran.avant).toEqual({ pastille: "", indexee: false });
     expect(parEcran).toMatchObject({ miennes: [], serveur: [], pastille: "" });
   });
 
@@ -502,6 +502,6 @@ test.describe("RV-39 — les réactions d'autrui sur mes publications suivent le
     expect(r.lectures, "prémisse : deux lectures du fil").toBe(2);
     expect(r.apresB, "la plus fraîche retire Zoé").toEqual(["😍"]);
     expect(r.apresA, "la plus vieille, arrivée après, ne la ramène pas").toEqual(["😍"]);
-    expect(r.pastille).toBe("😍 1");
+    expect(r.pastille).toBe("");
   });
 });

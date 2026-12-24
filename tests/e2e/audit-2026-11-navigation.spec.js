@@ -164,30 +164,17 @@ test.describe("AUDIT D — navigation et cohérence", () => {
     expect(idb, "IndexedDB : conversations de A purgées").toBe(false);
   });
 
-  test("⑥ deux onglets du même contexte : un like posé dans l'onglet 1 est visible dans l'onglet 2 après rechargement ; sans rechargement, les deux divergent ?", async ({ page, context }) => {
+  test("⑥ deux onglets du même contexte partagent les modifications de bio après rechargement", async ({ page, context }) => {
     await bootOnboarded(page);
     const page2 = await context.newPage();
     await sansDonneesDistantes(page2);
     await page2.goto("/index.html");
     await page2.waitForFunction(() => document.querySelector("#screen-feed.active"), null, { timeout: 20000 });
     await page2.waitForTimeout(2500);
-    await page2.evaluate(() => { const l = document.getElementById("landing"); if (l) l.classList.remove("active"); window.supaSetPostLike = async () => ({ ok: true, error: null }); });
-    const id = await page.evaluate(() => (state.seed.posts || [])[0].id);
-    await page.evaluate((pid) => likePost(pid), id);
-    await page.waitForTimeout(500);
-    const vu2SansReload = await page2.evaluate((pid) => state.user.likedPosts.includes(pid), id);
-    const storage2 = await page2.evaluate((pid) => JSON.parse(localStorage.getItem("passio_mvp_state_v1")).user.likedPosts.includes(pid), id);
-    // Puis l'onglet 2 écrit quelque chose : écrase-t-il le like de l'onglet 1 ?
-    await page2.evaluate(() => { state.user.general.bio = "bio onglet 2"; saveState(); });
-    await page2.waitForTimeout(300);
-    const storageApres = await page.evaluate((pid) => { const s = JSON.parse(localStorage.getItem("passio_mvp_state_v1")); return { like: s.user.likedPosts.includes(pid), bio: s.user.general.bio }; }, id);
-    test.info().annotations.push({ type: "mesure", description: "like onglet1 vu par onglet2 sans rechargement=" + vu2SansReload + " · dans localStorage=" + storage2 + " · après saveState onglet2 : " + JSON.stringify(storageApres) });
+    await page.evaluate(() => { state.user.general.bio = "Ma passion, le dessin"; saveState(); });
+    await expect.poll(() => page2.evaluate(() => JSON.parse(localStorage.getItem("passio_mvp_state_v1")).user.general.bio)).toBe("Ma passion, le dessin");
+    await page2.reload();
+    await expect.poll(() => page2.evaluate(() => state.user.general.bio)).toBe("Ma passion, le dessin");
     await page2.close();
-    // Constat consigné (D-07) : aucun canal entre onglets (`storage` n'est écouté que
-    // pour l'invitation, app-06) ; le dernier onglet qui sauvegarde ÉCRASE l'état
-    // de l'autre (« dernier écrit gagne »). Mesuré, pas asserté : ce n'est pas un
-    // invariant du dépôt aujourd'hui.
-    test.info().annotations.push({ type: "verdict", description: storageApres.like ? "pas d'écrasement" : "ÉCRASEMENT : le like de l'onglet 1 est perdu quand l'onglet 2 sauvegarde (dernier écrit gagne)" });
-    expect(vu2SansReload, "sans canal entre onglets, l'onglet 2 ne voit pas le like de l'onglet 1 en mémoire").toBe(false);
-  });
+});
 });

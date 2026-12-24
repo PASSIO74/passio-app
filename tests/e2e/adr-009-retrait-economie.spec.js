@@ -114,7 +114,7 @@ test.describe("ADR-009 — retrait de l'économie interne", () => {
     expect(absents).toEqual([]);
   });
 
-  test("publier, commenter et aimer fonctionnent sans récompense ni erreur", async ({ page }) => {
+  test("publier et commenter fonctionnent sans récompense ni erreur", async ({ page }) => {
     const errors = { js: [], console: [], network: [] };
     await bootOnboarded(page, errors);
 
@@ -125,13 +125,13 @@ test.describe("ADR-009 — retrait de l'économie interne", () => {
     const post = await page.evaluate(() => {
       const p = (typeof allFeedPosts === "function" ? allFeedPosts() : [])[0];
       if (!p) return null;
-      likePost(p.id, true, null);
-      return { id: p.id, likes: p.likes };
+      openComments(p.id);
+      return p.id;
     });
     expect(post).not.toBeNull();
 
     await page.waitForTimeout(400);
-    expect(errors.js, "aucune erreur JS pendant like + rendu topbar").toEqual([]);
+    expect(errors.js, "aucune erreur JS pendant discussion + rendu topbar").toEqual([]);
     // Aucun toast de récompense n'est émis.
     await expect(page.locator(".toast.reward")).toHaveCount(0);
   });

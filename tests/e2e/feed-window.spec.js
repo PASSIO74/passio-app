@@ -560,27 +560,6 @@ test.describe("Fil fenêtré — ancre de scroll sous 2 px", () => {
 });
 
 test.describe("Fil fenêtré — mises à jour ciblées, jamais globales", () => {
-  test("un like ne déclenche AUCUN renderFeed global", async ({ page }) => {
-    await bootOnboarded(page);
-    await seedFeed(page, { windowOn: true });
-
-    await page.evaluate(() => {
-      window.__rf = 0;
-      const orig = window.renderFeed;
-      window.renderFeed = function () { window.__rf++; return orig.apply(this, arguments); };
-    });
-
-    const id = await premierPostId(page);
-    const bouton = page.locator(
-      '#feedList .post[data-postid="' + id + '"] .post-action[data-action="like"]'
-    );
-    await bouton.click();
-    await page.waitForTimeout(400);
-
-    expect(await page.evaluate(() => window.__rf)).toBe(0);
-    await expect(bouton).toHaveClass(/liked/);
-  });
-
   test("un commentaire ne déclenche AUCUN renderFeed global", async ({ page }) => {
     await bootOnboarded(page);
     await seedFeed(page, { windowOn: true });
@@ -601,10 +580,10 @@ test.describe("Fil fenêtré — mises à jour ciblées, jamais globales", () =>
 
     expect(await page.evaluate(() => window.__rf)).toBe(0);
     const compteur = await page.textContent('#feedList [data-cmtcount="' + id + '"]');
-    expect(compteur).toContain("1");
+    expect(compteur.trim()).toBe("Répondre");
   });
 
-  test("un like reçu pendant que la carte est démontée est visible à la remontée", async ({ page }) => {
+  test("un like reçu pendant que la carte est démontée reste invisible à la remontée", async ({ page }) => {
     await bootOnboarded(page);
     await seedFeed(page, { windowOn: true });
 
@@ -627,10 +606,9 @@ test.describe("Fil fenêtré — mises à jour ciblées, jamais globales", () =>
     await page.evaluate(() => document.querySelector(".app-main").scrollTo(0, 0));
     await page.waitForTimeout(600);
 
-    const txt = await page.textContent(
-      '#feedList .post[data-postid="' + id + '"] .post-action[data-action="like"]'
-    );
-    expect(txt).toContain("999");
+    const carte = page.locator('#feedList .post[data-postid="' + id + '"]');
+    await expect(carte.locator('[data-action="like"]')).toHaveCount(0);
+    await expect(carte.locator('[data-cmtcount]')).toHaveText("Répondre");
   });
 
   test("une rafale temps réel n'introduit ni doublon ni observateur de plus", async ({ page }) => {
