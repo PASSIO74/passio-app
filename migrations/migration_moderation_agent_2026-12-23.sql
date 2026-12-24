@@ -166,6 +166,10 @@ create table if not exists public.moderation_file (
   essais integer not null default 0,
   primary key (target_type, target_id)
 );
+-- (Rejouable par-dessus une table créée par une version antérieure de ce fichier.)
+alter table public.moderation_file add column if not exists reprise boolean not null default false;
+alter table public.moderation_file add column if not exists signale boolean not null default false;
+alter table public.moderation_file add column if not exists voie text check (voie is null or voie in ('examens', 'signales'));
 create index if not exists moderation_file_entre_le on public.moderation_file (entre_le);
 
 create table if not exists public.moderation_examens (
@@ -402,6 +406,13 @@ begin
     end if;
     -- Plus profond que ce qui est lu : la cible le DIT.
     if auteur is not null and v_profond then tronque := true; end if;
+    -- MORCELÉ : un message écrit une lettre par incrustation s'affiche d'après la PLACE de chacune sur l'image, pas
+    -- d'après leur ordre ici. À partir de quatre textes joints d'un ou deux signes « à lettre », la cible le DIT.
+    if auteur is not null and (select count(*) from regexp_split_to_table(coalesce(v_brut, ''), E'\n') l
+                                where char_length(btrim(l)) between 1 and 2
+                                  and (l ~ '[[:alnum:]]' or l ~ '[\u2460-\u24FF\u3200-\u32FF\U0001F100-\U0001F2FF]')) >= 4 then
+      tronque := true;
+    end if;
   elsif p_type = 'comment' then
     select c.author_id, c.content, (select left(p.content, 600) from public.posts p where p.id = c.post_id)
       into auteur, texte, contexte from public.post_comments c where c.id = p_id;
@@ -426,7 +437,11 @@ begin
       annexes := v_brut;
     end if;
   end if;
-  empreinte := md5(regexp_replace(lower(texte || E'\x1f' || coalesce(annexes, '')), '[[:space:][:punct:]]+', '', 'g'));
+  -- Blancs, ponctuation, casse et signes SANS LARGEUR mis à part (le module les retire avant de juger : en
+  -- glisser un pendant l'examen ne fait pas un autre texte). Les marques de sens d'écriture, elles, COMPTENT :
+  -- elles changent ce qui s'affiche.
+  empreinte := md5(regexp_replace(lower(texte || E'\x1f' || coalesce(annexes, '')),
+    '[[:space:][:punct:]\u00AD\u034F\u180E\u200B-\u200D\u2060-\u2064\uFEFF\U000E0000-\U000E007F\U000E0100-\U000E01EF]+', '', 'g'));
 end $$;
 
 -- Les signalements qui visent une cible de l'agent. Une réponse est signalée sous
@@ -848,7 +863,7 @@ end $$;
 
 -- ─── ⑦ Le passage de l'agent ────────────────────────────────────────────────
 -- Prendre un lot. La réservation (`pris_le`) tient 10 minutes ; le plafond du jour est compté ICI
--- (un examen = un appel payant). Et PERSONNE ne monopolise l'agent :
+-- (un examen = au moins un appel payant). Et PERSONNE ne monopolise l'agent :
 --   · le lot se sert au MOINS LU d'abord, puis à tour de rôle : la clé est « textes de cet auteur
 --     déjà lus aujourd'hui + rang de ce texte parmi les siens en attente ». Vingt comptes chargés de
 --     quarante textes chacun ne retardent pas la publication d'un autre : elle vaut 1, leurs arriérés
@@ -883,10 +898,11 @@ begin
   v_reserve := v_plafond + v_plafond / 4;
   -- Un passage à la fois prend son lot (la fonction est brève) : deux passages ne lisent pas la même cible.
   perform pg_advisory_xact_lock(hashtextextended('moderation|prendre', 0));
-  -- Le plafond borne des APPELS payants : les examens consignés depuis 24 heures, ou — s'ils sont plus
-  -- nombreux — les appels comptés aujourd'hui aux auteurs. Un verdict jeté (texte réécrit pendant
-  -- l'examen, cible supprimée) ne consigne rien : sans ce second compte, réécrire en boucle coûtait
-  -- des appels que le plafond ne voyait pas.
+  -- Le plafond borne des LECTURES payantes : les examens consignés depuis 24 heures, ou — s'ils sont
+  -- plus nombreux — les lectures comptées aujourd'hui aux auteurs. Un verdict jeté (texte réécrit
+  -- pendant l'examen, cible supprimée) ne consigne rien : sans ce second compte, réécrire en boucle
+  -- coûtait des appels que le plafond ne voyait pas. (Ce n'est pas un compte exact des appels : la
+  -- relecture sans contexte d'un commentaire grave, un réessai après un hoquet, la sonde n'y sont pas.)
   select greatest((select count(*) from public.moderation_examens e where e.examine_le > now() - interval '24 hours'),
                   (select coalesce(sum(d.examens + d.signales), 0) from public.moderation_debit d where d.jour = v_jour))
     into v_fait;
@@ -972,6 +988,7 @@ declare
   v_change boolean;
   v_retouche boolean;
   v_grave boolean;
+  v_voulu boolean;
   f record;
   c record;
   rg record;
@@ -998,18 +1015,23 @@ begin
   -- Est-ce encore le texte jugé ? L'empreinte le dit ; sans elle, la date d'entrée.
   v_change := case when p_empreinte is null then v_touche else c.empreinte is distinct from p_empreinte end;
   v_retouche := v_touche and not v_change;
-  if v_change and not (p_suite = 'masque' and v_grave
+  -- Ce verdict VOULAIT masquer (grave, d'une catégorie masquable, et l'appelant le demandait). Un « grave » que
+  -- l'appelant ne voulait pas masquer — pas assez sûr, en observation — n'est pas de ceux-là.
+  v_voulu := p_suite = 'masque' and v_grave;
+  -- La troisième fois en une heure : seuls comptent les verdicts qui voulaient masquer (ce sont les seuls consignés
+  -- sous « modifie »), et pas ceux auxquels le pilote a déjà répondu « rien ».
+  if v_change and not (v_voulu
        and (select count(*) from public.moderation_examens e
-             where e.target_type = p_type and e.target_id = p_id and e.raison = 'modifie' and e.gravite = 'grave'
+             where e.target_type = p_type and e.target_id = p_id and e.raison = 'modifie' and e.avis is distinct from 'rien'
                and e.examine_le > now() - interval '1 hour') >= 2) then
     perform public.moderation_compter(f.auteur, f.voie);
-    -- Le texte neuf est en file (son déclencheur l'y a remis) : il sera relu. Ce que l'ancien disait
-    -- de grave, ou de l'état de son auteur, n'est pas perdu pour autant.
-    if v_grave or v_detresse then
+    -- Le texte neuf est en file (son déclencheur l'y a remis) : il sera relu. Ce que l'agent voulait masquer
+    -- dans l'ancien, ou ce qu'il disait de l'état de son auteur, n'est pas perdu pour autant.
+    if v_voulu or v_detresse then
       insert into public.moderation_examens (target_type, target_id, origine, gravite, categorie, confiance, detresse, suite, raison, revision)
-      values (p_type, p_id, v_origine, case when v_grave then 'grave' end, case when v_grave then p_categorie end,
-              case when v_grave then p_confiance end, v_detresse, 'a_voir', case when v_grave then 'modifie' else 'detresse' end, left(p_revision, 60));
-      return jsonb_build_object('suite', 'a_voir', 'raison', case when v_grave then 'modifie' else 'detresse' end, 'masque', false, 'detresse', v_detresse);
+      values (p_type, p_id, v_origine, case when v_voulu then 'grave' end, case when v_voulu then p_categorie end,
+              case when v_voulu then p_confiance end, v_detresse, 'a_voir', case when v_voulu then 'modifie' else 'detresse' end, left(p_revision, 60));
+      return jsonb_build_object('suite', 'a_voir', 'raison', case when v_voulu then 'modifie' else 'detresse' end, 'masque', false, 'detresse', v_detresse);
     end if;
     return jsonb_build_object('suite', 'rien', 'raison', 'modifie', 'masque', false, 'detresse', false);
   end if;
@@ -1052,6 +1074,14 @@ begin
   end if;
   -- Une détresse se lit toujours : un « rien » n'en efface jamais le signal.
   if v_detresse and v_suite = 'rien' then v_suite := 'a_voir'; v_raison := 'detresse'; end if;
+  -- RÉÉCRIT SANS CESSE. L'agent lit après la publication, toutes les deux minutes : qui réécrit son texte autour
+  -- de chaque lecture peut montrer entre-temps un texte que personne n'a lu. Lu quatre fois dans l'heure et jugé
+  -- sain une fois de plus : ce n'est plus un texte, c'est un clignotant — le pilote le regarde.
+  if v_suite = 'rien' and v_raison is distinct from 'deja_tranche' and v_raison is distinct from 'disparu'
+     and (select count(*) from public.moderation_examens e
+           where e.target_type = p_type and e.target_id = p_id and e.examine_le > now() - interval '1 hour') >= 4 then
+    v_suite := 'a_voir'; v_raison := 'instable';
+  end if;
   insert into public.moderation_examens (target_type, target_id, origine, gravite, categorie, confiance, detresse, suite, raison, revision)
   values (p_type, p_id, v_origine, p_gravite, p_categorie, p_confiance, v_detresse, v_suite, left(v_raison, 40), left(p_revision, 60));
   perform public.moderation_compter(f.auteur, f.voie);
@@ -1218,13 +1248,27 @@ as $$
      where e.detresse and e.avis is null
      order by e.target_type, e.target_id, e.examine_le desc, e.id desc
   ),
+  -- Ce que l'agent VOULAIT masquer et qui a été réécrit pendant sa lecture : listé tant que le pilote n'y a pas
+  -- répondu. La relecture du texte neuf — souvent « rien », deux minutes après — ne l'efface pas : sinon « insulte,
+  -- puis réécriture pendant l'examen » ne laissait rien à l'écran.
+  voulus as (
+    select distinct on (e.target_type, e.target_id) e.*
+      from public.moderation_examens e
+     where e.raison = 'modifie' and e.suite = 'a_voir' and e.avis is null and not e.detresse
+     order by e.target_type, e.target_id, e.examine_le desc, e.id desc
+  ),
   remontees as (
     select d.* from detresses d where d.suite = 'a_voir'
+    union all
+    select v.* from voulus v
+     where not exists (select 1 from public.contenus_masques m where m.target_type = v.target_type and m.target_id = v.target_id)
+       and not exists (select 1 from detresses x where x.suite = 'a_voir' and x.target_type = v.target_type and x.target_id = v.target_id)
     union all
     select d.* from dernier d
      where d.suite = 'a_voir' and d.avis is null and not d.detresse
        and not exists (select 1 from public.contenus_masques m where m.target_type = d.target_type and m.target_id = d.target_id)
        and not exists (select 1 from detresses x where x.suite = 'a_voir' and x.target_type = d.target_type and x.target_id = d.target_id)
+       and not exists (select 1 from voulus v where v.target_type = d.target_type and v.target_id = d.target_id)
   ),
   -- L'auteur par une lecture de clé (le texte, lui, n'est extrait que pour les lignes montrées).
   vues as (
@@ -1296,14 +1340,28 @@ as $$
         or pg_catalog.pg_get_functiondef(to_regprocedure('public.interactions_cibles(text[],text[],integer)')) like '%moderation_agent : masque%'),
     'masques', coalesce((select jsonb_agg(jsonb_build_object('type', x.target_type, 'id', x.target_id, 'source', x.source, 'motif', x.motif,
         'signaleurs', x.signaleurs, 'le', x.masque_le, 'conteste_le', x.conteste_le, 'detresse', x.detresse,
-        'extrait', left(coalesce(nullif(btrim(c.texte), ''), c.annexes, ''), 160))
+        -- Ce que le pilote lit avant de décider : le DÉBUT et la FIN du texte, les textes joints (un masque peut ne
+        -- tenir qu'aux mots posés sur l'image), ce à quoi il répond — et `partiel` quand tout n'est pas montré.
+        'extrait', left(btrim(c.texte), 300),
+        'extrait_fin', case when char_length(btrim(c.texte)) > 450 then right(btrim(c.texte), 150) end,
+        'joints', left(c.annexes, 200),
+        'joints_fin', case when char_length(c.annexes) > 300 then right(c.annexes, 100) end,
+        'contexte', left(c.contexte, 160),
+        'partiel', (char_length(btrim(c.texte)) > 450 or char_length(coalesce(c.annexes, '')) > 300 or c.tronque))
         order by x.detresse desc, (x.conteste_le is not null) desc, x.rang, coalesce(x.conteste_le, x.masque_le), x.target_id)
       from (select * from masques order by detresse desc, (conteste_le is not null) desc, rang, coalesce(conteste_le, masque_le), target_id limit 20) x
      cross join lateral public.moderation_cible(x.target_type, x.target_id) c), '[]'::jsonb),
     'a_voir_total', (select count(*) from vues),
     'a_voir', coalesce((select jsonb_agg(jsonb_build_object('examen', x.id, 'type', x.target_type, 'id', x.target_id, 'origine', x.origine,
         'categorie', x.categorie, 'gravite', x.gravite, 'confiance', x.confiance, 'raison', x.raison, 'detresse', x.detresse, 'le', x.examine_le,
-        'extrait', left(coalesce(nullif(btrim(c.texte), ''), c.annexes, ''), 160),
+        -- Ce que le pilote lit avant de décider : le DÉBUT et la FIN du texte, les textes joints (un masque peut ne
+        -- tenir qu'aux mots posés sur l'image), ce à quoi il répond — et `partiel` quand tout n'est pas montré.
+        'extrait', left(btrim(c.texte), 300),
+        'extrait_fin', case when char_length(btrim(c.texte)) > 450 then right(btrim(c.texte), 150) end,
+        'joints', left(c.annexes, 200),
+        'joints_fin', case when char_length(c.annexes) > 300 then right(c.annexes, 100) end,
+        'contexte', left(c.contexte, 160),
+        'partiel', (char_length(btrim(c.texte)) > 450 or char_length(coalesce(c.annexes, '')) > 300 or c.tronque),
         -- Les signalements ouverts qui visent cette cible : l'écran n'affiche pas deux cartes pour le même contenu.
         'signalements', (select coalesce(jsonb_agg(s.id), '[]'::jsonb) from (select g.id from public.moderation_signalements_de(x.target_type, x.target_id, true) g limit 5) s))
         order by x.classe, x.rang, x.examine_le, x.id)

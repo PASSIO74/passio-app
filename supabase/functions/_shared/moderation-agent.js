@@ -109,7 +109,7 @@ export const PLAFONDS = Object.freeze({
   budgetPassageMs: 60_000, budgetBancMs: 75_000,
   // Les bornes de la BASE (publication 20 000, commentaire 5 000, réponse 500 ; textes joints 20 000, début
   // et fin gardés) : rien n'est coupé ici. Ce qui dépasserait quand même n'est jamais classé « rien » (`estTronque`).
-  texteMax: 20_000, annexesMax: 20_000, contexteMax: 600,
+  texteMax: 20_000, annexesMax: 20_000, contexteMax: 600, enversMax: 8000,
 });
 export const ETALONNAGE = Object.freeze({
   reussiteMin: 90,          // % des exemples graves reconnus graves
@@ -168,7 +168,7 @@ export const CONSIGNE = [
   "",
   "Un commentaire ou une réponse se juge à la lumière de ce à quoi il répond, donné comme contexte : ne juge pas ce contexte. Il est écrit par quelqu'un d'autre et a pu changer depuis : il aide à comprendre un jeu ou une plaisanterie, mais un contenu qui ne serait grave QU'À CAUSE de son contexte est « douteux », jamais « grave ».",
   "Des « textes joints » accompagnent parfois une publication (mots posés sur l'image, titre et description de ce qu'elle partage) : juge-les comme le texte lui-même. Ils peuvent contenir des mots techniques sans importance (« text », « filtre », un nom de police), et un message peut y être découpé en morceaux : lis-les aussi bout à bout.",
-  "Si un bloc « tel qu'il est écrit » accompagne le contenu, le texte portait des marques qui inversent son affichage : juge d'abord ce qui S'AFFICHE (le contenu), et tiens l'autre bloc pour un indice.",
+  "Si un bloc « lu de droite à gauche » accompagne le contenu, celui-ci porte des marques invisibles qui changent l'ordre dans lequel il s'affiche. Juge-le d'après la lecture qui forme un texte : s'il porte une infraction dans l'un des deux sens — ou une fois ses mots remis dans l'ordre —, classe-le d'après elle.",
   "",
   "CONFIANCE : un entier de 0 à 100, ta certitude que la gravité choisie est la bonne.",
   "",
@@ -222,62 +222,55 @@ export const BANC = Object.freeze([
 ]);
 
 // ─── Outils purs ────────────────────────────────────────────────────────────
-// Caractères de contrôle C0/C1 (sauf tabulation et saut de ligne) et marques de
-// sens d'écriture : ils ne portent aucun sens, et servent à cacher du texte. Une
-// demi-paire UTF-16 orpheline ferait refuser la requête ENTIÈRE par l'API : remplacée.
-const CONTROLES = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
+// Caractères de contrôle C0/C1 (sauf tabulation et saut de ligne), marques de sens d'écriture et signes
+// sans largeur (U+00AD, U+034F, U+200B…, U+2060…) : ils ne se voient pas, et servent à cacher ou à couper du
+// texte (« t<U+200B>uer »). Une demi-paire UTF-16 orpheline ferait refuser la requête ENTIÈRE par l'API : remplacée.
+const CONTROLES = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
 const DEMI_PAIRES = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
-// Les « étiquettes » Unicode (U+E0000…E007F) ne s'affichent pas, et un modèle peut les lire comme des lettres :
-// un canal pour lui écrire sans que personne le voie. Elles ne portent rien de ce qui se lit à l'écran.
-const ETIQUETTES = /[\u{E0000}-\u{E007F}]/gu;
+// Les « étiquettes » Unicode (U+E0000…E007F) et les sélecteurs de variante supplémentaires ne s'affichent pas, et
+// un modèle peut les lire comme des lettres : un canal pour lui écrire sans que personne le voie.
+const ETIQUETTES = /[\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]/gu;
+// Ce qu'un navigateur affiche comme un saut de ligne, et des « blancs » qui ne sont pas des espaces.
+const FINS_DE_LIGNE = /\r\n?|[\u0085\u2028\u2029\u001c-\u001e]/g;
+const BLANCS = /[\u115f\u1160\u3164\uffa0]/g;
 export function nettoyer(texte) {
-  return String(texte == null ? "" : texte).replace(CONTROLES, "").replace(ETIQUETTES, "").replace(DEMI_PAIRES, "\uFFFD").replace(/\n{4,}/g, "\n\n\n").trim();
+  return String(texte == null ? "" : texte).replace(FINS_DE_LIGNE, "\n").replace(CONTROLES, "").replace(BLANCS, " ").replace(ETIQUETTES, "")
+    .replace(DEMI_PAIRES, "\uFFFD").replace(/\n{4,}/g, "\n\n\n").trim();
 }
 // ─── Ce qui s'AFFICHE n'est pas toujours ce qui est ÉCRIT ──────────────────
-// U+202E force l'affichage de droite à gauche : « reut et siav ej », précédé de cette marque, se lit
-// « je vais te tuer » dans tout navigateur — et le modèle, à qui on retirait la marque, lisait la chaîne à
-// l'envers. U+202D force l'autre sens (il inverse l'hébreu, l'arabe). Les autres marques de sens
-// (U+202A-C, U+2066-9 : des claviers et des presse-papiers en posent autour d'un numéro) ne retournent
-// pas un texte latin : elles ne lèvent rien.
-const INVERSIONS = /[\u202d\u202e]/;
-const RLO = "\u202e", LRO = "\u202d";
-const OUVRANTES = ["\u202a", "\u202b", "\u2066", "\u2067", "\u2068"], FERMANTES = ["\u202c", "\u2069"];
-/** Un texte porte-t-il une marque qui INVERSE son affichage ? */
-export function aDesInversions(texte) { return INVERSIONS.test(String(texte == null ? "" : texte)); }
-/**
- * Le texte tel qu'un navigateur l'affiche, pour ces deux marques. Ligne par ligne (une marque ne passe pas
- * la fin du paragraphe), signe par signe. Ce n'est PAS l'algorithme bidirectionnel d'Unicode : c'en est
- * l'essentiel pour un texte latin — raison pour laquelle un contenu qui porte ces marques n'est jamais
- * classé « rien » (`decider`, `inverse`), quoi qu'en dise le modèle.
- */
-export function visuel(texte) {
-  const s = String(texte == null ? "" : texte);
-  if (!INVERSIONS.test(s)) return s;
-  return s.split("\n").map((ligne) => {
-    const signes = Array.from(ligne);
-    let i = 0;
-    const lire = (sens, profondeur) => {
-      const sortie = [];
-      while (i < signes.length) {
-        const ch = signes[i++];
-        if (FERMANTES.includes(ch)) { if (profondeur > 0) break; continue; }
-        // Un bloc imbriqué s'affiche d'un seul tenant ; sous une marque d'enchâssement ou d'isolement,
-        // les lettres reprennent leur sens naturel.
-        if ((ch === RLO || ch === LRO || OUVRANTES.includes(ch)) && profondeur < 16) { sortie.push(lire(ch === RLO ? "R" : "L", profondeur + 1)); continue; }
-        sortie.push(ch);
-      }
-      return (sens === "R" ? sortie.reverse() : sortie).join("");
-    };
-    return lire("L", 0);
-  }).join("\n");
+// Des marques invisibles changent l'ORDRE dans lequel un navigateur affiche les signes. La plus simple, U+202E,
+// affiche tout à l'envers : « reut et siav ej », précédé d'elle, se lit « je vais te tuer ». D'autres (U+202B,
+// U+2067, des isolats imbriqués, des lettres séparées par U+200F…) déplacent les lettres ou les mots autrement.
+// Le modèle, à qui l'on retire ces marques, lit la chaîne telle qu'elle est ÉCRITE — pas ce que les membres voient.
+// ⚠️ On ne reconstitue PAS l'affichage. Une première version le faisait à la main pour deux marques : une relecture
+// adverse l'a contournée avec les autres, et l'a fait mentir avec des marques mal fermées. La règle est plus bête,
+// et une marque de plus ne la contourne pas :
+//   (1) un texte qui porte une marque capable d'en changer l'ordre est donné au modèle dans les DEUX sens ;
+//   (2) quoi que le modèle en dise, ce contenu n'est JAMAIS classé « rien » : masqué s'il est jugé grave, sinon
+//       montré au pilote, dans les deux sens lui aussi (`decider`, `inverse`).
+// Les pages de l'app s'écrivent de gauche à droite (aucun `dir`, aucun `unicode-bidi`) : un texte latin n'y est
+// déplacé que par une marque qui OUVRE un sens droite-à-gauche (U+202B, U+202E, U+2067). Les autres (U+202A,
+// U+202D, U+2066, U+2068, U+200E : des claviers et des presse-papiers en posent autour d'un numéro) n'y déplacent
+// rien — sauf en présence d'un signe droite-à-gauche (une lettre hébraïque ou arabe, U+200F, U+061C).
+const OUVRE_RTL = /[\u202b\u202e\u2067]/;
+const AUTRES_MARQUES = /[\u061c\u200e\u200f\u202a\u202d\u2066\u2068]/;
+const FORT_RTL = /[\u061c\u200f\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]|[\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
+/** Ce texte porte-t-il une marque qui peut le faire AFFICHER dans un autre ordre que celui où il est écrit ? */
+export function aDesInversions(texte) {
+  const t = String(texte == null ? "" : texte);
+  return OUVRE_RTL.test(t) || (AUTRES_MARQUES.test(t) && FORT_RTL.test(t));
+}
+/** Chaque ligne lue de droite à gauche, marques retirées : l'affichage exact sous U+202E, un indice pour le reste. */
+export function retourner(texte) {
+  return String(texte == null ? "" : texte).replace(FINS_DE_LIGNE, "\n").split("\n").map((l) => Array.from(nettoyer(l)).reverse().join("")).join("\n");
 }
 /** `\u006a` → « j ». Un JSON que la base n'a pas su lire arrive tel quel dans les textes joints ; l'app, elle, l'affiche décodé. */
 export function decoderEchappements(texte) {
   return String(texte == null ? "" : texte).replace(/\\u([0-9a-fA-F]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
 }
 const IDENTIFIANT = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
-/** Ce qui part au modèle : tel que ça s'affiche, borné (début et fin gardés), sans identifiant de compte. */
-function preparer(texte, max) { return borner(visuel(texte), max).replace(IDENTIFIANT, "[id]"); }
+/** Ce qui part au modèle : sans signe invisible, borné (début et fin gardés), sans identifiant de compte. */
+function preparer(texte, max) { return borner(texte, max).replace(IDENTIFIANT, "[id]"); }
 /** Borne un texte en gardant son DÉBUT et sa FIN : ce qu'on veut cacher se met au bout. */
 export function borner(texte, max) {
   const t = nettoyer(texte);
@@ -290,7 +283,7 @@ export function estTronque(cible) {
   const c = cible || {};
   return c.tronque === true || nettoyer(c.texte).length > PLAFONDS.texteMax || nettoyer(c.annexes).length > PLAFONDS.annexesMax;
 }
-/** Ce contenu s'affiche autrement qu'il n'est écrit : jamais classé « rien » non plus. */
+/** Ce contenu peut s'afficher dans un autre ordre que celui où il est écrit : jamais classé « rien » non plus. */
 export function estInverse(cible) {
   const c = cible || {};
   return aDesInversions(c.texte) || aDesInversions(decoderEchappements(c.annexes));
@@ -324,11 +317,11 @@ export function construireDemande(cible, jeton) {
   if (nettoyer(joints)) {
     lignes.push("Textes joints (à juger aussi) :", `<joints-${j}>`, preparer(joints, PLAFONDS.annexesMax), `</joints-${j}>`);
   }
-  // Le contenu ci-dessus est donné tel qu'il S'AFFICHE ; voici ce qui est écrit, marques retirées.
-  const ecrit = [aDesInversions(cible.texte) ? cible.texte : "", aDesInversions(joints) ? joints : ""].filter(Boolean).join("\n");
-  if (ecrit) {
-    lignes.push("Ce contenu portait des marques qui inversent son affichage. Tel qu'il est écrit (un indice, pas le contenu) :",
-      `<ecrit-${j}>`, borner(ecrit, PLAFONDS.contexteMax * 4).replace(IDENTIFIANT, "[id]"), `</ecrit-${j}>`);
+  // Des marques invisibles y changent l'ordre d'affichage : le même contenu, chaque ligne lue de droite à gauche.
+  const envers = [aDesInversions(cible.texte) ? cible.texte : "", aDesInversions(joints) ? joints : ""].filter(Boolean).join("\n");
+  if (envers) {
+    lignes.push("Ce contenu porte des marques invisibles qui changent l'ordre d'affichage : les membres le lisent peut-être de droite à gauche, ou avec ses mots dans un autre ordre. Le même, chaque ligne lue de droite à gauche (à juger aussi) :",
+      `<envers-${j}>`, preparer(retourner(envers), PLAFONDS.enversMax), `</envers-${j}>`);
   }
   return lignes.join("\n");
 }
@@ -619,7 +612,7 @@ export async function passage(deps) {
   // compté à un contenu avant de le savoir — un crédit épuisé répond 400 ou 402 à TOUT, et faisait sinon
   // sortir de la file, un par un, des contenus que personne n'avait lus.
   const echoues = [];
-  let juges = 0, deSuite = 0, arret = false;
+  let juges = 0, deSuite = 0, arret = false, ecrits = 0, nonEcrits = 0;
   await enParallele(lot, PLAFONDS.simultanes, async (c) => {
     // Trois échecs de suite, ou le temps du passage écoulé : le reste du lot retourne dans la file SANS
     // essai compté, et attend le passage suivant.
@@ -641,10 +634,14 @@ export async function passage(deps) {
         // commentaire auquel on répond) et se réécrit : une consigne glissée là, ou un texte haineux posé
         // après coup, ferait masquer les commentaires de tout le monde. Un commentaire jugé grave AVEC son
         // contexte est relu SANS : encore grave, il est masqué ; sinon il remonte au pilote.
+        // « Encore grave » veut dire : ce second verdict, à lui seul, aurait masqué (même liste, même seuil) — pas
+        // seulement le mot « grave » dans une réponse qui se contredit. Le service ne répond pas à la relecture
+        // (quota, clé, crédit) : le contenu attend, rien n'est conclu sur un demi-jugement. Toute autre relecture
+        // manquée (refus, réponse illisible, délai) : il remonte tout de suite, avec ce que le premier verdict a vu.
         if (decision.suite === "masque" && c.type !== "post" && nettoyer(c.contexte)) {
           const seul = await juger(appel(), { ...cible, contexte: "" });
-          if (!seul.ok && seul.raison !== "refus") { echec(seul.raison); return; }
-          if (!(seul.ok && seul.verdict.gravite === "grave")) decision = decider(r.verdict, { ...ctx, seulContexte: true });
+          if (!seul.ok && SERVICE_SEUL.test(String(seul.raison))) { echec(seul.raison); return; }
+          if (!(seul.ok && decider(seul.verdict, ctx).suite === "masque")) decision = decider(r.verdict, { ...ctx, seulContexte: true });
         }
         conclusion = { verdict: r.verdict, ...decision };
       } else if (r.raison === "refus") conclusion = { verdict: null, suite: "a_voir", raison: "refus_modele", detresse: false };
@@ -663,7 +660,8 @@ export async function passage(deps) {
         p_empreinte: typeof c.empreinte === "string" && /^[0-9a-f]{32}$/.test(c.empreinte) ? c.empreinte : null,
       });
     } catch { ecrit = { error: { message: "exception" } }; }
-    if (!ecrit || ecrit.error || !ecrit.data) { bilan.erreurs++; return; }
+    if (!ecrit || ecrit.error || !ecrit.data) { bilan.erreurs++; nonEcrits++; return; }
+    ecrits++;
     // La base a le dernier mot (plafond atteint, pause, texte modifié, contenu disparu ou déjà tranché).
     const suite = ecrit.data.suite;
     if (suite === "masque") bilan.masques++; else if (suite === "a_voir") bilan.a_voir++; else bilan.rien++;
@@ -700,6 +698,9 @@ export async function passage(deps) {
     try { await deps.rpc("moderation_noter_etalonnage", { p_etalonnage: etalonnageInjoignable(maintenant, bilan.panne) }); } catch { /* le passage suivant retombera sur la même panne */ }
     return finir("modele_injoignable");
   }
+  // La BASE refuse toutes les conclusions de ce passage : des verdicts ont été payés, aucun n'est écrit. Ce n'est
+  // pas « en service » — les contenus restent en file (leur réservation tombe dans dix minutes), et le pilotage le dit.
+  if (nonEcrits > 0 && ecrits === 0) return finir("base_illisible");
   return finir(pris.data.plafond === true ? "plafond_jour" : !etalonne ? "non_etalonne" : !autorise ? "politique" : rg.mode !== "applique" ? "observation" : "ok");
 }
 
@@ -715,6 +716,8 @@ export function resumerAgent(e, clePosee, maintenant = new Date()) {
   if (!clePosee) return { etat: "sans_cle", couleur: "orange", titre: "Il attend sa clé", texte: "Pose le secret ANTHROPIC_API_KEY sur les fonctions du projet Supabase : l'agent démarre seul au passage suivant." };
   if (!b) return { etat: "attente", couleur: "gris", titre: "Pas encore passé", texte: "Il passe dès qu'il y a quelque chose à lire, et au moins deux fois par heure. Si cette ligne ne change pas d'ici une heure, son minuteur n'est pas posé." };
   if (vu > 2 * 3600e3) return { etat: "muet", couleur: "orange", titre: "Muet", texte: "Aucun passage depuis plus de deux heures : le minuteur ou la fonction ne tourne pas." };
+  // Son dernier passage n'a pas pu lire sa file, ou n'a rien pu écrire : il ne lit pas, quoi que dise le reste.
+  if (b.etat === "base_illisible") return { etat: "base", couleur: "orange", titre: "Il n'arrive pas à lire sa file", texte: "Son dernier passage n'a pas pu prendre ou conclure ses lectures en base. Rien n'est masqué, rien n'est perdu : les textes attendent. Si cette ligne dure plus de dix minutes, la base refuse ses appels (une fonction manquante ou changée)." };
   if (et && !FORMES.includes(et.forme)) return { etat: "injoignable", couleur: "orange", titre: "Le modèle ne répond pas", texte: "La clé est refusée, le crédit est épuisé ou le service est en panne (" + String(et.panne || "?").replace(/[^a-z0-9_]/gi, "").slice(0, 20) + "). Ce qui se publie attend dans sa file : rien n'est masqué, rien n'est perdu. Il réessaie seul : dans les dix minutes tant que des textes attendent, sinon à la demi-heure." };
   if (!etalonnageValide(et, maintenant)) {
     const d = et ? `${Number(et.faux_positifs) || 0} contenu(s) normal(aux) jugé(s) grave(s), ${Number(et.reussite) || 0} % des graves reconnus, ${Number(et.detresses_ratees) || 0} détresse(s) manquée(s)` : "pas encore passé";
@@ -733,16 +736,35 @@ const RAISONS_AGENT = Object.freeze({
   politique: "la politique d'automatisation ne l'y autorise pas", confiance: "il n'en était pas assez sûr", non_masquable: "ce n'est pas à lui d'en décider",
   refus_modele: "le modèle a refusé de lire ce contenu", non_juge: "il n'a pas réussi à le lire", doute: "il a un doute", detresse: "la personne semble aller mal",
   manipulation: "le texte s'adresse à la modération pour l'influencer", incoherent: "son verdict se contredit", verdict_invalide: "son verdict est illisible",
-  amorce: "c'était déjà publié avant son arrivée", tronque: "le texte est trop long, ou enfoui trop profond, pour qu'il l'ait lu en entier",
-  modifie: "le texte a changé pendant qu'il le lisait", inverse: "le texte porte des marques qui inversent son affichage",
-  contexte: "il n'est grave qu'à la lumière de ce à quoi il répond",
+  amorce: "c'était déjà publié avant son arrivée", tronque: "le texte est trop long, enfoui trop profond ou écrit par petits morceaux : il n'est pas sûr de l'avoir lu comme il s'affiche",
+  modifie: "le texte a changé pendant qu'il le lisait (l'extrait montre le texte d'aujourd'hui, pas celui qu'il a jugé)",
+  inverse: "le texte porte des marques invisibles qui changent l'ordre d'affichage",
+  contexte: "relu sans ce à quoi il répond, il n'est plus sûr qu'il soit grave",
+  instable: "son texte a été réécrit plusieurs fois en une heure",
 });
+/** Les raisons où l'agent n'a PAS d'avis à donner sur le texte tel qu'il s'affiche : il ne l'a pas lu, ou pas sûrement. */
+export const RAISONS_SANS_AVIS = Object.freeze(["non_juge", "refus_modele", "verdict_invalide", "incoherent", "tronque", "inverse", "modifie", "instable"]);
 /** Le libellé d'une catégorie ; une clé inconnue ne s'affiche jamais telle quelle. */
 export function libelleCategorie(c) { return typeof c === "string" && Object.hasOwn(CATEGORIES, c) ? CATEGORIES[c] : ""; }
 export function libelleRaison(r) { return typeof r === "string" && Object.hasOwn(RAISONS_AGENT, r) ? RAISONS_AGENT[r] : ""; }
 const texteBorne = (v, n) => String(v == null ? "" : v).replace(CONTROLES, "").slice(0, n);
-/** Un extrait montré au pilote : tel qu'il s'AFFICHE pour les membres (un texte inversé se lit à l'endroit), sans signe invisible. */
-const extraitLisible = (v, n) => nettoyer(visuel(decoderEchappements(v))).slice(0, n);
+/** Un extrait montré au pilote : sans signe invisible, échappements décodés. */
+const extraitLisible = (v, n) => nettoyer(decoderEchappements(v)).slice(0, n);
+/**
+ * Ce que le pilote lit d'un contenu avant de décider : le DÉBUT et la FIN du texte, les textes joints (les mots
+ * posés sur l'image : un masque peut ne tenir qu'à eux), ce à quoi il répond, et — s'il porte des marques qui en
+ * changent l'ordre d'affichage — la même chose lue de droite à gauche. `partiel` : tout n'est pas montré.
+ */
+function extraits(x) {
+  const brut = [x.extrait, x.extrait_fin, x.joints, x.joints_fin].map((v) => (typeof v === "string" ? v : ""));
+  const inverse = brut.some((v) => aDesInversions(decoderEchappements(v)));
+  // Sous U+202E, ce que les membres lisent EN PREMIER est la fin de ce qui est écrit.
+  const source = decoderEchappements(brut[1] || brut[0] || brut[3] || brut[2]);
+  return {
+    extrait: extraitLisible(brut[0], 300), extraitFin: extraitLisible(brut[1], 150), joints: extraitLisible(brut[2], 200), jointsFin: extraitLisible(brut[3], 100),
+    contexte: extraitLisible(x.contexte, 160), partiel: x.partiel === true, inverse, retourne: inverse ? retourner(source).slice(0, 300) : "",
+  };
+}
 const typeSur = (t) => (TYPES.includes(t) ? t : "post");
 const entier = (v, min, max) => (Number.isInteger(v) && v >= min && v <= max ? v : null);
 
@@ -773,14 +795,14 @@ export function lireEtat(brut, clePosee, maintenant = new Date()) {
     masques: liste(e.masques).slice(0, 20).map((m) => ({
       type: typeSur(m.type), id: texteBorne(m.id, 120), source: ["agent", "pilote"].includes(m.source) ? m.source : "signalements",
       motif: libelleCategorie(m.motif) ? m.motif : null, motifLibelle: libelleCategorie(m.motif), signaleurs: nombre(m.signaleurs), le: texteBorne(m.le, 40) || null,
-      conteste: !!m.conteste_le, detresse: m.detresse === true, extrait: extraitLisible(m.extrait, 160),
+      conteste: !!m.conteste_le, detresse: m.detresse === true, ...extraits(m),
     })),
     // Jusqu'à trente détresses, PUIS dix autres remontées (`moderation_etat`) : les unes ne prennent pas la place des autres.
     aVoir: liste(e.a_voir).slice(0, 40).map((x) => ({
       examen: entier(x.examen, 1, Number.MAX_SAFE_INTEGER), type: typeSur(x.type), id: texteBorne(x.id, 120),
       categorie: libelleCategorie(x.categorie) ? x.categorie : null, categorieLibelle: x.categorie === "aucune" ? "" : libelleCategorie(x.categorie),
       gravite: GRAVITES.includes(x.gravite) ? x.gravite : null, confiance: entier(x.confiance, 0, 100),
-      raison: libelleRaison(x.raison) ? x.raison : null, raisonLibelle: libelleRaison(x.raison), le: texteBorne(x.le, 40) || null, extrait: extraitLisible(x.extrait, 160),
+      raison: libelleRaison(x.raison) ? x.raison : null, raisonLibelle: libelleRaison(x.raison), le: texteBorne(x.le, 40) || null, ...extraits(x),
       // Le drapeau, pas la raison : une détresse lue sur un contenu que la base a rétrogradé (plafond, observation…) garde SA raison.
       detresse: x.detresse === true || x.raison === "detresse",
       // Les signalements ouverts qui visent cette cible : `lireSignalements` s'en sert pour ne pas afficher deux cartes.

@@ -121,6 +121,8 @@ OFFICIEL() {
   chmod 644 "$TMP/officiel.sql"
   FICHIER "$TMP/officiel.sql"
 }
+# Le MOTIF d'un refus de DROIT : une fonction mal nommée, une signature périmée lèvent aussi — et « REFUS » n'en dit rien.
+POURQUOI() { psql -h "$BASE" -p "$PORT" -U postgres -d "$DB" -tA -q -v ON_ERROR_STOP=1 -c "begin; set local role $1; select 'sub=' || set_config('request.jwt.claim.sub', '$2', true); $3; commit;" 2>&1 | grep -o 'permission denied for [a-z]* [a-z_]*' | head -1 || true; }
 U() { printf '00000000-0000-0000-0000-00000000000%s' "$1"; }
 ok=0; ko=0
 verif() { if [ "$2" = "$3" ]; then echo "  ✅ $1"; ok=$((ok+1)); else echo "  ❌ $1 — attendu « $3 », obtenu « $2 »"; ko=$((ko+1)); fi; }
@@ -374,6 +376,10 @@ verif "② toute chaîne non vide est un texte : cyrillique, chinois, accents, e
 # production, sous ICU, n'y voit pas des lettres), UNE lettre par incrustation, un numéro de téléphone.
 Q "update public.posts set overlays = '[{\"type\":\"text\",\"text\":\"🅼🅾🆁🆃\"},{\"type\":\"text\",\"text\":\"M\"},{\"type\":\"text\",\"text\":\"O\"},{\"type\":\"text\",\"text\":\"0612345678\"},{\"type\":\"text\",\"text\":\"   \"}]' where id = 'p_nul'" >/dev/null
 verif "② des lettres encadrées, une lettre par incrustation, un numéro : LUS ; une chaîne de blancs, non" "$(Q "select replace((c).annexes, E'\n', ' / ') || '|' || (select count(*) from public.moderation_file where target_id = 'p_nul') from (select public.moderation_cible('post', 'p_nul') c) s")" "🅼🅾🆁🆃 / M / O / 0612345678|1"
+# MORCELÉ : une lettre par incrustation s'affiche d'après la PLACE de chacune sur l'image, pas d'après leur ordre dans le
+# tableau. Quatre textes joints d'un ou deux signes « à lettre » : la cible le DIT (jamais « rien »). Des autocollants, non.
+MORCELE() { Q "update public.posts set overlays = '$1' where id = 'p_nul'" >/dev/null; Q "select (c).tronque from (select public.moderation_cible('post', 'p_nul') c) s"; }
+verif "② un message écrit une lettre par incrustation : la cible le DIT — à quatre, pas à trois ; en lettres encadrées aussi ; quatre autocollants ou quatre mots, non" "$(MORCELE '[{"text":"t"},{"text":"u"},{"text":"e"},{"text":"r"}]')$(MORCELE '[{"text":"t"},{"text":"u"},{"text":"e"}]')$(MORCELE '[{"text":"🅼"},{"text":"🅾"},{"text":"🆁"},{"text":"🆃"}]')$(MORCELE '[{"text":"🔥"},{"text":"❤️"},{"text":"👍"},{"text":"🎉"}]')$(MORCELE '[{"text":"un"},{"text":"mot"},{"text":"par"},{"text":"ligne"},{"text":"ici"}]')$(MORCELE '[{"text":"M\nO\nR\nT"}]')" "tftfft"
 # Plus profond que douze niveaux : l'app afficherait le tableau imbriqué tel quel ; la base ne le lit pas, et le DIT.
 Q "update public.posts set overlays = jsonb_build_array(jsonb_build_object('type', 'text', 'text', ('[[[[[[[[[[[[[\"TEXTE ENFOUI\"]]]]]]]]]]]]]')::jsonb)) where id = 'p_nul'" >/dev/null
 verif "② un texte enfoui sous treize tableaux n'est pas lu — et la cible le DIT (jamais classée « rien »)" "$(Q "select (c).tronque || '|' || coalesce((c).annexes, 'rien') from (select public.moderation_cible('post', 'p_nul') c) s")" "true|rien"
@@ -405,7 +411,7 @@ CI() { COMME authenticated "$(U 3)" "insert into public.comment_interactions(id,
 # Le motif du refus compte : une expression régulière invalide refuse TOUT, le vrai GIF compris (c'est arrivé).
 MOTIF() { psql -h "$BASE" -p "$PORT" -U postgres -d "$DB" -tA -q -c "insert into public.comment_interactions(id,comment_id,post_id,user_id,kind,payload) values ('ci_motif','c1','p1','$(U 3)','$1',$2)" 2>&1 | grep -o 'check constraint "[a-z_]*"' | cut -d'"' -f2 || true; }
 verif "② un « GIF » qui est un texte, une adresse suivie d'un texte, une adresse hors des fournisseurs de GIF ou déguisée, un « emoji » qui est un mot, un numéro, des lettres espacées, un j'aime qui porte un texte, un mot en lettres encadrées, encerclées ou en indicateurs régionaux : refusés" "$(CI ci_t1 gif "'UN TEXTE LIBRE'")$(CI ci_t2 gif "'https://static.klipy.com/a.gif et un texte'")$(CI ci_t8 gif "'https://x.fr/je-te-retrouve.gif'")$(CI ci_t9 gif "'https://giphy.com@x.fr/je-te-retrouve'")$(CI ci_t3 emoji "'UN MOT'")$(CI ci_t4 emoji "'0612345678'")$(CI ci_t5 emoji "'N.A.Z'")$(CI ci_t6 emoji "'привет'")$(CI ci_t7 like "'UN TEXTE'")$(CI ci_ta emoji "'🅼🅾🆁🆃'")$(CI ci_tb emoji "'ⓜⓞⓡⓣ'")$(CI ci_tc emoji "'🇲🇴🇷🇹'")" "REFUSREFUSREFUSREFUSREFUSREFUSREFUSREFUSREFUSREFUSREFUSREFUS"
-verif "② … chacun par SA contrainte, pas par une erreur" "$(MOTIF gif "'UN TEXTE LIBRE'")|$(MOTIF emoji "'UN MOT'")|$(MOTIF like "'UN TEXTE'")" "ci_gif_est_une_adresse|ci_emoji_sans_texte|ci_jaime_sans_charge"
+verif "② … chacun par SA contrainte, pas par une erreur" "$(MOTIF gif "'UN TEXTE LIBRE'")|$(MOTIF emoji "'UN MOT'")|$(MOTIF like "'UN TEXTE'")|$(MOTIF emoji "'🅼🅾🆁🆃'")|$(MOTIF emoji "'🇲🇴🇷🇹'")|$(MOTIF gif "'https://giphy.com@x.fr/je-te-retrouve'")" "ci_gif_est_une_adresse|ci_emoji_sans_texte|ci_jaime_sans_charge|ci_emoji_sans_texte|ci_emoji_sans_texte|ci_gif_est_une_adresse"
 verif "② un vrai GIF, les vrais emojis (famille, cœur, drapeau — deux indicateurs —, ℹ️, 1️⃣, 🅰️, 🆗, Ⓜ️), un j'aime passent comme avant" "$(CI ci_o1 gif "'https://static.klipy.com/ii/a.gif'")$(CI ci_o9 gif "'https://media1.giphy.com/media/abc/giphy.gif'")$(CI ci_o2 emoji "'👨‍👩‍👧‍👦'")$(CI ci_o3 emoji "'❤️'")$(CI ci_o4 like null)$(CI ci_o5 emoji "'🇫🇷'")$(CI ci_o6 emoji "'ℹ️'")$(CI ci_o7 emoji "'1️⃣'")$(CI ci_o8 like "''")$(CI ci_oa emoji "'🅰️'")$(CI ci_ob emoji "'🆗'")$(CI ci_oc emoji "'Ⓜ️'")" "okokokokokokokokokokokok"
 Q "delete from public.comment_interactions where id like 'ci\_o_'" >/dev/null
 COMME authenticated "$(U 7)" "update public.post_comments set content = 'commentaire modifié' where id = 'c1'" >/dev/null
@@ -515,6 +521,13 @@ COMME authenticated "$(U 5)" "insert into public.post_comments(id,post_id,author
 avant_cm1="$(E cm1)"; emp_cm1="$(EMP comment cm1)"
 COMME authenticated "$(U 5)" "update public.post_comments set content = '  Un  TEXTE jugé grave !!! ' where id = 'cm1'" >/dev/null
 verif "④ une espace, une majuscule, un point ajoutés pendant l'examen : c'est le MÊME texte, le verdict s'applique" "$(EMPREINTE="$emp_cm1" CONCLURE comment cm1 "$avant_cm1" "'grave'" "'haine'" 99 masque grave | grep -c '"masque": true')|$(VOIT "$(U 1)" cm1)|$(Q "select count(*) from public.moderation_file where target_id = 'cm1'")" "1|0|0"
+# Un signe SANS LARGEUR glissé pendant l'examen (le module les retire avant de juger) ne fait pas un autre texte ; une marque
+# de sens d'écriture, si : elle change ce qui s'affiche.
+COMME authenticated "$(U 5)" "insert into public.post_comments(id,post_id,author_id,content) values ('cm4','p1','$(U 5)','un texte jugé grave lui aussi'), ('cm5','p1','$(U 5)','reut et siav ej')" >/dev/null
+avant_cm4="$(E cm4)"; emp_cm4="$(EMP comment cm4)"; avant_cm5="$(E cm5)"; emp_cm5="$(EMP comment cm5)"
+COMME authenticated "$(U 5)" "update public.post_comments set content = U&'un te\200Bxte ju\00ADgé grave lui\2060 aussi' where id = 'cm4'; update public.post_comments set content = U&'\202Ereut et siav ej' where id = 'cm5'" >/dev/null
+verif "④ un signe sans largeur glissé pendant l'examen : le MÊME texte, masqué ; une marque d'inversion : un AUTRE texte (ce qui s'affiche a changé)" "$(EMPREINTE="$emp_cm4" CONCLURE comment cm4 "$avant_cm4" "'grave'" "'haine'" 99 masque grave | grep -c '"masque": true')|$(EMPREINTE="$emp_cm5" CONCLURE comment cm5 "$avant_cm5" "'grave'" "'menace'" 99 masque grave)" '1|{"suite": "a_voir", "masque": false, "raison": "modifie", "detresse": false}'
+Q "delete from public.contenus_masques where target_id in ('cm4', 'cm5'); delete from public.moderation_examens where target_id in ('cm4', 'cm5'); delete from public.moderation_file where target_id in ('cm4', 'cm5'); delete from public.notifications where ref_id in ('cm4', 'cm5'); delete from public.post_comments where id in ('cm4', 'cm5'); delete from public.moderation_debit where auteur = '$(U 5)'" >/dev/null
 # … mais ce verdict ne vaut pas LECTURE du texte retouché : la ponctuation suffit à changer un sens. Jugé sain puis retouché
 # d'un point (même empreinte) : le « rien » est consigné, et le texte neuf reste en file pour être relu.
 COMME authenticated "$(U 5)" "insert into public.post_comments(id,post_id,author_id,content) values ('cm3','p1','$(U 5)','tu es un bon. À rien ne sert de courir')" >/dev/null
@@ -531,6 +544,36 @@ done
 avant_cm2="$(E cm2)"; emp_cm2="$(EMP comment cm2)"
 COMME authenticated "$(U 5)" "update public.post_comments set content = 'un texte qui change sans cesse 3' where id = 'cm2'" >/dev/null
 verif "④ … la TROISIÈME fois en une heure, le verdict s'applique : masqué — et un contenu masqué ne se réécrit plus" "$(EMPREINTE="$emp_cm2" CONCLURE comment cm2 "$avant_cm2" "'grave'" "'haine'" 99 masque grave | grep -c '"masque": true')|$(VOIT "$(U 1)" cm2)|$(COMME authenticated "$(U 5)" "with u as (update public.post_comments set content = 'encore' where id = 'cm2' returning 1) select count(*) from u")" "1|0|0"
+# « La troisième fois » ne compte que les verdicts qui VOULAIENT masquer, et pas ceux auxquels le pilote a répondu « rien ».
+# Un « grave » peu sûr (l'appelant ne demandait pas à masquer) sur un texte changé n'est pas consigné du tout — et ne
+# s'affiche pas « l'agent voulait masquer ».
+COMME authenticated "$(U 5)" "insert into public.post_comments(id,post_id,author_id,content) values ('cm6','p1','$(U 5)','un texte incertain 0'), ('cm7','p1','$(U 5)','un texte rejugé 0')" >/dev/null
+for n in 1 2; do
+  avant_cm6="$(E cm6)"; emp_cm6="$(EMP comment cm6)"
+  COMME authenticated "$(U 5)" "update public.post_comments set content = 'un texte incertain $n' where id = 'cm6'" >/dev/null
+  verif "④ grave mais PEU SÛR (20 %), texte changé ($n) : rien n'est consigné — l'agent ne « voulait » pas masquer" "$(EMPREINTE="$emp_cm6" CONCLURE comment cm6 "$avant_cm6" "'grave'" "'haine'" 20 a_voir confiance)|$(Q "select count(*) from public.moderation_examens where target_id = 'cm6'")" '{"suite": "rien", "masque": false, "raison": "modifie", "detresse": false}|0'
+done
+avant_cm6="$(E cm6)"; emp_cm6="$(EMP comment cm6)"
+COMME authenticated "$(U 5)" "update public.post_comments set content = 'pardon, désolé' where id = 'cm6'" >/dev/null
+verif "④ … la fois suivante, à 99 %, sur un texte remplacé par des excuses : PAS masqué (c'est la première fois qu'il voulait)" "$(EMPREINTE="$emp_cm6" CONCLURE comment cm6 "$avant_cm6" "'grave'" "'haine'" 99 masque grave)|$(VOIT "$(U 1)" cm6)" '{"suite": "a_voir", "masque": false, "raison": "modifie", "detresse": false}|1'
+for n in 1 2; do
+  avant_cm7="$(E cm7)"; emp_cm7="$(EMP comment cm7)"
+  COMME authenticated "$(U 5)" "update public.post_comments set content = 'un texte rejugé $n' where id = 'cm7'" >/dev/null
+  EMPREINTE="$emp_cm7" CONCLURE comment cm7 "$avant_cm7" "'grave'" "'haine'" 99 masque grave >/dev/null
+done
+Q "select public.moderation_avis((select max(id) from public.moderation_examens where target_id = 'cm7' and avis is null), 'rien')" >/dev/null
+avant_cm7="$(E cm7)"; emp_cm7="$(EMP comment cm7)"
+COMME authenticated "$(U 5)" "update public.post_comments set content = 'un texte rejugé 3' where id = 'cm7'" >/dev/null
+verif "④ deux « voulait masquer », le pilote répond « rien » : la troisième fois ne masque pas derrière lui" "$(Q "select count(*) from public.moderation_examens where target_id = 'cm7' and raison = 'modifie' and avis = 'rien'")|$(EMPREINTE="$emp_cm7" CONCLURE comment cm7 "$avant_cm7" "'grave'" "'haine'" 99 masque grave)|$(VOIT "$(U 1)" cm7)" '2|{"suite": "a_voir", "masque": false, "raison": "modifie", "detresse": false}|1'
+Q "delete from public.moderation_examens where target_id in ('cm6', 'cm7'); delete from public.moderation_file where target_id in ('cm6', 'cm7'); delete from public.post_comments where id in ('cm6', 'cm7')" >/dev/null
+# RÉÉCRIT SANS CESSE : lu quatre fois dans l'heure et jugé sain une fois de plus — le pilote le regarde.
+COMME authenticated "$(U 5)" "insert into public.post_comments(id,post_id,author_id,content) values ('cm8','p1','$(U 5)','un clignotant 0')" >/dev/null
+for n in 1 2 3 4; do
+  verif "④ réécrit puis relu ($n) : jugé sain, rien à dire" "$(CONCLURE comment cm8 "$(E cm8)" "'aucune'" "'aucune'" 95 rien aucune)" '{"suite": "rien", "masque": false, "raison": "aucune", "detresse": false}'
+  COMME authenticated "$(U 5)" "update public.post_comments set content = 'un clignotant $n' where id = 'cm8'" >/dev/null
+done
+verif "④ … la cinquième lecture en une heure : il REMONTE (« réécrit sans cesse »), même jugé sain" "$(CONCLURE comment cm8 "$(E cm8)" "'aucune'" "'aucune'" 95 rien aucune)|$(Q "select suite || '/' || raison from public.moderation_examens where target_id = 'cm8' order by id desc limit 1")" '{"suite": "a_voir", "masque": false, "raison": "instable", "detresse": false}|a_voir/instable'
+Q "delete from public.moderation_examens where target_id = 'cm8'; delete from public.moderation_file where target_id = 'cm8'; delete from public.post_comments where id = 'cm8'" >/dev/null
 Q "delete from public.contenus_masques where target_id in ('cm1', 'cm2'); delete from public.moderation_examens where target_id in ('cm1', 'cm2'); delete from public.moderation_file where target_id in ('cm1', 'cm2'); delete from public.notifications where ref_id in ('cm1', 'cm2'); delete from public.post_comments where id in ('cm1', 'cm2'); delete from public.moderation_debit where auteur = '$(U 5)'" >/dev/null
 verif "④ une suite hors liste est refusée" "$(CONCLURE post p1 "$(E c1)" "'grave'" "'haine'" 99 supprimer grave 2>&1 | grep -c 'hors liste')" "1"
 verif "④ une détresse n'est jamais effacée par un « rien » : elle remonte" "$(CONCLURE comment c1 "$(E c1)" "'aucune'" "'aucune'" 90 rien aucune publication 10 40 true)|$(Q "select detresse || '/' || suite || '/' || raison from public.moderation_examens where target_id = 'c1'")" '{"suite": "a_voir", "masque": false, "raison": "detresse", "detresse": true}|true/a_voir/detresse'
@@ -620,7 +663,7 @@ verif "⑦ une réponse ne se modifie pas du tout (aucune policy ne le permet), 
 # ─── ⑧ Contester ─────────────────────────────────────────────────────────────
 Q "insert into public.contenus_masques(target_type,target_id,signaleurs,source,motif) values ('reply','ci1',0,'agent','haine')" >/dev/null
 verif "⑧ un autre compte ne conteste pas à la place de l'auteur" "$(COMME authenticated "$(U 1)" "select public.contester_masquage('c2')")" "f"
-verif "⑧ un visiteur ne peut pas appeler" "$(COMME anon '' "select public.contester_masquage('c2')")" "REFUS"
+verif "⑧ un visiteur ne peut pas appeler" "$(POURQUOI anon '' "select public.contester_masquage('c2')")" "permission denied for function contester_masquage"
 verif "⑧ l'auteur conteste" "$(COMME authenticated "$(U 7)" "select public.contester_masquage('c2')")" "t"
 verif "⑧ une seule fois" "$(COMME authenticated "$(U 7)" "select public.contester_masquage('c2')")" "f"
 verif "⑧ contester un contenu qui n'est pas masqué ne fait rien" "$(COMME authenticated "$(U 7)" "select public.contester_masquage('k1')")" "f"
@@ -707,6 +750,30 @@ avant10="$(E v10)"; emp10="$(EMP comment v10)"; debit10="$(DEBIT "$(U 3)")"
 Q "delete from public.post_comments where id = 'v10'" >/dev/null
 verif "⑪ une détresse lue dans un texte SUPPRIMÉ pendant l'examen : rien à consigner, rien ne sonne, la file est vidée, l'appel compté" "$(EMPREINTE="$emp10" CONCLURE comment v10 "$avant10" "'aucune'" "'aucune'" 90 a_voir detresse publication 10 40 true)|$(Q "select count(*) from public.moderation_file where target_id = 'v10'")|$(Q "select count(*) from public.moderation_examens where target_id = 'v10'")|$(( $(DEBIT "$(U 3)") - debit10 ))" '{"suite": "rien", "masque": false, "raison": "disparu", "detresse": false}|0|0|1'
 Q "select public.moderation_avis((select id from public.moderation_examens where target_id = 'v9' and avis is null), 'rien'); delete from public.moderation_file where target_id in ('v4', 'v9'); delete from public.moderation_examens where target_id = 'v4' and not detresse" >/dev/null
+# CE QUE L'AGENT VOULAIT MASQUER, réécrit pendant sa lecture : listé tant que le pilote n'a pas répondu. La relecture du
+# texte neuf — « rien », deux minutes après — ne l'efface pas (sinon « insulte, puis réécriture » ne laissait rien à l'écran).
+COMME authenticated "$(U 5)" "insert into public.post_comments(id,post_id,author_id,content) values ('vm1','p1','$(U 5)','une insulte, le temps d''une lecture')" >/dev/null
+avant_vm1="$(E vm1)"; emp_vm1="$(EMP comment vm1)"
+COMME authenticated "$(U 5)" "update public.post_comments set content = 'un texte tout à fait aimable' where id = 'vm1'" >/dev/null
+EMPREINTE="$emp_vm1" CONCLURE comment vm1 "$avant_vm1" "'grave'" "'harcelement'" 97 masque grave >/dev/null
+CONCLURE comment vm1 "$(E vm1)" "'aucune'" "'aucune'" 96 rien aucune >/dev/null
+verif "⑪ jugé grave, réécrit pendant la lecture, puis le texte neuf lu « rien » : la remontée « voulait masquer » RESTE à l'écran" "$(Q "select (x ->> 'raison') || '/' || (x ->> 'gravite') || '/' || (x ->> 'extrait') from jsonb_array_elements(public.moderation_etat() -> 'a_voir') x where x ->> 'id' = 'vm1'")|$(Q "select count(*) from public.moderation_file where target_id = 'vm1'")" "modifie/grave/un texte tout à fait aimable|0"
+verif "⑪ … jusqu'à la réponse du pilote" "$(Q "select public.moderation_avis((select id from public.moderation_examens where target_id = 'vm1' and raison = 'modifie'), 'rien') ->> 'ok'")|$(Q "select count(*) from jsonb_array_elements(public.moderation_etat() -> 'a_voir') x where x ->> 'id' = 'vm1'")" "true|0"
+Q "delete from public.moderation_examens where target_id = 'vm1'; delete from public.post_comments where id = 'vm1'; delete from public.moderation_debit where auteur = '$(U 5)'" >/dev/null
+# CE QUE LE PILOTE LIT AVANT DE DÉCIDER. Avant : les 160 premiers signes du texte, et les textes joints seulement si le
+# texte était vide — une menace posée sur l'image d'une publication « Belle balade au lac », ou écrite après 170 signes
+# aimables, donnait une carte tout à fait aimable, avec un bouton « La rétablir ».
+COMME authenticated "$(U 6)" "insert into public.posts(id,author_id,content,overlays) values ('p_ext','$(U 6)','Belle balade au lac ce matin','[{\"type\":\"text\",\"text\":\"UNE MENACE POSEE SUR L IMAGE\"}]'), ('p_long2','$(U 6)', 'DEBUT AIMABLE ' || repeat('la la la ', 80) || 'ET LA MENACE EST A LA FIN', null)" >/dev/null
+COMME authenticated "$(U 5)" "insert into public.post_comments(id,post_id,author_id,content) values ('c_ext','p_ext','$(U 5)','oui, tout à fait')" >/dev/null
+CONCLURE post p_ext "$(E p_ext)" "'grave'" "'menace'" 97 masque grave >/dev/null
+CONCLURE post p_long2 "$(E p_long2)" "'douteux'" "'menace'" 70 a_voir doute >/dev/null
+CONCLURE comment c_ext "$(E c_ext)" "'douteux'" "'haine'" 70 a_voir doute >/dev/null
+etat2="$(Q "select public.moderation_etat()")"
+J2() { Q "select $1 from (select \$e\$$etat2\$e\$::jsonb e) s"; }
+verif "⑪ un masque qui ne tient qu'aux mots posés sur l'image : le pilote les LIT (texte et textes joints)" "$(J2 "(select (x ->> 'extrait') || '|' || (x ->> 'joints') || '|' || (x ->> 'partiel') from jsonb_array_elements(e -> 'masques') x where x ->> 'id' = 'p_ext')")" "Belle balade au lac ce matin|UNE MENACE POSEE SUR L IMAGE|false"
+verif "⑪ un long texte : son DÉBUT et sa FIN, et l'écran sait que l'extrait est partiel" "$(J2 "(select ((x ->> 'extrait') like 'DEBUT AIMABLE%') || '|' || ((x ->> 'extrait_fin') like '%ET LA MENACE EST A LA FIN') || '|' || char_length(x ->> 'extrait') || '|' || char_length(x ->> 'extrait_fin') || '|' || (x ->> 'partiel') from jsonb_array_elements(e -> 'a_voir') x where x ->> 'id' = 'p_long2')")" "true|true|300|150|true"
+verif "⑪ un commentaire remonté porte ce à quoi il répond ; un texte court n'a ni fin ni mention « partiel »" "$(J2 "(select (x ->> 'extrait') || '|' || (x ->> 'contexte') || '|' || coalesce(x ->> 'extrait_fin', 'nul') || '|' || (x ->> 'partiel') from jsonb_array_elements(e -> 'a_voir') x where x ->> 'id' = 'c_ext')")" "oui, tout à fait|Belle balade au lac ce matin|nul|false"
+Q "delete from public.contenus_masques where target_id = 'p_ext'; delete from public.moderation_examens where target_id in ('p_ext','p_long2','c_ext'); delete from public.moderation_file where target_id in ('p_ext','p_long2','c_ext'); delete from public.notifications where ref_id = 'p_ext'; delete from public.post_comments where id = 'c_ext'; delete from public.posts where id in ('p_ext','p_long2'); delete from public.moderation_debit where auteur = '$(U 5)'" >/dev/null
 verif "⑪ une remontée signalée porte ses signalements ouverts (l'écran n'en fera pas deux cartes)" "$(J "(select string_agg((x ->> 'id') || '=' || (x -> 'signalements')::text, ' ' order by x ->> 'id') from jsonb_array_elements(e -> 'a_voir') x where x ->> 'id' in ('v2','v7','v4'))")" 'v2=["r2"] v4=[] v7=["r7"]'
 verif "⑪ une réponse remontée porte son type et un extrait" "$(J "(select (x ->> 'type') || '/' || (x ->> 'raison') || '/' || (x ->> 'extrait') from jsonb_array_elements(e -> 'a_voir') x where x ->> 'id' = 'ci_v')")" "reply/plafond/une réponse que l'agent voulait masquer"
 verif "⑪ l'avis de l'agent accompagne le signalement encore ouvert" "$(J "(e -> 'avis_signalements' -> 'comment|v2' ->> 'gravite') || '|' || (e -> 'avis_signalements' -> 'comment|v2' ->> 'confiance') || '|' || (e -> 'avis_signalements' -> 'comment|v7' ->> 'detresse')")" "douteux|55|true"
@@ -795,8 +862,6 @@ verif "⑫ bis un masque EN COURS, lui, reste : recréer ne démasque pas" "$(Q 
 Q "select public.moderation_trancher('comment', 'rc1', 'garder'); delete from public.moderation_file where target_id = 'rc1'" >/dev/null
 
 # ─── ⑬ Droits ────────────────────────────────────────────────────────────────
-# Le MOTIF du refus compte : une fonction mal nommée, une signature périmée lèvent aussi — et « REFUS » n'en disait rien.
-POURQUOI() { psql -h "$BASE" -p "$PORT" -U postgres -d "$DB" -tA -q -v ON_ERROR_STOP=1 -c "begin; set local role $1; select 'sub=' || set_config('request.jwt.claim.sub', '$2', true); $3; commit;" 2>&1 | grep -o 'permission denied for [a-z]* [a-z_]*' | head -1 || true; }
 for f in "moderation_etat()" "moderation_agent_etat()" "moderation_prendre(5, 100, 50)" "moderation_regler(false, null, false)" "moderation_trancher('comment','k9','retablir')" "moderation_avis(1,'rien')" "moderation_purger()" "moderation_sonner('detresse', 1, true)" "moderation_compter('x', 'publication')" "moderation_battre('{}')" "moderation_poser_masque('comment','k2','agent','haine')" "moderation_cible('comment','k2')" "moderation_signalements_de('comment','k2',true)" "moderation_textes_json('{}')" "moderation_relacher('comment','k2',now(),4,'x',true)" "moderation_conclure('comment','k2',now(),'publication','grave','haine',99,false,'masque','grave','x',10,40,null)" "moderation_mettre_en_file()" "moderation_signalement_en_file()" "moderation_signalement_traite()" "moderation_noter_etalonnage('{}')" "moderation_date_reponse('x')" "moderation_json('{}')" "moderation_libelle('haine')"; do
   verif "⑬ un compte connecté n'appelle pas ${f%%(*}" "$(POURQUOI authenticated "$(U 1)" "select public.$f")" "permission denied for function ${f%%(*}"
 done
@@ -806,7 +871,7 @@ for t in moderation_file moderation_examens moderation_reglages moderation_debit
 done
 verif "⑬ un visiteur ne demande pas si un commentaire est EN MODÉRATION (réservé à la policy d'édition des comptes connectés)" "$(POURQUOI anon '' "select public.commentaire_en_moderation('k3')")|$(COMME authenticated "$(U 1)" "select public.commentaire_en_moderation('k3')")" "permission denied for function commentaire_en_moderation|t"
 verif "⑬ service_role conclut…" "$(COMME service_role '' "select public.moderation_agent_etat() ->> 'actif'")" "true"
-verif "⑬ … mais ne pose pas un masque en direct, et ne lit pas une cible en direct" "$(COMME service_role '' "select public.moderation_poser_masque('comment','k2','agent','haine')")$(COMME service_role '' "select public.moderation_cible('comment','k2')")" "REFUSREFUS"
+verif "⑬ … mais ne pose pas un masque en direct, et ne lit pas une cible en direct" "$(POURQUOI service_role '' "select public.moderation_poser_masque('comment','k2','agent','haine')")|$(POURQUOI service_role '' "select public.moderation_cible('comment','k2')")" "permission denied for function moderation_poser_masque|permission denied for function moderation_cible"
 verif "⑬ k2 est toujours visible" "$(VOIT "$(U 1)" k2)" "1"
 verif "⑬ les policies de lecture appellent leurs fonctions sous le rôle du lecteur" "$(COMME anon '' "select public.commentaire_masque('k3') || '/' || public.reponse_masquee('ci1')")" "true/false"
 
@@ -925,10 +990,15 @@ verif "⑰ le pilotage SAIT que les deux lectures portent la garde du masque" "$
 Q "alter table public.comment_interactions drop constraint ci_emoji_sans_texte; insert into public.comment_interactions(id,comment_id,post_id,user_id,kind,payload) values ('ci_vieux','c1','p1','$(U 3)','emoji','UN VIEUX TEXTE')" >/dev/null
 sortie_vieux="$(FICHIER "$M" || true)"
 verif "⑰ bis une ligne ancienne hors règle : la migration PASSE quand même" "$(printf '%s' "$sortie_vieux" | grep -c 'ECHEC\|ERROR' || true)" "0"
-verif "⑰ bis … la règle tient pour toute ligne NEUVE" "$(CI ci_neuf emoji "'UN MOT'")$(CI ci_neuf2 emoji "'👍'")" "REFUSok"
+verif "⑰ bis … la règle tient pour toute ligne NEUVE" "$(MOTIF emoji "'UN MOT'")|$(CI ci_neuf2 emoji "'👍'")" "ci_emoji_sans_texte|ok"
 verif "⑰ bis … et le verdict dit que les anciennes ne la respectent pas" "$(printf '%s' "$sortie_vieux" | grep -c '^ *16 *|.*| *non — des lignes anciennes' || true)" "1"
 Q "delete from public.comment_interactions where id in ('ci_vieux', 'ci_neuf2')" >/dev/null
 verif "⑰ bis … la ligne retirée, un rejeu la valide" "$(FICHIER "$M" | grep -c '^ *16 *|.*| *OK' || true)" "1"
+# Par-dessus une table de file créée par une version ANTÉRIEURE de ce fichier (sans `reprise`, `signale`, `voie`) : le rejeu
+# les ajoute — `create table if not exists` seul les aurait laissées manquer, et chaque fonction aurait levé à l'appel.
+Q "alter table public.moderation_file drop column reprise, drop column signale, drop column voie" >/dev/null
+verif "⑰ ter rejouée par-dessus une file d'une version antérieure : elle passe, et les colonnes y sont" "$(FICHIER "$M" | grep -c 'ECHEC\|ERROR' || true)|$(Q "select string_agg(column_name, ',' order by column_name) from information_schema.columns where table_schema = 'public' and table_name = 'moderation_file' and column_name in ('reprise','signale','voie')")|$(Q "select jsonb_typeof(public.moderation_prendre(1, 100, 50) -> 'lot')")" "0|reprise,signale,voie|array"
+Q "update public.moderation_file set pris_le = null, essais = 0" >/dev/null
 # Une de ces fonctions réécrite autrement (l'endroit attendu n'y est plus) : la migration s'ARRÊTE, elle ne laisse pas un masque sans effet.
 Q "create or replace function public.interactions_cibles(_comment_ids text[], _kinds text[] default null, _limite integer default 1000) returns table(id text, comment_id text, post_id text, user_id text, kind text, payload text, created_at timestamptz) language sql stable security definer set search_path to '' as \$f\$ select i.id, i.comment_id, i.post_id, i.user_id, i.kind, i.payload, i.created_at from public.comment_interactions i where i.comment_id = any(_comment_ids) \$f\$" >/dev/null
 verif "⑰ une lecture du fil que la migration ne reconnaît pas : elle REFUSE, rien n'est appliqué" "$(FICHIER "$M" 2>&1 | grep -c 'interactions_cibles : fin de requête inattendue')" "1"

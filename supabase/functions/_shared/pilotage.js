@@ -86,6 +86,26 @@ export const LABEL_COPIE_TEST = "copie-test";
 export const LABELS_SUIVIS = ["sentinelle", "veille", "humain", "moderation", "digest", "recidive", "reparation", LABEL_SENTINELLE_PARTIELLE, LABEL_COPIE_TEST];
 
 const borne = (s, n) => { const t = String(s == null ? "" : s).replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n) + "…" : t; };
+// Agent de modération : les raisons où il n'a PAS d'avis à donner sur le texte tel qu'il s'affiche — il ne l'a pas
+// lu, ou pas sûrement (trop long, morcelé, ordre d'affichage changé, réécrit pendant ou autour de la lecture).
+// La même liste que RAISONS_SANS_AVIS (moderation-agent.js) : `pilotage-chemins` ㊶ les compare.
+export const SANS_AVIS_MOD = Object.freeze(["non_juge", "refus_modele", "verdict_invalide", "incoherent", "tronque", "inverse", "modifie", "instable"]);
+/**
+ * Ce que le pilote LIT d'un contenu avant de décider. Le début ET la fin du texte, les mots posés sur l'image (un
+ * masque peut ne tenir qu'à eux), ce à quoi il répond, l'autre sens de lecture quand des marques invisibles en
+ * changent l'ordre — et la mention « extrait partiel » quand tout n'est pas montré : une carte aimable au-dessus
+ * d'un bouton « La rétablir » ne doit pas faire rétablir une menace écrite plus loin.
+ */
+export function detailModeration(x) {
+  const g = (t, n) => "« " + borne(t, n) + " »";
+  const m = [];
+  if (x.extrait) m.push(g(x.extrait, 300) + (x.extraitFin ? " […] " + g(x.extraitFin, 150) : ""));
+  if (x.joints) m.push("Sur l'image ou partagé : " + g(x.joints, 200) + (x.jointsFin ? " […] " + g(x.jointsFin, 100) : ""));
+  if (x.retourne) m.push("Lu de droite à gauche (des marques invisibles en changent l'ordre d'affichage) : " + g(x.retourne, 300));
+  if (x.contexte) m.push("En réponse à : " + g(x.contexte, 160));
+  if (x.partiel === true) m.push("Extrait partiel : le passage en cause peut être ailleurs — ouvre le contenu dans l'app avant de décider.");
+  return m.join(" — ");
+}
 
 /** Résume une issue GitHub : aucun corps, aucun auteur — titre borné, labels, lien. */
 export function resumerIssue(i) {
@@ -441,7 +461,7 @@ export function verdict(e) {
   const etatAgent = e && e.signalements && e.signalements.agent && e.signalements.agent.etat;
   // Une lecture du fil a perdu la garde du masque : les commentaires masqués sont de nouveau servis à tous.
   if (etatAgent === "lectures") orange.push("un masque ne tient plus sur le fil (rejouer la migration de l'agent de modération)");
-  if (etatAgent === "injoignable" || etatAgent === "plafond" || etatAgent === "muet" || etatAgent === "illisible") orange.push("l'agent de modération ne lit plus (" + ({ injoignable: "le modèle ne répond pas", plafond: "plafond du jour atteint", muet: "aucun passage depuis deux heures", illisible: "état illisible" })[etatAgent] + ")");
+  if (etatAgent === "injoignable" || etatAgent === "plafond" || etatAgent === "muet" || etatAgent === "illisible" || etatAgent === "base") orange.push("l'agent de modération ne lit plus (" + ({ injoignable: "le modèle ne répond pas", plafond: "plafond du jour atteint", muet: "aucun passage depuis deux heures", illisible: "état illisible", base: "la base refuse ses lectures" })[etatAgent] + ")");
   // L'argent qu'on doit depuis plus d'une heure (2026-12-23) : la veille l'essaie toutes les 5 min, Stripe refuse.
   if (Number(e && e.placesDues) > 0) orange.push(minuscule(titrePlacesDues(e.placesDues)));
   // Pas pendant la PAUSE du pilote (contre-revue de #1007) : `aFaire` taisait déjà la ligne, et le
@@ -1053,6 +1073,8 @@ export function aFaire(d, maintenant = Date.now()) {
     const av = x.avis && typeof x.avis === "object" ? x.avis : null;
     // Une détresse d'abord : « rien à signaler » sous le message de quelqu'un qui va mal serait un contresens.
     const avis = !av ? "" : av.detresse === true ? "L'agent de modération l'a lu : son auteur semble aller très mal. Sa ligne « À lire » est en haut de la liste."
+      // Il ne l'a pas lu comme il s'affiche : « rien à signaler pour lui » pousserait vers « Sans suite ».
+      : SANS_AVIS_MOD.includes(av.raison) ? "L'agent de modération n'a pas pu en juger" + (av.raisonLibelle ? " : " + borne(av.raisonLibelle, 140) : "") + ". Lis-le toi-même."
       : av.gravite === "aucune" ? "L'agent de modération l'a lu : rien à signaler pour lui" + (Number.isInteger(av.confiance) ? " (sûr à " + av.confiance + " %)" : "") + "."
       : av.gravite ? "L'agent de modération l'a lu : " + av.gravite + (av.categorieLibelle ? " (" + borne(av.categorieLibelle, 60) + ")" : "") + (av.raisonLibelle ? ", " + borne(av.raisonLibelle, 80) : "") + "."
       : av.raisonLibelle ? "L'agent de modération : " + borne(av.raisonLibelle, 80) + "." : "";
@@ -1207,7 +1229,7 @@ export function aFaire(d, maintenant = Date.now()) {
         : pilote ? "Tu as masqué " + un + (motif ? " : " + motif : "")
         : "Une publication a été masquée après " + (Number(x.signaleurs) || 0) + " signalements",
       quoi: (detresse ? "Son auteur semble aller très mal. " + URGENCE_MOD + " « J'ai lu » " + (fem ? "la" : "le") : la) + " laisse masqué" + (fem ? "e" : "") + ". Rien n'est supprimé.",
-      detail: x.extrait ? "« " + borne(x.extrait, 160) + " »" : "",
+      detail: detailModeration(x),
       reference: conteste ? (agent ? "Masqué" + (fem ? "e" : "") + " par l'agent" + (motif ? " (" + motif + ")" : "") + ". " : pilote ? "Masqué" + (fem ? "e" : "") + " par toi. " : "") + "Relis, puis tranche : ta décision est définitive."
         : agent ? "Il l'a fait seul. L'auteur est prévenu et a 30 jours pour contester ; passé ce délai, le masquage est acquis."
         : pilote ? "L'auteur est prévenu et a 30 jours pour contester. Un doigt qui a glissé ? « " + la + " rétablir » l'annule." : "",
@@ -1228,18 +1250,19 @@ export function aFaire(d, maintenant = Date.now()) {
     if (x.dejaListe === true && !detresse) continue;
     const [un] = nomMod(x.type);
     const cat = x.categorieLibelle ? borne(x.categorieLibelle, 60) : "";
-    const pourquoi = x.raison !== "detresse" && x.raisonLibelle ? borne(x.raisonLibelle, 80) : "";
+    const pourquoi = x.raison !== "detresse" && x.raisonLibelle ? borne(x.raisonLibelle, 140) : "";
     const avis = (a) => ({ action: "moderation_avis", examen: x.examen, avis: a });
     ajoute({ id: "avoir:" + x.examen, prio: detresse ? 0 : 1, etiquette: detresse ? "À lire" : "À regarder", depuis: x.le || null,
       titre: detresse ? "Quelqu'un semble aller très mal"
         : plafond || (x.raison === "modifie" && x.gravite === "grave") ? "L'agent voulait masquer " + un + (cat ? " : " + cat : "")
-        : x.raison === "inverse" ? "Un texte à l'affichage inversé dans " + un
+        : x.raison === "inverse" ? "Un texte à l'ordre d'affichage changé dans " + un
+        : x.raison === "instable" ? "Un texte réécrit sans cesse : " + un
         : PAS_LU_MOD.includes(x.raison) ? "L'agent n'a pas pu lire " + un
         : x.raison === "tronque" ? "L'agent n'a pas lu " + un + " en entier"
         : x.gravite === "grave" ? "L'agent trouve " + un + " grave" + (cat ? " : " + cat : "")
         : "L'agent hésite sur " + un + (cat ? " : " + cat : ""),
       quoi: detresse ? URGENCE_MOD : "À toi de regarder.",
-      detail: x.extrait ? "« " + borne(x.extrait, 160) + " »" : "",
+      detail: detailModeration(x),
       reference: detresse ? "Rien n'a été masqué." + (x.gravite === "grave" && cat ? " L'agent y voit aussi : " + cat + (pourquoi ? " — pas masqué, " + pourquoi : "") + "." : "")
         : pourquoi ? "Il ne l'a pas masqué : " + pourquoi + "." : "",
       gestes: detresse ? [{ libelle: "J'ai lu", corps: avis("rien") }, { libelle: "Masquer", corps: avis("masquer") }]
@@ -1263,7 +1286,7 @@ export function aFaire(d, maintenant = Date.now()) {
     // sans quoi le filet du voyant ajoutait sa ligne « À vérifier » et son bouton « Relancer l'analyse », qui
     // n'y peut rien. Ce qui lui manque ne passe pas par GitHub (`horsGithub`) : la ligne garde son texte.
     // « lectures » : ses masques ne tiennent plus sur le fil — un problème aussi, que le voyant colore de même.
-    const neLitPlus = ["injoignable", "plafond", "muet", "illisible", "lectures"].includes(ag.etat);
+    const neLitPlus = ["injoignable", "plafond", "muet", "illisible", "lectures", "base"].includes(ag.etat);
     ajoute({ id: "agent-moderation", prio: neLitPlus ? 1 : 2, horsGithub: true, etiquette: "Modération", titre: "Agent de modération : " + borne(ag.titre, 60).charAt(0).toLowerCase() + borne(ag.titre, 60).slice(1), quoi: borne(ag.texte, 320),
       reference: ag.etat === "lectures" ? "Les publications masquées, elles, le restent : seuls les commentaires et les réponses sont touchés. Le geste : node scripts/appliquer-migration.mjs migrations/migration_moderation_agent_2026-12-23.sql --projet njkiyoklssvefstljemx"
         : "Les signalements des membres et le masquage après 3 signalements continuent sans lui. Réglages › Modération automatique.", gestes: gestesAgent });
