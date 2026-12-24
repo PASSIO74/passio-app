@@ -1,9 +1,8 @@
 // ═══════════════════════════════════════════════════════════════════════════
-// STORY FAÇON INSTAGRAM (2026-11-14) — interagir sans quitter la story
-//   ① ❤️ : bascule, reste rouge à la réouverture ; le PREMIER j'aime d'une
-//      story d'un compte réel prévient l'auteur (un message), jamais deux ;
-//   ② réaction rapide : un message vers l'auteur, la story reste ouverte ;
-//   ③ story d'exemple : ❤️ local et partager, aucun champ, aucun message ;
+// STORIES — répondre sans quitter la story
+//   ① absence de réaction automatique, même avec d'anciens j'aime ;
+//   ② réponse privée explicite, la story reste ouverte ;
+//   ③ story d'exemple : partager sans envoyer de message ;
 //   ④ ma story : « Nouvelle story » et partager, pas de ❤️ ;
 //   ⑤ partager : la feuille « Partager cette story » s'ouvre et la story se
 //      met en pause tant qu'elle est ouverte ;
@@ -43,45 +42,33 @@ async function banc(page) {
 
 const actif = (page) => page.evaluate(() => document.getElementById("storyViewer").classList.contains("active"));
 
-test("① ❤️ bascule, persiste, et ne prévient l'auteur qu'une fois", async ({ page }) => {
+test("① une ancienne story aimée se rouvre sans cœur, sans réaction ni message", async ({ page }) => {
   await banc(page);
-  await page.evaluate(() => window.__ouvrir("reels"));
-  const coeur = page.locator("#storyLikeBtn");
-  await expect(coeur).toHaveAttribute("aria-pressed", "false");
-  await coeur.click();
-  await expect(coeur).toHaveAttribute("aria-pressed", "true");
-  await expect(coeur).toHaveClass(/aimee/);
-  await coeur.click(); // je n'aime plus
-  await expect(coeur).toHaveAttribute("aria-pressed", "false");
-  await coeur.click(); // j'aime de nouveau
-  await page.waitForTimeout(300);
-  const r = await page.evaluate(() => ({
-    aimees: state.user.likedStories.slice(),
-    envois: window.__envois.map((e) => JSON.parse(e.contenu).text),
-  }));
-  expect(r.aimees).toEqual(["s_ig_1"]);
-  expect(r.envois.length, "un seul message, au premier j'aime").toBe(1);
-  expect(r.envois[0]).toContain("J'ai aimé ta story");
-  expect(r.envois[0]).toContain("Sortie vélo dimanche");
-  // Réouverture : le cœur est toujours rouge.
+  await page.evaluate(() => { state.user.likedStories = ["s_ig_1"]; window.__ouvrir("reels"); });
+  await expect(page.locator("#storyReplyBar")).toBeVisible();
+  await expect(page.locator("#storyLikeBtn, #storyReactions, .story-eclosion")).toHaveCount(0);
   await page.evaluate(() => { closeStoryViewer(); window.__ouvrir("reels"); });
-  await expect(page.locator("#storyLikeBtn")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#storyShareBtn")).toBeVisible();
+  await expect(page.locator("#storyLikeBtn")).toHaveCount(0);
+  expect(await page.evaluate(() => window.__envois)).toEqual([]);
 });
 
-test("② réaction rapide : un message vers l'auteur, la story reste ouverte", async ({ page }) => {
+test("② réponse écrite : un message vers l'auteur, la story reste ouverte", async ({ page }) => {
   await banc(page);
   await page.evaluate(() => window.__ouvrir("reels"));
   await page.locator("#storyReplyBar .story-reply-input").click();
-  const rangee = page.locator("#storyReactions");
-  await expect(rangee).toBeVisible();
-  await rangee.locator(".story-reaction-btn", { hasText: "🔥" }).click();
-  await page.waitForTimeout(300);
+  await expect(page.locator("#storyReactions")).toHaveCount(0);
+  await page.locator("#storyReplyBar .story-reply-input").fill("Quel est le parcours ?");
+  expect(await page.evaluate(() => window.__envois)).toEqual([]);
+  await page.locator("#storyReplyBar .story-reply-send").click();
+  await expect.poll(() => page.evaluate(() => window.__envois.length)).toBe(1);
   const r = await page.evaluate((lea) => ({
     envois: window.__envois.map((e) => JSON.parse(e.contenu).text),
     conv: (getConversations().find((c) => c && !c.isGroup && c.userId === lea) || {}).id || null,
   }), LEA);
   expect(r.envois).toHaveLength(1);
-  expect(r.envois[0].startsWith("🔥")).toBe(true);
+  expect(r.envois[0]).toContain("Sortie vélo dimanche");
+  expect(r.envois[0]).toContain("Quel est le parcours ?");
   expect(r.conv, "le message est rangé dans le fil direct de l'auteur").not.toBeNull();
   expect(await actif(page)).toBe(true);
 });
@@ -102,16 +89,14 @@ test("②bis 💬 sans table de commentaires (migration non appliquée) : le bou
   expect(await actif(page)).toBe(true);
 });
 
-test("③ story d'exemple : ❤️ local et partager, ni champ ni message", async ({ page }) => {
+test("③ story d'exemple : partager sans aimer, ni champ ni message", async ({ page }) => {
   await banc(page);
   await page.evaluate(() => window.__ouvrir("exemple"));
   await expect(page.locator("#storyReplyBar")).toHaveCount(0);
   await expect(page.locator("#storyShareBtn")).toBeVisible();
-  await page.locator("#storyLikeBtn").click();
-  await page.waitForTimeout(200);
-  const r = await page.evaluate(() => ({ aimees: state.user.likedStories.slice(), envois: window.__envois.length }));
-  expect(r.aimees).toEqual(["s_ig_ex"]);
-  expect(r.envois).toBe(0);
+  await expect(page.locator("#storyLikeBtn")).toHaveCount(0);
+  await page.locator("#storyCommentBtn").click();
+  expect(await page.evaluate(() => window.__envois)).toEqual([]);
 });
 
 test("④ ma story : « Nouvelle story » et partager, pas de ❤️", async ({ page }) => {
@@ -186,7 +171,7 @@ test("⑧ un commentaire en cours de saisie ne se perd pas d'un toucher sur la s
 });
 
 
-// ═══ Avec les tables story_likes / story_comments (migration du 2026-11-14) ═══
+// Avec des commentaires publics
 // La base est simulée : les fonctions `supaStory*` sont remplacées.
 async function bancBase(page, opts) {
   await banc(page);
@@ -194,15 +179,11 @@ async function bancBase(page, opts) {
     window._supaReal = true;
     window.supa = window.supa || {};
     window._compteAuthReel = () => true;
-    window.__aimer = [];
-    window.supaStoryAimer = async (id, aime) => { window.__aimer.push([id, aime]); return opts && opts.absente ? { ok: false, absente: true } : { ok: true }; };
-    window.supaStoryMesJaime = async () => [];
-    window.supaStoryNbCommentaires = async () => 2;
     window.__coms = [
       { id: "c1", authorId: sam, text: "<img src=x onerror=window.__xss=1>", at: Date.now() - 60000 },
       { id: "c2", authorId: moi, text: "Mon commentaire", at: Date.now() - 30000 },
     ];
-    window.supaStoryCommentaires = async () => ({ liste: window.__coms.slice() });
+    window.supaStoryCommentaires = async () => opts.absente ? { absente: true } : { liste: window.__coms.slice() };
     window.supaStoryCommenter = async (id, t) => ({ ok: true, id: "c_new", at: Date.now() });
     window.supaStorySupprimerCommentaire = async () => true;
     window.supaStoryActivite = async () => ({ vues: [{ userId: lea, at: Date.now() }, { userId: sam, at: Date.now() }], jaime: [sam] });
@@ -217,32 +198,27 @@ async function bancBase(page, opts) {
   }, { moi: MOI, lea: LEA, sam: SAM, opts: opts || {} });
 }
 
-test("⑨ ❤️ en base : le j'aime s'écrit dans story_likes, aucun message", async ({ page }) => {
+test("⑨ aucune action pour aimer et aucun envoi à l'ouverture d'une story de membre", async ({ page }) => {
   await bancBase(page);
   await page.evaluate(() => window.__ouvrirBase("reels"));
-  await page.locator("#storyLikeBtn").click();
-  await page.waitForTimeout(200);
-  await page.locator("#storyLikeBtn").click();
-  await page.waitForTimeout(200);
-  const r = await page.evaluate(() => ({ aimer: window.__aimer, envois: window.__envois.length }));
-  expect(r.aimer).toEqual([["sb_1", true], ["sb_1", false]]);
-  expect(r.envois, "aucun message direct quand la table existe").toBe(0);
+  await expect(page.locator("#storyCommentBtn")).toBeVisible();
+  await expect(page.locator("#storyLikeBtn, #storyReactions, #storyActiviteBtn")).toHaveCount(0);
+  expect(await page.evaluate(() => [typeof window.supaStoryAimer, typeof window.storyReagir, window.__envois.length]))
+    .toEqual(["undefined", "undefined", 0]);
 });
 
-test("⑨bis table absente : le j'aime retombe sur le message direct", async ({ page }) => {
+test("⑨bis commentaires indisponibles : le message direct reste facultatif", async ({ page }) => {
   await bancBase(page, { absente: true });
   await page.evaluate(() => window.__ouvrirBase("reels"));
-  await page.locator("#storyLikeBtn").click();
-  await page.waitForTimeout(300);
-  const envois = await page.evaluate(() => window.__envois.map((e) => JSON.parse(e.contenu).text));
-  expect(envois).toHaveLength(1);
-  expect(envois[0]).toContain("J'ai aimé ta story");
+  await page.locator("#storyCommentBtn").click();
+  await expect(page.locator("#storyReplyBar .story-reply-input")).toBeFocused();
+  expect(await page.evaluate(() => window.__envois)).toEqual([]);
 });
 
-test("⑩ 💬 commentaires publics : liste échappée, pastille, publier, supprimer le sien", async ({ page }) => {
+test("⑩ 💬 commentaires publics : liste échappée, sans compteur, publier, supprimer le sien", async ({ page }) => {
   await bancBase(page);
   await page.evaluate(() => window.__ouvrirBase("reels"));
-  await expect(page.locator("#storyCommentBtn .story-action-badge")).toHaveText("2");
+  await expect(page.locator("#storyCommentBtn .story-action-badge")).toHaveCount(0);
   await page.locator("#storyCommentBtn").click();
   const liste = page.locator("#storyComList");
   await expect(liste.locator(".story-com-row")).toHaveCount(2);
@@ -254,7 +230,7 @@ test("⑩ 💬 commentaires publics : liste échappée, pastille, publier, suppr
   await page.locator("#storyComInput").fill("Superbe !");
   await page.locator("#storyComPublier").click();
   await expect(liste.locator(".story-com-row")).toHaveCount(3);
-  await expect(page.locator("#storyCommentBtn .story-action-badge")).toHaveText("3");
+  await expect(page.locator("#storyCommentBtn .story-action-badge")).toHaveCount(0);
   await liste.locator('.story-com-row[data-id="c2"] .story-com-suppr').click();
   await expect(liste.locator(".story-com-row")).toHaveCount(2);
   // La story est en pause tant que la feuille est ouverte.
@@ -264,16 +240,16 @@ test("⑩ 💬 commentaires publics : liste échappée, pastille, publier, suppr
   expect(w2 - w1).toBeLessThan(3);
 });
 
-test("⑪ ma story : « Activité » compte vues et j'aime, la feuille liste qui a vu et qui a aimé", async ({ page }) => {
+test("⑪ ma story : Activité garde les vues dans l'ordre et ignore les anciens j'aime", async ({ page }) => {
   await bancBase(page);
   await page.evaluate(() => window.__ouvrirBase("mienne"));
   const bouton = page.locator("#storyActiviteBtn");
-  await expect(bouton).toHaveText(/👁 2\s+❤️ 1/);
+  await expect(bouton).toHaveText("👁 2");
   await bouton.click();
   await expect(page.locator("#storyActResume")).toContainText("Vu par 2");
   const lignes = page.locator("#storyActListe .story-feuille-ligne");
   await expect(lignes).toHaveCount(2);
-  await expect(lignes.first()).toContainText("Sam");
-  await expect(lignes.first().locator(".story-act-coeur")).toHaveCount(1);
-  await expect(lignes.nth(1).locator(".story-act-coeur")).toHaveCount(0);
+  await expect(lignes.first()).toContainText("Léa");
+  await expect(lignes.nth(1)).toContainText("Sam");
+  await expect(lignes.locator(".story-act-coeur")).toHaveCount(0);
 });

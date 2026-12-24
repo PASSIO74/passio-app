@@ -1,7 +1,7 @@
 // ═══════════════════════════════════════════════════════════════════════════
 // LOT-14 (audit UX/UI du 2026-11-10) — BOBINES ET STORIES
 //   ① BOB-C14 / C19 / C06 : l'envie sous le nom, plus d'étiquette du haut, le
-//      nombre de commentaires, un toucher met en pause, rien ne part seul sous
+//      bouton Répondre, un toucher met en pause, rien ne part seul sous
 //      « réduire les animations », l'état vide dit le vrai chemin.
 //   ② BOB-C12 : Échap et retour ferment le panneau de commentaires d'abord.
 //   ③ BOB-C10 : fermer une bobine ouverte depuis un profil y ramène.
@@ -26,7 +26,7 @@ test("① BOB-C14 / C19 / C06 : la ligne de passion porte l'envie, la pause au t
       etiquetteHaut: document.querySelectorAll("#reelsList .reel-tag-mood").length,
       passion: item.querySelector(".reel-passion").textContent,
       envie: moodShortLabel(post.mood),
-      libelleCmt: item.querySelectorAll(".reel-action-label")[1].textContent.trim(),
+      libelleCmt: item.querySelector(".reel-action-label").textContent.trim(),
       pauseAuToucher: [...document.querySelectorAll("#reelsList .reel-item")].some((it) => {
         const c = it.querySelector(".reel-media-container");
         return it.querySelector("video") && /basculerLectureBobine/.test(c.getAttribute("onclick") || "");
@@ -37,7 +37,7 @@ test("① BOB-C14 / C19 / C06 : la ligne de passion porte l'envie, la pause au t
   });
   expect(r.etiquetteHaut, "l'étiquette du haut est retirée").toBe(0);
   if (r.envie) expect(r.passion).toContain(r.envie);
-  expect(r.libelleCmt, "un nombre, plus « Commentaire »").toMatch(/^\d+$/);
+  expect(r.libelleCmt).toBe("Répondre");
   expect(r.pauseAuToucher, "toucher une bobine vidéo la met en pause").toBe(true);
 
   await page.emulateMedia({ reducedMotion: "reduce" });

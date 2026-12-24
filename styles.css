@@ -5009,8 +5009,6 @@
       stroke-linecap: round;
       stroke-linejoin: round;
     }
-    .reel-action-btn.liked .reel-action-icon { background: rgba(239, 68, 68, 0.9); border-color: #ef4444; }
-    .reel-action-btn.liked .reel-action-icon svg { fill: #fff; stroke: #fff; }
     .reel-action-btn.tipped .reel-action-icon { background: rgba(167, 139, 250, 0.95); border-color: #a78bfa; }
     .reel-action-label {
       font-size: 11px; font-weight: 700;
@@ -5309,17 +5307,6 @@
       font-size: 12px;
       margin-top: 4px;
     }
-    .reel-comment-like {
-      cursor: pointer;
-      color: var(--muted);
-      transition: color 200ms;
-    }
-    .reel-comment-like:hover {
-      color: #ef4444;
-    }
-    .reel-comment-like.liked {
-      color: #ef4444;
-    }
     .reel-comment-reply {
       cursor: pointer;
       color: var(--muted);
@@ -5329,7 +5316,7 @@
       color: var(--text);
     }
     .reel-comment-reply-count {
-      cursor: pointer;
+      cursor: pointer; min-height: 44px; border: 0; background: transparent;
       color: var(--accent);
       font-size: 12px;
       transition: color 200ms;
@@ -6598,7 +6585,7 @@
     }
     .vlive-resume-btn:active { transform: scale(0.96); }
     .vlive-en-pause .vlive-bottom { pointer-events: none; }
-    .vlive-en-pause .vlive-chat-bar, .vlive-en-pause .vlive-react-rail { pointer-events: auto; }
+    .vlive-en-pause .vlive-chat-bar { pointer-events: auto; }
     .vlive-unmute {
       position: absolute; top: 50%; left: 50%;
       transform: translate(-50%, -50%);
@@ -6609,25 +6596,6 @@
       font-size: 15px; font-weight: 700;
       padding: 12px 20px;
       cursor: pointer;
-    }
-    .vlive-hearts {
-      position: absolute; right: 0; bottom: 120px;
-      width: 45%; height: 55%;
-      z-index: 4;
-      pointer-events: none;
-      overflow: hidden;
-    }
-    .vlive-heart {
-      position: absolute; bottom: 0;
-      font-size: 26px;
-      --vlx: 0px;
-      animation: vliveHeartUp 2.5s ease-out forwards;
-      will-change: transform, opacity;
-    }
-    @keyframes vliveHeartUp {
-      0%   { transform: translateY(0) translateX(0) scale(0.7); opacity: 0; }
-      12%  { opacity: 1; transform: translateY(-8%) translateX(calc(var(--vlx) * 0.3)) scale(1.15); }
-      100% { transform: translateY(-420px) translateX(var(--vlx)) scale(1) rotate(-8deg); opacity: 0; }
     }
     .vlive-bottom {
       position: absolute;
@@ -6683,7 +6651,6 @@
       transition: transform 120ms ease;
     }
     .vlive-bar-btn:active { transform: scale(0.9); }
-    .vlive-bar-btn.heart { background: rgba(220,38,38,0.45); }
     .vlive-bar-btn.off { background: rgba(220,38,38,0.6); }
     /* Bulles de la barre des stories */
     .story-ring.vlive-ring {
@@ -6725,20 +6692,6 @@
       background: rgba(0,0,0,0.45); color: #fff;
       font-size: 18px; cursor: pointer;
     }
-    /* ── Rail de réactions (spectateur) ── */
-    .vlive-react-rail {
-      display: flex; gap: 6px; justify-content: flex-end;
-      margin-bottom: 8px;
-    }
-    .vlive-react-btn {
-      width: 40px; height: 40px;
-      border: none; border-radius: 50%;
-      background: rgba(0,0,0,0.42); color: #fff;
-      font-size: 20px; line-height: 1;
-      cursor: pointer;
-      transition: transform 120ms ease;
-    }
-    .vlive-react-btn:active { transform: scale(1.35); }
     /* ── Message système du chat (arrivées, infos) ── */
     .vlive-chat-sys {
       align-self: center;
@@ -13339,7 +13292,7 @@ button, a, label, select, summary,
 /* BOB-C13 : commandes des commentaires de bobine à 44 px, « Fermer » en toutes lettres. */
 .reel-comments-close { min-height: 44px; min-width: 44px; padding: 0 14px; width: auto; height: auto; border: none; border-radius: 12px; background: rgba(124, 58, 237, 0.1); color: var(--text); font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
 .reel-comments-send { min-width: 44px; min-height: 44px; }
-.reel-comment-like, .reel-comment-reply { min-height: 44px; padding: 0 10px; border: none; background: transparent; color: inherit; font: inherit; font-size: 12.5px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+.reel-comment-reply { min-height: 44px; padding: 0 10px; border: none; background: transparent; color: inherit; font: inherit; font-size: 12.5px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
 /* BOB-C14 : fermer le lecteur à 44 px. */
 .reels-close { width: 44px; height: 44px; }
 /* BOB-C16 : piste des barres visible, « ⋯ » collé à ✕, 44 px, ✕ nommé. */
@@ -14327,10 +14280,7 @@ body.passio-hors-ligne #conv-fullpage .conv-fp-head::after {
 /* ═══ ORDINATEUR-PLEINE-PAGE:FIN ═══ */
 
 
-/* ═══ STORY FAÇON INSTAGRAM (2026-11-14) — barre d'actions, réactions, gestes ═══
-   Une barre en bas de la visionneuse : « Répondre… » (compte réel), ❤️, partager.
-   Champ en main : la rangée de réactions rapides apparaît au-dessus. Maintenir
-   la story efface l'interface ; balayer vers le bas la ferme. */
+/* Story : répondre, commenter et partager. Maintenir masque les commandes. */
 #storyCard { touch-action: none; transition: transform 160ms ease, opacity 160ms ease; will-change: auto;
   /* Maintenir ne doit ni sélectionner le texte (un 2e balayage le TIRAIT : pointercancel)
      ni ouvrir le menu « copier » d'iOS. */
@@ -14353,39 +14303,10 @@ body.passio-hors-ligne #conv-fullpage .conv-fp-head::after {
   filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.45));
 }
 .story-action-btn:active { transform: scale(0.88); }
-.story-like-btn svg path { fill: none; stroke: #fff; stroke-width: 1.9; }
-.story-like-btn.aimee svg path { fill: #ff3040; stroke: #ff3040; }
-.story-like-btn.aimee svg { animation: storyCoeurPop 320ms cubic-bezier(.2, 1.6, .4, 1); }
-@keyframes storyCoeurPop { 0% { transform: scale(.6); } 60% { transform: scale(1.25); } 100% { transform: scale(1); } }
 .story-nouvelle-btn {
   flex: 1; min-height: 44px; border-radius: 22px; padding: 0 16px;
   border: 1.5px solid rgba(255, 255, 255, 0.7); background: rgba(0, 0, 0, 0.35);
   color: #fff; font-weight: 700; font-size: 14px; text-align: left;
-}
-.story-reactions {
-  position: absolute; left: 12px; right: 12px;
-  bottom: calc(66px + env(safe-area-inset-bottom, 0px));
-  z-index: 7; display: none; justify-content: space-around;
-  padding: 10px 6px; border-radius: 22px;
-  background: rgba(10, 8, 24, 0.72);
-  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
-}
-.story-viewer.story-ecrit .story-reactions { display: flex; animation: fadeIn 160ms ease; }
-.story-reaction-btn { width: 48px; height: 48px; font-size: 30px; line-height: 1; background: none; border: none; cursor: pointer; }
-.story-reaction-btn:active { transform: scale(1.3); }
-.story-eclosion {
-  position: absolute; left: 50%; top: 45%; z-index: 8; pointer-events: none;
-  font-size: 96px; line-height: 1; color: #ff3040;
-  transform: translate(-50%, -50%) scale(.2); opacity: 0;
-  animation: storyEclosion 850ms cubic-bezier(.2, 1.4, .4, 1) forwards;
-  filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.35));
-}
-.story-eclosion svg { width: 110px; height: 110px; display: block; }
-@keyframes storyEclosion {
-  0% { opacity: 0; transform: translate(-50%, -50%) scale(.2); }
-  25% { opacity: 1; transform: translate(-50%, -50%) scale(1.15); }
-  55% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
-  100% { opacity: 0; transform: translate(-50%, -80%) scale(1); }
 }
 /* Maintenir : l'interface s'efface, la story reste seule. */
 .story-viewer.story-maintenu .story-viewer-header,
@@ -14394,18 +14315,11 @@ body.passio-hors-ligne #conv-fullpage .conv-fp-head::after {
 .story-viewer.story-maintenu .story-sound-btn { opacity: 0; pointer-events: none; transition: opacity 180ms ease; }
 .story-viewer-header, .story-progress-row { transition: opacity 180ms ease; }
 @media (prefers-reduced-motion: reduce) {
-  .story-eclosion, .story-like-btn.aimee svg { animation-duration: 1ms; }
   #storyCard { transition: none; }
 }
 
 
-/* ═══ STORY : COMMENTAIRES PUBLICS, ACTIVITÉ, COMPTEURS (2026-11-14) ═══ */
-.story-comment-btn { position: relative; }
-.story-action-badge {
-  position: absolute; top: 2px; right: 0; min-width: 18px; height: 18px; padding: 0 5px;
-  border-radius: 9px; background: #ff3040; color: #fff; font-size: 11px; font-weight: 800;
-  line-height: 18px; text-align: center; filter: none;
-}
+/* Story : commentaires publics, activité privée. */
 .story-activite-btn {
   flex: 1; min-height: 44px; border-radius: 22px; padding: 0 16px; text-align: left;
   border: 1.5px solid rgba(255, 255, 255, 0.7); background: rgba(0, 0, 0, 0.35);
@@ -14427,7 +14341,6 @@ body.passio-hors-ligne #conv-fullpage .conv-fp-head::after {
 .story-act-resume { font-weight: 800; font-size: 15px; margin: 4px 0 8px; }
 .story-feuille-ligne { display: flex; align-items: center; gap: 10px; }
 .story-feuille-nom { flex: 1; min-width: 0; min-height: 44px; text-align: left; background: none; border: none; color: var(--text); font-weight: 700; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
-.story-act-coeur { font-size: 18px; }
 
 /* Studio : aucune passion sur le profil -> sortie vers « Gérer mes passions » (2026-11-14) */
 .psel-vide-profil { padding: 8px 0; }

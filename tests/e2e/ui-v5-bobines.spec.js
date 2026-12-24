@@ -15,7 +15,7 @@
 //   ⑦ mobile 320 / 390 / 430 px : aucun débordement, cibles ≥ 44 px.
 //
 // ⚠️ Convention maison : rien n'est retiré du viewer historique. La rangée est
-// AJOUTÉE dans `.reel-info` ; le like, le commentaire, le soutien et le partage
+// AJOUTÉE dans `.reel-info` ; la réponse et le partage
 // restent intacts et sont vérifiés ici, sinon « ajouter » aurait pu vouloir
 // dire « remplacer » sans que personne le voie.
 const { test, expect } = require("@playwright/test");
@@ -107,13 +107,13 @@ test.describe("UI-5 — Bobines connectées au réel", () => {
     // historique — celui-ci reste à sa place.
     // ⚠️ Le rail compte 3 actions et non plus 4 : « Soutenir » envoyait 1 💎 au
     // créateur (`tipReel`) et a été retiré avec l'économie interne (ADR-009).
-    // Like, commentaire et partage sont intacts — c'est ce que ce compte garde.
+    // Répondre, partager et signaler restent disponibles.
     expect(await page.evaluate(() => {
       const r = document.querySelector('.reel-item[data-post-id="v5_reel_libre"] .v5-actions');
       return !!(r && r.parentElement && r.parentElement.classList.contains("reel-info"));
     })).toBe(true);
-    await expect(b.locator(".reel-actions .reel-action-btn")).toHaveCount(4); // + « Plus » (LOT-6, BOB-C04 : signaler / supprimer)
-    await expect(b.locator("[data-reellike]")).toHaveCount(1);
+    await expect(b.locator(".reel-actions .reel-action-btn")).toHaveCount(3); // + « Plus » (LOT-6, BOB-C04 : signaler / supprimer)
+    await expect(b.locator("[data-reellike]")).toHaveCount(0);
 
     expect(errors.js, "exceptions JS").toEqual([]);
   });
@@ -159,7 +159,7 @@ test.describe("UI-5 — Bobines connectées au réel", () => {
     await expect(b).not.toHaveAttribute("data-v5", "1");
     await expect(b.locator(".v5-actions")).toHaveCount(0);
     // Rien n'est masqué : la bobine garde toutes ses actions historiques.
-    await expect(b.locator(".reel-actions .reel-action-btn")).toHaveCount(4); // + « Plus » (LOT-6, BOB-C04 : signaler / supprimer)
+    await expect(b.locator(".reel-actions .reel-action-btn")).toHaveCount(3); // + « Plus » (LOT-6, BOB-C04 : signaler / supprimer)
   });
 
   test("« Intérêt » : signal réel, persisté, réversible, et il pèse", async ({ page }) => {
@@ -331,7 +331,7 @@ test.describe("UI-5 — Bobines connectées au réel", () => {
       document.documentElement.classList.contains("passio-ui-5"))).toBe(false);
     await expect(page.locator(".v5-actions")).toHaveCount(0);
     // Le viewer historique est intact.
-    await expect(item(page, "v5_reel_libre").locator(".reel-actions .reel-action-btn")).toHaveCount(4); // + « Plus » (LOT-6, BOB-C04 : signaler / supprimer)
+    await expect(item(page, "v5_reel_libre").locator(".reel-actions .reel-action-btn")).toHaveCount(3); // + « Plus » (LOT-6, BOB-C04 : signaler / supprimer)
     expect(errors.js, "exceptions JS avec le kill switch").toEqual([]);
   });
 
@@ -348,7 +348,7 @@ test.describe("UI-5 — Bobines connectées au réel", () => {
       document.documentElement.classList.contains("passio-ui-5"))).toBe(false);
     // Le nœud décoré redevient un `.reel-item` ordinaire : le marqueur est retiré.
     await expect(item(page, "v5_reel_libre")).not.toHaveAttribute("data-v5", "1");
-    await expect(item(page, "v5_reel_libre").locator(".reel-actions .reel-action-btn")).toHaveCount(4); // + « Plus » (LOT-6, BOB-C04 : signaler / supprimer)
+    await expect(item(page, "v5_reel_libre").locator(".reel-actions .reel-action-btn")).toHaveCount(3); // + « Plus » (LOT-6, BOB-C04 : signaler / supprimer)
   });
 
   test("la décoration survit à une réouverture du viewer", async ({ page }) => {

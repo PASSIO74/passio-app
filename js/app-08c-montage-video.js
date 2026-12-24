@@ -1823,7 +1823,7 @@ async function mePublish() {
       image: (mediaType === "photo") ? media : (d.cover || null),
       video: (mediaType === "video") ? media : null,
       text: (d.text || firstText), overlays: overlays,
-      createdAt: Date.now(), likes: 0, liked: false, comments: [],
+      createdAt: Date.now(), comments: [],
     };
     if (d.eventId) post.eventId = d.eventId;
     if (brouillonPublie) post._brouillonId = brouillonPublie;
@@ -2501,31 +2501,11 @@ function storyPrev() {
 }
 
 // ═══ STORY FAÇON INSTAGRAM (2026-11-14) ═══════════════════════════════════
-// Sous chaque story, une barre d'actions : « Envoyer un message… », ❤️ et
-// partager — plus, champ en main, une rangée de réactions rapides. LOT-49
-// (BOB-C09) avait posé la réponse, mais elle QUITTAIT la story et préremplissait
-// la conversation ; comme sur Instagram, réponse, réaction et j'aime partent
-// maintenant SANS quitter la visionneuse, dans le fil direct avec l'auteur
-// (`_envoyerALAuteurStory`) — le seul canal entre deux comptes que la base
-// connaît pour une story (aucune table de j'aime de story n'existe : `story_views`
-// est en `select_own`). Rien ne part sans un geste : taper « Envoyer », toucher
-// une réaction, toucher ❤️.
-//   · story d'un COMPTE RÉEL autre que moi, non bloqué : message, réactions, ❤️
-//     (le premier j'aime d'une story prévient l'auteur, une seule fois), partager ;
-//   · story d'exemple : ❤️ local et partager — aucun message vers un compte
-//     qui n'existe pas ;
-//   · MA story : « Nouvelle story » et partager ;
-//   · compte bloqué : aucune barre.
-// Rendu DOM, aucun onclick inline (identifiants d'autrui — règle MSG-02).
-var STORY_REACTIONS = ["😂", "😮", "😍", "😢", "👏", "🔥"];
-var STORY_COEUR_SVG = '<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M12 21s-7.5-4.6-9.6-9.2C.9 8.4 3 4.5 6.7 4.5c2.1 0 3.6 1.2 4.4 2.4h1.8c.8-1.2 2.3-2.4 4.4-2.4 3.7 0 5.8 3.9 4.3 7.3C19.5 16.4 12 21 12 21z" fill="currentColor"/></svg>';
+// Réponses privées, commentaires publics et partage. L'activité des vues
+// reste réservée à l'auteur. Aucun envoi sans message explicite.
 var STORY_BULLE_SVG = '<svg viewBox="0 0 24 24" width="25" height="25" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M20.5 11.5a8.5 8.5 0 0 1-12.4 7.6L3 20.5l1.4-4.9A8.5 8.5 0 1 1 20.5 11.5z"/></svg>';
 var STORY_PARTAGE_SVG = '<svg viewBox="0 0 24 24" width="25" height="25" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M22 3 9.2 13.6"/><path d="M22 3 15 21l-4.2-7.8L3 9z"/></svg>';
 
-function _storyAimee(id) {
-  var l = (state.user && state.user.likedStories) || [];
-  return l.indexOf(id) > -1;
-}
 function _storyExtrait(s) {
   return String((s && (s.text || s.content)) || "").replace(/\s+/g, " ").trim().slice(0, 80);
 }
@@ -2590,97 +2570,9 @@ async function _envoyerALAuteurStory(s, nom, texte) {
   }
 }
 
-// Une grande icône qui éclot au centre de la story (j'aime, réaction).
-function _storyEclosion(contenu) {
-  try {
-    var carte = document.getElementById("storyCard");
-    if (!carte) return;
-    var d = document.createElement("div");
-    d.className = "story-eclosion";
-    d.setAttribute("aria-hidden", "true");
-    if (contenu === "coeur") d.innerHTML = STORY_COEUR_SVG; else d.textContent = contenu;
-    carte.appendChild(d);
-    setTimeout(function () { d.remove(); }, 900);
-  } catch (e) {}
-}
-
-function storyBasculerJaime(s, nom, reel) {
-  if (!s || !s.id || !state.user) return;
-  // Sur un compte réel, le j'aime engage le compte : la porte AVANT de basculer
-  // (sinon le cœur restait rouge et l'auteur n'était jamais prévenu).
-  if (reel && !_storyAimee(s.id) && window.requireAuthentication && !requireAuthentication("message")) return;
-  if (!Array.isArray(state.user.likedStories)) state.user.likedStories = [];
-  var l = state.user.likedStories;
-  var i = l.indexOf(s.id);
-  var aime = i < 0;
-  if (aime) { l.push(s.id); if (l.length > 600) state.user.likedStories = l.slice(-500); }
-  else l.splice(i, 1);
-  try { saveState(); } catch (e) {}
-  var b = document.getElementById("storyLikeBtn");
-  if (b) { b.classList.toggle("aimee", aime); b.setAttribute("aria-pressed", aime ? "true" : "false"); b.setAttribute("aria-label", aime ? "Je n'aime plus" : "J'aime"); }
-  if (aime) {
-    _storyEclosion("coeur");
-    try { if (navigator.vibrate) navigator.vibrate(12); } catch (e) {}
-    try { if (window.tel && tel.action) tel.action("story_like", { reel: !!reel }); } catch (_t) {}
-  }
-  if (!reel) return;
-  // Table `story_likes` présente : le j'aime s'écrit EN BASE (l'auteur le voit
-  // dans l'activité de sa story), aucun message. Refus = l'affichage revient.
-  if (storyIxPossible(s)) {
-    Promise.resolve(supaStoryAimer(s.id, aime)).then(function (r) {
-      if (r && r.ok) return;
-      if (r && r.absente) { if (aime) _storyPrevenirParMessage(s, nom); return; }
-      _storyNoterJaimeLocal(s.id, !aime);
-      var bb = document.getElementById("storyLikeBtn");
-      if (bb) { bb.classList.toggle("aimee", !aime); bb.setAttribute("aria-pressed", !aime ? "true" : "false"); }
-      toast("J'aime non enregistré — réessaie.", "warning");
-    });
-    return;
-  }
-  if (aime) _storyPrevenirParMessage(s, nom);
-}
-
-function _storyNoterJaimeLocal(id, oui) {
-  if (!state.user) return;
-  if (!Array.isArray(state.user.likedStories)) state.user.likedStories = [];
-  var l = state.user.likedStories, i = l.indexOf(id);
-  if (oui && i < 0) l.push(id);
-  if (!oui && i > -1) l.splice(i, 1);
-  try { saveState(); } catch (e) {}
-}
-
-// Repli sans table `story_likes` : l'auteur n'est prévenu qu'au PREMIER j'aime
-// d'une story, par un message direct — défaire et refaire ne l'inonde pas.
-function _storyPrevenirParMessage(s, nom) {
-  if (!Array.isArray(state.user.storyLikesPrevenus)) state.user.storyLikesPrevenus = [];
-  if (state.user.storyLikesPrevenus.indexOf(s.id) > -1 || window._storyLikeEnVol === s.id) return;
-  window._storyLikeEnVol = s.id;
-  var ex = _storyExtrait(s);
-  // « Prévenu » n'est noté que si le message est parti (ou en file) : un envoi
-  // refusé laisse le prochain j'aime retenter.
-  Promise.resolve(_envoyerALAuteurStory(s, nom, "❤️ J'ai aimé ta story" + (ex ? " « " + ex + " »" : ""))).then(function (ok) {
-    window._storyLikeEnVol = null;
-    if (!ok) return;
-    var lp = state.user.storyLikesPrevenus;
-    if (lp.indexOf(s.id) < 0) lp.push(s.id);
-    if (lp.length > 600) state.user.storyLikesPrevenus = lp.slice(-500);
-    try { saveState(); } catch (e) {}
-  });
-}
-
 function _storyAnnoncerEnvoi(verdict, phrase) {
   if (verdict === "envoye") toast(phrase, "success");
   else if (verdict === "file") toast("Hors ligne — ça partira au retour du réseau", "info");
-}
-
-function storyReagir(s, nom, emoji) {
-  if (STORY_REACTIONS.indexOf(emoji) < 0) return;
-  _storyEclosion(emoji);
-  var ex = _storyExtrait(s);
-  Promise.resolve(_envoyerALAuteurStory(s, nom, emoji + " Réaction à ta story" + (ex ? " « " + ex + " »" : ""))).then(function (ok) {
-    if (ok) _storyAnnoncerEnvoi(ok, "Réaction envoyée à " + (nom || "l'auteur"));
-  });
-  try { if (window.tel && tel.action) tel.action("story_reaction", {}); } catch (_t) {}
 }
 
 function storyPartager(s, nom, mienne) {
@@ -2707,9 +2599,7 @@ function _storyProfilAffiche(id, profs) {
   if (id && id === MY_UID) {
     var cp = (typeof currentProfile === "function" && currentProfile()) || {};
     // Ma photo de PROFIL vit dans `state.user.general.avatarPhoto` (miroir de
-    // `profiles.avatar_url`) : `state.user.photoUrl` n'existe pas, et la feuille
-    // « J'aime » montrait l'emoji de la passion active à la place de ma photo
-    // (signalé par Benjamin le 2026-12-15). Repli sur la ligne serveur résolue.
+    // `profiles.avatar_url`). Repli sur la ligne serveur résolue.
     var g = (state.user && state.user.general) || {};
     var srv = (profs && profs[id]) || {};
     var maPhoto = g.avatarPhoto || srv.avatar_url || null;
@@ -2726,7 +2616,7 @@ function _storyAvatarEl(pr) {
   if (!pr.photo) a.textContent = pr.emoji || "✨";
   return a;
 }
-function _storyLigneProfil(id, profs, droite) {
+function _storyLigneProfil(id, profs) {
   var pr = _storyProfilAffiche(id, profs);
   var ligne = document.createElement("div");
   ligne.className = "story-feuille-ligne";
@@ -2737,7 +2627,6 @@ function _storyLigneProfil(id, profs, droite) {
   nomEl.textContent = pr.nom;
   nomEl.addEventListener("click", function () { try { closeModal(); closeStoryViewer({ versAutreEcran: true }); openUserProfile(id); } catch (e) {} });
   ligne.appendChild(nomEl);
-  if (droite) ligne.appendChild(droite);
   return ligne;
 }
 
@@ -2824,19 +2713,10 @@ function ouvrirCommentairesStory(s, nom) {
       commentaires.push({ id: r.id, authorId: MY_UID, text: texte.slice(0, 500), at: r.at || Date.now() });
       champ.value = "";
       peindre();
-      _storyMajPastilleCommentaires(commentaires.length);
       try { if (window.tel && tel.action) tel.action("story_commentaire", {}); } catch (_t) {}
     });
   });
   setTimeout(function () { try { champ.focus(); } catch (e) {} }, 250);
-}
-function _storyMajPastilleCommentaires(n) {
-  var b = document.getElementById("storyCommentBtn");
-  if (!b) return;
-  var p = b.querySelector(".story-action-badge");
-  if (!n) { if (p) p.remove(); return; }
-  if (!p) { p = document.createElement("span"); p.className = "story-action-badge"; b.appendChild(p); }
-  p.textContent = n > 99 ? "99+" : String(n);
 }
 
 function ouvrirActiviteStory(s) {
@@ -2852,19 +2732,12 @@ function ouvrirActiviteStory(s) {
   Promise.resolve(supaStoryActivite(s.id)).then(function (a) {
     if (!resume || !document.body.contains(resume)) return;
     if (!a || a.absente || a.erreur) { resume.textContent = a && a.absente ? "L'activité arrive bientôt." : "Activité indisponible — vérifie ta connexion."; return; }
-    var aimeurs = new Set(a.jaime);
-    resume.textContent = "👁 Vu par " + a.vues.length + "   ·   ❤️ " + a.jaime.length + " j'aime";
+    resume.textContent = "👁 Vu par " + a.vues.length;
     var ids = a.vues.map(function (v) { return v.userId; });
-    a.jaime.forEach(function (id) { if (ids.indexOf(id) < 0 && id !== MY_UID) ids.push(id); });
     var peindre = function (profs) {
       liste.innerHTML = "";
       if (!ids.length) { var v = document.createElement("div"); v.className = "story-com-vide"; v.textContent = "Personne ne l'a encore vue."; liste.appendChild(v); return; }
-      // Ceux qui ont aimé d'abord (comme Instagram), puis l'ordre des vues.
-      ids.slice().sort(function (x, y) { return (aimeurs.has(y) ? 1 : 0) - (aimeurs.has(x) ? 1 : 0); }).forEach(function (id) {
-        var coeur = null;
-        if (aimeurs.has(id)) { coeur = document.createElement("span"); coeur.className = "story-act-coeur"; coeur.textContent = "❤️"; coeur.setAttribute("aria-label", "a aimé"); }
-        liste.appendChild(_storyLigneProfil(id, profs, coeur));
-      });
+      ids.forEach(function (id) { liste.appendChild(_storyLigneProfil(id, profs)); });
     };
     peindre({});
     if (ids.length && typeof _resolveProfilesByIds === "function") {
@@ -2877,8 +2750,7 @@ function _barreReponseStory(s, nom, reel) {
   try {
     var sv = document.getElementById("storyViewer");
     if (!sv) return;
-    ["storyActionsBar", "storyReplyBar", "storyReactions"].forEach(function (id) { var a = document.getElementById(id); if (a) a.remove(); });
-    sv.classList.remove("story-ecrit");
+    ["storyActionsBar", "storyReplyBar"].forEach(function (id) { var a = document.getElementById(id); if (a) a.remove(); });
     var bloque = typeof isBlocked === "function" && isBlocked(s.authorId);
     if (bloque) return;
     var mienne = !!s.authorId && (s.authorId === MY_UID || s.authorId === "me");
@@ -2907,36 +2779,10 @@ function _barreReponseStory(s, nom, reel) {
       form.appendChild(envoyer);
       barre.appendChild(form);
 
-      // Réactions rapides : visibles le champ en main (comme Instagram).
-      var rangee = document.createElement("div");
-      rangee.id = "storyReactions";
-      rangee.className = "story-reactions";
-      rangee.setAttribute("role", "group");
-      rangee.setAttribute("aria-label", "Réactions rapides");
-      STORY_REACTIONS.forEach(function (emo) {
-        var b = document.createElement("button");
-        b.type = "button";
-        b.className = "story-reaction-btn";
-        b.textContent = emo;
-        b.setAttribute("aria-label", "Réagir " + emo);
-        // `pointerdown` + preventDefault : le champ garde le focus, la rangée
-        // ne disparaît pas avant que le toucher ne soit compté.
-        b.addEventListener("pointerdown", function (e) { e.preventDefault(); });
-        b.addEventListener("click", function (e) {
-          e.preventDefault(); e.stopPropagation();
-          storyReagir(s, nom, emo);
-          try { champ.blur(); } catch (_) {}
-        });
-        rangee.appendChild(b);
-      });
-      ["pointerdown", "click", "touchstart"].forEach(function (t) { rangee.addEventListener(t, function (e) { e.stopPropagation(); }); });
-      sv.appendChild(rangee);
-
-      var ecrit = function (oui) { sv.classList.toggle("story-ecrit", !!oui); };
-      champ.addEventListener("focus", function () { window._storyEnPause = true; ecrit(true); });
+      champ.addEventListener("focus", function () { window._storyEnPause = true; });
       champ.addEventListener("input", function () { window._storyEnPause = true; form.classList.toggle("a-du-texte", !!champ.value.trim()); });
       champ.addEventListener("blur", function () {
-        setTimeout(function () { if (document.activeElement !== champ) { ecrit(false); if (!champ.value.trim()) window._storyEnPause = false; } }, 120);
+        setTimeout(function () { if (document.activeElement !== champ && !champ.value.trim()) window._storyEnPause = false; }, 120);
       });
       form.addEventListener("submit", function (e) {
         e.preventDefault();
@@ -2951,14 +2797,13 @@ function _barreReponseStory(s, nom, reel) {
           champ.value = "";
           form.classList.remove("a-du-texte");
           try { champ.blur(); } catch (_) {}
-          ecrit(false);
           window._storyEnPause = false;
           _storyAnnoncerEnvoi(ok, "Message envoyé à " + (nom || "l'auteur"));
         });
         try { if (window.tel && tel.action) tel.action("story_reponse", {}); } catch (_t) {}
       });
     } else if (mienne) {
-      // « Activité » (comme Instagram) : qui a vu, qui a aimé — ma story RÉELLE seulement.
+      // Les vues sont réservées à l'auteur de la story.
       if (storyIxPossible(s)) {
         var activite = document.createElement("button");
         activite.type = "button";
@@ -2969,8 +2814,8 @@ function _barreReponseStory(s, nom, reel) {
         barre.appendChild(activite);
         Promise.resolve(supaStoryActivite(s.id)).then(function (a) {
           if (!a || !a.vues || !document.body.contains(activite)) return;
-          activite.textContent = "👁 " + a.vues.length + (a.jaime.length ? "  ❤️ " + a.jaime.length : "");
-          activite.setAttribute("aria-label", "Activité : " + a.vues.length + " vue(s), " + a.jaime.length + " j'aime");
+          activite.textContent = "👁 " + a.vues.length;
+          activite.setAttribute("aria-label", "Activité : " + a.vues.length + " vue(s)");
         });
       }
       var nouvelle = document.createElement("button");
@@ -3006,38 +2851,6 @@ function _barreReponseStory(s, nom, reel) {
         toast("Story d'exemple — commente la story d'un vrai membre", "info");
       });
       barre.appendChild(bulle);
-      if (storyIxPossible(s)) {
-        Promise.resolve(supaStoryNbCommentaires(s.id)).then(function (n) {
-          if (!n || !document.body.contains(bulle)) return;
-          var pastille = document.createElement("span");
-          pastille.className = "story-action-badge";
-          pastille.textContent = n > 99 ? "99+" : String(n);
-          bulle.appendChild(pastille);
-          bulle.setAttribute("aria-label", "Commentaires (" + n + ")");
-        });
-      }
-    }
-    if (!mienne) {
-      var coeur = document.createElement("button");
-      coeur.type = "button";
-      coeur.id = "storyLikeBtn";
-      coeur.className = "story-action-btn story-like-btn" + (_storyAimee(s.id) ? " aimee" : "");
-      coeur.setAttribute("aria-pressed", _storyAimee(s.id) ? "true" : "false");
-      coeur.setAttribute("aria-label", _storyAimee(s.id) ? "Je n'aime plus" : "J'aime");
-      coeur.innerHTML = STORY_COEUR_SVG;
-      coeur.addEventListener("click", function () { storyBasculerJaime(s, nom, reel && !mienne); });
-      barre.appendChild(coeur);
-      // Le cœur dit l'état EN BASE (un autre appareil a pu aimer ou défaire).
-      if (storyIxPossible(s)) {
-        Promise.resolve(supaStoryMesJaime([s.id])).then(function (ids) {
-          if (!Array.isArray(ids) || !document.body.contains(coeur)) return;
-          var oui = ids.indexOf(String(s.id)) > -1;
-          _storyNoterJaimeLocal(s.id, oui);
-          coeur.classList.toggle("aimee", oui);
-          coeur.setAttribute("aria-pressed", oui ? "true" : "false");
-          coeur.setAttribute("aria-label", oui ? "Je n'aime plus" : "J'aime");
-        });
-      }
     }
     var partage = document.createElement("button");
     partage.type = "button";
@@ -3092,7 +2905,7 @@ function closeStoryViewer(options) {
   const sv = $("#storyViewer");
   const etaitOuvert = !!(sv && sv.classList.contains("active"));
   if (sv) sv.querySelectorAll('video[data-video-public-src]').forEach(arreterVideoPublique);
-  if (sv) sv.classList.remove("active", "story-ecrit", "story-maintenu");
+  if (sv) sv.classList.remove("active", "story-maintenu");
   try { var _c = document.getElementById("storyCard"); if (_c) { _c.style.transform = ""; _c.style.opacity = ""; } } catch (e) {}
   window._storyEnPause = false;
   window._storyClicIgnore = false;
