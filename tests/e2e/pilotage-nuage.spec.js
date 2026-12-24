@@ -1299,7 +1299,7 @@ function etatParcours({ battementAge = 5 * 60e3, codeHostile = false } = {}) {
     lignes.push({ event_id: cid + "c", correlation_id: cid, action: "end", status: ok ? "ok" : "error", meta: {}, auth_uid: compte, received_at: ts, client_ts: ts });
   };
   ["u1", "u2", "u3"].forEach((u) => flux("send_message", u, false, codeHostile ? CHARGE : "42501"));
-  flux("like_post", "u1", true);
+  flux("cint", "u1", true);
   // Confirmée comme le fait la fonction : les comptes en échec relus anciens.
   const jour = confirmerPannes(bilanParcours(lignes, { maintenant: t, garderComptes: true }), new Set(["u1", "u2", "u3"]));
   const parcours = { ...jour, couverture: couverture(jour), recent: { parcours: jour.parcours } };
@@ -1323,7 +1323,7 @@ test("㉞ parcours en panne : une ligne sur l'accueil et son bouton ; le détail
   await expect(msg).toContainText("0 réussie(s) sur 3 jugée(s) en 24 h");
   await expect(msg).toContainText("Codes des échecs : 42501 ×3");
   // Une seule action réussie : « Trop peu », gris — jamais « OK » par défaut.
-  await expect(page.locator("#parcours .carte", { hasText: "Aimer une publication" })).toContainText("Trop peu");
+  await expect(page.locator("#parcours .carte", { hasText: "Répondre à un commentaire ou l’épingler" })).toContainText("Trop peu");
   await expect(page.locator("#parcours .carte", { hasText: "Signaler un contenu" })).toContainText("Pas vu");
   await expect(page.locator("#couverture")).toContainText("pas encore instrumenté");
   await expect(page.locator("#couverture")).toContainText("Se connecter");
