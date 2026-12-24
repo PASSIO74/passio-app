@@ -7,7 +7,7 @@
 // étant enregistrée en base et traçable dans le Centre de Pilotage ?
 //
 // Chaque BrowserContext = un appareil isolé (session, storage, realtime propres).
-// On pilote les VRAIS handlers de l'app (likePost, submitComment, sendMessage…)
+// On pilote les VRAIS handlers de l'app (openComments, submitComment, sendMessage…)
 // et on valide TOUTE la chaîne : action → API → base → realtime → autre appareil
 // → rendu → (report lu par le dashboard). On ne considère JAMAIS un 200 comme un
 // succès : un transfert n'est « PASS » que si la donnée est reçue, identique,
@@ -158,6 +158,14 @@ test.describe("Campagne QA — transfert de données multi-comptes", () => {
 
       // Indices des utilisateurs réellement prêts (les autres sont ignorés).
       const ready = (i) => !!uids[i];
+      // Le scénario d'échange public suppose que les lecteurs puissent voir U1.
+      if (ready(0)) await pages[0].evaluate(async () => {
+        state.user.general = state.user.general || {};
+        state.user.general.isPrivate = false;
+        state.user.general.privacyChoisi = true;
+        saveState();
+        await supaUpsertProfile();
+      });
 
       // ═══ 2. GRAPHE DE FOLLOW ═════════════════════════════════════════════
       log("construction du graphe de follow…");
@@ -290,7 +298,7 @@ test.describe("Campagne QA — transfert de données multi-comptes", () => {
       }
 
       // Injecte un post connu-bon chez un utilisateur pour qu'il puisse interagir
-      // (comme supaLoadPosts l'aurait fait). Utilisé par like/comment/réaction.
+      // (comme supaLoadPosts l'aurait fait). Utilisé pour les commentaires.
       async function injectPost(i, postId, authorUid) {
         await pages[i].evaluate(([pid, aid]) => {
           state.supabasePosts = state.supabasePosts || [];
@@ -300,31 +308,18 @@ test.describe("Campagne QA — transfert de données multi-comptes", () => {
         }, [postId, authorUid]);
       }
 
-      // ═══ 6. LIKE — compteur bout-en-bout (0→1→2→1) + persistance ══════════
-      log("like : compteur cross-compte…");
+      // ═══ 6. Le bouton Répondre remplace le score sur le post ══════════════
       if (sharedPostId && ready(0)) {
-        await injectPost(0, sharedPostId, uids[0]); // l'auteur a son post en état
-        // Deux likers distincts pour éprouver le compteur.
-        const likers = [1, 2, 3].filter(ready).slice(0, 2);
-        await record("LIKE", "counter_chain", likers[0] ?? 1, 0, async () => {
-          if (!likers.length) return { status: "WARN", expected: "un liker", got: "aucun" };
-          // likePost(id) est un TOGGLE basé sur l'état local (le 2e arg = skipRender,
-          // PAS l'état cible) et porte un anti-rebond _likePending de 800 ms.
-          for (const li of likers) { await injectPost(li, sharedPostId, uids[0]); await pages[li].evaluate((pid) => likePost(pid), sharedPostId); }
-          // L'auteur voit le compteur monter (realtime).
-          const lat = await waitLatency(pages[0], ([pid, n]) => { const p = findPostAnywhere(pid); return !!(p && (p.likes || 0) >= n); }, [sharedPostId, likers.length], 20000);
-          // Vérité DB : nb de lignes post_likes (poll, l'insert peut traîner).
-          const pollCount = async (target, ms) => { const s = Date.now(); let c = 0; while (Date.now() - s < ms) { c = await pages[0].evaluate(async (pid) => { const { count } = await supa.from("post_likes").select("*", { count: "exact", head: true }).eq("post_id", pid); return count || 0; }, sharedPostId); if (c === target) return c; await pages[0].waitForTimeout(600); } return c; };
-          const dbCount = await pollCount(likers.length, 8000);
-          // Un liker retire son like → compteur redescend. On dépasse l'anti-rebond
-          // (800 ms) avant de retoggler, puis on poll la suppression réelle.
-          await pages[likers[0]].waitForTimeout(1100);
-          await pages[likers[0]].evaluate((pid) => likePost(pid), sharedPostId);
-          const dbAfter = await pollCount(likers.length - 1, 8000);
-          const ok = dbCount === likers.length && dbAfter === likers.length - 1;
-          return { status: ok ? "PASS" : "FAIL", latencyMs: lat < 0 ? null : lat, dbOk: ok, uiOk: lat >= 0,
-            expected: `${likers.length} likes puis ${likers.length - 1} après retrait`,
-            got: `db=${dbCount} puis ${dbAfter}, realtime=${lat >= 0 ? lat + "ms" : "non livré"}` };
+        await injectPost(0, sharedPostId, uids[0]);
+        await record("COMMENT", "discussion_sans_score", 0, 0, async () => {
+          const ok = await pages[0].evaluate((pid) => {
+            const box = document.createElement('div');
+            box.innerHTML = renderPostHTML(findPostAnywhere(pid));
+            const bouton = box.querySelector('[data-cmtcount]');
+            return !!bouton && bouton.textContent.trim() === "Répondre" && !bouton.hasAttribute("data-n")
+              && !box.querySelector('[data-action="like"], [data-likers], .cmt-react-chip');
+          }, sharedPostId);
+          return { status: ok ? "PASS" : "FAIL", uiOk: ok, expected: "Répondre sans score", got: ok ? "conforme" : "carte à vérifier" };
         });
       }
 
@@ -345,37 +340,45 @@ test.describe("Campagne QA — transfert de données multi-comptes", () => {
         });
       }
 
-      // ═══ 8. RÉACTION emoji (cint) — cross-compte ══════════════════════════
-      log("réaction emoji cross-compte…");
+      // ═══ 8. Autre lecteur, seconde question, même discussion ══════════════
       if (sharedPostId && ready(0) && ready(3)) {
-        await record("REACTION", "emoji_cint", 3, 0, async () => {
+        await record("COMMENT", "seconde_question", 3, 0, async () => {
           await injectPost(3, sharedPostId, uids[0]);
-          await pages[3].evaluate((pid) => addEmojiToPost(pid, "😍"), sharedPostId);
-          const lat = await waitLatency(pages[0], ([pid, uid]) => { const p = findPostAnywhere(pid); return !!(p && (p.reactions || []).some((r) => r.type === "emoji_reaction" && r.text === "😍" && r.authorId === uid)); }, [sharedPostId, uids[3]], 20000);
+          const texte = "On se retrouve où ? [QA]";
+          await pages[3].evaluate((pid) => openComments(pid), sharedPostId);
+          await pages[3].fill("#newComment", texte);
+          await pages[3].evaluate((pid) => submitComment(pid), sharedPostId);
+          const lat = await waitLatency(pages[0], ([pid, uid, message]) => {
+            const p = findPostAnywhere(pid);
+            return !!p && (p.comments || []).some(c => c.authorId === uid && (c.text || c.content) === message);
+          }, [sharedPostId, uids[3], texte], 20000);
           return { status: lat >= 0 ? "PASS" : "FAIL", latencyMs: lat < 0 ? null : lat, uiOk: lat >= 0,
-            expected: "réaction 😍 vue par l'auteur (realtime)", got: lat >= 0 ? lat + "ms" : "non livré<20s" };
+            expected: "seconde question visible chez l’auteur", got: lat >= 0 ? lat + "ms" : "non livrée en 20 s" };
         });
       }
 
-      // ═══ 9. NOTIFICATIONS — l'auteur reçoit like + comment + follow ═══════
+      // ═══ 9. Notifications de commentaires et de suivi ══════════════════════
       log("notifications agrégées…");
       if (sharedPostId && ready(0)) {
         await record("NOTIF", "aggregate", null, 0, async () => {
+          const attendus = [2, 3].filter(ready).map((i) => uids[i]);
+          if (!attendus.length) return { status: "WARN", expected: "des lecteurs connectés", got: "aucun lecteur prêt" };
           // U5 (index 4) suit U1 pour générer une notif follow attribuable.
           if (ready(4)) await pages[4].evaluate((aid) => supaFollowUser(aid), uids[0]);
           const notifs = await (async () => {
             const start = Date.now();
             while (Date.now() - start < 20000) {
               const n = await pages[0].evaluate(() => (typeof supaLoadNotifications === "function" ? supaLoadNotifications() : []));
-              if (n && n.length >= 3) return n;
+              if (n && n.some((x) => x.kind === 'follow') && n.filter((x) => x.kind === 'comment' && x.refId === sharedPostId).length >= attendus.length) return n;
               await pages[0].waitForTimeout(1500);
             }
             return await pages[0].evaluate(() => (typeof supaLoadNotifications === "function" ? supaLoadNotifications() : []));
           })();
           const kinds = new Set((notifs || []).map((n) => n.kind));
-          const has = ["like", "comment", "follow"].filter((k) => kinds.has(k));
-          return { status: has.length >= 2 ? (has.length === 3 ? "PASS" : "WARN") : "FAIL",
-            dbOk: (notifs || []).length > 0, expected: "like + comment + follow", got: `${notifs.length} notifs, types=[${[...kinds].join(",")}]` };
+          const auteurs = new Set(notifs.filter((n) => n.kind === 'comment' && n.refId === sharedPostId).map((n) => n.fromId));
+          const ok = attendus.every(id => auteurs.has(id)) && kinds.has('follow') && !kinds.has('like') && !kinds.has('reaction');
+          return { status: ok ? "PASS" : "FAIL", dbOk: ok, expected: "les commentaires et le suivi sans réaction rapide",
+            got: auteurs.size + " auteurs, types " + [...kinds].join(",") };
         });
       }
 
@@ -424,13 +427,12 @@ test.describe("Campagne QA — transfert de données multi-comptes", () => {
       // ═══ 12. CONTRÔLE D'INTÉGRITÉ ════════════════════════════════════════
       log("contrôles d'intégrité…");
       if (sharedPostId && ready(0)) {
-        // a) compteur de likes == nombre réel de lignes post_likes
-        const likeCounts = await pages[0].evaluate(async (pid) => {
-          const { count } = await supa.from("post_likes").select("*", { count: "exact", head: true }).eq("post_id", pid);
-          const p = (typeof findPostAnywhere === "function") ? findPostAnywhere(pid) : null;
-          return { db: count || 0, ui: p ? (p.likes || 0) : null };
+        // Aucun échange sur le post ne doit créer de réaction de popularité.
+        const likes = await pages[0].evaluate(async (pid) => {
+          const { count, error } = await supa.from("post_likes").select("*", { count: "exact", head: true }).eq("post_id", pid);
+          return error ? null : count;
         }, sharedPostId);
-        report.integrity.push({ check: "compteur likes == lignes post_likes", ok: likeCounts.ui == null || likeCounts.ui === likeCounts.db, detail: `UI=${likeCounts.ui}, DB=${likeCounts.db}` });
+        report.integrity.push({ check: "aucune écriture de like", ok: likes === 0, detail: String(likes) });
         // b) aucun auto-follow (follower == following)
         const selfFollow = await pages[0].evaluate(async (myuid) => {
           const { data } = await supa.from("follows").select("follower_id, following_id").eq("follower_id", myuid).eq("following_id", myuid);
@@ -547,7 +549,7 @@ function buildStats(report) {
 function severityOf(s) {
   if (s.feature === "PRIVACY") return "CRITICAL";
   if (s.feature === "MESSAGE" || s.feature === "PUBLISH") return "HIGH";
-  if (s.feature === "LIKE" || s.feature === "COMMENT" || s.feature === "NOTIF") return "MEDIUM";
+  if (s.feature === "COMMENT" || s.feature === "NOTIF") return "MEDIUM";
   return "LOW";
 }
 

@@ -71,7 +71,6 @@ export function planVillage(nFigurants = NB_FIGURANTS, places = PLACES) {
     tardifs: plage(44, 96),
     desistants: plage(0, 10),
     commentateurs: plage(0, 48),
-    aimeurs: plage(0, 96),
   };
   const venantsAvantCourse = 1 + plan.precoces.length + 1; // Léa + précoces + Hugo
   const placesCourse = places - venantsAvantCourse;
@@ -82,8 +81,6 @@ export function planVillage(nFigurants = NB_FIGURANTS, places = PLACES) {
     attente: (coureurs - placesCourse) + plan.tardifs.length + 1, // + Tom
     desistements: plan.desistants.length,
     attenteApresCascade: (coureurs - placesCourse) + plan.tardifs.length + 1 - plan.desistants.length,
-    likes: plan.aimeurs.length + YEUX.length,              // 96 + Hugo, Jade, Tom, Léa
-    likesNotifies: plan.aimeurs.length + YEUX.length - 1,  // Léa n'est pas prévenue de son like
     commentaires: plan.commentateurs.length + 2,           // + Hugo, Jade
     prevenusAnnulation: NB_FIGURANTS + YEUX.length - 1,    // tout le monde sauf l'organisatrice
   };
@@ -214,7 +211,7 @@ export function picParSeconde(instants) {
   return pic;
 }
 
-// Décalages d'un départ étalé sur une fenêtre (likes et commentaires « en
+// Décalages d'un départ étalé sur une fenêtre (commentaires « en
 // 10 s ») : déterministes pour une graine, bornés à la fenêtre.
 export function decalages(n, fenetreMs, graine = 1) {
   let x = (graine >>> 0) || 1;

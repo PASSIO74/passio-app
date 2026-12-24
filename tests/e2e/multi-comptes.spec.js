@@ -142,16 +142,8 @@ test.describe("messagerie entre 2 comptes réels", () => {
     }
   });
 
-  // Notifications cross-compte : A publie un post, B like + commente + suit,
-  // A doit recevoir 3 notifications (like, comment, follow). Valide le fix du
-  // 2026-06-17 : (a) findPostAnywhere → B peut interagir avec un vrai post de A ;
-  // (b) supaInsertNotif insère bien la notif chez A ; (c) A charge ses notifs
-  // (supaLoadNotifications, garanti) ; (d) best-effort : livraison realtime.
-  // Étendu le 2026-07-02 : réactions emoji/GIF portées par le POST (convention
-  // comment_id === post_id dans comment_interactions) — B réagit 😍 + GIF, A voit
-  // la pastille SANS recharger (realtime:comment_interactions →
-  // _applyCommentInteractionEvent, app-04) et la réaction survit au rechargement
-  // du fil (mappée par supaLoadPosts).
+  // Les commentaires texte et GIF passent par l'API du produit. Leurs notifications
+  // arrivent chez l'auteur avec le suivi, sans événement de popularité.
   test("interactions sur un post → l'auteur reçoit les notifications", async ({ browser }) => {
     test.setTimeout(180000);
     const t0 = Date.now();
@@ -212,9 +204,15 @@ test.describe("messagerie entre 2 comptes réels", () => {
         }
       }, [postId, uidA]);
 
-      // 3a. Like (likePost → supaInsertNotif "like")
-      await pageB.evaluate((pid) => likePost(pid, true), postId);
-      log("B a liké");
+      // La carte de B ouvre la discussion sans exposer de score.
+      const carte = await pageB.evaluate((pid) => {
+        const box = document.createElement('div');
+        box.innerHTML = renderPostHTML(findPostAnywhere(pid));
+        const bouton = box.querySelector('[data-cmtcount]');
+        return { texte: bouton && bouton.textContent.trim(), compteur: bouton && bouton.hasAttribute('data-n'),
+          coeur: !!box.querySelector('[data-action="like"], [data-likers], .cmt-react-chip') };
+      }, postId);
+      expect(carte).toEqual({ texte: "Répondre", compteur: false, coeur: false });
 
       // 3b. Commentaire (openComments ouvre le modal — interdit avant le fix —
       //     puis submitComment → supaAddComment + supaInsertNotif "comment")
@@ -237,12 +235,7 @@ test.describe("messagerie entre 2 comptes réels", () => {
       }, uidB);
       expect(followWritten, "ligne follows écrite en base (pas seulement la notif)").toBeGreaterThanOrEqual(1);
 
-      // 3d. Réactions emoji + GIF portées par le POST lui-même (2026-07-02) :
-      //     convention comment_id === post_id dans comment_interactions. B réagit
-      //     via les VRAIS handlers (addEmojiToPost/addGifToPost → supaCommentInteract).
-      //     Pré-requis côté A : le post doit être dans son état local pour que
-      //     _applyCommentInteractionEvent le retrouve via findPostAnywhere (comme
-      //     supaLoadPosts l'aurait mis au boot).
+      // Le post doit être connu de A pour que le commentaire GIF arrive en direct.
       await pageA.evaluate(([pid, aid]) => {
         state.supabasePosts = state.supabasePosts || [];
         if (!state.supabasePosts.find((p) => p.id === pid)) {
@@ -254,44 +247,25 @@ test.describe("messagerie entre 2 comptes réels", () => {
           });
         }
       }, [postId, uidA]);
-      // ⚠️ Depuis le 2026-07-07 : un GIF est posté comme un COMMENTAIRE (texte =
-      // URL, rendu en image), JAMAIS comme une réaction de la pastille. Seuls les
-      // emojis comptent dans les réactions. Le test suit ce comportement.
+      // Le GIF reste un commentaire, visible dans la discussion et persisté.
       const GIF_URL = "https://media.tenor.com/e2e-test/passio.gif";
-      await pageB.evaluate(([pid, gif]) => { addEmojiToPost(pid, "😍"); addGifToPost(pid, gif); }, [postId, GIF_URL]);
-      log("B a réagi 😍 + posté un GIF (commentaire) sur le post");
-
-      // ── A voit la réaction 😍 (comment_interactions) ET le commentaire GIF
-      //    (post_comments) SANS recharger — les deux par `user:<A>`, l'auteur de la
-      //    publication (poussée du serveur depuis le 2026-11-09, « 📴 » ; par le
-      //    canal realtime:db avant) ──
+      await pageB.evaluate(([pid, gif]) => addGifToPost(pid, gif), [postId, GIF_URL]);
       await pageA.waitForFunction(
         ([pid, buid, gif]) => {
           const p = findPostAnywhere(pid);
-          const rx = (p && p.reactions) || [];
           const cs = (p && p.comments) || [];
-          return rx.some((x) => x.type === "emoji_reaction" && x.text === "😍" && x.authorId === buid)
-              && cs.some((c) => c.authorId === buid && ((c.text || c.content || "").indexOf(gif) !== -1));
+          return cs.some((c) => c.authorId === buid && (c.text || c.content || '').includes(gif));
         },
         [postId, uidB, GIF_URL], { timeout: 20000 }
       );
-      // Pastille : 1 seule réaction comptée (l'emoji — le GIF est un commentaire).
-      const chipA = await pageA.evaluate((pid) => _postReactChipHtml(pid), postId);
-      expect(chipA, "pastille de réactions rendue chez A").toContain("cmt-react-chip");
-      expect(chipA, "pastille : 1 réaction emoji comptée chez A").toContain("<b>1</b>");
-      log("✅ realtime OK : A voit la réaction 😍 + le commentaire GIF sans recharger");
-
-      // ── Persistance : un fil (re)chargé depuis Supabase porte la réaction
-      //    (supaLoadPosts mappe comment_interactions où comment_id === post_id)
-      //    et le commentaire GIF (post_comments) ──
+      log('Le commentaire GIF est arrivé chez A sans recharger');
       const loadedPost = await loadFindWithRetry(pageA, "supaLoadPosts", postId, 20000);
       expect(loadedPost, "post rechargé depuis Supabase").toBeTruthy();
-      const loadedRx = loadedPost.reactions || [];
-      expect(loadedRx.some((x) => x.type === "emoji_reaction" && x.text === "😍" && x.authorId === uidB),
-        "réaction 😍 persistée et chargée par supaLoadPosts").toBe(true);
+      expect((loadedPost.comments || []).some((c) => c.authorId === uidB && (c.text || c.content || '').includes('[test notif auto]')),
+        'commentaire texte persisté et chargé par supaLoadPosts').toBe(true);
       expect((loadedPost.comments || []).some((c) => c.authorId === uidB && ((c.text || c.content || "").indexOf(GIF_URL) !== -1)),
         "commentaire GIF persisté et chargé par supaLoadPosts").toBe(true);
-      log("✅ réaction + commentaire GIF persistés (chargés par supaLoadPosts)");
+      log('Commentaires texte et GIF persistés');
 
       // supaInsertNotif est fire-and-forget : laisser les inserts atterrir.
       await pageB.waitForTimeout(2500);
@@ -321,9 +295,11 @@ test.describe("messagerie entre 2 comptes réels", () => {
       const fromB = notifs.every((n) => n.fromId === uidB);
       log("notifs chargées par A: " + JSON.stringify(notifs.map((n) => ({ k: n.kind, f: n.fromId }))));
       expect(notifs.length, "A a au moins 3 notifications").toBeGreaterThanOrEqual(3);
-      expect(kinds, "kinds attendus").toEqual(expect.arrayContaining(["like", "comment", "follow"]));
-      expect(fromB, "toutes les notifs viennent de B").toBe(true);
-      log("✅ notifications cross-compte validées (like + comment + follow)");
+      expect(kinds.filter((k) => k === 'comment')).toHaveLength(2);
+      expect(kinds).toContain('follow');
+      expect(kinds).not.toContain('like');
+      expect(kinds).not.toContain('reaction');
+      expect(fromB, 'toutes les notifications viennent de B').toBe(true);
 
       // ── 6. Nettoyage ──
       await cleanupNotifs(pageA, postId);
@@ -981,13 +957,8 @@ test.describe("messagerie entre 2 comptes réels", () => {
     }
   });
 
-  // Interactions réparées le 2026-07-22 : like d'un COMMENTAIRE et like/réaction
-  // d'un ÉVÉNEMENT. Les tests locaux (interactions.spec.js) prouvent le rendu ;
-  // eux seuls ne peuvent PAS prouver que l'écriture passe la RLS ni que l'autre
-  // compte la voit — c'est l'objet de ce test. Il couvre aussi la règle « UNE
-  // réaction emoji par personne » côté SERVEUR (remplacement = delete + insert) :
-  // en local elle n'est vérifiée que sur l'agrégat en mémoire.
-  test("like d'un commentaire et like/réaction d'un événement → cross-compte réel", async ({ browser }) => {
+  // Un deuxième compte vérifie la persistance, au-delà du rendu optimiste.
+  test("réponse à un commentaire et discussion d’une activité entre deux comptes", async ({ browser }) => {
     test.setTimeout(180000);
     const t0 = Date.now();
     const log = (m) => console.log(`[inter ${(((Date.now() - t0) / 1000) | 0)}s] ${m}`);
@@ -1008,6 +979,14 @@ test.describe("messagerie entre 2 comptes réels", () => {
       log("A=" + uidA + " B=" + uidB);
 
       // ── 1. A publie un post ET y laisse un commentaire ──────────────────────
+      // Ce scénario porte sur une publication publique, comme le test de la cloche.
+      await pageA.evaluate(async () => {
+        state.user.general = state.user.general || {};
+        state.user.general.isPrivate = false;
+        state.user.general.privacyChoisi = true;
+        saveState();
+        await supaUpsertProfile();
+      });
       postId = await pageA.evaluate(async () => {
         const id = "post_" + uid();
         const { error } = await supa.from("posts").insert([{
@@ -1027,10 +1006,7 @@ test.describe("messagerie entre 2 comptes réels", () => {
       expect(commentId, "commentaire d'A inséré").toBeTruthy();
       log("post + commentaire d'A: " + postId + " / " + commentId);
 
-      // ── 2. B like le COMMENTAIRE d'A via le vrai handler ────────────────────
-      // likeComment → supaCommentInteract(kind:"like"). Si la RLS refusait
-      // l'insert, l'UI locale de B afficherait quand même ❤️ (optimiste) : seul
-      // un second compte peut révéler que rien n'a été écrit.
+      // B répond au commentaire de A via le vrai champ de réponse.
       await pageB.evaluate(([pid, aid, cid]) => {
         state.supabasePosts = state.supabasePosts || [];
         state.supabasePosts.unshift({
@@ -1042,12 +1018,13 @@ test.describe("messagerie entre 2 comptes réels", () => {
         });
       }, [postId, uidA, commentId]);
 
-      await pageB.evaluate(([pid, cid]) => likeComment(pid, cid, null), [postId, commentId]);
-      log("B a liké le commentaire d'A");
+      const texteB = 'On essaie ensemble samedi ? [test auto]';
+      await pageB.evaluate((pid) => openComments(pid), postId);
+      await pageB.evaluate(([pid, cid]) => replyToComment(pid, cid, "Alice"), [postId, commentId]);
+      await pageB.locator("#reply-input-" + commentId).fill(texteB);
+      await pageB.evaluate(([pid, cid]) => _submitReply(pid + "|" + cid), [postId, commentId]);
 
-      // A recharge les interactions : le like doit être EN BASE et attribué à B.
-      // supaLoadCommentInteractions renvoie un AGRÉGAT par commentaire
-      // ({ likes, likedBy[], replies[] }), pas les lignes brutes.
+      // A relit les interactions, avec l'identité de la personne qui a répondu.
       const cmtAgg = await (async () => {
         const start = Date.now();
         while (Date.now() - start < 20000) {
@@ -1055,15 +1032,13 @@ test.describe("messagerie entre 2 comptes réels", () => {
             const m = await supaLoadCommentInteractions([cid]);
             return (m && m[cid]) ? m[cid] : null;
           }, commentId);
-          if (d && d.likes) return d;
+          if (d && d.replies && d.replies.some((x) => x.authorId === uidB && x.text === texteB)) return d;
           await pageA.waitForTimeout(1500);
         }
         return null;
       })();
       expect(cmtAgg, "interactions du commentaire lisibles par A").toBeTruthy();
-      expect(cmtAgg.likes, "le like de commentaire est écrit en base (RLS OK)").toBeGreaterThanOrEqual(1);
-      expect(cmtAgg.likedBy, "le like est attribué à B").toContain(uidB);
-      log("✅ like de commentaire visible par A (likes=" + cmtAgg.likes + ")");
+      expect(cmtAgg.replies.filter((x) => x.authorId === uidB && x.text === texteB)).toHaveLength(1);
 
       // Et A le voit remonter dans SON modèle via l'hydratation normale.
       const hydrated = await pageA.evaluate(async ([pid, aid, cid]) => {
@@ -1072,15 +1047,11 @@ test.describe("messagerie entre 2 comptes réels", () => {
           comments: [{ id: cid, authorId: aid, text: "Commentaire d'Alice [test auto]", createdAt: Date.now(), likes: 0, likedBy: [], replies: [] }],
         };
         await hydrateCommentInteractions(post);
-        return post.comments[0].likes || 0;
+        return post.comments[0].replies;
       }, [postId, uidA, commentId]);
-      expect(hydrated, "hydrateCommentInteractions remonte le like de B chez A").toBeGreaterThanOrEqual(1);
-      log("✅ compteur de like du commentaire hydraté chez A: " + hydrated);
+      expect(hydrated).toEqual(expect.arrayContaining([expect.objectContaining({ authorId: uidB, text: texteB })]));
 
-      // ── 3. A crée un événement, B le like puis y réagit ─────────────────────
-      // Insert direct (même schéma que le test « rejoindre l'événement d'un
-      // autre ») : supaPublishEvent applique des règles de formulaire qui ne nous
-      // intéressent pas ici — on veut seulement une ligne events valide à liker.
+      // A propose une activité. B lui pose une question sur le rendez-vous.
       eventId = await pageA.evaluate(async () => {
         const id = "evt_" + uid();
         const { error } = await supa.from("events").insert({
@@ -1094,39 +1065,16 @@ test.describe("messagerie entre 2 comptes réels", () => {
       expect(eventId, "événement d'A publié").toBeTruthy();
       log("événement d'A: " + eventId);
 
-      // B like l'événement (toggleEventLike → supaSetEventLike/event_reactions).
-      await pageB.evaluate((eid) => toggleEventLike(eid, null), eventId);
-      // Puis B réagit 🔥, PUIS remplace par 🎉 : côté serveur il ne doit rester
-      // qu'UNE réaction non-❤️ de B (l'ancienne doit avoir été supprimée).
-      await pageB.evaluate((eid) => _setEventReaction(eid, "🔥"), eventId);
-      await pageB.waitForTimeout(800);
-      await pageB.evaluate((eid) => _setEventReaction(eid, "🎉"), eventId);
-      await pageB.waitForTimeout(1500);
-      log("B a liké + réagi 🔥 puis 🎉 sur l'événement d'A");
-
-      // A relit les réactions depuis Supabase.
-      const evAgg = await (async () => {
-        const start = Date.now();
-        while (Date.now() - start < 20000) {
-          const d = await pageA.evaluate(async (eid) => {
-            const r = await supaLoadEventReactions([eid]);
-            return (r && r[eid]) ? r[eid] : null;
-          }, eventId);
-          if (d && d.likes) return d;
-          await pageA.waitForTimeout(1500);
-        }
-        return null;
-      })();
-      expect(evAgg, "réactions de l'événement lisibles par A").toBeTruthy();
-      expect(evAgg.likes, "le ❤️ de B est compté chez A").toBeGreaterThanOrEqual(1);
-      log("✅ like d'événement cross-compte: " + JSON.stringify(evAgg.emojiCounts || {}));
-
-      // Détail par utilisateur : B ne doit avoir QUE ❤️ (le like) + 🎉, jamais 🔥.
-      const detail = await pageA.evaluate(async (eid) => await supaLoadEventReactionDetail(eid), eventId);
-      const fromB = (detail || []).filter((r) => r.userId === uidB).map((r) => r.emoji).sort();
-      expect(fromB, "B n'a laissé qu'une réaction emoji, la dernière (🎉)").toEqual(expect.arrayContaining(["🎉"]));
-      expect(fromB.includes("🔥"), "la réaction 🔥 remplacée a bien été SUPPRIMÉE en base").toBe(false);
-      log("✅ règle « 1 réaction par personne » vérifiée en base: " + JSON.stringify(fromB));
+      const question = 'Est-ce que je peux apporter ma guitare ? [test auto]';
+      const eventCommentId = await pageB.evaluate(([eid, texte]) => supaAddEventComment(eid, texte), [eventId, question]);
+      expect(eventCommentId).toBeTruthy();
+      const retours = await pageA.evaluate((eid) => supaLoadEventComments(eid), eventId);
+      expect(retours).toEqual(expect.arrayContaining([expect.objectContaining({ id: eventCommentId, authorId: uidB, text: question })]));
+      const reactions = await pageA.evaluate(async (eid) => {
+        const { data, error } = await supa.from("event_reactions").select("user_id").eq("event_id", eid);
+        return error ? null : data;
+      }, eventId);
+      expect(reactions).toEqual([]);
 
       // ── 4. Nettoyage ───────────────────────────────────────────────────────
       // B d'abord (ses lignes référencent le post/l'événement d'A), puis A.
@@ -1137,6 +1085,7 @@ test.describe("messagerie entre 2 comptes réels", () => {
       // du profil échouait en 409 (FK posts_author_id_fkey). On fait donc UNE
       // seule passe, tout supprimer avant le profil.
       await pageB.evaluate(async (eid) => {
+        try { await supa.from("event_comments").delete().eq("event_id", eid).eq("author_id", MY_UID); } catch (e) {}
         try { await supa.from("event_reactions").delete().eq("user_id", MY_UID); } catch (e) {}
         try { await supa.from("comment_interactions").delete().eq("user_id", MY_UID); } catch (e) {}
         try { await supa.from("event_attendees").delete().eq("user_id", MY_UID); } catch (e) {}

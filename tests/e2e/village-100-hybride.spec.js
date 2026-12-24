@@ -18,8 +18,8 @@
 // Le scénario central, « l'activité populaire » : 20 places, 100 personnes ;
 // 30 cliquent à la même seconde pour les 3 dernières ; 80 en liste d'attente ;
 // 10 désistements → promotions en cascade, dans l'ordre, notifiées une fois ;
-// le volume de notifications chez l'organisatrice ; un post qui reçoit 100
-// j'aime et 50 commentaires en 10 s ; l'annulation, 99 personnes prévenues
+// le volume de notifications chez l'organisatrice ; un post qui reçoit
+// 50 commentaires en 10 s ; l'annulation, 99 personnes prévenues
 // (p50/p95). Et les murs : connexions temps réel, débits, 429.
 //
 // Mêmes niveaux que le village : EXIGÉ (contrat écrit — rouge s'il échoue) et
@@ -511,9 +511,9 @@ test.describe("Le village à 100 — hybride navigateurs + figurants API", () =>
         return { ok: !j.spam, detail: `${notifsLea.length} notifications sur l'activité en ~${dureeMin} min (dont ${joins.length} « demande à participer ») ; ${ecranLea.recusDirect} arrivées en direct ; cloche : ${ecranLea.nonLues} non lues, ${ecranLea.lignes.length} lignes affichées${j.regroupe ? " (regroupées)" : " (une par notification)"} ; 1re ligne : « ${ecranLea.lignes[0] || ""} »` };
       }, { exige: false });
 
-      // ═══ ACTE 2 — LE POST POPULAIRE ═══════════════════════════════════════
-      acteCourant = "2 · Le post populaire (100 j'aime, 50 commentaires en 10 s)";
-      log("── ACTE 2 : le post populaire ──");
+      // ═══ ACTE 2 — LA DISCUSSION ═══════════════════════════════════════════
+      acteCourant = "2 · La discussion (50 commentaires en 10 s)";
+      log("── ACTE 2 : la discussion ──");
       // Les témoins suivent Léa par le VRAI bouton « Suivre » de son profil :
       // sans cela leur fil, filtré sur leur passion et leurs abonnements,
       // n'affiche pas son post et l'écran n'a rien à montrer (séance 3).
@@ -544,62 +544,51 @@ test.describe("Le village à 100 — hybride navigateurs + figurants API", () =>
       for (const i of [LEA, HUGO, JADE, TOM]) await attendre(() => chargerPost(i, post), { delai: 15000, pas: 1500 });
       for (const i of [HUGO, JADE, TOM]) await ev(i, () => { goTo("feed"); try { renderFeed(); } catch (e) {} });
 
-      const offLikes = L.decalages(plan.aimeurs.length, 10000, 20261122);
       const offComs = L.decalages(plan.commentateurs.length, 10000, 1122);
       const tRafale = Date.now() + 2500;
-      log("la rafale : 100 j'aime et 50 commentaires en 10 s…");
-      const geste = (i, gestes) => ev(i, async ({ id, t, gestes }) => {
-        for (const g of gestes) {
-          await new Promise((r) => setTimeout(r, Math.max(0, t + g.a - Date.now())));
-          if (g.quoi === "like") likePost(id, true);
-          else {
-            openComments(id);
-            await new Promise((r) => setTimeout(r, 400));
-            const champ = document.querySelector("#newComment");
-            if (champ) { champ.value = g.texte; submitComment(id); }
-            await new Promise((r) => setTimeout(r, 300));
-            try { closeModal(); } catch (e) {}
-          }
-        }
-        return true;
-      }, { id: post, t: tRafale, gestes });
-      const [likes, coms] = await Promise.all([
-        Promise.all(plan.aimeurs.map(async (k, j) => { await pause(tRafale + offLikes[j] - Date.now()); return foule.aimer(fig(k), post, uids[LEA]); })),
+      log("la rafale : 50 commentaires en 10 s…");
+      const commenter = (i, decalage, texte) => ev(i, async ({ id, t, texte }) => {
+        await new Promise((r) => setTimeout(r, Math.max(0, t - Date.now())));
+        openComments(id);
+        await new Promise((r) => setTimeout(r, 400));
+        const champ = document.querySelector("#newComment");
+        if (champ) { champ.value = texte; submitComment(id); }
+        await new Promise((r) => setTimeout(r, 300));
+        try { closeModal(); } catch (e) {}
+      }, { id: post, t: tRafale + decalage, texte });
+      const [coms] = await Promise.all([
         Promise.all(plan.commentateurs.map(async (k, j) => { await pause(tRafale + offComs[j] - Date.now()); return foule.commenter(fig(k), post, uids[LEA], `Super soirée, merci ! #${k + 1} [village100]`); })),
-        geste(HUGO, [{ quoi: "like", a: 1000 }, { quoi: "com", a: 2000, texte: "Le son était parfait 🔊 [village100]" }]),
-        geste(JADE, [{ quoi: "like", a: 3000 }, { quoi: "com", a: 6000, texte: "Vivement la prochaine ! [village100]" }]),
-        geste(TOM, [{ quoi: "like", a: 5000 }]),
-        geste(LEA, [{ quoi: "like", a: 7000 }]),
+        commenter(HUGO, 2000, "Le son était parfait 🔊 [village100]"),
+        commenter(JADE, 6000, "Vivement la prochaine ! [village100]"),
       ]);
       const tFinRafale = Date.now();
-      const familleRafale = new Set(["like", "commentaire", "notif_like", "notif_comment"]);
+      const familleRafale = new Set(["commentaire", "notif_comment"]);
       const mesRafale = foule.mesures.filter((m) => familleRafale.has(m.famille) && m.t >= tRafale - 100);
-      rapport.latences["rafale : écriture d'un j'aime"] = L.latences(likes.map((x) => x.ms));
       rapport.latences["rafale : écriture d'un commentaire"] = L.latences(coms.map((x) => x.ms));
       rapport.murs["Débit d'écriture atteint (rafale du post)"] = `${mesRafale.length} écritures de figurants en ${Math.round((Math.max(...mesRafale.map((m) => m.t)) - tRafale) / 100) / 10} s, pic ${L.picParSeconde(mesRafale.map((m) => m.t))}/s ; 429 : ${mesRafale.filter((m) => m.status === 429).length}`;
 
       const lireLikes = () => lire("post_likes", `select=user_id&post_id=eq.${post}`);
       const lireComs = () => lire("post_comments", `select=author_id&post_id=eq.${post}`);
-      await verifier("P1", `${A.likes} j'aime → exactement ${A.likes} lignes, une par personne`, async () => {
-        const r = await attendre(async () => { const x = await lireLikes(); return x.length >= A.likes ? x : null; }, { delai: 20000 }) || await lireLikes();
-        const refus = likes.filter((x) => x.like !== 201 && x.like !== 409).map((x) => x.like);
-        return { ok: r.length === A.likes && new Set(r.map((x) => x.user_id)).size === A.likes, detail: `${r.length} lignes${refus.length ? ` ; refus figurants : ${JSON.stringify(refus.slice(0, 5))} ${likes.find((x) => x.detail) ? likes.find((x) => x.detail).detail : ""}` : ""}` };
+      await verifier("P1", "La rafale n’a créé aucun like", async () => {
+        const r = await lireLikes();
+        return { ok: r.length === 0, detail: r.length + ' lignes' };
       });
       await verifier("P2", `${A.commentaires} commentaires → exactement ${A.commentaires} lignes, ni perte ni doublon`, async () => {
         const r = await attendre(async () => { const x = await lireComs(); return x.length >= A.commentaires ? x : null; }, { delai: 25000 }) || await lireComs();
         const refus = coms.filter((x) => x.commentaire !== 201);
         return { ok: r.length === A.commentaires && new Set(r.map((x) => x.author_id)).size === A.commentaires, detail: `${r.length} lignes${refus.length ? ` ; refus figurants : ${refus.length} (${refus[0].commentaire} ${refus[0].detail})` : ""}` };
       });
-      await verifier("P3", "les compteurs du fil (`fil_compteurs`, lus par Léa) disent 100 et 50", async () => {
+      await verifier("P3", "Le total interne des commentaires reste exact, les likes restent à zéro", async () => {
         const c = await ev(LEA, async (id) => { const { data, error } = await supa.rpc("fil_compteurs", { _post_ids: [id] }); return error ? { e: error.code } : (data || [])[0]; }, post);
-        return { ok: !!c && c.likes === A.likes && c.commentaires === A.commentaires, detail: c && c.e ? `erreur ${c.e}` : `likes ${c && c.likes}, commentaires ${c && c.commentaires}` };
+        return { ok: !!c && c.likes === 0 && c.commentaires === A.commentaires, detail: c && c.e ? `erreur ${c.e}` : `likes ${c && c.likes}, commentaires ${c && c.commentaires}` };
       });
-      await verifier("P4", `Léa reçoit ${A.likesNotifies} notifications de j'aime et ${A.commentaires} de commentaire, sans doublon`, async () => {
+      await verifier("P4", "Léa reçoit uniquement les notifications de commentaires, sans doublon", async () => {
         const lireN = () => lire("notifications", `select=from_id,kind,user_id,ref_id&user_id=eq.${uids[LEA]}&ref_id=eq.${post}`);
-        const r = await attendre(async () => { const x = await lireN(); return x.filter((n) => n.kind === "like").length >= A.likesNotifies && x.filter((n) => n.kind === "comment").length >= A.commentaires ? x : null; }, { delai: 20000 }) || await lireN();
+        const r = await attendre(async () => { const x = await lireN(); return x.filter((n) => n.kind === "comment").length >= A.commentaires ? x : null; }, { delai: 20000 }) || await lireN();
         const d = L.doublonsNotifs(r);
-        const lk = r.filter((n) => n.kind === "like").length, cm = r.filter((n) => n.kind === "comment").length;
-        return { ok: lk === A.likesNotifies && cm === A.commentaires && d.doublons === 0, detail: `like ${lk}, comment ${cm}, doublons ${d.doublons}` };
+        const cm = r.filter((n) => n.kind === 'comment').length;
+        return { ok: r.length === A.commentaires && cm === A.commentaires && d.doublons === 0,
+          detail: r.length + ' notifications, ' + cm + ' commentaires, ' + d.doublons + ' doublons' };
       });
       // Le direct chez les témoins : jusqu'à 120 s après la rafale.
       const temoins = await Promise.all([HUGO, JADE, TOM].map(async (i) => {
@@ -609,22 +598,22 @@ test.describe("Le village à 100 — hybride navigateurs + figurants API", () =>
           dernier = await ev(i, (id) => {
             const p = findPostAnywhere(id);
             const cmt = document.querySelector(`[data-cmtcount="${CSS.escape(id)}"]`);
-            const like = cmt && cmt.closest(".post-actions") ? cmt.closest(".post-actions").querySelector('[data-action="like"]') : null;
-            const n = (el) => { const m = el && /(\d+)/.exec(el.innerText || ""); return m ? Number(m[1]) : null; };
-            return { likes: p ? p.likes || 0 : null, coms: p ? nbCommentairesPost(p) : null, ecranLikes: n(like), ecranComs: n(cmt) };
+            const repondre = !!(cmt && cmt.getClientRects().length && cmt.textContent.trim() === 'Répondre'
+              && !cmt.hasAttribute('data-n') && !cmt.closest('.post-actions').querySelector('[data-action="like"], .cmt-react-chip'));
+            return { coms: p ? nbCommentairesPost(p) : null, repondre };
           }, post).catch(() => dernier);
-          if (vu == null && dernier && dernier.likes >= A.likes && dernier.coms >= A.commentaires) vu = Date.now() - tFinRafale;
-          if (vuEcran == null && dernier && dernier.ecranLikes >= A.likes && dernier.ecranComs >= A.commentaires) vuEcran = Date.now() - tFinRafale;
+          if (vu == null && dernier && dernier.coms >= A.commentaires) vu = Date.now() - tFinRafale;
+          if (vuEcran == null && vu != null && dernier.repondre) vuEcran = Date.now() - tFinRafale;
           if (vu != null && vuEcran != null) break;
           await pause(1000);
         }
         return { i, vu, vuEcran, dernier };
       }));
-      rapport.latences["direct : 100 j'aime et 50 commentaires connus de l'app d'un témoin (après la rafale)"] = L.latences(temoins.filter((t) => t.vu != null).map((t) => t.vu));
-      rapport.latences["direct : 100 j'aime et 50 commentaires AFFICHÉS sur la carte d'un témoin"] = L.latences(temoins.filter((t) => t.vuEcran != null).map((t) => t.vuEcran));
-      await verifier("P5", "sans recharger, les témoins (Hugo, Jade, Tom) voient 100 j'aime et 50 commentaires en moins de 2 min", async () => {
+      rapport.latences["direct : 50 commentaires connus de l’app du témoin"] = L.latences(temoins.filter((t) => t.vu != null).map((t) => t.vu));
+      rapport.latences["direct : discussion à jour et accessible sans score sur le fil"] = L.latences(temoins.filter((t) => t.vuEcran != null).map((t) => t.vuEcran));
+      await verifier("P5", "Sans recharger, les témoins peuvent répondre après les 50 commentaires sans voir de score", async () => {
         const ok = temoins.every((t) => t.vu != null && t.vuEcran != null);
-        return { ok, detail: `abonnés à Léa par le bouton : ${suivis.join(", ") || "aucun"} ; ` + temoins.map((t) => `${nom(t.i)} : ${t.vu != null ? Math.round(t.vu / 1000) + " s" : "pas atteint"} (écran ${t.vuEcran != null ? "en " + Math.round(t.vuEcran / 1000) + " s" : "jamais"} ; mémoire ${t.dernier ? t.dernier.likes : "?"}/${t.dernier ? t.dernier.coms : "?"}, écran ${t.dernier && t.dernier.ecranLikes != null ? t.dernier.ecranLikes : "carte absente"}/${t.dernier && t.dernier.ecranComs != null ? t.dernier.ecranComs : "carte absente"})`).join(" ; ") };
+        return { ok, detail: "abonnés à Léa : " + suivis.join(", ") + " ; " + temoins.map((t) => nom(t.i) + " : " + JSON.stringify(t.dernier)).join(" ; ") };
       }, { exige: false });
       await capturer("P5-fil", [HUGO, JADE, TOM]);
       await verifier("P6", "Léa voit arriver commentaires et notifications en direct (topic `user:<uid>`)", async () => {
@@ -633,7 +622,7 @@ test.describe("Le village à 100 — hybride navigateurs + figurants API", () =>
           notifs: (window.__v100.notifs || []).filter((n) => n.ref === id).length,
           memoire: findPostAnywhere(id) ? nbCommentairesPost(findPostAnywhere(id)) : null,
         }), post);
-        return { ok: d.coms >= A.commentaires && d.notifs >= A.likesNotifies + A.commentaires, detail: `${d.coms}/${A.commentaires} commentaires et ${d.notifs}/${A.likesNotifies + A.commentaires} notifications reçus en direct ; compteur en mémoire ${d.memoire}` };
+        return { ok: d.coms >= A.commentaires && d.notifs >= A.commentaires, detail: `${d.coms}/${A.commentaires} commentaires et ${d.notifs}/${A.commentaires} notifications reçus en direct ; compteur en mémoire ${d.memoire}` };
       }, { exige: false });
 
       // ═══ ACTE 3 — L'ANNULATION ════════════════════════════════════════════
