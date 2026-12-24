@@ -169,12 +169,17 @@ test.describe("AUDIT D — navigation et cohérence", () => {
     const page2 = await context.newPage();
     await sansDonneesDistantes(page2);
     await page2.goto("/index.html");
-    await page2.waitForFunction(() => document.querySelector("#screen-feed.active"), null, { timeout: 20000 });
+    // Au démarrage, les lectures différées des suivis et des inscriptions
+    // arment une sauvegarde après deux secondes. Un rechargement pendant
+    // cette sauvegarde ferait écrire la copie de l’onglet 2 sur celle du 1.
+    await page2.waitForFunction(() => window._supaInitTerminee && document.querySelector("#screen-feed.active"), null, { timeout: 20000 });
     await page2.waitForTimeout(2500);
+    await page2.waitForFunction(() => !_saveStateTimer, null, { timeout: 10000 });
     await page.evaluate(() => { state.user.general.bio = "Ma passion, le dessin"; saveState(); });
     await expect.poll(() => page2.evaluate(() => JSON.parse(localStorage.getItem("passio_mvp_state_v1")).user.general.bio)).toBe("Ma passion, le dessin");
+    expect(await page2.evaluate(() => state.user.general.bio)).not.toBe("Ma passion, le dessin");
     await page2.reload();
     await expect.poll(() => page2.evaluate(() => state.user.general.bio)).toBe("Ma passion, le dessin");
     await page2.close();
-});
+  });
 });
