@@ -1243,9 +1243,11 @@ vert ; de 300, 600 ou 1 500 ms : rouge à chaque fois. L'app n'est pas en cause.
 `state.seed.posts = []`), invalident `_feedDomSig`, et laissent `goTo("feed")` peindre. Le premier
 provoque en plus un repeint avant de cliquer : l'ancien montage y rougit à coup sûr.
 
-**Survivants, mesurés** (même test, 2 s d'attente après la pose) : `verifierCarteRelue`
+**Survivants, mesurés** (même test, attente de 2 à 6 s après la pose ; le délai dépend de la machine) : `verifierCarteRelue`
 (`feed-activite-relue.spec.js`) perdait sa carte dans ses trois tests — corrigé. La republication hors
 page du même fichier (elle vide `state.seed.posts`) et « Fil et détail »
-(`capacite-medias-publics.spec.js`) la gardent — laissés tels quels.
+(`capacite-medias-publics.spec.js`) la gardent — laissés tels quels. **Non mesurés** :
+`fil-plein-ecran.spec.js` et `contenu-sans-bordure.spec.js` insèrent aussi des cartes à la main
+(`insertAdjacentHTML`) ; s'ils rougissent au hasard, commencer par là.
 
 **Règle.** Un test ne pose pas `#feedList` à la main : il pose ses données et laisse le fil peindre.

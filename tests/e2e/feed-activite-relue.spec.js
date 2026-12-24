@@ -131,7 +131,8 @@ async function verifierCarteRelue(page) {
     const posts = await supaLoadPosts(0);
     // Le fil peint lui-même la carte (2026-12-24) : écrite à la main dans `#feedList`, elle disparaissait
     // au repeint différé que déclenchent les exemples dont l'activité vient d'être vidée ci-dessus
-    // (mesuré : absente 2 s après la pose, 3 tests sur 3). Fiche : docs/journal/passions-fil.md.
+    // (mesuré : absente quelques secondes après la pose, dans les 3 tests). Fiche : docs/journal/passions-fil.md.
+    // ⚠️ La date d'ACTIVITE est passée : la carte se voit parce que l'activité reste INCONNUE de l'appareil.
     state.seed.posts = []; state.userPosts = []; state.supabasePosts = posts;
     window._feedDomSig = null;
     goTo("feed");
