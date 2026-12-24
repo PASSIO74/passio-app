@@ -26,8 +26,6 @@ const GENRES_PROUVES = new Set(["like", "comment", "event_join", "event_comment"
 
 // fichier, genre, motif qui doit apparaître dans les 20 lignes AVANT l'appel (le verdict).
 const SITES_CONNUS = [
-  { fichier: "app-03-posts-vlogs.js", genre: "like", preuve: /if \(res && res\.ok\)/ },                    // j'aime de publication
-  { fichier: "app-07-ia-explore-irl.js", genre: "like", preuve: /supaSetEventLike\(id, voulu\)\)\.then/ },  // PARC-01
   // La ligne event_join vient du serveur ; le client déclenche uniquement sa push.
   { fichier: "app-07-ia-explore-irl.js", genre: "event_join", appel: "_pousserPushNotif", preuve: /rsvpOk === true && rsvp === "going"/ },
   { fichier: "app-07-ia-explore-irl.js", genre: "event_comment", preuve: /if \(realId && ev/ },

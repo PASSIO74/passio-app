@@ -21,7 +21,7 @@
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
 
-const CHARGE = '<img src=x onerror="window.__XSS_NOTIF=true">Léa a aimé';
+const CHARGE = '<img src=x onerror="window.__XSS_NOTIF=true">Léa a commenté';
 
 async function poserEtOuvrir(page, notif) {
   return page.evaluate(async (n) => {
@@ -45,20 +45,20 @@ test.describe("le texte d'une notification", () => {
   test("venu de Supabase est ÉCHAPPÉ : aucune balise, aucun script", async ({ page }) => {
     await bootOnboarded(page);
     const r = await poserEtOuvrir(page, {
-      id: "n_xss", kind: "like", fromId: "u_autre", text: CHARGE,
+      id: "n_xss", kind: "comment", fromId: "u_autre", text: CHARGE,
       emoji: "❤️", createdAt: Date.now(), unread: true, fromSupabase: true,
     });
 
     expect(r.script_execute, "aucun script ne doit s'exécuter").toBe(false);
     expect(r.balise_injectee, "aucune balise ne doit être créée").toBe(false);
     // Garde anti-creux : le texte doit être AFFICHÉ, pas simplement absent.
-    expect(r.texte_affiche).toContain("Léa a aimé");
+    expect(r.texte_affiche).toContain("Léa a commenté");
   });
 
   // ⚠️ CROISEMENT DE DEUX CORRECTIFS (2026-08-29). #202 neutralise les chevrons
   // au POINT D'ENTRÉE (`mergeSupaNotifs`), celui-ci désinfecte au RENDU. Avec un
   // `escapeHtml` au rendu, le texte passait DEUX fois : mesuré sur `main`, une
-  // notification distante s'affichait « Ben&#39;j a aimé ton post &lt;img … &gt; ».
+  // notification distante s'affichait « Ben&#39;j a commenté ton post &lt;img … &gt; ».
   // Le nom est déjà échappé par l'émetteur — `supaInsertNotif` fait
   // `escapeHtml(prof.name || "Quelqu'un")` — donc le repli par défaut montrait
   // « Quelqu&#39;un » à tout le monde. Le désinfectant du rendu est donc la même
@@ -69,9 +69,9 @@ test.describe("le texte d'une notification", () => {
       window.__XSS_NOTIF = false;
       state.notifications = [];
       mergeSupaNotifs([{
-        id: "n_double", kind: "like", fromId: "u_autre", fromSupabase: true,
+        id: "n_double", kind: "comment", fromId: "u_autre", fromSupabase: true,
         // Ce que compose réellement `supaInsertNotif` : le nom est DÉJÀ échappé.
-        text: 'Quelqu&#39;un a aimé ton post <img src=x onerror="window.__XSS_NOTIF=true">',
+        text: 'Quelqu&#39;un a commenté ton post <img src=x onerror="window.__XSS_NOTIF=true">',
         emoji: "❤️", createdAt: Date.now(), unread: true,
       }]);
       openNotifications();
@@ -88,7 +88,7 @@ test.describe("le texte d'une notification", () => {
     expect(r.script).toBe(false);
     expect(r.balise).toBe(false);
     // Et lisible : l'apostrophe est une apostrophe, pas une entité affichée.
-    expect(r.texte).toContain("Quelqu'un a aimé");
+    expect(r.texte).toContain("Quelqu'un a commenté");
     expect(r.texte, "aucune entité ne doit être visible à l'écran").not.toMatch(/&(amp|#39|lt|gt|quot);/);
   });
 

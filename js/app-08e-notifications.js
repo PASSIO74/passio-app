@@ -1,10 +1,16 @@
 // ======== NOTIFICATIONS ========
+// Les anciens clients peuvent encore remonter ces lignes. Filtrer leur genre,
+// jamais le texte d'un commentaire ni celui d'une conversation privée.
+function _notifReactionRetiree(kind) {
+  return kind === "like" || kind === "reaction";
+}
+
 // Les messages d'une conversation ne font qu'UNE ligne dans la cloche
 // (`_regrouperNotifs`) : ils ne comptent qu'une fois à sa pastille (2026-12-21).
 function unreadCount() {
   var convs = {};
   return (state.notifications || []).filter(function (n) {
-    if (!n || !n.unread) return false;
+    if (!n || !n.unread || _notifReactionRetiree(n.kind)) return false;
     if (n.kind !== "message" || !n.refId) return true;
     if (convs[n.refId]) return false;
     convs[n.refId] = 1;
@@ -16,7 +22,7 @@ function unreadCount() {
 // de l'application — son non-lu de messagerie ET sa notification de cloche.
 // Le total ne prend, côté cloche, que ce qui n'est pas un message.
 function _notifsNonLuesHorsMessages() {
-  return (state.notifications || []).filter(function (n) { return n && n.unread && n.kind !== "message"; }).length;
+  return (state.notifications || []).filter(function (n) { return n && n.unread && n.kind !== "message" && !_notifReactionRetiree(n.kind); }).length;
 }
 
 function renderBell() {
@@ -174,22 +180,9 @@ function _notifTexteHtml(n) {
 // 2026-11-13 (Benjamin) : les passions de l'émetteur ne s'affichent plus sous
 // le texte d'une notification (« trop chargé »). _notifIdentiteHtml est retirée.
 
-// LOT-26 (audit UX/UI du 2026-11-10, TRA-C14) : une publication qui plaît
-// noyait le reste — une ligne par j'aime. Les j'aime (et les réactions) d'une
-// même cible sont regroupés en UNE ligne, à la place de la plus récente :
-// « Léa, Malik et 3 autres ont aimé ta publication ». Toucher la ligne ouvre la
-// cible, comme avant ; elle est non lue si l'une des notifications l'est.
-var _NOTIF_REGROUPABLES = { like: "ont aimé ta publication", reaction: "ont réagi à ta publication" };
-// ⚠️ UN J'AIME D'ACTIVITÉ N'EST PAS UN J'AIME DE PUBLICATION (2026-11-27, sujet 133).
-// La base n'a pas de genre dédié : le j'aime et la réaction d'une ACTIVITÉ
-// arrivent en `like` / `reaction` avec ref = l'activité (« a aimé ton
-// événement »). La cloche les jugeait comme des publications : « Publication
-// introuvable ici », fiche jamais ouverte, regroupés en « ont aimé ta
-// publication ». Vrai quand la cible n'est pas une publication connue mais une
-// activité connue, ou que le texte serveur parle de « ton événement / activité ».
-var _NOTIF_REGROUPABLES_ACTIVITE = { like: "ont aimé ton activité", reaction: "ont réagi à ton activité" };
+// Un commentaire peut viser une activité même si son genre est « comment ».
 function _notifViseActivite(n) {
-  if (!n || !n.refId || ["like", "comment", "reaction"].indexOf(n.kind) < 0) return false;
+  if (!n || !n.refId || n.kind !== "comment") return false;
   try {
     if (typeof findPostAnywhere === "function" && findPostAnywhere(n.refId)) return false;
     if (typeof _findCanonicalEvent === "function" && _findCanonicalEvent(n.refId)) return true;
@@ -223,7 +216,8 @@ function _texteMessagesGroupes(x, noms) {
 function _regrouperNotifs(notifs) {
   var groupes = {}, sortie = [];
   (notifs || []).forEach(function (n) {
-    if (!n || !(_NOTIF_REGROUPABLES[n.kind] || n.kind === "message") || !n.refId) { sortie.push(n); return; }
+    if (!n || _notifReactionRetiree(n.kind)) return;
+    if (n.kind !== "message" || !n.refId) { sortie.push(n); return; }
     var cle = n.kind + "|" + n.refId;
     if (!groupes[cle]) { groupes[cle] = { tete: n, membres: [n] }; sortie.push(groupes[cle]); }
     else groupes[cle].membres.push(n);
@@ -239,16 +233,9 @@ function _regrouperNotifs(notifs) {
       var u = (typeof userById === "function" && id) ? userById(id) : null;
       noms.push((u && u.name) || "Quelqu'un");
     });
-    var reste = noms.length - 2;
-    var qui = noms.length === 1 ? "<b>" + escapeHtml(noms[0]) + "</b>"
-      : noms.length === 2 ? "<b>" + escapeHtml(noms[0]) + "</b> et <b>" + escapeHtml(noms[1]) + "</b>"
-      : "<b>" + escapeHtml(noms[0]) + "</b>, <b>" + escapeHtml(noms[1]) + "</b> et " + reste + " autre" + (reste > 1 ? "s" : "");
-    var _libelles = _notifViseActivite(x.tete) ? _NOTIF_REGROUPABLES_ACTIVITE : _NOTIF_REGROUPABLES;
-    var verbe = x.tete.kind === "message" ? ""
-      : noms.length === 1 ? _libelles[x.tete.kind].replace(/^ont /, "a ") : _libelles[x.tete.kind];
     return Object.assign({}, x.tete, {
       unread: x.membres.some(function (m) { return m.unread; }),
-      _texteGroupe: x.tete.kind === "message" ? _texteMessagesGroupes(x, noms) : qui + " " + verbe,
+      _texteGroupe: _texteMessagesGroupes(x, noms),
       _ids: x.membres.map(function (m) { return m.id; }),
     });
   });
@@ -275,7 +262,7 @@ function _notifListHtml(notifs) {
 }
 
 // PHOTO DE L'ÉMETTEUR (2026-12-16, demande de Benjamin) : une notification qui
-// vient d'une PERSONNE (j'aime, commentaire, abonnement, message, activité…)
+// vient d'une PERSONNE (commentaire, abonnement, message, activité…)
 // montre sa photo de profil, l'emoji du type passant en pastille dans le coin.
 // Une notification sans personne (rappel, suggestion d'activités — `fromId`
 // absent, « me », « system » ou mon propre compte) garde sa tuile emoji.
@@ -492,6 +479,8 @@ function convEnSourdine(convId) {
 
 function mergeSupaNotifs(ns) {
   if (!ns || !ns.length) return;
+  ns = ns.filter(n => n && !_notifReactionRetiree(n.kind));
+  if (!ns.length) return;
   // Point de passage UNIQUE des notifications distantes : la lecture REST
   // (supaLoadNotifications) et le temps réel arrivent tous deux ici. Sanitiser
   // au point d'entrée plutôt qu'au rendu couvre aussi les chemins futurs.
@@ -582,7 +571,7 @@ function mergeSupaNotifs(ns) {
 
 // La cloche garde 50 LIGNES. Les messages d'une même conversation n'en font
 // qu'une (`_regrouperNotifs`) et ne comptent donc qu'une fois : sans cela, une
-// discussion d'activité bavarde chassait j'aime, abonnements et rappels de la
+// discussion d'activité bavarde chassait abonnements et rappels de la
 // liste (2026-12-21, chaque message prévient). Au plus NOTIF_MESSAGES_PAR_CONV
 // messages gardés par conversation ; `triees` : du plus récent au plus ancien.
 var NOTIF_LIGNES_MAX = 50;
@@ -590,7 +579,7 @@ var NOTIF_MESSAGES_PAR_CONV = 20;
 function _bornerNotifs(triees) {
   var parConv = {}, lignes = 0;
   return (triees || []).filter(function (n) {
-    if (!n) return false;
+    if (!n || _notifReactionRetiree(n.kind)) return false;
     if (n.kind === "message" && n.refId) {
       var deja = parConv[n.refId];
       if (deja === -1) return false;                       // sa ligne n'a pas tenu dans les 50
@@ -673,7 +662,7 @@ function _resetNotifBadge() {
   let changed = false;
   const supaIds = [];
   (state.notifications || []).forEach(n => {
-    if (n.unread) {
+    if (n.unread && !_notifReactionRetiree(n.kind)) {
       n.unread = false; changed = true;
       _rememberSeenNotif(n.id, n.createdAt);
       if (n.fromSupabase) supaIds.push(n.id);
@@ -741,15 +730,15 @@ function clickNotif(id, ligne) {
 }
 
 // Navigue vers l'action d'une notification selon son type.
-//  like/comment/mention/reaction → le post concerné (ref_id)
+//  comment/mention → le post concerné (ref_id)
 //  follow                        → le profil de l'émetteur
 //  event_join                    → la fiche événement
 //  message                       → la conversation
 function openNotifTarget(n) {
-  if (!n) return;
+  if (!n || _notifReactionRetiree(n.kind)) return;
   // Un remboursement attend un geste de l'organisateur : ses paiements, même si l'activité n'existe plus.
   if (/^n_pi_pay[ao]_/.test(String(n.id || "")) && window.PassioPaiements) { PassioPaiements.ouvrirRecettes(n.refId); return; }
-  // Un j'aime / une réaction / un commentaire sur une ACTIVITÉ ouvre sa fiche (sujet 133).
+  // Un commentaire sur une ACTIVITÉ ouvre sa fiche (sujet 133).
   if (_notifViseActivite(n)) {
     if (!_ouvrirLienActivite(n.refId, null, { relire: !!window._supaReal, fermerModale: true })) {
       // Identifiant hors du format des liens (activité locale) : la fiche directement.
@@ -786,10 +775,8 @@ function openNotifTarget(n) {
   try { closeModal(); } catch (e) {}
   const ref = n.refId, from = n.fromId;
   switch (n.kind) {
-    case "like":
     case "comment":
     case "mention":
-    case "reaction":
       if (ref && typeof openPost === "function") openPost(ref);
       break;
     case "follow":
@@ -845,7 +832,7 @@ function _cibleNotifAbsente(n) {
   try {
     const ref = n && n.refId;
     switch (n && n.kind) {
-      case "like": case "comment": case "mention": case "reaction":
+      case "comment": case "mention":
         if (!ref) return "";
         // Une pierre tombale le PROUVE ; une publication simplement absente de
         // la mémoire peut exister en base (la mention sur la publication d'un
@@ -879,6 +866,7 @@ function _cibleNotifAbsente(n) {
 function markAllNotifsRead() {
   const supaIds = [];
   state.notifications.forEach(n => {
+    if (!n || _notifReactionRetiree(n.kind)) return;
     n.unread = false;
     _rememberSeenNotif(n.id, n.createdAt);
     if (n.fromSupabase) supaIds.push(n.id);
@@ -902,6 +890,7 @@ function markAllNotifsRead() {
 // notification locale (`openNotifTarget` sait ouvrir une conversation) ; sans
 // eux le kind reste `local`, sans cible, comme avant.
 function pushNotification(text, emoji = "✨", fromId = "me", opts) {
+  if (opts && _notifReactionRetiree(opts.kind)) return;
   state.notifications = state.notifications || [];
   var _id = (opts && opts.id) ? String(opts.id) : uid();
   if (state.notifications.some(function (n) { return n && n.id === _id; })) return;

@@ -3,7 +3,7 @@
 // l'ignorent ne changent pas ; « Prévenir les inscrits » compte les réussites.
 async function supaInsertNotif(toUserId, kind, refId, content) {
   try {
-    if (toUserId === MY_UID) return false;
+    if (toUserId === MY_UID || _notifReactionRetiree(kind)) return false;
     const prof = currentProfile();
     const safeName = (typeof escapeHtml === "function") ? escapeHtml(prof?.name || "Quelqu'un") : (prof?.name || "Quelqu'un");
     const fullText = `${safeName} ${content}`;
@@ -31,7 +31,7 @@ var NOTIF_APRES_ECRITURE = "notifications:apres-ecriture";
 function notifierApresEcriture(ecriture, toUserId, kind, refId, content) {
   return Promise.resolve(ecriture).then(function (r) {
     var acceptee = r === true || (!!r && typeof r === "object" && r.ok === true) || (typeof r === "string" && r.length > 0);
-    if (!acceptee || typeof supaInsertNotif !== "function") return false;
+    if (!acceptee || _notifReactionRetiree(kind) || typeof supaInsertNotif !== "function") return false;
     return Promise.resolve(supaInsertNotif(toUserId, kind, refId, content)).then(function () { return true; });
   }).catch(function () { return false; });
 }
@@ -64,7 +64,7 @@ async function _mentionnerServeur(genre, refId, ids) {
 // que d'ici. `texte` est déjà complet (« Camille a commencé à te suivre »).
 function _pousserPushNotif(toUserId, kind, texte, eventId) {
   try {
-    if (!toUserId || toUserId === MY_UID) return;
+    if (!toUserId || toUserId === MY_UID || _notifReactionRetiree(kind)) return;
     supa.functions.invoke("notify-call", {
       body: { toUserId: toUserId, type: "notif", kind: kind, text: texte, emoji: _notifEmoji(kind), eventId }
     }).catch(() => {});
@@ -636,13 +636,13 @@ async function _rtAjoutConversationRecu(r) {
 }
 window._rtAjoutConversationRecu = _rtAjoutConversationRecu;
 
-// Une notification entrante (like, commentaire, suivi…). `r` = la ligne
+// Une notification entrante (commentaire, suivi…). `r` = la ligne
 // `notifications`, colonne par colonne (`diffuser_notification`).
 // 🔧 Historique : jusqu'au 2026-06-17 il n'existait AUCUN canal temps réel sur
 // les notifications (elles n'arrivaient jamais en direct). `mergeSupaNotifs`
 // gère badge, panneau ouvert et déduplication.
 function _rtNotificationRecue(r) {
-  if (!r || r.user_id !== MY_UID) return; // pas pour moi
+  if (!r || r.user_id !== MY_UID || _notifReactionRetiree(r.kind)) return;
   const notif = {
     id: r.id, kind: r.kind, fromId: r.from_id, refId: r.ref_id,
     text: r.content || "", emoji: _notifEmoji(r.kind),

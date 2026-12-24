@@ -52,23 +52,20 @@ const ID_FORGE = "n_forge_poussee";
 const decoder = (f) => (typeof f.payload === "string" ? f.payload : Buffer.from(f.payload).toString("latin1"));
 const trames = (compte, motif) => compte.frames.filter((t) => t.indexOf(motif) !== -1);
 
-/** A publie : la publication est le FAIT que B aimera (SRV-02, `trg_notifications_preuve`). */
+/** A publie : la publication est le FAIT que B commentera (SRV-02, `trg_notifications_preuve`). */
 const publier = (A) => A.page.evaluate(async () => {
   const id = "p_e2e_poussee_" + uid();
   const { error } = await supa.from("posts").insert({ id, author_id: MY_UID, content: "essai de poussée" });
   return error ? null : id;
 });
 
-/** B écrit, sous le genre `like` : `follow` est réservé au serveur (`genres_reserves_au_serveur`).
- *  ⚠️ Depuis SRV-02 (13/11), la base exige le FAIT : B aime VRAIMENT la publication `postId`
- *  de A d'abord, et la notification la désigne — comme le fait l'app. Un fait ne vaut
- *  qu'une notification : deux notifications = deux publications aimées. */
+/** La notification doit correspondre à un commentaire réel de B sur la publication de A. */
 const ecrireNotification = (B, pour, texte, postId) => B.page.evaluate(async ([a, t, p]) => {
-  const jaime = await supa.from("post_likes").insert({ post_id: p, user_id: MY_UID });
-  if (jaime.error) return { id: null, erreur: "j'aime : " + jaime.error.code + " " + jaime.error.message };
+  const commentaire = await supa.from("post_comments").insert({ id: "c_" + uid(), post_id: p, author_id: MY_UID, content: t });
+  if (commentaire.error) return { id: null, erreur: "commentaire : " + commentaire.error.code + " " + commentaire.error.message };
   const id = "n_" + uid();
   const { error } = await supa.from("notifications").insert({
-    id, user_id: a, kind: "like", from_id: MY_UID, ref_id: p, content: t, seen: false, created_at: new Date().toISOString(),
+    id, user_id: a, kind: "comment", from_id: MY_UID, ref_id: p, content: t, seen: false, created_at: new Date().toISOString(),
   });
   return { id, erreur: error ? error.code + " " + error.message : null };
 }, [pour, texte, postId]);
@@ -132,7 +129,7 @@ test("R25 : la poussée sur user:<uid> arrive, à son seul destinataire", async 
         const n = (state.notifications || []).find((x) => x.id === id);
         return { unread: n.unread, fromSupabase: n.fromSupabase, kind: n.kind, fromId: n.fromId };
       }, notificationPremiere.id);
-      expect(recue).toEqual({ unread: true, fromSupabase: true, kind: "like", fromId: B.uid });
+      expect(recue).toEqual({ unread: true, fromSupabase: true, kind: "comment", fromId: B.uid });
     });
 
     // ── ② Un ajout à une conversation, sans aucun message ──
@@ -182,7 +179,7 @@ test("R25 : la poussée sur user:<uid> arrive, à son seul destinataire", async 
       // rien (le repli HTTP peut répondre 202 et laisser tomber) : on regarde chez A.
       await C.page.evaluate(([a, forge]) => window.__canalTiers.send({
         type: "broadcast", event: "notifications:INSERT",
-        payload: { table: "notifications", record: { id: forge, user_id: a, kind: "like", from_id: "x", ref_id: "x", content: "FAUX", seen: false, created_at: new Date().toISOString() } },
+        payload: { table: "notifications", record: { id: forge, user_id: a, kind: "comment", from_id: "x", ref_id: "x", content: "FAUX", seen: false, created_at: new Date().toISOString() } },
       }).catch(() => null), [A.uid, ID_FORGE]);
 
       // Le témoin : pendant ce temps, A reçoit bien ce qui lui revient.
@@ -206,7 +203,7 @@ test("R25 : la poussée sur user:<uid> arrive, à son seul destinataire", async 
       A.page.on("request", compterLectures);
       const garde = await A.page.evaluate(async ([autre, conv]) => {
         const id = "n_garde_" + uid();
-        _rtNotificationRecue({ id, user_id: autre, kind: "like", from_id: autre, ref_id: "x", content: "pour un autre", seen: false, created_at: new Date().toISOString() });
+        _rtNotificationRecue({ id, user_id: autre, kind: "comment", from_id: autre, ref_id: "x", content: "pour un autre", seen: false, created_at: new Date().toISOString() });
         await _rtAjoutConversationRecu({ conv_id: conv, user_id: autre });
         return { notification: (state.notifications || []).some((n) => n.id === id), conversation: getConversations().some((c) => c.id === conv) };
       }, [C.uid, convAutrui]);
@@ -275,7 +272,7 @@ test("R25 : la poussée sur user:<uid> arrive, à son seul destinataire", async 
       await supprimer(`notifications?from_id=in.(${liste})`);
       await supprimer(`conv_members?user_id=in.(${liste})`);
       if (aNettoyer.conv) await supprimer(`conversations?id=eq.${aNettoyer.conv}`);
-      await supprimer(`post_likes?user_id=in.(${liste})`);
+      await supprimer(`post_comments?author_id=in.(${liste})`);
       await supprimer(`posts?author_id=in.(${liste})`);
       await supprimer(`profiles?id=in.(${liste})`);
       // D16-01 : les comptes viennent du jeu persistant (staging) — on les garde,

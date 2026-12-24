@@ -50,7 +50,7 @@ test.describe("XSS stockée — notifications distantes", () => {
       // d'une liste vide pour que le comptage désigne la charge et elle seule.
       state.notifications = [];
       mergeSupaNotifs([{
-        id: "n_hostile", kind: "like", fromId: "u_attaquant", refId: "p1",
+        id: "n_hostile", kind: "comment", fromId: "u_attaquant", refId: "p1",
         text: charge, emoji: "❤️", createdAt: Date.now(), unread: true, fromSupabase: true,
       }]);
       openNotifications();
@@ -69,19 +69,19 @@ test.describe("XSS stockée — notifications distantes", () => {
   test("un nom déjà échappé par l'émetteur n'est pas ré-échappé à l'affichage", async ({ page }) => {
     // `supaInsertNotif` compose `escapeHtml(nom) + " " + libellé` : le texte
     // stocké contient donc DÉJÀ des entités. Les ré-échapper afficherait
-    // « Ben&#39;j a aimé » à l'écran.
+    // « Ben&#39;j a commenté » à l'écran.
     await bootAvecSonde(page);
     await page.evaluate(() => {
       state.notifications = [];
       mergeSupaNotifs([{
-        id: "n_apostrophe", kind: "like", fromId: "u_ben", refId: "p1",
-        text: "Ben&#39;j a aimé ta publication", emoji: "❤️",
+        id: "n_apostrophe", kind: "comment", fromId: "u_ben", refId: "p1",
+        text: "Ben&#39;j a commenté ta publication", emoji: "❤️",
         createdAt: Date.now(), unread: true, fromSupabase: true,
       }]);
       openNotifications();
     });
     const t = await page.locator(".notif-row .notif-text").first().innerText();
-    expect(t).toContain("Ben'j a aimé");
+    expect(t).toContain("Ben'j a commenté");
     expect(t, "pas de double échappement").not.toContain("&#39;");
   });
 
