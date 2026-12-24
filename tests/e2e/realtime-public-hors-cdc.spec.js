@@ -193,11 +193,13 @@ test("④ un commentaire poussé sur le sujet s'affiche ; une ligne d'un AUTRE f
     return {
       boite: document.getElementById("commentsBox").textContent,
       titre: document.querySelector(".modal-title").textContent,
+      total: nbCommentairesPost(findPostAnywhere(p)),
       autre: (findPostAnywhere(p2).comments || []).length,
     };
   }, [P, P2, commentaire("c_hc_1", P, "Bonjour depuis le sujet"), commentaire("c_hc_x", P2, "Pas pour ce fil")]);
   expect(r.boite).toContain("Bonjour depuis le sujet");
-  expect(r.titre).toContain("(1)");
+  expect(r.total).toBe(1);
+  expect(r.titre).toBe("Discussion");
   expect(r.boite).not.toContain("Pas pour ce fil");
   expect(r.autre, "la charge est liée au sujet").toBe(0);
 });
