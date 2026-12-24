@@ -191,7 +191,8 @@ async function preparer(page, opts = {}) {
         commit_timestamp: "2026-11-05T10:00:00Z", errors: null, new: {}, old: { id } });
     };
     window.__lecturesCi = () => __lectures.filter((q) => q.table === "comment_interactions");
-    window.__pastille = (pid) => Array.from(document.querySelectorAll('[data-postchip="' + CSS.escape(pid) + '"]')).map((h) => h.textContent.trim());
+    // Le retrait reste vérifiable dans l’historique, sans pastille publique.
+    window.__historique = (pid) => _postReactItems(pid).map(r => r.text);
     window.__poserCarte = (pid) => {
       document.querySelectorAll("[data-r37-carte]").forEach((n) => n.remove());
       const carte = document.createElement("div");
@@ -212,8 +213,8 @@ const etatCommentaire = (page) => page.evaluate((c) => {
     emojis: (n.replies || []).filter((r) => r.type === "emoji_reaction").map((r) => r.text),
     gifs: (n.replies || []).filter((r) => r.type === "gif_reaction").length,
     reponses: (n.replies || []).filter((r) => !r.type).map((r) => r.text),
-    boutonLike: dom ? dom.querySelector('[data-cmtlike="' + c + '"]').textContent.trim() : null,
-    pastille: dom ? dom.querySelector('[data-cmtchip="' + c + '"]').textContent.trim() : null,
+    boutonLike: dom && !!dom.querySelector("[data-cmtlike]"),
+    pastille: dom && !!dom.querySelector("[data-cmtchip]"),
     gifAffiche: dom ? !!dom.querySelector('img[alt="GIF"]') : null,
     reponseAffichee: dom ? dom.textContent.indexOf("Réponse d'Alice") !== -1 : null,
   };
@@ -268,7 +269,7 @@ test.describe("Profils utiles aux interactions", () => {
       const c = { id: ligne.comment_id, likes: 0, likedBy: [], replies: [] };
       state.supabasePosts = [{ id: ligne.post_id, comments: [c] }];
       let rendus = 0;
-      window._patchCmtLike = () => { rendus++; return true; };
+      window._refreshCommentThreadUI = () => { rendus++; };
       _applyCommentInteractionEvent(ligne, "add");
       await new Promise(resolve => setTimeout(resolve, 0));
       const apres = [c.likes, c.likedBy.slice(), rendus];
@@ -276,7 +277,7 @@ test.describe("Profils utiles aux interactions", () => {
       return { apres, fin: [c.likes, c.likedBy.slice(), rendus],
         profils: __lectures.filter(q => q.table === "profiles").length };
     });
-    expect(r).toEqual({ apres: [1, [ALICE], 1], fin: [0, [], 2], profils: 0 });
+    expect(r).toEqual({ apres: [1, [ALICE], 0], fin: [0, [], 0], profils: 0 });
   });
 
   for (const cas of ["compte", "cache vidé", "repli", "profil en vol"]) {
@@ -385,7 +386,7 @@ test.describe("R37 — un retrait d'interaction se voit en direct", () => {
     const avant = await etatCommentaire(page);
     expect(avant).toEqual({
       likes: 2, likedBy: [ALICE, ZOE].sort(), emojis: ["🔥"], gifs: 1, reponses: ["Réponse d'Alice"],
-      boutonLike: "🤍 2", pastille: "🔥 1", gifAffiche: true, reponseAffichee: true,
+      boutonLike: false, pastille: false, gifAffiche: true, reponseAffichee: true,
     });
 
     await page.evaluate(() => { __lectures.length = 0; });
@@ -393,12 +394,12 @@ test.describe("R37 — un retrait d'interaction se voit en direct", () => {
     let r = await etatCommentaire(page);
     expect(r.likes, "le like d'Alice est retiré").toBe(1);
     expect(r.likedBy, "celui de Zoé reste").toEqual([ZOE]);
-    expect(r.boutonLike, "le bouton, à l'écran : Zoé aime encore, pas moi → cœur blanc").toBe("🤍 1");
+    expect(r.boutonLike).toBe(false);
 
     await page.evaluate(() => __supprimer("ci_emoji_A"));
     r = await etatCommentaire(page);
     expect(r.emojis).toEqual([]);
-    expect(r.pastille, "la pastille disparaît").toBe("");
+    expect(r.pastille).toBe(false);
 
     await page.evaluate(() => __supprimer("ci_gif_A"));
     await expect.poll(async () => (await etatCommentaire(page)).gifAffiche, { message: "le GIF quitte la liste des réponses" }).toBe(false);
@@ -427,13 +428,13 @@ test.describe("R37 — un retrait d'interaction se voit en direct", () => {
     await page.evaluate(async () => { state.supabasePosts = await supaLoadPosts(); __poserCarte("post_r37"); });
     let r = await page.evaluate(() => ({
       ci: findPostAnywhere("post_r37").reactions.map((x) => x.ci || null),
-      pastille: __pastille("post_r37"),
+      pastille: !!document.querySelector("[data-postchip]"),
     }));
     expect(r.ci, "fil_compteurs ne rend pas l'identifiant").toEqual([null, null]);
-    expect(r.pastille[0]).toMatch(/2$/);
+    expect(r.pastille).toBe(false);
 
     await page.evaluate(() => { __lectures.length = 0; __supprimer("ci_post_A"); });
-    await expect.poll(() => page.evaluate(() => __pastille("post_r37")[0]), { message: "la réaction d'Alice part de la pastille" }).toMatch(/^🎸 1$/);
+    await expect.poll(() => page.evaluate(() => __historique("post_r37"))).toEqual(["🎸"]);
     r = await page.evaluate(() => ({
       lectures: __lecturesCi().map((q) => ({ comment_id: q.ins.comment_id, kind: q.ins.kind, cols: q.cols, limit: q.limit })),
       reactions: findPostAnywhere("post_r37").reactions.map((x) => ({ auteur: x.authorId, texte: x.text, ci: x.ci })),
@@ -474,7 +475,7 @@ test.describe("R37 — un retrait d'interaction se voit en direct", () => {
       __interactions.push(Object.assign({ created_at: "2026-11-05T10:00:00.123456+00:00" }, ligne));
       __liaison("comment_interactions", "INSERT")({ eventType: "INSERT", old: {}, new: Object.assign({ created_at: "2026-11-05 10:00:00.123456+00" }, ligne) });
     }, [ALICE]);
-    expect(await page.evaluate(() => __pastille("post_r37")[0])).toBe("🎉 1");
+    expect(await page.evaluate(() => __historique("post_r37"))).toEqual(["🎉"]);
     // Le filet relit la publication : REST écrit `+00:00`, et l'identifiant suit.
     const ci = await page.evaluate(async () => {
       state.supabasePosts = await supaLoadPosts(); __poserCarte("post_r37");
@@ -483,7 +484,7 @@ test.describe("R37 — un retrait d'interaction se voit en direct", () => {
     expect(ci, "la clé naturelle traverse `… +00` et `…T…+00:00`").toEqual(["ci_direct_A"]);
 
     await page.evaluate(() => { __lectures.length = 0; __supprimer("ci_direct_A"); });
-    expect(await page.evaluate(() => __pastille("post_r37")[0]), "retirée aussitôt").toBe("");
+    expect(await page.evaluate(() => __historique("post_r37"))).toEqual([]);
     await page.waitForTimeout(800);
     const bilan = await page.evaluate(() => ({ lectures: __lecturesCi().length, reactions: findPostAnywhere("post_r37").reactions.length }));
     expect(bilan).toEqual({ lectures: 0, reactions: 0 });
@@ -523,7 +524,7 @@ test.describe("R37 — un retrait d'interaction se voit en direct", () => {
       Object.defineProperty(document, "hidden", { configurable: true, get: () => false });
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    await expect.poll(() => page.evaluate(() => __pastille("post_r37")[0]), { message: "rattrapé au retour" }).toBe("🎸 1");
+    await expect.poll(() => page.evaluate(() => __historique("post_r37"))).toEqual(["🎸"]);
     expect(await page.evaluate(() => __lecturesCi().length)).toBe(1);
 
     // Le minuteur armé page VISIBLE, la page masquée avant son échéance : rien ne part non plus.
@@ -576,16 +577,16 @@ test.describe("R37 — un retrait d'interaction se voit en direct", () => {
         createdAt: Date.now() - 3600000, likes: 0, liked: false, comments: [],
         reactions: [{ id: "semoji_x_" + alice, ci: "ci_persiste", authorId: alice, text: "🙌", type: "emoji_reaction", createdAt: Date.now() - 1000 }] });
       __poserCarte("post_mien_r37");
-      const avant = __pastille("post_mien_r37")[0];
+      const avant = __historique("post_mien_r37");
       const connue = _ciIndex.has("ci_persiste");
       __lectures.length = 0;
       __liaison("comment_interactions", "DELETE")({ eventType: "DELETE", new: {}, old: { id: "ci_persiste" } });
       await new Promise((ok) => setTimeout(ok, 800));
-      return { avant, connue, apres: __pastille("post_mien_r37")[0], reactions: findPostAnywhere("post_mien_r37").reactions.length, lectures: __lecturesCi().length };
+      return { avant, connue, apres: __historique("post_mien_r37"), reactions: findPostAnywhere("post_mien_r37").reactions.length, lectures: __lecturesCi().length };
     }, [ALICE]);
-    expect(r.avant).toBe("🙌 1");
+    expect(r.avant).toEqual(["🙌"]);
     expect(r.connue, "prémisse : l'index ne la connaît pas").toBe(false);
-    expect(r).toMatchObject({ apres: "", reactions: 0, lectures: 0 });
+    expect(r).toMatchObject({ apres: [], reactions: 0, lectures: 0 });
   });
 
   test("⑨ un DELETE qui arrive PENDANT une lecture : la réponse périmée ne ressuscite rien (lecture des identifiants, puis discussion)", async ({ page }) => {
@@ -598,7 +599,7 @@ test.describe("R37 — un retrait d'interaction se voit en direct", () => {
       window.__pendantLectureCi = () => __supprimer("ci_post_A");
       __liaison("comment_interactions", "DELETE")({ eventType: "DELETE", new: {}, old: { id: "ci_etranger" } });
     });
-    await expect.poll(() => page.evaluate(() => __pastille("post_r37")[0]), { message: "la réaction d'Alice part malgré la réponse périmée" }).toBe("🎸 1");
+    await expect.poll(() => page.evaluate(() => __historique("post_r37"))).toEqual(["🎸"]);
     let r = await page.evaluate(() => ({ indexee: _ciIndex.has("ci_post_A"), ecartees: window._ciStats.tombesEcartees,
       reactions: findPostAnywhere("post_r37").reactions.map((x) => x.text) }));
     expect(r).toEqual({ indexee: false, ecartees: 1, reactions: ["🎸"] });
@@ -613,9 +614,7 @@ test.describe("R37 — un retrait d'interaction se voit en direct", () => {
       return { likes: n.likes, likedBy: n.likedBy.slice(), indexee: _ciIndex.has("ci_like_A") };
     });
     expect(r, "le like d'Alice n'est ni compté ni indexé").toEqual({ likes: 1, likedBy: [ZOE], indexee: false });
-    await expect(page.locator('#commentsBox [data-cmtlike="c_r37"]')).toHaveText("🤍 1");
-    // Aimé par Zoé seule : cœur BLANC (rouge = aimé par moi, 2026-12-17).
-    await expect(page.locator('#commentsBox [data-cmtlike="c_r37"]')).not.toHaveClass(/\bliked\b/);
+    await expect(page.locator('#commentsBox [data-cmtlike="c_r37"]')).toHaveCount(0);
   });
 
   test("⑩ bornes : une publication trop réagie n'est jamais demandée, une réponse tronquée recule au lieu de relire à chaque DELETE", async ({ page }) => {
@@ -680,11 +679,11 @@ test.describe("R37 — un retrait d'interaction se voit en direct", () => {
       __poserCarte(PID);
       const ligne = { id: "ci_guillemet", comment_id: PID, post_id: PID, user_id: alice, kind: "emoji", payload: "🎈", created_at: "2026-11-05 10:00:00.5+00" };
       __liaison("comment_interactions", "INSERT")({ eventType: "INSERT", old: {}, new: ligne });
-      const apresAjout = __pastille(PID)[0];
+      const apresAjout = __historique(PID);
       __supprimer("ci_guillemet");
-      return { apresAjout, apresRetrait: __pastille(PID)[0], journal: (window._diagLines || []).filter((l) => /ci_/.test(String(l))).length };
+      return { apresAjout, apresRetrait: __historique(PID), journal: (window._diagLines || []).filter((l) => /ci_/.test(String(l))).length };
     }, [ALICE]);
-    expect(r).toMatchObject({ apresAjout: "🎈 1", apresRetrait: "" });
+    expect(r).toMatchObject({ apresAjout: ["🎈"], apresRetrait: [] });
   });
 
   test("⑦ contrat : la lecture d'une discussion demande `id` et `post_id`, et l'index reste borné", async ({ page }) => {

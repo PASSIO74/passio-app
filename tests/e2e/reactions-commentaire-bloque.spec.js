@@ -1,46 +1,5 @@
-// ═══════════════════════════════════════════════════════════════════════════
-// UN COMPTE BLOQUÉ NE COMPTE PAS SUR LA PASTILLE D'UN COMMENTAIRE
-// (résidu de RV-39, fermé le 2026-11-06)
-//
-// LE DÉFAUT : depuis RV-39, la pastille d'une PUBLICATION écarte les comptes
-// bloqués (`_postReactItems`). Celle d'un COMMENTAIRE ou d'une réponse, non :
-// `_cmtReactions` (app-04) gardait toutes les `emoji_reaction` de
-// `comment.replies`. Le temps réel ignorait déjà l'AJOUT d'un compte bloqué
-// (`_applyCommentInteractionEvent`), mais la lecture de la discussion
-// (`hydrateCommentInteractions` → `supaLoadCommentInteractions`, app-08) ramène
-// ses réactions — la RLS laisse un compte bloqué lire et réagir sur une
-// publication publique —, alors que ses commentaires, eux, sont masqués dans la
-// discussion (`_renderCommentsList`).
-//
-// CE QUE CETTE SUITE EXIGE (la vraie lecture de la discussion, la vraie liaison
-// temps réel — `user:<moi>` depuis le 2026-11-09, `_creerCanalDb` avant —, les
-// vrais `blockUser` / `unblockUser` ; seul le
-// « serveur » est simulé, rien n'est écrit) :
-//   ① la pastille d'un commentaire et la liste de ses réacteurs ne comptent ni
-//     ne nomment un compte bloqué relu par la lecture ; un compte non bloqué
-//     reste compté, y compris quand sa réaction arrive en direct (patch EN
-//     PLACE) ; un déblocage le rend sans relecture (filtre à l'AFFICHAGE) ;
-//   ② même règle pour la pastille d'une RÉPONSE et la liste de ses réacteurs ;
-//   ③ le tri « Pertinents » ne compte pas ses réactions ;
-//   ④ le panneau des commentaires d'une bobine, qui liste les réactions emoji et
-//     les compte dans « N réponses », ne les liste ni ne les compte ;
-//   ⑤ l'aperçu des commentaires d'une carte du fil, qui compte aussi les
-//     réactions emoji dans « ▼ N réponses », ne les compte pas ; et la règle ne
-//     touche ni une réponse texte ni un GIF, partout où ils sont comptés ;
-//   ⑥ bloquer ou débloquer un compte qui n'est qu'un RÉACTEUR repeint le fil :
-//     la pastille de la publication et l'aperçu des commentaires suivent.
-// ⚠️ Ce que la suite n'exige PAS, délibérément : que la réponse texte ou le GIF
-// d'un compte BLOQUÉ reste visible. C'est un défaut consigné hors lot (fiche),
-// pas un comportement à protéger.
-// Éprouvée par RÉINJECTION (2026-11-06) : `_cmtReactions` sans le filtre rougit
-// ① ② ③ ; le panneau des bobines sans le filtre, ④ ; l'aperçu du fil sans le
-// filtre, ⑤ ⑥ ; la signature du fil sans la liste de blocage, ⑥ ; le prédicat
-// commun (`_reactionEmojiComptee`) sans `isBlocked`, ① à ⑥ — et le cas ⑥ de
-// `reactions-mes-publications.spec.js`, qui lit le même prédicat ; la garde
-// temps réel retirée, ① ; une relecture à chaque repeinte, ①.
-// Fiche : `docs/journal/capacite-perf-realtime.md`, « 🚫 UN COMPTE BLOQUÉ NE
-// COMPTE PAS NON PLUS SUR LA PASTILLE D'UN COMMENTAIRE ».
-// ═══════════════════════════════════════════════════════════════════════════
+// Les anciennes réactions reçues et relues restent invisibles, y compris au
+// déblocage. Les réponses et GIF restent disponibles sans compter les réactions.
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
 
@@ -239,33 +198,15 @@ async function ouvrirDiscussion(page) {
   await expect(page.locator('#commentsBox .comment[data-commentid="' + C1 + '"]')).toHaveCount(1);
 }
 
-// La liste « Réactions · N » ouverte par un VRAI clic sur la pastille.
-async function reacteurs(page, id) {
-  await page.locator('#commentsBox [data-cmtchip="' + id + '"] .cmt-react-chip').click();
-  const pop = page.locator("#cmt-react-detail");
-  await expect(pop).toBeVisible();
-  const texte = (await pop.textContent()) || "";
-  await page.evaluate(() => __fermerReacteurs());
-  return texte;
-}
-
-test.describe("Un compte bloqué ne compte pas sur la pastille d'un commentaire", () => {
-  test("① pastille et liste des réacteurs d'un commentaire : le compte bloqué relu par la lecture n'y est pas, le compte non bloqué si — aussi en direct, et un déblocage le rend sans relecture", async ({ page }) => {
+test.describe("Les anciennes réactions ne sont jamais publiques", () => {
+  test("① commentaire, arrivée en direct et déblocage", async ({ page }) => {
     await preparer(page);
     await ouvrirDiscussion(page);
 
     const lu = await page.evaluate((c) => __repliesDe(c).filter((r) => r.type === "emoji_reaction").map((r) => r.text), C1);
     expect(lu, "prémisse : la lecture ramène les réactions des comptes bloqués").toEqual(["🤬", "😡", "🔥"]);
-    expect(await page.evaluate((c) => __pastille(c), C1), "seule la réaction de Zoé compte (le GIF est une réponse)").toBe("🔥 1");
-
-    const liste = await reacteurs(page, C1);
-    expect(liste).toContain("Réactions · 1");
-    expect(liste).toContain("Zoé");
-    expect(liste, "le compte bloqué n'est pas nommé").not.toContain("Malotru");
-    expect(liste).not.toContain("Malappris");
-
-    // En DIRECT : la réaction de Bob est patchée EN PLACE ; celle d'un compte
-    // bloqué n'entre même pas dans le modèle (« un compte bloqué n'AJOUTE rien »).
+    expect(await page.evaluate((c) => __pastille(c), C1)).toBeNull();
+    await expect(page.locator("#commentsBox")).not.toContainText("Malotru");
     const direct = await page.evaluate(([c, p, bob, mal]) => {
       const inserer = __liaison("comment_interactions", "INSERT");
       inserer({ eventType: "INSERT", old: {}, new: { id: "ci_bob_c1", comment_id: c, post_id: p, user_id: bob, kind: "emoji", payload: "👍", created_at: "2026-11-05 09:00:12+00" } });
@@ -274,10 +215,10 @@ test.describe("Un compte bloqué ne compte pas sur la pastille d'un commentaire"
       const lignes = __repliesDe(c).map((r) => r.ci).filter(Boolean);
       return { apresBob, apresMal: __pastille(c), bobDansLeModele: lignes.includes("ci_bob_c1"), malDansLeModele: lignes.includes("ci_mal_c1_bis") };
     }, [C1, P, BOB, MAL]);
-    expect(direct.apresBob, "Zoé et Bob comptent, les deux comptes bloqués relus non").toBe("🔥 2");
+    expect(direct.apresBob).toBeNull();
     expect(direct.bobDansLeModele).toBe(true);
     expect(direct.malDansLeModele, "la garde temps réel : l'ajout d'un compte bloqué n'entre pas dans le modèle").toBe(false);
-    expect(direct.apresMal).toBe("🔥 2");
+    expect(direct.apresMal).toBeNull();
 
     // Le filtre est à l'AFFICHAGE : débloquer rend les réactions déjà lues, sans
     // relecture. Une lecture partirait APRÈS ce code synchrone (`then` est appelé
@@ -293,8 +234,8 @@ test.describe("Un compte bloqué ne compte pas sur la pastille d'un commentaire"
       await new Promise((ok) => setTimeout(ok, 100));
       return { debloque, rebloque, relectures: __lecturesCi() - lecturesAvant };
     }, [MAL, MAL2]);
-    expect(deblocage.debloque, "débloqués, leurs deux réactions comptent de nouveau").toBe("🤬 4");
-    expect(deblocage.rebloque).toBe("🔥 2");
+    expect(deblocage.debloque).toBeNull();
+    expect(deblocage.rebloque).toBeNull();
     expect(deblocage.relectures, "aucune relecture de comment_interactions").toBe(0);
   });
 
@@ -310,12 +251,8 @@ test.describe("Un compte bloqué ne compte pas sur la pastille d'un commentaire"
       return { lu: (rep.replies || []).map((x) => x.text), pastille: __pastille(id) };
     }, REP);
     expect(r.lu, "prémisse : la seconde passe de lecture ramène la réaction du compte bloqué sur la réponse").toEqual(["🤬", "👏"]);
-    expect(r.pastille).toBe("👏 1");
-
-    const liste = await reacteurs(page, REP);
-    expect(liste).toContain("Réactions · 1");
-    expect(liste).toContain("Zoé");
-    expect(liste).not.toContain("Malotru");
+    expect(r.pastille).toBeNull();
+    await expect(page.locator("#commentsBox [data-replyid] [title='Réagir']")).toHaveCount(0);
   });
 
   test("③ le tri « Pertinents » ne compte pas les réactions d'un compte bloqué", async ({ page }) => {
@@ -324,14 +261,13 @@ test.describe("Un compte bloqué ne compte pas sur la pastille d'un commentaire"
     expect(await page.evaluate(() => __ordre()), "« Récents » : Alice d'abord").toEqual([C1, C2]);
 
     await page.locator("#commentsBox .cmt-sort", { hasText: "Pertinents" }).click();
-    // Zoé : 4 j'aime. Alice : 1 réaction comptée + 2 réponses (texte, GIF) = 3 —
-    // 5 si les comptes bloqués comptaient, et elle passerait devant.
-    await expect.poll(() => page.evaluate(() => __ordre())).toEqual([C2, C1]);
+    // Les réponses texte et GIF passent avant les anciens cœurs.
+    await expect.poll(() => page.evaluate(() => __ordre())).toEqual([C1, C2]);
     const pertinence = await page.evaluate(() => {
       const p = findPostAnywhere("post_cmt_bloque");
       return p.comments.map((c) => [c.id, _cmtRelevance(c)]);
     });
-    expect(Object.fromEntries(pertinence)).toEqual({ [C1]: 3, [C2]: 4 });
+    expect(Object.fromEntries(pertinence)).toEqual({ [C1]: 2, [C2]: 0 });
   });
 
   test("④ le panneau des commentaires d'une bobine ne liste ni ne compte la réaction d'un compte bloqué ; réponse texte et GIF restent", async ({ page }) => {
@@ -358,9 +294,9 @@ test.describe("Un compte bloqué ne compte pas sur la pastille d'un commentaire"
       return { compte: compte ? compte.textContent.trim() : null, reponses: bloc ? bloc.textContent : "",
         gif: !!(bloc && bloc.querySelector('img[alt="GIF"]')), tout: liste.textContent };
     });
-    expect(panneau.compte, "la réaction de Zoé, son GIF et la réponse d'Alice ; pas les deux comptes bloqués").toBe("3 réponses");
+    expect(panneau.compte).toBe("Masquer les réponses");
     expect(panneau.reponses).toContain("Zoé");
-    expect(panneau.reponses).toContain("🔥");
+    expect(panneau.reponses).not.toContain("🔥");
     expect(panneau.reponses, "la réponse texte n'est pas touchée").toContain("Merci à vous !");
     expect(panneau.gif, "le GIF n'est pas touché").toBe(true);
     expect(panneau.tout).not.toContain("Malotru");
@@ -390,10 +326,8 @@ test.describe("Un compte bloqué ne compte pas sur la pastille d'un commentaire"
       document.body.appendChild(div);
       return __carte("[data-cmt-bloque-carte]");
     });
-    // L'aperçu compte, depuis toujours, les réactions emoji AVEC les réponses :
-    // celle de Zoé, sa réponse GIF et la réponse d'Alice. Jamais les deux comptes bloqués.
-    expect(carte.reponses, "5 si les deux comptes bloqués comptaient").toBe("▼ 3 réponses");
-    expect(carte.pastille, "la pastille de la publication écarte aussi le compte bloqué (RV-39)").toBe("🎸 1");
+    expect(carte.reponses).toBe("▼ 2 réponses");
+    expect(carte.pastille).toBeNull();
   });
 
   test("⑥ bloquer ou débloquer un compte qui n'est qu'un réacteur repeint le fil : pastille de la publication et aperçu des commentaires suivent", async ({ page }) => {
@@ -407,7 +341,7 @@ test.describe("Un compte bloqué ne compte pas sur la pastille d'un commentaire"
       renderFeed();
       return __carte("#feedList");
     }, ALICE);
-    expect(avant, "prémisse : la carte est dans le fil, les comptes bloqués écartés").toEqual({ pastille: "🎸 1", reponses: "▼ 3 réponses" });
+    expect(avant).toEqual({ pastille: null, reponses: "▼ 2 réponses" });
 
     // Les vrais gestes de modération : ils écrivent l'état puis appellent `renderFeed()`.
     const debloques = await page.evaluate(async ([mal, mal2]) => {
@@ -416,12 +350,12 @@ test.describe("Un compte bloqué ne compte pas sur la pastille d'un commentaire"
       return { carte: __carte("#feedList"), bloques: state.user.blocked.slice() };
     }, [MAL, MAL2]);
     expect(debloques.bloques).toEqual([]);
-    expect(debloques.carte, "débloqués : leurs réactions déjà lues reviennent sur la carte, sans relecture").toEqual({ pastille: "🤬 2", reponses: "▼ 5 réponses" });
+    expect(debloques.carte).toEqual(avant);
 
     const rebloque = await page.evaluate(async (mal) => {
       await blockUser(mal, "Malotru");
       return __carte("#feedList");
     }, MAL);
-    expect(rebloque, "rebloqué : il quitte la pastille et l'aperçu tout de suite").toEqual({ pastille: "🎸 1", reponses: "▼ 4 réponses" });
+    expect(rebloque).toEqual(avant);
   });
 });

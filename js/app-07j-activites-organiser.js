@@ -1166,6 +1166,8 @@ async function republierActivite(id) {
 async function _submitEventCorps(editId, relacher) {
   const formulaire = document.getElementById("evTitle");
   const sourceStudio = !editId && formulaire?.dataset.publicationStudio;
+  const discussion = !editId && formulaire?.dataset.discussionSource
+    ? { id: formulaire.dataset.discussionSource, auteur: formulaire.dataset.discussionAuteur } : null;
   const auteurStudio = sourceStudio && formulaire.dataset.auteurStudio;
   const formulaireStudioActif = () => MY_UID === auteurStudio && formulaire === document.querySelector("#modalBackdrop.active #evTitle");
   if (sourceStudio && !formulaireStudioActif()) return;
@@ -1343,6 +1345,7 @@ async function _submitEventCorps(editId, relacher) {
   // La première validation ferme la modale avant toute nouvelle attente.
   // Un double appui ou une fermeture pendant le géocodage s'arrête ici.
   if (sourceStudio && !formulaireStudioActif()) return;
+  if (discussion && (discussion.auteur !== MY_UID || formulaire !== document.querySelector("#modalBackdrop.active #evTitle"))) return;
   if (sourceStudio && !window._supaReal && messageDisponiblePourSortie(sourceStudio)?.sortieDifferee === "aProposer") {
     toast("Reconnecte-toi pour publier la sortie et la relier à ton message.", "warning");
     return;
@@ -1385,6 +1388,7 @@ async function _submitEventCorps(editId, relacher) {
   // Occurrences suivantes d'un événement récurrent : de VRAIS événements qui
   // partagent le seriesId (chacun a ses inscrits et sa discussion).
   if (sourceStudio && MY_UID !== auteurStudio) return;
+  if (discussion && discussion.auteur !== MY_UID) return;
   if (sourceStudio && !messageDisponiblePourSortie(sourceStudio)) {
     toast("La proposition de sortie a changé. Rouvre le menu de ton message.");
     return;
@@ -1523,7 +1527,7 @@ async function _submitEventCorps(editId, relacher) {
   const studioQuitte = sourceStudio && (!ecranStudio?.classList.contains("active")
     || document.getElementById("modalBackdrop")?.classList.contains("active"));
   const confirmationStudio = sourceStudio && !studioQuitte && ok && backend && !inviteConv
-    && proposerInvitationActivite(ev, { postId: sourceStudio, auteur: auteurStudio, lien: lienStudio });
+    && proposerInvitationActivite(ev, { postId: sourceStudio, auteur: auteurStudio, lien: lienStudio }, false, discussion);
   // ⚠️ LE TYPE EST CONDITIONNEL, ET C'EST LE POINT. Le message d'échec a perdu son
   // « ⚠️ » de tête : sans un type distinct, il serait peint exactement comme la
   // confirmation juste au-dessus, et « pas encore envoyé » se lirait comme
@@ -1571,7 +1575,7 @@ async function _submitEventCorps(editId, relacher) {
       if (!(contactsChoisis.length && ouvrirContactsChoisis(ev, contactsChoisis))) proposerInvitationActivite(ev, null, true);
     }
   } else if (ok && backend && !editId && !sourceStudio) {
-    if (!(contactsChoisis.length && ouvrirContactsChoisis(ev, contactsChoisis))) proposerInvitationActivite(ev, null, contactsApres);
+    if (!(contactsChoisis.length && ouvrirContactsChoisis(ev, contactsChoisis))) proposerInvitationActivite(ev, null, contactsApres, discussion);
   }
   // …et sa carte arrive dans le fil, sans geste de plus (cf. `publierActiviteAuFil`).
   // …seulement si la personne l'a choisi (« Publier aussi dans le fil »). Refusée,

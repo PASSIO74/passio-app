@@ -96,6 +96,91 @@ async function ouvrirSortieDepuisStudio(page, reponseLien, confirmation = false)
   });
 }
 
+test("depuis une discussion à plusieurs, la sortie du post À faire ensemble est liée sans inscrire ni inviter les lecteurs", async ({ page }) => {
+  await banc(page, true);
+  await simulerLienStudio(page, { data: true, error: null }, true);
+  await page.evaluate(() => {
+    state.userPosts = [{ id: "p_ensemble", authorId: MY_UID, mood: "irl", passion: "musique", type: "text",
+      text: "On répète ?", comments: [{ id: "c_1", authorId: "ami", text: "Samedi ?" }], createdAt: Date.now() }];
+    window._cmtThreadLoadedAt = { p_ensemble: Date.now() };
+    openComments("p_ensemble");
+  });
+  await page.locator("#sortieDiscussion").click();
+  await expect(page.locator("#evPassion")).toHaveValue("musique");
+  await expect(page.locator("#evAuFil")).not.toBeChecked();
+  await page.evaluate(() => {
+    document.getElementById("evTitle").value = "Répétition";
+    document.getElementById("evTime").value = "18:00";
+    document.getElementById("evCity").value = "Annecy";
+    return submitEvent();
+  });
+  await expect(page.locator("#actionLienStudio")).toHaveText("Voir mon message");
+  expect(await page.evaluate(() => {
+    const ev = state.userEvents[0];
+    return { lien: state.userPosts[0].eventId === ev.id, inscrits: ev.attendees, appels: __rpcLiens.length };
+  })).toEqual({ lien: true, inscrits: [UUID], appels: 1 });
+  await page.evaluate(() => { state.userPosts[0].authorId = "autre"; openComments("p_ensemble"); });
+  await expect(page.locator("#sortieDiscussion")).toHaveText("Voir la sortie");
+  await page.locator("#sortieDiscussion").click();
+  await expect(page.locator("#eventDetailContent")).toContainText("Répétition");
+});
+
+test("une question peut mener à une sortie, avec un commentaire préparé sur demande seulement", async ({ page }) => {
+  await banc(page, true);
+  await simulerLienStudio(page, { data: false }, true);
+  await page.evaluate(() => {
+    state.userPosts = [{ id: "p_conseil", authorId: MY_UID, mood: "learn", passion: "musique", type: "text",
+      text: "Un conseil ?", comments: [], createdAt: Date.now() }];
+    window._cmtThreadLoadedAt = { p_conseil: Date.now() };
+    openComments("p_conseil");
+  });
+  await page.locator("#newComment").fill("Ne pas perdre cette réponse");
+  await page.locator("#sortieDiscussion").click();
+  await expect(page.locator("#newComment")).toHaveValue("Ne pas perdre cette réponse");
+  await page.locator("#newComment").fill("");
+  await page.locator("#sortieDiscussion").click();
+  await expect(page.locator("#evPassion")).toHaveValue("musique");
+  await expect(page.locator("#evAuFil")).not.toBeChecked();
+  await page.evaluate(() => {
+    document.getElementById("evTitle").value = "Piano à plusieurs";
+    document.getElementById("evTime").value = "18:00";
+    document.getElementById("evCity").value = "Annecy";
+    return submitEvent();
+  });
+  await page.locator("#partagerSortieDiscussion").click();
+  await expect(page.locator("#newComment")).toHaveValue(/^Je propose une sortie ! http/);
+  const etat = await page.evaluate(() => {
+    const texte = document.getElementById("newComment").value;
+    const d = document.createElement("div");
+    d.innerHTML = _commentBodyHtml(texte);
+    const lien = d.querySelector("a");
+    const hostile = _commentBodyHtml(texte.replace(location.origin, "https://exemple.invalid"));
+    return { rpc: __rpcLiens.length, commentaires: state.userPosts[0].comments.length,
+      url: lien.href, bouton: lien.textContent, autre: hostile.includes("Voir la sortie") };
+  });
+  expect(etat).toMatchObject({ rpc: 0, commentaires: 0, bouton: "Voir la sortie", autre: false });
+  expect(etat.url).not.toContain("inv=");
+});
+
+test("aucun partage public suggéré pour une sortie privée ou une discussion d’autrui", async ({ page }) => {
+  await banc(page, true);
+  await simulerLienStudio(page, { data: false }, true);
+  await page.evaluate(() => {
+    state.userPosts = [{ id: "p_lu", authorId: "ami", mood: "creation", passion: "musique", type: "text", text: "Début", comments: [] }];
+    window._cmtThreadLoadedAt = { p_lu: Date.now() };
+    openComments("p_lu");
+  });
+  await expect(page.locator("#commentsBox")).toBeVisible();
+  await expect(page.locator("#sortieDiscussion")).toBeHidden();
+  await page.evaluate(() => {
+    closeModal();
+    proposerInvitationActivite({ id: "evt_prive", visibilite: "privee", title: "Sortie privée", date: Date.now() },
+      null, false, { id: "p_lu", auteur: MY_UID });
+  });
+  await expect(page.locator("#_inviteEvBtn")).toBeVisible();
+  await expect(page.locator("#partagerSortieDiscussion")).toHaveCount(0);
+});
+
 test("la sortie confirmée s’ouvre depuis le message d’origine", async ({ page }) => {
   await banc(page, true);
   await ouvrirSortieDepuisStudio(page, { data: true, error: null });

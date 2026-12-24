@@ -546,8 +546,6 @@ function openEventDetails(id, remplaceModale = false) {
   const over = _eventIsOver(ev);
   const live = _eventIsLive(ev);
   const mine = _isMyEvent(ev);
-  // Le cœur de la fiche se peint comme celui de la carte : mémoire locale OU base (sujet 149).
-  const _evAime = (state.user.likedEvents || []).indexOf(ev.id) > -1 || !!((window._eventLikes || {})[ev.id] || {}).liked;
 
   // ⚠️ UN RE-RENDU N'EST PAS UNE OUVERTURE (2026-11-27, sujet 195). Chaque
   // changement (« Je participe », relecture d'adresse, temps réel) repeint toute
@@ -647,17 +645,10 @@ function openEventDetails(id, remplaceModale = false) {
     <div class="event-detail-section-title">Album de l'activité</div>
     <div id="eventAlbum" class="event-album"><div class="event-album-empty">Chargement…</div></div>
 
-    <!-- Barre d'engagement : la fiche n'avait NI like NI réaction emoji (alors que
-         la carte de la liste, elle, les a) — on pouvait seulement commenter. Mêmes
-         handlers que la carte, donc mêmes compteurs et même règle « 1 réaction par
-         personne ». -->
     <div class="post-actions" style="margin-top:18px;">
-      <span class="post-action ${_evAime ? "liked" : ""}" data-evlike="${escapeHtml(ev.id)}"${attrsLikePost(_evAime, ((window._eventLikes || {})[ev.id] || {}).likes || 0)} onclick="event.stopPropagation();toggleEventLike('${escapeJsArg(ev.id)}', this)">${contenuLikePost(_evAime, ((window._eventLikes || {})[ev.id] || {}).likes || 0)}</span>
-      <span class="post-action" onclick="return showEmojiPickerForEvent('${escapeJsArg(ev.id)}', event);" title="Réagir">😊</span>
       <!-- LOT-12 (PAR-C12) : deux portes de partage sur la fiche — l'icône du haut et celle-ci.
            IRL-C67 proposait de n'en garder qu'une : la décision de LOT-12, déjà livrée, l'emporte. -->
       <span class="post-action" onclick="event.stopPropagation();shareEvent('${escapeJsArg(ev.id)}')" title="Partager" aria-label="Partager">${shareIconSvg(18)}</span>
-      <span class="event-react-chip-holder" data-evchipholder="${escapeHtml(ev.id)}" style="margin-left:auto;">${_evReactChipHtml(ev.id)}</span>
     </div>
 
     <div class="event-detail-section-title">Commentaires</div>
@@ -675,12 +666,6 @@ function openEventDetails(id, remplaceModale = false) {
 
   if (_memoRerendu && _memoRerendu.commentairesLus) _renderEventComments(ev.id);
   else _loadEventComments(ev.id);
-  // Sujet 150 (2026-11-27) : les j'aime et réactions n'étaient lus que par le
-  // rendu de la LISTE — une fiche ouverte d'une notification, d'un lien ou d'un
-  // profil affichait 0, et le premier j'aime « 1 » quel que soit le total. Une
-  // activité du serveur seulement (les exemples gardent leurs chiffres de démo) ;
-  // un re-rendu (après un geste) ne relit pas.
-  if (ev.fromSupabase && !_isRerender) _loadEventReactions([ev.id]);
   const _album = document.getElementById("eventAlbum");
   if (_memoRerendu && _memoRerendu.album !== null && _album) _album.innerHTML = _memoRerendu.album;
   else _loadEventAlbum(ev.id);

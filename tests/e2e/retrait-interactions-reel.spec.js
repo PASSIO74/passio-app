@@ -139,11 +139,10 @@ test("R37 : le retrait d'une interaction par un autre compte se voit en direct",
       const c = await supa.from("post_comments").insert({ id: cid, post_id: pid, author_id: MY_UID,
         content: "Commentaire R37 [test auto]", created_at: new Date().toISOString() });
       if (c.error) return { erreur: "commentaire : " + c.error.code + " " + c.error.message };
-      // Les VRAIS chemins d'écriture des gestes : like, emoji d'un commentaire,
-      // réaction d'une publication (convention comment_id === post_id).
+      // Simule un ancien client. Ces interactions n’ont plus d’action visible.
       const like = await supaCommentInteract(cid, pid, "like", "");
-      await _syncReactionEmoji(cid, pid, "🔥");
-      await _syncReactionEmoji(pid, pid, "😍");
+      await supaCommentInteract(cid, pid, "emoji", "🔥");
+      await supaCommentInteract(pid, pid, "emoji", "😍");
       const lu = await supa.from("comment_interactions").select("id,comment_id,kind,payload").eq("user_id", MY_UID);
       const id = (kind, cible) => ((lu.data || []).find((r) => r.kind === kind && r.comment_id === cible) || {}).id || null;
       return { postId: pid, commentId: cid, like, lignes: (lu.data || []).map((r) => r.kind + ":" + (r.comment_id === pid ? "post" : "commentaire")).sort(),
@@ -209,14 +208,14 @@ test("R37 : le retrait d'une interaction par un autre compte se voit en direct",
       return {
         likes: n.likes || 0, likeAlice: (n.likedBy || []).includes(alice),
         emojiAlice: (n.replies || []).some((r) => r.type === "emoji_reaction" && r.authorId === alice),
-        boutonLike: dom ? dom.querySelector('[data-cmtlike="' + cid + '"]').textContent.trim() : null,
-        pastilleCommentaire: dom ? dom.querySelector('[data-cmtchip="' + cid + '"]').textContent.trim() : null,
+        boutonLike: dom && !!dom.querySelector("[data-cmtlike]"),
+        pastilleCommentaire: dom && !!dom.querySelector("[data-cmtchip]"),
         reactionPostAlice: ((p && p.reactions) || []).filter((x) => x.authorId === alice).map((x) => x.text),
         pastillePost: Array.from(document.querySelectorAll('[data-postchip="' + pid + '"]')).map((h) => h.textContent.trim()),
       };
     }, [P, C, A.uid]);
-    expect(await etatB(), "B voit le like, l'emoji et la réaction de A").toMatchObject({
-      likes: 1, likeAlice: true, emojiAlice: true, boutonLike: "🤍 1", pastilleCommentaire: "🔥 1", reactionPostAlice: ["😍"],
+    expect(await etatB(), "B ne montre pas les réactions des anciens clients").toMatchObject({
+      likes: 1, likeAlice: true, emojiAlice: true, boutonLike: false, pastilleCommentaire: false, reactionPostAlice: ["😍"],
     });
     // Depuis le 2026-11-09 (« 📴 ») : B écoute le sujet de la discussion ouverte,
     // `fil:<publication>` — le SDK le nomme « realtime:fil:<id> » — et plus `realtime:db`.
@@ -229,9 +228,11 @@ test("R37 : le retrait d'une interaction par un autre compte se voit en direct",
     await test.step("① ② A retire son like et son emoji : la discussion de B les perd, sans relecture", async () => {
       const avant = suppressionsRecues(B).length;
       const debut = Date.now();
-      await A.page.evaluate(async ([pid, cid]) => { await supaCommentRemoveLike(cid); await _syncReactionEmoji(cid, pid, ""); }, [P, C]);
+      await A.page.evaluate(async ([pid, cid]) => {
+        await supa.from("comment_interactions").delete().eq("user_id", MY_UID).eq("post_id", pid).eq("comment_id", cid).in("kind", ["like", "emoji"]);
+      }, [P, C]);
       await expect.poll(etatB, { timeout: 20000, message: "le like et l'emoji de A quittent la discussion de B" })
-        .toMatchObject({ likes: 0, likeAlice: false, emojiAlice: false, boutonLike: "🤍 0", pastilleCommentaire: "" });
+        .toMatchObject({ likes: 0, likeAlice: false, emojiAlice: false, boutonLike: false, pastilleCommentaire: false });
       noter(`② retirés chez B en ${Date.now() - debut} ms ; relectures du commentaire : ${lectures.commentaire}`);
       expect(lectures.commentaire, "B n'a pas relu les interactions du commentaire : l'index a suffi").toBe(0);
       // Le protocole est-il lisible ? B a reçu des INSERT (le like et l'emoji de A) :
@@ -254,11 +255,11 @@ test("R37 : le retrait d'une interaction par un autre compte se voit en direct",
 
     await test.step("③ A retire sa réaction de la publication : la pastille de B la perd, sans tour du fil", async () => {
       const debut = Date.now();
-      await A.page.evaluate(async (pid) => { await _syncReactionEmoji(pid, pid, ""); }, P);
+      await A.page.evaluate(async (pid) => { await supa.from("comment_interactions").delete().eq("user_id", MY_UID).eq("comment_id", pid).eq("kind", "emoji"); }, P);
       await expect.poll(etatB, { timeout: 20000, message: "la réaction de A quitte la pastille de B" })
         .toMatchObject({ reactionPostAlice: [] });
       const e = await etatB();
-      for (const t of e.pastillePost) expect(t, "la pastille est vide").toBe("");
+      expect(e.pastillePost).toEqual([]);
       noter(`③ retirée chez B en ${Date.now() - debut} ms ; lectures d'identifiants : ${lectures.publication}, tours du fil : ${lectures.fil}`);
       expect(lectures.fil, "aucun tour du fil : c'est le temps réel qui l'a retirée").toBe(0);
       // ⚠️ DEPUIS LA MIGRATION « 📴 » (2026-11-09), LE RETRAIT ARRIVE AVEC LA LIGNE
@@ -271,9 +272,9 @@ test("R37 : le retrait d'une interaction par un autre compte se voit en direct",
 
     await test.step("④ A réagit puis retire : B voit arriver puis partir, sans relire", async () => {
       const lecturesAvant = lectures.publication;
-      await A.page.evaluate(async (pid) => { await _syncReactionEmoji(pid, pid, "🎉"); }, P);
+      await A.page.evaluate(async (pid) => { await supaCommentInteract(pid, pid, "emoji", "🎉"); }, P);
       await expect.poll(etatB, { timeout: 20000, message: "la nouvelle réaction de A arrive chez B" }).toMatchObject({ reactionPostAlice: ["🎉"] });
-      await A.page.evaluate(async (pid) => { await _syncReactionEmoji(pid, pid, ""); }, P);
+      await A.page.evaluate(async (pid) => { await supa.from("comment_interactions").delete().eq("user_id", MY_UID).eq("comment_id", pid).eq("kind", "emoji"); }, P);
       await expect.poll(etatB, { timeout: 20000, message: "et repart" }).toMatchObject({ reactionPostAlice: [] });
       expect(lectures.publication - lecturesAvant, "reçue en direct, elle était indexée : aucune lecture").toBe(0);
       expect(lectures.fil).toBe(0);

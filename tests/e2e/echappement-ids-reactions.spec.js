@@ -1,11 +1,4 @@
-// Identifiants dans un onclick — le contexte, c'est escapeJsArg.
-//
-// `_reactionItemsChipHtml` reçoit une chaîne d'`onclick` toute faite. Trois
-// appelants la construisent ; UN SEUL échappait son identifiant
-// (app-03:2098, réactions d'étape de carnet). Les deux autres — la pastille de
-// réactions d'un POST (app-04) et celle d'un LIVE — concaténaient l'identifiant
-// brut dans une chaîne JS placée dans un attribut HTML.
-//
+// Identifiants dans le bouton de réponse, désormais seul geste de la discussion.
 // ⚠️ Ce qui rend la charge réaliste : en prod, `posts.id` est de type TEXT et un
 // compte authentifié CHOISIT la valeur qu'il insère (constaté dans
 // information_schema le 2026-08-15, cf. echappement.spec.js). Un identifiant
@@ -47,7 +40,7 @@ async function secouer(page) {
   });
 }
 
-test.describe("Pastille de réactions — identifiant hostile", () => {
+test.describe("Discussion sans réactions — identifiant hostile", () => {
   test("un post dont l'identifiant est une charge ne l'exécute pas", async ({ page }) => {
     await bootAvecSonde(page);
 
@@ -57,30 +50,20 @@ test.describe("Pastille de réactions — identifiant hostile", () => {
         text: "Publication piégée", createdAt: Date.now(), passion: "musique",
         reactions: [{ id: "r1", authorId: "u_attaquant", text: "🔥", type: "emoji_reaction" }],
       }];
-      // La pastille est rendue par le helper partagé : on l'appelle comme le fil.
-      const html = _postReactChipHtml(id);
+      const html = _renderCommentsList([{ id: "c_id", authorId: "u_a", text: "Essai" }], id);
       const hote = document.createElement("div");
       hote.innerHTML = html;
       document.body.appendChild(hote);
       return html.length > 0;
     }, ID_HOSTILE);
 
-    // Prémisse : la pastille a bien été rendue, sinon le test ne prouve rien.
-    expect(rendu, "la pastille doit exister").toBe(true);
-    await expect(page.locator(".cmt-react-chip")).toHaveCount(1);
+    expect(rendu).toBe(true);
+    await expect(page.locator(".cmt-react-chip")).toHaveCount(0);
 
     expect(await secouer(page), "aucune exécution").toBe(0);
   });
 
-  // ⚠️ LE CAS « un live dont l'identifiant est une charge » A ÉTÉ RETIRÉ avec
-  // le Carnet de voyage (ADR-011 §5) : `getCdvLives` n'existe plus, donc la
-  // pastille de réaction d'un live ne peut plus être construite. Le cas jumeau
-  // — la pastille d'un COMMENTAIRE, juste au-dessus — garde la même garantie
-  // sur le même code d'échappement (`_reactionItemsChipHtml`).
-
   test("un identifiant normal reste cliquable — l'échappement ne casse pas le handler", async ({ page }) => {
-    // Un correctif qui « sécuriserait » en cassant l'ouverture de la liste des
-    // réacteurs serait aussi faux que l'absence d'échappement.
     await bootAvecSonde(page);
 
     const ouvert = await page.evaluate(() => {
@@ -90,13 +73,13 @@ test.describe("Pastille de réactions — identifiant hostile", () => {
         reactions: [{ id: "r1", authorId: "u_a", text: "🔥", type: "emoji_reaction" }],
       }];
       const hote = document.createElement("div");
-      hote.innerHTML = _postReactChipHtml("p_normal");
+      hote.innerHTML = _renderCommentsList([{ id: "c_id", authorId: "u_a", text: "Essai" }], "p_normal");
       document.body.appendChild(hote);
       let appele = false;
-      const vrai = window.openPostReactors;
-      window.openPostReactors = function () { appele = true; };
-      hote.querySelector(".cmt-react-chip").click();
-      window.openPostReactors = vrai;
+      const vrai = window.replyToComment;
+      window.replyToComment = function (id) { appele = id === "p_normal"; };
+      hote.querySelector(".comment-action").click();
+      window.replyToComment = vrai;
       return appele;
     });
 

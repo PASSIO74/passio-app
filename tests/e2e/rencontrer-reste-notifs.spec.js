@@ -219,29 +219,24 @@ test.describe("Rencontrer — derniers défauts des notifications et de la discu
     } finally { await ctx.close(); }
   });
 
-  test("⑤ n° 148 — réaction emoji refusée par la base : rien ne reste, et c'est dit ; acceptée : un seul toast", async ({ browser }) => {
+  test("⑤ aucun geste rapide sur une activité, même avec un historique local", async ({ browser }) => {
     const srv = serveur();
     activite(srv, "evt_rn_5");
     const { ctx, page } = await compte(browser, srv, B);
     try {
       await charger(page, "evt_rn_5");
-      srv.pannes.push({ table: "event_reactions", methode: "POST", status: 403, body: { code: "42501", message: "new row violates row-level security policy" }, fois: 1 });
-      await raz(page);
-      await page.evaluate(() => applyEventEmojiReaction("evt_rn_5", ["🔥"]));
-      await expect.poll(() => toasts(page)).toEqual(expect.arrayContaining([expect.stringContaining("Réaction non enregistrée")]));
-      const apres = await page.evaluate(() => ({ mienne: (state.user.eventReactions || {})["evt_rn_5"] || null, feu: ((window._eventLikes || {})["evt_rn_5"] || { emojiCounts: {} }).emojiCounts["🔥"] || 0 }));
-      expect(apres).toEqual({ mienne: null, feu: 0 });
-      expect((await toasts(page)).some((t) => /Réaction envoyée/.test(t))).toBe(false);
-      // Acceptée : en base, et UN toast de succès.
-      await raz(page);
-      await page.evaluate(() => applyEventEmojiReaction("evt_rn_5", ["🔥"]));
-      await expect.poll(() => srv.t.event_reactions.filter((r) => r.event_id === "evt_rn_5" && r.user_id === B && r.emoji === "🔥").length).toBe(1);
-      await expect.poll(() => toasts(page)).toEqual(["Réaction envoyée 🔥"]);
-      expect(await page.evaluate(() => (state.user.eventReactions || {})["evt_rn_5"])).toBe("🔥");
+      await page.evaluate(() => {
+        state.user.eventReactions = { evt_rn_5: "🔥" };
+        state.user.likedEvents = ["evt_rn_5"];
+        openEventDetails("evt_rn_5");
+      });
+      await expect(page.locator("#eventDetailContent #eventCommentInput")).toBeVisible();
+      await expect(page.locator('#eventDetailContent [title="Réagir"], #eventDetailContent [data-evlike]')).toHaveCount(0);
+      expect(srv.journal.filter((r) => r.table === "event_reactions")).toHaveLength(0);
     } finally { await ctx.close(); }
   });
 
-  test("⑥ n° 150 — fiche ouverte hors de la liste : les j'aime et réactions de l'activité sont lus", async ({ browser }) => {
+  test("⑥ fiche ouverte hors liste, les anciennes réactions ne sont ni lues ni affichées", async ({ browser }) => {
     const srv = serveur();
     activite(srv, "evt_rn_6");
     for (let i = 1; i <= 3; i++) srv.t.event_reactions.push({ event_id: "evt_rn_6", user_id: uidN(100 + i), emoji: "❤️", created_at: new Date().toISOString() });
@@ -250,8 +245,9 @@ test.describe("Rencontrer — derniers défauts des notifications et de la discu
     try {
       await charger(page, "evt_rn_6");
       await page.evaluate(() => { window._eventLikes = {}; openEventDetails("evt_rn_6"); });
-      await expect(page.locator('#eventDetailContent [data-evlike="evt_rn_6"]').first()).toContainText("3", { timeout: 10000 });
-      await expect(page.locator('#eventDetailContent [data-evchipholder="evt_rn_6"]').first()).toContainText("2");
+      await expect(page.locator("#eventDetailContent #eventCommentInput")).toBeVisible();
+      await expect(page.locator("#eventDetailContent [data-evlike], #eventDetailContent [data-evchipholder]")).toHaveCount(0);
+      expect(srv.journal.filter((r) => r.table === "event_reactions")).toHaveLength(0);
     } finally { await ctx.close(); }
   });
 
@@ -317,7 +313,6 @@ test.describe("Rencontrer — derniers défauts des notifications et de la discu
       expect(await page.evaluate(() => allEvents().some((e) => e.id === "e3")), "prémisse : l'exemple e3 est là").toBe(true);
       const j0 = srv.journal.length;
       await raz(page);
-      await page.evaluate(() => { toggleEventLike("e3", null); applyEventEmojiReaction("e3", ["🔥"]); });
       await page.evaluate(() => openEventDetails("e3"));
       await page.evaluate(() => { const i = document.getElementById("eventCommentInput"); if (i) i.value = "Encore des places ?"; addEventComment("e3"); });
       await page.waitForTimeout(800);

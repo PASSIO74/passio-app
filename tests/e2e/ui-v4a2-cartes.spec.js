@@ -141,18 +141,15 @@ test.describe("UI-4A2 — carte d'activité V2", () => {
     await expect(carte.locator(".post-actions")).toBeVisible();
   });
 
-  // 2026-11-14 (demande de Benjamin) : interagir avec une activité sans ouvrir sa
-  // fiche. Les trois gestes passent par les moteurs historiques ; la réaction
-  // emoji et sa pastille restent dans la fiche.
-  test("aimer, commenter et partager directement sur la carte", async ({ page }) => {
+  test("commenter et partager directement sur la carte, sans réactions rapides", async ({ page }) => {
     await boot(page);
     await ouvrirIrl(page);
     const { carte, id } = await premiereCarte(page);
 
-    const like = carte.locator(`.post-actions [data-evlike="${id}"]`);
+    await expect(carte.locator(".post-actions [data-evlike], .post-actions [data-evchipholder]")).toHaveCount(0);
     const cmt = carte.locator(`.post-actions [data-evc="${id}"]`);
     const partage = carte.locator('.post-actions .post-action[onclick*="shareEvent"]');
-    for (const b of [like, cmt, partage]) {
+    for (const b of [cmt, partage]) {
       await expect(b).toBeVisible();
       const boite = await b.boundingBox();
       expect(boite.width).toBeGreaterThanOrEqual(44);
@@ -160,24 +157,12 @@ test.describe("UI-4A2 — carte d'activité V2", () => {
     }
     await expect(carte.locator('.post-actions .post-action[onclick*="showEmojiPickerForEvent"]')).toBeHidden();
     await expect(carte.locator(".post-actions .event-react-chip-holder")).toBeHidden();
-    // Des icônes, pas des emojis (LOT-8), et un état « aimé » exposé.
-    expect(await like.evaluate((el) => !!el.querySelector("svg.pa-ico") && !/[🤍❤]/u.test(el.textContent))).toBe(true);
     expect(await cmt.evaluate((el) => !!el.querySelector("svg.pa-ico") && !/💬/u.test(el.textContent))).toBe(true);
 
-    // Aimer : le geste ne doit PAS ouvrir la fiche, et l'état se peint sur place.
-    const avant = Number(await like.getAttribute("data-n"));
-    await like.click();
-    await expect(like).toHaveAttribute("aria-pressed", "true");
-    await expect(like).toHaveAttribute("data-n", String(avant + 1));
-    expect(await page.evaluate((i) => state.user.likedEvents.includes(i), id)).toBe(true);
     expect(await page.evaluate(() => {
       const f = document.getElementById("eventDetailPage");
       return !!(f && getComputedStyle(f).display !== "none");
     })).toBe(false);
-    await like.click();
-    await expect(like).toHaveAttribute("aria-pressed", "false");
-    await expect(like).toHaveAttribute("data-n", String(avant));
-
     // Commenter : la feuille de commentaires de CETTE activité s'ouvre.
     await cmt.click();
     await expect(page.locator(`#cmtThreadList[data-thread="${id}"]`)).toBeVisible();
@@ -258,8 +243,7 @@ test.describe("UI-4A2 — carte d'activité V2", () => {
     await expect(carte.locator(".post-actions")).toBeVisible();
     // Les ancres que les chargements asynchrones du moteur retrouvent APRÈS
     // coup sont toujours là — les retirer ferait échouer ces patchs en silence.
-    for (const sel of [`[data-evlike="${id}"]`, `[data-evc="${id}"]`,
-                       `[data-evchipholder="${id}"]`, `[data-evcomments="${id}"]`]) {
+    for (const sel of [`[data-evc="${id}"]`, `[data-evcomments="${id}"]`]) {
       await expect(carte.locator(sel)).toHaveCount(1);
     }
   });

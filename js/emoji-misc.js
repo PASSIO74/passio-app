@@ -336,59 +336,11 @@ document.addEventListener("click", function(e) {
 });
 
 // ===== FONCTIONS COMMENTAIRES =====
-function likeComment(postId, commentId, event) {
-  if (event) { event.stopPropagation(); event.preventDefault(); }
-  _diag("❤️ likeComment(" + postId + ", " + commentId + ")");
-  var thread = (typeof _findCommentThread === "function") ? _findCommentThread(postId) : null;
-  if (!thread && typeof findPostAnywhere === "function") { var _p = findPostAnywhere(postId); if (_p) thread = { comments: _p.comments || [], save: function(){ try{saveState();}catch(e){} } }; }
-  if (!thread) { _diag("❌ Thread not found"); return false; }
-  var comment = thread.comments.find(c => c.id === commentId);
-  if (!comment) { _diag("❌ Comment not found"); return false; }
-  // Initialiser les propriétés manquantes
-  if (!comment.likes) comment.likes = 0;
-  if (!comment.likedBy) comment.likedBy = [];
-  if (!comment.replies) comment.replies = [];
-  if (!comment.emojis) comment.emojis = [];
-
-  var meId = (typeof MY_UID !== "undefined" && MY_UID) ? MY_UID : (state.user?.id || "me");
-  var already = comment.likedBy.indexOf(meId) > -1;
-  if (already) {
-    comment.likedBy = comment.likedBy.filter(function(x){ return x !== meId; });
-    comment.likes = Math.max(0, (comment.likes || 1) - 1);
-    if (typeof supaCommentRemoveLike === "function") supaCommentRemoveLike(commentId);
-  } else {
-    comment.likes = (comment.likes || 0) + 1;
-    comment.likedBy.push(meId);
-    var _ecrit = (typeof supaCommentInteract === "function") ? supaCommentInteract(commentId, postId, "like", "") : false;
-    // Notifie l'auteur du commentaire (interaction cross-compte) — au verdict de
-    // l'écriture, jamais avant (SRV-02 : la base exige le j'aime réel).
-    if (comment.authorId && comment.authorId !== meId && comment.fromSupabase && typeof notifierApresEcriture === "function") {
-      notifierApresEcriture(_ecrit, comment.authorId, "like", postId, "a aimé ton commentaire");
-    }
-  }
-  _diag("✅ Like toggle: " + comment.likes + " likes");
-  if (typeof thread.save === "function") thread.save(); else saveState();
-
-  // Update visuel du like — via le patch CENTRAL `_patchCmtLike`, qui cible TOUS
-  // les exemplaires du bouton ([data-cmtlike], querySelectorAll). L'ancien patch
-  // maison prenait le PREMIER [data-commentid] du document : quand le même
-  // commentaire est rendu deux fois (vue détail du post EN DESSOUS + modale de
-  // discussion, viewer de carnet, fiche événement…), il repeignait la copie
-  // cachée et le bouton réellement visible restait figé → « le like ne marche
-  // pas » alors que le modèle était bien à jour.
-  if (typeof _patchCmtLike === "function") {
-    if (!_patchCmtLike(postId, commentId, !already) && typeof _refreshCommentThreadUI === "function") {
-      _refreshCommentThreadUI(postId);
-    }
-  }
-  return false;
-}
-
 // Composeur de RÉPONSE — MÊME barre que les commentaires : champ texte + bouton
 // 😊 (panneau emoji/GIF unifié `cmtComposerEmoji`, avec validation avant partage)
 // + bouton Envoyer. La réponse est poussée dans le modèle puis le fil est re-rendu
 // par le renderer unifié (`_renderCommentsList`) → réponses IDENTIQUES partout
-// (fil / IRL / CDV), GIF de réponse rendu en image, pastille de réactions incluse.
+// (fil / IRL / CDV), GIF de réponse rendu en image.
 function replyToComment(postId, commentId, authorName, event) {
   if (event) { event.stopPropagation(); event.preventDefault(); }
   if (window.PassioFirstRun && PassioFirstRun.estVisiteur() && findPostAnywhere(postId)) {
@@ -556,17 +508,6 @@ function showGifPickerForComment(postId, commentId, event) {
   return false;
 }
 
-// Réagir à un commentaire : panneau segmenté unifié (😊 Emoji | 🎬 GIF), même
-// présentation que partout. Tap emoji = réaction appliquée ; pick GIF = réaction GIF.
-function showEmojiPickerForComment(postId, commentId, event) {
-  if (typeof emojiReactPanel === "function") {
-    return emojiReactPanel(event,
-      function(e){ addEmojiToComment(postId, commentId, e); },
-      function(url){ addGifToComment(postId, commentId, url); });
-  }
-  return false;
-}
-
 // Un GIF sur un commentaire = une RÉPONSE (image inline), PAS une réaction du
 // compteur. On l'ajoute comme réponse normale (texte = URL → rendue en image par
 // _commentBodyHtml), synchronisée comme une réponse (kind "reply"). Plusieurs GIF
@@ -590,76 +531,6 @@ function addGifToComment(postId, commentId, gifUrl) {
   if (typeof _refreshCommentThreadUI === "function") _refreshCommentThreadUI(postId);
   if (typeof toast === "function") toast("GIF ajouté en commentaire 🎬");
   return false;
-}
-
-// Réagir à un ÉVÉNEMENT IRL : même panneau segmenté unifié (😊 Emoji | 🎬 GIF).
-// Tap emoji = réaction (❤️ → like, géré par applyEventEmojiReaction) ; pick GIF = réaction GIF.
-function showEmojiPickerForEvent(eventId, event) {
-  if (typeof emojiReactPanel === "function") {
-    return emojiReactPanel(event,
-      // Le toast d'une réaction emoji part au VERDICT de la base (`_setEventReaction`,
-      // sujet 148, 2026-11-27) : émis ici d'office, il annonçait aussi un refus.
-      function(e){ if (typeof applyEventEmojiReaction === "function") applyEventEmojiReaction(eventId, [e]); if (e === "❤️" && typeof toast === "function") toast("Réaction envoyée " + e); },
-      // Le toast du GIF part au verdict de l'écriture (`_gifCommentaireActivite`,
-      // sujet 151) : celui d'ici s'ajoutait au sien, même sur un refus.
-      function(url){ if (typeof applyEventGifReaction === "function") applyEventGifReaction(eventId, url); });
-  }
-  return false;
-}
-
-// ════════════════════════════════════════════════════════════════════════
-// UNE SEULE RÉACTION PAR PERSONNE (emoji OU gif) — commune au fil, aux carnets
-// CDV et aux commentaires/réponses. Tape un nouvel emoji → il REMPLACE le
-// précédent ; re-tape le MÊME → il est retiré (toggle off). `arr` = post.reactions
-// ou comment.replies (les vraies réponses texte, sans type de réaction, sont
-// laissées intactes). Retourne { removedSame } : true = on a juste retiré (rien à
-// (ré)insérer ni notifier côté serveur).
-function _applyOneReaction(arr, text, type) {
-  var meIds = [(typeof MY_UID !== "undefined" && MY_UID) ? MY_UID : null, (state.user && state.user.id), "me"].filter(Boolean);
-  // UNE seule réaction EMOJI par personne. Les GIF ne sont plus des réactions (ils
-  // deviennent des commentaires/réponses) → on ne les touche PAS ici.
-  var isMine = function (r) { return r && meIds.indexOf(r.authorId) > -1 && r.type === "emoji_reaction"; };
-  var mine = arr.filter(isMine);
-  var toggleOff = mine.length === 1 && mine[0].text === text;
-  // Retirer MON emoji existant → un seul par personne.
-  for (var i = arr.length - 1; i >= 0; i--) { if (isMine(arr[i])) arr.splice(i, 1); }
-  if (toggleOff) return { removedSame: true };
-  arr.push({
-    id: type.replace("_reaction", "") + "_" + Math.random().toString(36).substr(2, 9),
-    authorId: meIds[0] || "me",
-    text: text,
-    type: type,
-    createdAt: Date.now()
-  });
-  return { removedSame: false };
-}
-
-// ── Synchroniser UNE réaction emoji : la suppression AVANT l'insertion ──────
-// « Une réaction par personne » s'écrit en deux requêtes : effacer MES
-// réactions emoji sur la cible, puis insérer la nouvelle. Elles partaient EN
-// MÊME TEMPS (suppression jamais attendue) : quand le serveur traitait la
-// suppression APRÈS l'insertion, il effaçait la réaction qu'on venait de poser
-// — elle disparaissait chez tout le monde, au rechargement comme en temps réel,
-// sans une erreur nulle part. Trouvé par `multi-comptes.spec.js` (interactions
-// sur un post), rouge 2 fois sur 4 sur le staging le 2026-10-10.
-// Une FILE PAR CIBLE, et pas seulement « attendre la suppression » : deux
-// réactions tapées vite (😍 puis 🔥) croiseraient sinon l'insertion de la
-// première avec la suppression de la seconde, et laisseraient DEUX réactions
-// du même compte — le défaut que la suppression existe pour empêcher.
-// `emoji` vide = retrait seul (re-tap sur la même réaction).
-var _fileReactions = {};
-function _syncReactionEmoji(cible, postId, emoji) {
-  var precedente = _fileReactions[cible] || Promise.resolve();
-  var geste = precedente.then(function () {
-    return (typeof supaCommentRemoveReactions === "function") ? supaCommentRemoveReactions(cible) : null;
-  }).then(function () {
-    if (emoji && typeof supaCommentInteract === "function") return supaCommentInteract(cible, postId, "emoji", emoji);
-  }).catch(function (e) {
-    try { if (typeof diagLog === "function") diagLog("réaction emoji : " + (e && e.message)); } catch (_) {}
-  });
-  _fileReactions[cible] = geste;
-  geste.then(function () { if (_fileReactions[cible] === geste) delete _fileReactions[cible]; });
-  return geste;
 }
 
 function showGifPickerForPost(postId, event) {
@@ -747,31 +618,9 @@ function addGifToPost(postId, gifUrl) {
   return _postGifComment(postId, gifUrl);
 }
 
-function addEmojiToComment(postId, commentId, emoji) {
-  console.log("✨ addEmojiToComment:", postId, commentId, emoji);
-  // commentId peut désigner un commentaire OU une réponse (_findCommentNode gère les deux).
-  var found = (typeof _findCommentNode === "function") ? _findCommentNode(postId, commentId) : null;
-  var thread = found && found.thread;
-  var comment = found && found.node;
-  if (!comment) return false;
+// Met à jour EN PLACE la pastille « 😍 N » du post (fil + détail + carte carnet),
+// même présentation que les réactions de commentaire. Patch ciblé (pas de re-render).
 
-  // UNE réaction par personne : le nouvel emoji remplace le précédent (re-tap =
-  // toggle off). Les vraies réponses texte de node.replies restent intactes.
-  if (!Array.isArray(comment.replies)) comment.replies = [];
-  var res = _applyOneReaction(comment.replies, emoji, "emoji_reaction");
-  if (typeof thread.save === "function") thread.save(); else saveState();
-  // Sync Supabase → la réaction emoji apparaît chez tous les comptes (efface mes
-  // réactions précédentes d'abord, sauf toggle off).
-  _syncReactionEmoji(commentId, postId, res.removedSame ? "" : emoji);
-  console.log("✅ Emoji reaction added + synced:", emoji);
-
-  // Patch EN PLACE la pastille « 😍 N » (fluidité : pas de rebuild du fil → scroll
-  // et composeur de réponse ouvert préservés). Fallback refresh si non visible.
-  if (typeof _patchCmtReact !== "function" || !_patchCmtReact(postId, commentId)) {
-    if (typeof _refreshCommentThreadUI === "function") _refreshCommentThreadUI(postId);
-  }
-  return false;
-}
 
 // À la réouverture d'un compte, boot() a déjà rendu les écrans et lancé
 // supaInit() dans le même tour de boucle que _ecouterFinDeSession().
