@@ -44,9 +44,9 @@ test.describe("LOT-2 — lien → compte → contenu", () => {
     await bootVisiteur(page, { sansBienvenue: true });
     const id = await ouvrirPublicationDExemple(page);
     expect(await publicationOuverte(page)).toBe(id);
-    await page.evaluate(() => { requireAuthentication("aimer"); });
+    await page.evaluate(() => { requireAuthentication("commenter"); });
     await page.waitForTimeout(300);
-    await page.evaluate(() => PassioFirstRun.allerInscription("aimer"));
+    await page.evaluate(() => PassioFirstRun.allerInscription("commenter"));
     await page.waitForTimeout(400);
     expect(await formulaireAuPremierPlan(page), "le centre de l'écran appartient à #onboarding").toBe(true);
     const cible = await page.evaluate(() => PassioFirstRun.prefs().retour && PassioFirstRun.prefs().retour.cible);
@@ -56,7 +56,7 @@ test.describe("LOT-2 — lien → compte → contenu", () => {
   test("② fin d'inscription : la publication visée est rouverte, le rappel s'affiche", async ({ page }) => {
     await bootVisiteur(page, { sansBienvenue: true });
     const id = await ouvrirPublicationDExemple(page);
-    await page.evaluate(() => { requireAuthentication("aimer"); PassioFirstRun.allerInscription("aimer"); });
+    await page.evaluate(() => { requireAuthentication("commenter"); PassioFirstRun.allerInscription("commenter"); });
     await page.waitForTimeout(400);
     // Fin d'inscription : le crochet produit (aucun compte réel n'est créé ici).
     await page.evaluate(() => {
@@ -67,13 +67,13 @@ test.describe("LOT-2 — lien → compte → contenu", () => {
     });
     await page.waitForTimeout(1500);
     expect(await publicationOuverte(page), "la publication du lien est rouverte").toBe(id);
-    expect(await page.evaluate(() => window.__toasts.join(" | "))).toMatch(/aimer cette publication/);
+    expect(await page.evaluate(() => window.__toasts.join(" | "))).toMatch(/écrire ton commentaire/);
   });
 
   test("③ retour système pendant le formulaire : il se ferme, la publication revient", async ({ page }) => {
     await bootVisiteur(page, { sansBienvenue: true });
     const id = await ouvrirPublicationDExemple(page);
-    await page.evaluate(() => { requireAuthentication("aimer"); PassioFirstRun.allerInscription("aimer"); });
+    await page.evaluate(() => { requireAuthentication("commenter"); PassioFirstRun.allerInscription("commenter"); });
     await page.waitForTimeout(500);
     await page.goBack();
     await page.waitForTimeout(900);
@@ -84,7 +84,7 @@ test.describe("LOT-2 — lien → compte → contenu", () => {
   test("④ « ← Continuer à explorer » : même retour sur le contenu", async ({ page }) => {
     await bootVisiteur(page, { sansBienvenue: true });
     const id = await ouvrirPublicationDExemple(page);
-    await page.evaluate(() => { requireAuthentication("aimer"); PassioFirstRun.allerInscription("aimer"); });
+    await page.evaluate(() => { requireAuthentication("commenter"); PassioFirstRun.allerInscription("commenter"); });
     await page.waitForTimeout(400);
     await page.click("#frBackToExplore");
     await page.waitForTimeout(800);
@@ -97,7 +97,7 @@ test.describe("LOT-2 — lien → compte → contenu", () => {
   test("⑥ historique : retour → formulaire fermé ; retour suivant → la publication se ferme (aucun retour avalé)", async ({ page }) => {
     await bootVisiteur(page, { sansBienvenue: true });
     const id = await ouvrirPublicationDExemple(page);
-    await page.evaluate(() => { requireAuthentication("aimer"); PassioFirstRun.allerInscription("aimer"); });
+    await page.evaluate(() => { requireAuthentication("commenter"); PassioFirstRun.allerInscription("commenter"); });
     await page.waitForTimeout(500);
     await page.goBack();
     await page.waitForTimeout(900);
@@ -110,7 +110,7 @@ test.describe("LOT-2 — lien → compte → contenu", () => {
   test("⑦ une fenêtre ouverte sur le formulaire (CGU) : le retour la ferme elle, le formulaire reste", async ({ page }) => {
     await bootVisiteur(page, { sansBienvenue: true });
     await ouvrirPublicationDExemple(page);
-    await page.evaluate(() => { requireAuthentication("aimer"); PassioFirstRun.allerInscription("aimer"); });
+    await page.evaluate(() => { requireAuthentication("commenter"); PassioFirstRun.allerInscription("commenter"); });
     await page.waitForTimeout(400);
     await page.evaluate(() => openTermsOfService());
     await page.waitForTimeout(500);
@@ -122,7 +122,7 @@ test.describe("LOT-2 — lien → compte → contenu", () => {
 
   test("⑤ sans contenu ouvert : le formulaire s'ouvre comme avant, rien n'est mémorisé comme cible", async ({ page }) => {
     await bootVisiteur(page, { sansBienvenue: true });
-    await page.evaluate(() => { requireAuthentication("aimer"); PassioFirstRun.allerInscription("aimer"); });
+    await page.evaluate(() => { requireAuthentication("commenter"); PassioFirstRun.allerInscription("commenter"); });
     await page.waitForTimeout(400);
     expect(await formulaireAuPremierPlan(page)).toBe(true);
     expect(await page.evaluate(() => (PassioFirstRun.prefs().retour || {}).cible || null)).toBe(null);

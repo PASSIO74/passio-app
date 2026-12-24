@@ -596,11 +596,11 @@ test.describe("Fil fenêtré — mises à jour ciblées, jamais globales", () =>
       await page.locator('#feedList .post[data-postid="' + id + '"][data-fw="off"]').count()
     ).toBe(1);
 
-    // Un autre compte like : le modèle change, le DOM de la carte n'existe plus.
+    // Un ancien client a modifié le total pendant que la carte était démontée.
     await page.evaluate((pid) => {
       const p = findPostAnywhere(pid);
       p.likes = 999;
-      patchPostLikeDom(p); // ne trouve rien : la carte est démontée
+      p.liked = true;
     }, id);
 
     await page.evaluate(() => document.querySelector(".app-main").scrollTo(0, 0));
@@ -608,6 +608,7 @@ test.describe("Fil fenêtré — mises à jour ciblées, jamais globales", () =>
 
     const carte = page.locator('#feedList .post[data-postid="' + id + '"]');
     await expect(carte.locator('[data-action="like"]')).toHaveCount(0);
+    await expect(carte.locator(".post-actions")).not.toContainText("999");
     await expect(carte.locator('[data-cmtcount]')).toHaveText("Répondre");
   });
 

@@ -5970,6 +5970,8 @@ function questionStudioDisponible() {
 function rafraichirQuestionStudio() {
   const btn = document.getElementById("studioQuestionBtn");
   if (!btn) return;
+  // Le navigateur ne lie qu’une fois le même gestionnaire à ce bouton.
+  btn.addEventListener("click", ajouterQuestionStudio);
   const ta = document.getElementById("postText");
   const q = questionStudioDisponible();
   const deja = !!(q && ta && String(ta.value || "").indexOf(q) !== -1);
