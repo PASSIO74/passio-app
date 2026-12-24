@@ -565,9 +565,18 @@ self.addEventListener("fetch", e => {
           const etag = etagRevalidable(copie);
           // `redirect: "manual"` comme la navigation elle-même : une réponse
           // REDIRIGÉE rendue à une navigation est refusée par le navigateur.
-          const requete = etag
+          let requete = etag
             ? new Request(e.request.url, { headers: { "If-None-Match": etag }, cache: "no-store", credentials: "same-origin", redirect: "manual" })
             : e.request;
+          // Depuis l'icône Android (/) ou la PWA (/index.html), tant que
+          // le réseau ne donne aucun en-tête, même le secours JS de la page
+          // ne peut démarrer. Traiter ce silence comme une panne réseau.
+          // Laisser davantage de temps sans copie récente revalidable.
+          const lancement = e.request.mode === "navigate" && url.origin === self.location.origin &&
+            !url.search && (url.pathname === "/" || url.pathname === "/index.html");
+          const arret = lancement ? new AbortController() : null;
+          if (arret) requete = new Request(requete, { signal: arret.signal });
+          const limite = arret && setTimeout(() => arret.abort(), etag ? 1500 : 8000);
           return fetch(requete, { cache: "no-store" }).then(res => {
             if (res && res.status === 304 && copie) return copie;
             // Cloner AVANT que le body soit lu (le clone est asynchrone via
@@ -577,6 +586,9 @@ self.addEventListener("fetch", e => {
               caches.open(CACHE).then(c => c.put(cle, copy)).catch(() => {});
             }
             return res;
+          }).finally(() => {
+            // Les en-têtes sont arrivés : ne jamais couper le corps du HTML.
+            if (arret) clearTimeout(limite);
           });
         })
         // ⚠️ respondWith NE DOIT JAMAIS résoudre sur undefined/null : Safari

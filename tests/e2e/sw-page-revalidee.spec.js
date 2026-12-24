@@ -56,6 +56,11 @@ test.beforeAll(async () => {
       const egal = inm === etagCourant();
       const date = new Date(Date.now() - etat.decalage).toUTCString();
       etat.journal.push({ chemin: u.pathname, inm, statut: egal ? 304 : 200, version: etat.version });
+      if (etat.suspendre === u.pathname) {
+        etat.suspendre = null;
+        res.on("close", () => { etat.annulee = !res.writableEnded; });
+        return; // Connexion ouverte sans envoyer le moindre en-tête.
+      }
       if (egal) {
         res.writeHead(304, { ETag: etagCourant(), Date: date, "Cache-Control": "no-store, no-cache, must-revalidate" });
         res.end();
@@ -172,4 +177,50 @@ test("⑤ téléphone en retard sur le serveur : la revalidation tient", async (
   expect(recues).toHaveLength(1);
   expect(recues[0].inm).toBe('W/"banc-page-7"');
   expect(recues[0].statut).toBe(304);
+});
+
+for (const chemin of ["/", "/index.html"]) {
+  test("lancement " + chemin + " : réseau muet, copie locale puis mise à jour à la reprise", async ({ page }) => {
+    etat.version = 8; etat.decalage = 0;
+    await pageControlee(page);
+    etat.journal.length = 0;
+    etat.version = 9;
+    etat.annulee = false;
+    etat.suspendre = chemin;
+    try {
+      await page.goto(base + chemin, { timeout: 5000 });
+      await expect(page.locator("#version")).toHaveText("version-8");
+      expect(etat.journal.map(r => [r.chemin, r.inm])).toEqual([[chemin, 'W/"banc-page-8"']]);
+      await expect.poll(() => etat.annulee).toBe(true);
+      await page.reload();
+      await expect(page.locator("#version")).toHaveText("version-9");
+    } finally {
+      etat.suspendre = null;
+    }
+  });
+}
+
+test("lancement sans copie et réseau muet : proposer de recharger, puis récupérer la page", async ({ page }) => {
+  etat.version = 10; etat.decalage = 0;
+  await pageControlee(page);
+  await page.evaluate(async () => {
+    const noms = await caches.keys();
+    for (const nom of noms) {
+      const cache = await caches.open(nom);
+      await cache.delete("/index.html");
+      await cache.delete("/");
+    }
+  });
+  etat.annulee = false;
+  etat.suspendre = "/";
+  try {
+    await page.reload({ timeout: 13000 });
+    const lien = page.getByRole("link", { name: "Recharger PASSIO" });
+    await expect(lien).toBeVisible();
+    await expect.poll(() => etat.annulee).toBe(true);
+    await lien.click();
+    await expect(page.locator("#version")).toHaveText("version-10");
+  } finally {
+    etat.suspendre = null;
+  }
 });
