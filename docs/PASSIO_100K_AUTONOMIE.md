@@ -58,7 +58,7 @@ journal `migrations_appliquees`), et l'état a été relu en base le même jour 
 | Fonction | Mécanisme | Cadence réelle | Ce qu'il fait seul |
 |---|---|---|---|
 | Voir | veille `pilotage` (pg_cron) | 5 min (tenu) | verdict, push téléphone sur passage au rouge, site injoignable, retour au vert |
-| Voir | `veille-production.yml` | 2 à 5 h (cron GitHub servi à 4–25 %) | 8 signaux : flux de télémétrie, inscriptions, erreurs, API, déploiement bloqué, crons, base, jetons |
+| Voir | `veille-production.yml` | 30 min depuis le 2026-12-24 (relancée par la veille `pilotage`, runbook `cadence_veille`) ; au cron GitHub seul : 2,8 passages par jour (mesuré le 23/12) | 8 signaux : flux de télémétrie, inscriptions, erreurs, API, déploiement bloqué, crons, base, jetons |
 | Réparer | Sentinelle autonome | 4 à 8 fois/jour | enquête → Claude → PR → auto-fusion bornée (2 fichiers, 60 lignes) → déploiement → « déployé » sur l'issue |
 | Réparer | bouton « Réparer » du pilotage | à la demande | ouvre une issue `[RÉPARER]` confiée à Claude (PR non auto-fusionnée) |
 | Contenir | **délestage automatique** (nouveau) | 5 min | ralentit toute l'app avant le mur, redescend seul |
@@ -155,6 +155,9 @@ les relire sur la page Pricing de chaque service le jour du geste.**
    un cron GitHub servi 4 à 8 fois par jour.
    ✅ **Et depuis le 2026-11-21, la cadence** : la même veille relance le passage dès que le dernier est
    terminé depuis 1 h (runbook `cadence_sentinelle`) — le cron horaire n'était servi que 3,7 fois par jour.
+   ✅ **Et depuis le 2026-12-24, les veilleurs** : la même veille relance la veille de production (30 min,
+   `cadence_veille`) et le robot visiteur (1 h, `cadence_visiteur`), que GitHub ne servait que quelques fois
+   par jour — sans les suspendre pendant une pause : ils lisent et préviennent, ils n'agissent pas.
 6. ✅ **Priorité par personnes touchées — c'était déjà le cas** : `classer()` et `classerApi()`
    (`scripts/sentinelle-detecter.mjs`) trient les candidats par comptes distincts, puis par occurrences.
    La première version de ce plan le comptait à tort comme « à faire ».

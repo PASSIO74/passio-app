@@ -109,14 +109,14 @@ const run = (extra = {}) => {
 // Ce que GitHub pose sur chaque exécution et que le banc ne répète pas : l'événement qui l'a
 // lancée (une mise en ligne part d'un `push`, la Sentinelle et la veille d'une planification),
 // la branche et le dépôt de tête, la tentative.
-const EVENEMENT_HABITUEL = { "deploy.yml": "push", "sentinelle-autonome.yml": "schedule", "veille-production.yml": "schedule", "securite.yml": "schedule", "edge-functions.yml": "push" };
+const EVENEMENT_HABITUEL = { "deploy.yml": "push", "sentinelle-autonome.yml": "schedule", "veille-production.yml": "schedule", "securite.yml": "schedule", "edge-functions.yml": "push", "robot-visiteur.yml": "schedule" };
 const runComplet = (fichier, r) => ({ event: EVENEMENT_HABITUEL[fichier], head_branch: "main", head_repository: { full_name: DEPOT }, run_attempt: 1, ...r });
 const issue = (x) => ({ state: "open", labels: [], html_url: "https://github.com/" + DEPOT + "/issues/" + x.number, created_at: ilYa(3600e3), user: { login: "github-actions[bot]" }, body: "", ...x, labels: (x.labels || []).map((l) => (typeof l === "string" ? { name: l } : l)) });
 const pr = (x) => ({ number: x.number, state: "open", draft: false, mergeable: true, node_id: "PR_" + x.number, updated_at: ilYa(600e3), auto_merge: null, title: "Correctif " + x.number,
   html_url: "https://github.com/" + DEPOT + "/pull/" + x.number, created_at: ilYa(3600e3), labels: [], user: { login: "github-actions[bot]" },
   head: { ref: "claude/issue-7-1", sha: sha("c"), repo: { full_name: DEPOT } }, base: { ref: "main" }, ...x });
 function githubCalme() {
-  return { issues: [], pulls: [], commentaires: {}, runs: { "deploy.yml": [run()], "sentinelle-autonome.yml": [run()], "veille-production.yml": [run()], "securite.yml": [run({ le: ilYa(3 * 864e5) })], "edge-functions.yml": [run({ le: ilYa(2 * 864e5) })] },
+  return { issues: [], pulls: [], commentaires: {}, runs: { "deploy.yml": [run()], "sentinelle-autonome.yml": [run()], "veille-production.yml": [run()], "securite.yml": [run({ le: ilYa(3 * 864e5) })], "edge-functions.yml": [run({ le: ilYa(2 * 864e5) })], "robot-visiteur.yml": [run()] },
     // `tentatives` : { <id du run> : { <n> : la tentative n } } — ce que rend /actions/runs/<id>/attempts/<n>.
     tentatives: {}, panne: null, fusion: { status: 200 }, autoFusion: true, expiration: null, prochainNumero: 900, lenteur: null };
 }
@@ -1504,6 +1504,227 @@ test("㉟ ter cadence : calme, et plus d'une heure sans passage — la veille re
   await veille();
   assert.equal(dispatches().length, 0);
   assert.equal(evenements(BATTEMENT)[0].properties.gestes.cadence, "inactif");
+});
+
+// Les veilleurs (2026-12-24) : la veille de production et le robot visiteur n'avaient que le cron de
+// GitHub. Mesuré le 23/12 : la veille servie 2,8 fois par jour sur 48 demandées (écart médian 7,9 h,
+// pire 26,6 h), le robot 2 fois en 17 heures. La veille du pilotage (pg_cron)
+// les relance comme la Sentinelle — mais la pause ne les suspend pas : ils lisent et préviennent.
+// Mutations éprouvées : retirer une des deux étapes de la veille, échanger les deux clés, décider sur
+// le dernier passage d'un AUTRE workflow, partager le plafond entre les deux, retirer le plafond,
+// noter avant le 204, suspendre par la pause, rendre « GitHub lu en partie » pour le robot.
+test("㉟ quater cadence des veilleurs : la veille de production à 30 min, le robot visiteur à l'heure — relancés par la veille du pilotage, chacun sous son plafond, notés ; ni pendant un passage, ni à l'aveugle ; la pause ne les suspend pas", async () => {
+  // Un plafond EN BASE qui compte vraiment : par compte et par fonction, comme `plafond_consommer`.
+  let consommes = [];
+  const plafondReel = (a) => {
+    const n = consommes.filter((c) => c.p_uid === a.p_uid && c.p_fonction === a.p_fonction).length;
+    if (n >= a.p_par_heure) return { ok: false, retry_after_s: 600 };
+    consommes.push(a);
+    return { ok: true };
+  };
+  const neuf = async (options = {}) => { consommes = []; return await monter({ battement: false, rpc: { plafond_consommer: plafondReel }, ...options }); };
+  const dispatches = (fichier) => appelsGithub("POST", /\/dispatches$/).filter((d) => !fichier || d.chemin.endsWith("/actions/workflows/" + fichier + "/dispatches"));
+  const gestes = () => evenements(BATTEMENT)[0].properties.gestes;
+  const marques = () => evenements(EVT.cadenceVeilleur);
+  const VEILLE_YML = "veille-production.yml", ROBOT_YML = "robot-visiteur.yml", SENTINELLE_YML = "sentinelle-autonome.yml";
+  const cles = () => consommes.map((c) => [c.p_uid, c.p_fonction, c.p_par_minute, c.p_par_heure]);
+
+  // ① Le cas mesuré le 23/12, en petit : rien n'échoue, la veille de production n'est pas passée depuis
+  // 35 min. Le robot (20 min) et la Sentinelle (20 min) ne sont pas dus : UN seul départ, le bon.
+  await neuf();
+  banc.gh.runs[VEILLE_YML] = [run({ le: ilYa(35 * 60e3) })];
+  await veille();
+  assert.equal(dispatches().length, 1);
+  assert.equal(dispatches(VEILLE_YML).length, 1, "c'est la veille de production qui part");
+  assert.deepEqual(dispatches()[0].corps, { ref: "main" }, "seule la branche part vers GitHub");
+  assert.equal(marques().length, 1);
+  assert.equal(marques()[0].user_id, "systeme:pilotage");
+  assert.deepEqual(Object.keys(marques()[0].properties).sort(), ["cle", "raison"], "la marque ne porte que la clé et la raison");
+  assert.equal(marques()[0].properties.cle, "veille");
+  assert.match(marques()[0].properties.raison, /^dernier passage il y a 35 min$/);
+  assert.deepEqual(cles(), [["systeme:veille-cadence", "veille-cadence", 1, 2]], "son plafond, à sa clé : 2 par heure");
+  assert.equal(gestes().cadenceVeille, "fait");
+  assert.equal(gestes().cadenceVisiteur, "run_recent");
+  assert.equal(gestes().cadence, "run_recent", "la Sentinelle suit SA cadence");
+  assert.equal(evenements(EVT.cadence).length, 0);
+  assert.equal(evenements(EVT.reveil).length, 0);
+  // GitHub liste le passage lancé (en cours) : le tour suivant attend.
+  banc.gh.runs[VEILLE_YML] = [run({ id: 2, status: "in_progress", conclusion: null, le: ilYa(60e3) }), run({ le: ilYa(40 * 60e3) })];
+  minuteSuivante();
+  await veille();
+  assert.equal(dispatches().length, 1, "un passage en cours : on n'empile pas");
+  // GitHub en retard sur sa propre liste (réplique) : il montre encore l'ancien passage. Le plafond EN
+  // BASE borne les relances de l'heure — deux pour la veille de production, pas une de plus.
+  await neuf();
+  banc.gh.runs[VEILLE_YML] = [run({ le: ilYa(35 * 60e3) })];
+  for (let tour = 0; tour < 4; tour++) { await veille(); minuteSuivante(); }
+  assert.equal(dispatches(VEILLE_YML).length, 2, "deux relances dans l'heure au plus, même si GitHub ne les liste pas");
+  assert.equal(dispatches().length, 2);
+  assert.equal(marques().length, 2);
+
+  // ② Le robot visiteur : dû à une heure, pas avant. À 35 min il ne part pas ; à 70, il part — une fois dans l'heure.
+  await neuf();
+  banc.gh.runs[ROBOT_YML] = [run({ le: ilYa(35 * 60e3) })];
+  await veille();
+  assert.equal(dispatches().length, 0, "35 min : le robot passe à l'heure, pas à la demi-heure");
+  assert.equal(gestes().cadenceVisiteur, "run_recent");
+  await neuf();
+  banc.gh.runs[ROBOT_YML] = [run({ le: ilYa(70 * 60e3) })];
+  for (let tour = 0; tour < 3; tour++) { await veille(); minuteSuivante(); }
+  assert.equal(dispatches(ROBOT_YML).length, 1, "une seule relance du robot dans l'heure");
+  assert.equal(dispatches().length, 1);
+  assert.deepEqual(dispatches()[0].corps, { ref: "main" });
+  assert.equal(marques().length, 1);
+  assert.equal(marques()[0].properties.cle, "visiteur");
+  assert.match(marques()[0].properties.raison, /il y a 70 min/);
+  assert.deepEqual(cles(), [["systeme:visiteur-cadence", "visiteur-cadence", 1, 1]], "son plafond, à sa clé : 1 par heure");
+  assert.equal(gestes().cadenceVisiteur, "fait");
+  assert.equal(gestes().cadenceVeille, "run_recent");
+
+  // Un passage RELANCÉ (`workflow_dispatch`) est un passage : s'il n'était pas lu, chaque tour relancerait
+  // sur le dernier passage planifié, vieux de plusieurs heures — jusqu'au plafond, toutes les heures.
+  await neuf();
+  banc.gh.runs[ROBOT_YML] = [run({ id: 9, event: "workflow_dispatch", le: ilYa(20 * 60e3) }), run({ id: 8, le: ilYa(3 * 3600e3) })];
+  banc.gh.runs[VEILLE_YML] = [run({ id: 9, event: "workflow_dispatch", le: ilYa(10 * 60e3) }), run({ id: 8, le: ilYa(9 * 3600e3) })];
+  await veille();
+  assert.equal(dispatches().length, 0, "le passage relancé il y a peu est le dernier passage");
+  assert.equal(gestes().cadenceVeille, "run_recent");
+  assert.equal(gestes().cadenceVisiteur, "run_recent");
+
+  // ③ Les trois dus au même tour : trois départs, chacun vers SON workflow, chacun sous SON plafond.
+  await neuf();
+  banc.gh.runs[SENTINELLE_YML] = [run({ le: ilYa(70 * 60e3) })];
+  banc.gh.runs[VEILLE_YML] = [run({ le: ilYa(40 * 60e3) })];
+  banc.gh.runs[ROBOT_YML] = [run({ le: ilYa(65 * 60e3) })];
+  await veille();
+  assert.deepEqual(dispatches().map((d) => d.chemin.replace(/^.*\/workflows\//, "")), [SENTINELLE_YML + "/dispatches", VEILLE_YML + "/dispatches", ROBOT_YML + "/dispatches"]);
+  assert.deepEqual(cles(), [["systeme:sentinelle-cadence", "sentinelle-cadence", 1, 1], ["systeme:veille-cadence", "veille-cadence", 1, 2], ["systeme:visiteur-cadence", "visiteur-cadence", 1, 1]], "trois plafonds, trois clés : aucun ne prend la place d'un autre");
+  assert.deepEqual(marques().map((m) => m.properties.cle), ["veille", "visiteur"]);
+  assert.match(marques()[0].properties.raison, /il y a 40 min/, "la veille de production se décide sur SON dernier passage");
+  assert.match(marques()[1].properties.raison, /il y a 65 min/, "le robot sur le sien");
+  assert.equal(evenements(EVT.cadence).length, 1);
+
+  // ④ La PAUSE du pilote suspend la Sentinelle (elle agit), pas les veilleurs (ils lisent et préviennent).
+  await neuf();
+  banc.gh.runs[SENTINELLE_YML] = [run({ le: ilYa(10 * 3600e3) })];
+  banc.gh.runs[VEILLE_YML] = [run({ le: ilYa(40 * 60e3) })];
+  banc.gh.runs[ROBOT_YML] = [run({ le: ilYa(65 * 60e3) })];
+  banc.gh.issues.push(issue({ number: 90, title: TITRE_PAUSE, user: { login: "PASSIO74" } }));
+  await veille();
+  assert.equal(gestes().cadence, "politique:pause");
+  assert.equal(dispatches(SENTINELLE_YML).length, 0);
+  assert.equal(dispatches(VEILLE_YML).length, 1, "en pause, la veille de production passe toujours");
+  assert.equal(dispatches(ROBOT_YML).length, 1, "et le robot visiteur aussi");
+  assert.equal(gestes().cadenceVeille, "fait");
+  assert.equal(gestes().cadenceVisiteur, "fait");
+
+  // ⑤ Un passage en cours, ou en file, depuis longtemps : on attend, on n'empile pas.
+  await neuf();
+  banc.gh.runs[VEILLE_YML] = [run({ status: "in_progress", conclusion: null, le: ilYa(3 * 3600e3) })];
+  banc.gh.runs[ROBOT_YML] = [run({ status: "queued", conclusion: null, le: ilYa(3 * 3600e3) })];
+  await veille();
+  assert.equal(dispatches().length, 0);
+  assert.equal(gestes().cadenceVeille, "run_en_cours");
+  assert.equal(gestes().cadenceVisiteur, "run_en_cours");
+
+  // ⑥ Le dernier passage du robot ne se lit pas : rien à l'aveugle, le battement le dit — et RIEN d'autre
+  // ne se dégrade : ni la lecture de GitHub, ni le voyant, ni l'écran (le robot n'est pas dans NOMS_RUNS).
+  await neuf();
+  await veille();
+  const temoin = evenements(BATTEMENT)[0].properties;
+  await neuf();
+  banc.gh.runs[ROBOT_YML] = [run({ le: ilYa(10 * 3600e3) })];
+  banc.gh.runs[VEILLE_YML] = [run({ le: ilYa(40 * 60e3) })];
+  banc.gh.panne = (m, chemin) => (/\/actions\/workflows\/robot-visiteur\.yml\/runs/.test(chemin) ? { status: 502 } : null);
+  await veille();
+  assert.equal(gestes().cadenceVisiteur, "run_illisible");
+  assert.equal(dispatches(ROBOT_YML).length, 0, "passage illisible : pas de relance à l'aveugle");
+  assert.equal(dispatches(VEILLE_YML).length, 1, "la veille de production, elle, se lit et part");
+  assert.deepEqual(evenements(BATTEMENT)[0].properties.lectures, temoin.lectures, "la lecture de GitHub reste « ok »");
+  assert.equal(evenements(BATTEMENT)[0].properties.voyant, temoin.voyant, "le voyant ne bouge pas");
+  let r = await appeler({ action: "etat" });
+  assert.equal(r.corps.github.runs.visiteur, null);
+  assert.ok(r.corps.github.runsNonLus.includes("visiteur"), "noté non lu");
+  assert.deepEqual(r.corps.github.partiel, [], "mais GitHub n'est pas dit « lu en partie » pour le robot");
+  assert.equal(ligneAFaire(r, "lecture:github-partielle"), null);
+  // Lu, il est rendu à l'écran avec les autres passages.
+  await neuf();
+  r = await appeler({ action: "etat" });
+  assert.equal(r.corps.github.runs.visiteur.conclusion, "success");
+  assert.equal(r.corps.github.runs.visiteur.etat, "completed");
+  // Un workflow SANS aucun passage lu (jamais lancé sur main) : rien non plus — son premier passage se lance à la main.
+  await neuf();
+  banc.gh.runs[ROBOT_YML] = [];
+  await veille();
+  assert.equal(dispatches().length, 0);
+  assert.equal(gestes().cadenceVisiteur, "run_illisible");
+  // Seuls les passages de main, planifiés ou relancés, comptent : celui d'une PR (récent) ne retarde rien.
+  await neuf();
+  banc.gh.runs[VEILLE_YML] = [run({ id: 7, event: "pull_request", le: ilYa(2 * 60e3) }), run({ id: 6, event: "workflow_dispatch", le: ilYa(45 * 60e3) })];
+  await veille();
+  assert.equal(dispatches(VEILLE_YML).length, 1, "le passage d'une PR ne compte pas pour la cadence");
+  assert.match(marques()[0].properties.raison, /il y a 45 min/);
+
+  // GitHub ne répond plus du tout : aucune relance, et le battement le dit pour chacun.
+  await neuf();
+  banc.gh.runs[VEILLE_YML] = [run({ le: ilYa(10 * 3600e3) })];
+  banc.gh.runs[ROBOT_YML] = [run({ le: ilYa(10 * 3600e3) })];
+  banc.gh.panne = (m) => (m === "GET" ? { status: 502 } : null);
+  await veille();
+  assert.equal(dispatches().length, 0, "GitHub illisible : rien ne part à l'aveugle");
+  assert.equal(gestes().cadenceVeille, "github_illisible", "dit tel quel : un « rien » ressemblerait à « pas dû »");
+  assert.equal(gestes().cadenceVisiteur, "github_illisible");
+  assert.equal(evenements(BATTEMENT)[0].properties.lectures.github, "ko");
+  assert.equal(marques().length, 0);
+
+  // ⑦ GitHub refuse le départ : rien n'est noté comme parti, et l'autre veilleur part quand même.
+  await neuf();
+  banc.gh.runs[VEILLE_YML] = [run({ le: ilYa(40 * 60e3) })];
+  banc.gh.runs[ROBOT_YML] = [run({ le: ilYa(65 * 60e3) })];
+  banc.gh.panne = (m, chemin) => (m === "POST" && /veille-production\.yml\/dispatches$/.test(chemin) ? { status: 403 } : null);
+  await veille();
+  assert.equal(gestes().cadenceVeille, "refus_github_403");
+  assert.equal(gestes().cadenceVisiteur, "fait", "un refus pour l'un n'arrête pas l'autre");
+  assert.deepEqual(marques().map((m) => m.properties.cle), ["visiteur"]);
+  // GitHub ne répond pas dans le délai : l'étape se dit en erreur, la veille va au bout (le battement est écrit).
+  await neuf();
+  banc.gh.runs[VEILLE_YML] = [run({ le: ilYa(40 * 60e3) })];
+  banc.gh.lenteur = (m, chemin) => { if (m === "POST" && /dispatches$/.test(chemin)) throw new Error("The operation was aborted due to timeout"); };
+  await veille();
+  assert.match(gestes().cadenceVeille, /^erreur:/);
+  assert.equal(marques().length, 0, "un départ incertain ne se note pas « parti »");
+
+  // ⑧ Le plafond en base en panne : refus FERMÉ, rien ne part.
+  await neuf({ rpc: { plafond_consommer: () => { throw new Error("base indisponible"); } } });
+  banc.gh.runs[VEILLE_YML] = [run({ le: ilYa(40 * 60e3) })];
+  banc.gh.runs[ROBOT_YML] = [run({ le: ilYa(65 * 60e3) })];
+  await veille();
+  assert.equal(dispatches().length, 0, "sans plafond lisible, aucune relance");
+
+  // ⑨ Un passage CASSÉ il y a 90 min : la relance s'espace (un e-mail par passage rouge) ; à 2 h 10, elle repart.
+  for (const fichier of [VEILLE_YML, ROBOT_YML]) {
+    const geste = fichier === VEILLE_YML ? "cadenceVeille" : "cadenceVisiteur";
+    await neuf();
+    banc.gh.runs[fichier] = [run({ conclusion: "failure", le: ilYa(90 * 60e3) })];
+    await veille();
+    assert.equal(dispatches().length, 0, fichier);
+    assert.equal(gestes()[geste], "echec_recent", fichier);
+    await neuf();
+    banc.gh.runs[fichier] = [run({ conclusion: "failure", le: ilYa(130 * 60e3) })];
+    await veille();
+    assert.equal(dispatches(fichier).length, 1, fichier);
+    assert.equal(gestes()[geste], "fait", fichier);
+    assert.match(marques()[0].properties.raison, /^dernier passage \(en échec\) il y a 130 min$/);
+  }
+
+  // ⑩ Sans jeton GitHub : inactifs, dit.
+  await neuf({ env: { PILOTAGE_GITHUB_TOKEN: undefined } });
+  banc.gh.runs[VEILLE_YML] = [run({ le: ilYa(10 * 3600e3) })];
+  banc.gh.runs[ROBOT_YML] = [run({ le: ilYa(10 * 3600e3) })];
+  await veille();
+  assert.equal(dispatches().length, 0);
+  assert.equal(gestes().cadenceVeille, "inactif");
+  assert.equal(gestes().cadenceVisiteur, "inactif");
 });
 
 test("㉟ bis l'essai des alertes : sans aucune alerte depuis 7 jours, UN essai part de jour, se note « essai » et ne repart pas ; la nuit, rien ne sonne", async (t) => {

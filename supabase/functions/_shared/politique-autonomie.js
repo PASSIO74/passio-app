@@ -89,6 +89,28 @@ export const POLITIQUE = Object.freeze({
       verification: "un run démarre (204), puis l'âge du dernier passage repasse sous l'heure", retour: "aucun : lancer une lecture ne change rien en production",
       escalade: "plus de 3 h sans passage : voyant orange et ligne « À faire » qui relance", appliquePar: "supabase/functions/_shared/autonomie.js (doitCadencerSentinelle)",
     }),
+    // Les veilleurs (2026-12-24) : la veille de production et le robot visiteur n'avaient que le cron de GitHub.
+    // Mesuré le 23/12 : la veille servie 2,8 fois par jour sur 48 demandées (écart médian 7,9 h, pire 26,6 h, sur
+    // 100 passages) ; le robot, 2 passages planifiés en 17 heures sur 17 demandés. PAS suspendus par la pause : ils lisent et
+    // préviennent, ils n'agissent pas — c'est pendant une pause qu'on a le plus besoin d'eux.
+    cadence_veille: rb({
+      libelle: "Faire passer la veille de production toutes les 30 minutes, que GitHub serve son horaire ou non", circuit: "A", autonome: true,
+      symptome: "dernier passage de la veille de production terminé depuis plus de 30 min — 120 min s'il a cassé (son cron n'est pas servi)",
+      action: "workflow_dispatch de veille-production.yml : le MÊME passage que le cron (lecture de la production, tableau, alerte sous ses propres seuils)",
+      preconditions: ["jeton GitHub posé", "dernier passage lu et terminé"],
+      limites: { intervalleMin: 30, apresEchecMin: 120, parHeure: 2 },
+      verification: "un run démarre (204), puis l'âge du dernier passage repasse sous 30 min", retour: "aucun : lancer une lecture ne change rien en production",
+      escalade: "aucune alarme dédiée : l'écran du pilotage montre l'âge de sa dernière exécution (carte « Veille de production ») et le battement dit pourquoi une relance n'est pas partie ; le cron de GitHub reste le filet", appliquePar: "supabase/functions/_shared/autonomie.js (doitCadencerVeilleur)",
+    }),
+    cadence_visiteur: rb({
+      libelle: "Faire passer le robot visiteur chaque heure, que GitHub serve son horaire ou non", circuit: "A", autonome: true,
+      symptome: "dernier passage du robot visiteur terminé depuis plus de 60 min — 120 min s'il a cassé (son cron horaire n'est pas servi)",
+      action: "workflow_dispatch de robot-visiteur.yml : le MÊME parcours que le cron (un visiteur sans compte, en lecture seule, contre le site servi)",
+      preconditions: ["jeton GitHub posé", "dernier passage lu et terminé"],
+      limites: { intervalleMin: 60, apresEchecMin: 120, parHeure: 1 },
+      verification: "un run démarre (204), puis la ligne `visiteur` de la veille de production rajeunit", retour: "aucun : rejouer un parcours en lecture ne change rien en production",
+      escalade: "robot muet : attention à 9 h, alerte à 24 h dans la veille de production (signal `visiteur`)", appliquePar: "supabase/functions/_shared/autonomie.js (doitCadencerVeilleur)",
+    }),
     proposition_retour: rb({
       libelle: "Proposer de retirer une mise en ligne qui casse", circuit: "A", autonome: true,
       symptome: "dans les 90 min d'une mise en ligne, un échec NOUVEAU chez ≥ 5 comptes de plus de 7 jours",

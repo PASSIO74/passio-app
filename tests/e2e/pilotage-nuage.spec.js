@@ -40,7 +40,8 @@ const TETE = (c) => c.repeat(40);
 const GH = {
   issues: [{ numero: 12, titre: CHARGE, labels: ["sentinelle", "humain"], url: "javascript:alert(1)", depuis: MAINTENANT, pr: false, pause: false },
     { numero: 13, titre: "fix: correctif", labels: [], url: "https://github.com/PASSIO74/passio-app/pull/13", depuis: MAINTENANT, pr: true, pause: false, correctif: true, externe: false, sha: TETE("c") }],
-  runs: { sentinelle: { etat: "completed", conclusion: "success", le: MAINTENANT, url: "https://github.com/PASSIO74/passio-app/actions/runs/1" }, veille: null, deploy: { etat: "completed", conclusion: "success", le: IL_Y_A_3H, url: null } },
+  runs: { sentinelle: { etat: "completed", conclusion: "success", le: MAINTENANT, url: "https://github.com/PASSIO74/passio-app/actions/runs/1" }, veille: null, deploy: { etat: "completed", conclusion: "success", le: IL_Y_A_3H, url: null },
+    visiteur: { etat: "completed", conclusion: "success", le: MAINTENANT, url: "https://github.com/PASSIO74/passio-app/actions/runs/3" } },
   pause: false,
   aReparer: [{ cible: "issue", numero: 12, libelle: "#12 · " + CHARGE, url: null, enCours: null }],
   luLe: MAINTENANT,
@@ -223,6 +224,13 @@ test("③ Détails : erreurs, activation et entonnoir, machines, capacité, hist
   await expect(page.locator("#entonnoir")).toContainText("2 compte(s) n'ont jamais confirmé leur e-mail.");
   await expect(page.locator("#maintenant")).toContainText("robots / équipe 24 h (non comptés)");
   await expect(page.locator("#runs")).toContainText("Mise en ligne (déploiement)");
+  // Le robot visiteur (2026-12-24) : sa carte dit son dernier passage, comme les autres machines. Non lu
+  // (`veille: null` ici, comme le robot d'une fonction plus ancienne) : « Inconnu », jamais « OK ».
+  const cartesRuns = await page.locator("#runs .carte").allTextContents();
+  expect(cartesRuns.find((t) => t.includes("Robot visiteur"))).toMatch(/OK.*dernière exécution/s);
+  expect(cartesRuns.find((t) => t.includes("Veille de production"))).toContain("Inconnu");
+  expect(cartesRuns.map((t) => (t.match(/Sentinelle|Veille de production|Robot visiteur|Mise en ligne \(déploiement\)/) || [""])[0]).filter(Boolean))
+    .toEqual(["Sentinelle", "Veille de production", "Robot visiteur", "Mise en ligne (déploiement)"]);
   await expect(page.locator("#runs")).toContainText(/GitHub lu (à l'instant|il y a \d+ min)/);
   await expect(page.locator("#jauges")).toContainText("72 %");
   await expect(page.locator("#jauges")).toContainText("100 Mo sur 8 Go");

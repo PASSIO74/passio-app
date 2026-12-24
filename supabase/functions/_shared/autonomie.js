@@ -30,6 +30,10 @@
 //    son dernier passage est terminé depuis plus d'une heure (2 h s'il a cassé),
 //    pas de pause → `workflow_dispatch` du même workflow. Le cron de GitHub reste un filet.
 //
+// ④ FAIRE PASSER LES VEILLEURS À L'HEURE (`doitCadencerVeilleur`, 2026-12-24) : la veille de
+//    production toutes les 30 min, le robot visiteur toutes les heures — même règle que ③,
+//    SANS la pause (ils lisent et préviennent, ils n'agissent pas).
+//
 // ⚠️ CE QUI DÉCIDE SE COMPTE EN BASE (contre-revue du 2026-10-13) : comptes
 // DISTINCTS par `auth_uid` (identité posée par le trigger serveur), créés
 // depuis 24 h (réveil) ou 7 jours avant la mise en ligne (proposition), e-mail
@@ -69,6 +73,8 @@ export const RETOUR = Object.freeze({
 export const EVT = Object.freeze({
   reveil: "sentinelle_reveil", cadence: "sentinelle_cadence", propose: "retour_propose", manuel: "retour_manuel",
   echec: "retour_echec", incertain: "retour_incertain",
+  // La relance d'un VEILLEUR (④, 2026-12-24) : la veille de production ou le robot visiteur ; `properties.cle` dit lequel.
+  cadenceVeilleur: "veilleur_cadence",
 });
 
 /**
@@ -138,14 +144,51 @@ export const CONCLUSIONS_CASSEES = Object.freeze(["failure", "timed_out", "start
  */
 export function doitCadencerSentinelle({ pause, dernierRun, maintenant = Date.now() } = {}) {
   if (pause) return { relancer: false, raison: "pause" };
+  return cadenceDue(dernierRun, CADENCE.intervalleMs, CADENCE.apresEchecMs, maintenant);
+}
+
+/** La règle commune de ③ et ④ : le dernier passage, lu et terminé, a-t-il l'âge de l'intervalle ? */
+function cadenceDue(dernierRun, intervalleMs, apresEchecMs, maintenant) {
   if (!dernierRun || typeof dernierRun !== "object") return { relancer: false, raison: "run_illisible" };
   if (dernierRun.etat !== "completed") return { relancer: false, raison: "run_en_cours" };
   const le = t(dernierRun.le);
   if (!Number.isFinite(le)) return { relancer: false, raison: "run_illisible" };
   const age = maintenant - le;
   const casse = CONCLUSIONS_CASSEES.includes(dernierRun.conclusion);
-  if (age < (casse ? CADENCE.apresEchecMs : CADENCE.intervalleMs)) return { relancer: false, raison: casse ? "echec_recent" : "run_recent" };
+  if (age < (casse ? apresEchecMs : intervalleMs)) return { relancer: false, raison: casse ? "echec_recent" : "run_recent" };
   return { relancer: true, raison: `dernier passage${casse ? " (en échec)" : ""} il y a ${Math.round(age / 60e3)} min` };
+}
+
+// ─── ④ LES VEILLEURS PASSENT À L'HEURE, EUX AUSSI (2026-12-24) ────────────────────────────────
+// La veille de production (GitHub) est le chien de garde EXTÉRIEUR de cette veille-ci, et le robot
+// visiteur rejoue le parcours d'un visiteur sur le site servi. Tous deux n'avaient que le cron de
+// GitHub. Mesuré le 23/12 sur les 100 derniers passages planifiés de la veille (17/11 → 23/12) :
+// 2,8 par jour sur 48 demandés, écart médian 7,9 h, P95 17,5 h, pire 26,6 h. Le robot, fusionné le
+// 23/12 à 15:49 UTC, n'avait eu que DEUX passages planifiés 17 heures plus tard. Une base qui cale ou
+// un parcours cassé attendait donc des heures avant d'être seulement LU.
+// Même remède que ③ : la veille (pg_cron) relance le MÊME passage que le cron dès que le dernier est
+// terminé depuis `intervalleMs` ; le cron de GitHub reste un filet.
+// ⚠️ SANS LA PAUSE, ET C'EST VOULU : la pause du pilote suspend ce qui AGIT (enquêtes, correctifs).
+// Un veilleur ne fait que lire et prévenir — c'est pendant une pause qu'on a le plus besoin de lui.
+// ⚠️ Après un passage cassé, même espacement que ③ (`apresEchecMs`) : chaque passage rouge est un
+// e-mail de GitHub, et un jeton expiré en enverrait un par relance.
+// ⚠️ Un passage ILLISIBLE ne relance rien (`run_illisible`) : on ne lance pas à l'aveugle, et le
+// battement le dit. Le robot n'entre pas dans `NOMS_RUNS` : sa lecture manquée ne dégrade ni le
+// voyant ni la lecture « GitHub » du battement — il a son propre signal dans la veille de production.
+export const CADENCES_VEILLEURS = Object.freeze({
+  veille: Object.freeze({ fichier: "veille-production.yml", intervalleMs: 30 * 60e3, apresEchecMs: 2 * 3600e3, parHeure: 2 }),
+  visiteur: Object.freeze({ fichier: "robot-visiteur.yml", intervalleMs: 60 * 60e3, apresEchecMs: 2 * 3600e3, parHeure: 1 }),
+});
+
+/**
+ * Faut-il relancer ce veilleur parce qu'il n'est pas passé depuis son intervalle ?
+ * `cle` = une clé de CADENCES_VEILLEURS ; `dernierRun` = resumerRuns() de son workflow sur main.
+ * Clé inconnue = rien (liste fermée). Rend { relancer, raison }.
+ */
+export function doitCadencerVeilleur({ cle, dernierRun, maintenant = Date.now() } = {}) {
+  const regle = typeof cle === "string" && Object.hasOwn(CADENCES_VEILLEURS, cle) ? CADENCES_VEILLEURS[cle] : null;
+  if (!regle) return { relancer: false, raison: "hors_liste" };
+  return cadenceDue(dernierRun, regle.intervalleMs, regle.apresEchecMs, maintenant);
 }
 
 /** Empreinte courte et stable d'un texte (FNV-1a 32 bits) : ce qui sort à la place du texte. */

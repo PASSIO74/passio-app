@@ -35,7 +35,12 @@ Les heures de nuit (22 h–08 h Paris) ne comptent **jamais comme silence** : la
 
 ⚠️ **« 0 canari en 2 h » mesure l'ÉMETTEUR, et l'émetteur est le poste** (`sendCanary()`, `dashboard/server/observation.js`) : poste éteint = alerte permanente, alors que le runbook dit le poste facultatif. Décomposition de l'alerte, lectures qui tranchent et décision laissée ouverte : fiche « VEILLE #627 » de `docs/journal/telemetrie-pilotage-sentinelle.md` (2026-10-25).
 
-Les seuils sont **calibrés sur la desserte réelle de GitHub** : un cron « toutes les 30 min » est servi toutes les 2 à 5 h. Un retour au vert peut donc mettre quelques heures à se voir, et une panne n'est pas relevée dans l'heure — dans la demi-journée. Ne pas resserrer sans mesurer.
+Les seuils sont **calibrés sur la desserte réelle de GitHub**, qui reste le filet : un cron « toutes les 30 min » n'est servi que quelques fois par jour (« 2 à 5 h » d'écart mesuré en septembre ; le 23/12, sur ses 100 derniers passages planifiés : 2,8 par jour, écart médian 7,9 h, P95 17,5 h, pire 26,6 h).
+
+**Depuis le 2026-12-24, la veille du pilotage (pg_cron, 5 min) relance ce passage dès que le dernier est terminé depuis 30 min** — 2 h s'il a cassé (runbook `cadence_veille`, `doitCadencerVeilleur` dans `supabase/functions/_shared/autonomie.js`). Tant que cette relance tourne, une alerte ou un retour au vert se voit dans la demi-heure. Trois limites, dites telles quelles :
+- **si la relance s'arrête** (jeton `PILOTAGE_GITHUB_TOKEN` expiré, GitHub qui refuse), la veille retombe au rythme du cron, **sans alarme dédiée** : l'écran du pilotage montre l'âge de sa dernière exécution (carte « Veille de production »), et le battement dit pourquoi une relance n'est pas partie (`gestes.cadenceVeille`) ;
+- **si la veille du pilotage elle-même s'arrête**, c'est le cron de GitHub — et lui seul — qui fait encore passer cette veille-ci : le chien de garde reste extérieur à ce qu'il surveille, et son délai reste celui du cron (des heures) ;
+- **les seuils ne sont pas resserrés** : ils doivent rester vrais quand seul le cron passe. Ne pas resserrer sans mesurer.
 
 ### Lectures
 
@@ -58,7 +63,7 @@ Codes de sortie : `0` rien en alerte, `3` au moins une alerte, autre = panne du 
 
 ## `.github/workflows/veille-production.yml`
 
-- `cron: */30 * * * *` (servi toutes les 2 à 5 h en pratique), `workflow_dispatch`, et `pull_request` sur ses propres chemins (verrous unitaires seulement, aucune lecture).
+- `cron: */30 * * * *` (servi quelques fois par jour en pratique ; depuis le 2026-12-24 la veille du pilotage relance le passage toutes les 30 min par `workflow_dispatch`), `workflow_dispatch`, et `pull_request` sur ses propres chemins (verrous unitaires seulement, aucune lecture).
 - ≥ 1 `alert` → **une** issue `[VEILLE] N alerte(s) : …`, label `veille`, créée avec `github.token` (elle ne déclenche rien), **jamais `claude`**. Mise à jour (titre + corps) à chaque passage tant que l'alerte dure ; refermée d'elle-même quand tout est `ok`/`warn`.
 - Les `warn` seuls n'ouvrent pas d'issue : ils sont dans le résumé du run et dans le tableau `[TABLEAU] Veille de production` que lit le centre de pilotage. Une exception : la copie de test, qui a SA note (dernière section).
 - Le corps de l'issue commence par **« Ce que tu fais »** : un geste par signal en alerte (le tableau du runbook les reprend).
@@ -102,7 +107,7 @@ Les titres de PR et d'issues sont neutralisés (`propre()` : une ligne, bornée,
 - Ils n'écrivent rien en base, ne poussent rien, ne fusionnent rien, ne posent jamais le label `claude`.
 - Ils ne remplacent pas la sentinelle (erreurs JavaScript → correctif) ni la sonde de disponibilité (site injoignable → `[DISPONIBILITÉ]`).
 - La veille ne se surveille pas elle-même : le Centre de pilotage (lot D) lit l'âge de son dernier run.
-- Aucun seuil sous 4 h n'a de sens ici : un cron GitHub est servi toutes les 2 à 5 h. Les règles sub-horaires vivent dans le pilotage local.
+- Aucun seuil sous 4 h n'a de sens ici : un cron GitHub n'est servi que toutes les quelques heures, et la relance par le pilotage (30 min, depuis le 2026-12-24) peut s'arrêter — les seuils doivent tenir sans elle. Les règles sub-horaires vivent dans le pilotage.
 
 ## Retour arrière
 

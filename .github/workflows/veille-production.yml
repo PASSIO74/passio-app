@@ -29,6 +29,10 @@
 # (silence ≥ 4 h, crons ≥ 6-30 h, déploiement ≥ 90 min) ; ne pas les resserrer
 # sans mesurer d'abord. La veille ne se surveille pas elle-même : c'est le
 # Centre de pilotage (poste) qui lit l'âge de son dernier run.
+# Depuis le 2026-12-24, la veille du pilotage (pg_cron, 5 min) relance ce
+# passage par `workflow_dispatch` dès que le dernier est terminé depuis 30 min
+# (runbook `cadence_veille`). Ce cron reste le filet — et la SEULE horloge si
+# cette veille-là s'arrête : il ne se retire pas.
 # ═══════════════════════════════════════════════════════════════════════════
 name: Veille de production
 

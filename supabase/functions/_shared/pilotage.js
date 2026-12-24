@@ -177,6 +177,10 @@ export const EVENEMENTS_RUNS = Object.freeze({
   // lancé à la main ne dit rien du reste (une seule fonction, ou le staging) : il ne doit ni cacher un push
   // rouge, ni en inventer un. Le run rouge se RELANCE (même identifiant, tentativesARelire) : il rattrape.
   fonctions: Object.freeze(["push"]),
+  // Le robot visiteur (`robot-visiteur.yml`, 2026-12-24) : lu pour sa CADENCE seulement (autonomie.js ④).
+  // ⚠️ Absent de `NOMS_RUNS`, exprès : sa lecture manquée ne rend pas « GitHub lu en partie » — le robot a
+  // son propre signal (`visiteur`) dans la veille de production, qui dit son âge et ses pannes.
+  visiteur: Object.freeze(["schedule", "workflow_dispatch"]),
 });
 // Les exécutions qui comptent, de la plus récente à la plus ancienne. Tri STABLE : à date égale
 // l'ordre reçu tient — la tentative précédente d'une relance (même date de création) suit sa relance.

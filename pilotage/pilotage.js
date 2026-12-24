@@ -1185,7 +1185,9 @@
       const c = gh.pause ? carte("Sentinelle en pause", "Pause", "Elle n'ouvre plus d'enquête.", "orange") : carte("Sentinelle active", "OK", "Elle surveille les erreurs et répare.", "vert");
       if (gestesGithub) bouton(c, gh.pause ? "Reprendre" : "Mettre en pause", { action: gh.pause ? "reprendre" : "pause" });
       pa.append(c);
-      const NOMS = { sentinelle: "Sentinelle", veille: "Veille de production", deploy: "Mise en ligne (déploiement)" };
+      // Le robot visiteur (2026-12-24) : la veille du pilotage le relance chaque heure, et son dernier passage
+      // se lit ici comme les autres. « Inconnu » : la fonction ne l'a pas lu (ou ne le rend pas encore).
+      const NOMS = { sentinelle: "Sentinelle", veille: "Veille de production", visiteur: "Robot visiteur", deploy: "Mise en ligne (déploiement)" };
       Object.keys(NOMS).forEach((k) => {
         const r = gh.runs && gh.runs[k];
         if (!r) { ru.append(carte(NOMS[k], "Inconnu", "", "gris")); return; }

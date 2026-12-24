@@ -73,6 +73,7 @@
 - 🔔 LE PETIT EFFECTIF — UNE PANNE QUE SUBIT UNE SEULE PERSONNE SONNE AUSSI : `code` ET `fonctions` DANS LA VEILLE (2026-12-22)
 - 🤖 LE ROBOT VISITEUR — LE PARCOURS D'UN VISITEUR SANS COMPTE, REJOUÉ CONTRE LE SITE SERVI : `visiteur` DANS LA VEILLE (2026-12-23)
 - 🐢 LA LENTEUR DE LA BASE — ELLE CALAIT TOUS LES JOURS ET RIEN NE SONNAIT : `lenteur` DANS LA VEILLE (2026-12-23)
+- ⏰ LA VEILLE DE PRODUCTION ET LE ROBOT VISITEUR PASSENT À L'HEURE — LEUR CRON N'ÉTAIT SERVI QUE QUELQUES FOIS PAR JOUR (2026-12-24)
 
 ## 🤖 SENTINELLE AUTONOME — la chaîne tourne dans GitHub, et voici COMMENT ELLE MEURT (2026-09-09)
 
@@ -3609,8 +3610,9 @@ la fusion : c'est voulu — le robot se corrige dans la même PR, jamais après 
   à ce lot.
 
 **À faire, pas dans ce lot.** ① Donner au robot la cadence de la veille du pilotage (pg_cron, 5 min),
-comme `cadence_sentinelle`, et un passage après chaque mise en ligne — c'est là qu'une régression
-arrive. ② Le même parcours sur WebKit. ②bis Le projet vide des suites (`ANON_RPC_EXECUTABLES`,
+comme `cadence_sentinelle` (**fait le 24/12 : fiche ⏰ « LA VEILLE DE PRODUCTION ET LE ROBOT VISITEUR
+PASSENT À L'HEURE »**), et un passage après chaque mise en ligne — c'est là qu'une régression
+arrive (reste à faire). ② Le même parcours sur WebKit. ②bis Le projet vide des suites (`ANON_RPC_EXECUTABLES`,
 tests/e2e/app-helper.js) ne connaît que deux fonctions ouvertes au visiteur ; la production en ouvre
 aussi `interactions_cibles` et `media_projeter_heritage` (lu au catalogue le 23/12) : une suite
 locale qui montre une photo héritée reçoit un 401 que la production ne rend pas (cas ⑱, qui pose sa
@@ -3705,8 +3707,10 @@ la foi de cette alerte, écrit ce que le dépôt permet d'établir, et s'arrête
 
 **Ce qui n'est PAS fait.** ① La mémoire de la machine (voir plus haut). ② Les fonctions Edge et le
 stockage : hors des chemins comptés, exprès. ③ La cadence : la veille passe quand GitHub sert son
-cron, une alerte de lenteur arrive donc avec une à cinq heures de retard — c'est une mesure de
-tendance, pas une sirène. ④ L'« après » du passage en Small : à relire le 24/12, et à écrire dans la
+cron — 2,8 fois par jour, écart médian 7,9 h, pire 26,6 h, mesuré le soir même sur ses 100 derniers
+passages planifiés (le premier jet de cette fiche écrivait « une à cinq heures de retard » : c'était
+le chiffre de septembre, pas une mesure). Corrigé le 24/12 par la fiche ⏰ « LA VEILLE DE PRODUCTION ET
+LE ROBOT VISITEUR PASSENT À L'HEURE » : la veille du pilotage relance le passage toutes les 30 min. ④ L'« après » du passage en Small : à relire le 24/12, et à écrire dans la
 fiche 🫨. ⑤ La tenue vaut pour ce signal seul : les autres signaux lus par SQL se referment toujours
 sur une lecture manquée. ⑥ Tant que `lenteur` tient l'issue ouverte, l'alerte NEUVE d'un autre signal
 s'y écrit par modification du titre et du corps, donc sans e-mail : c'était déjà vrai de toute
@@ -3744,3 +3748,90 @@ ligne du `[TABLEAU]` : 3 minutes lentes sur 24 h, 64 réponses de plus de 3 s, l
 à 15:33 UTC — au chiffre près ce que rend la même requête par le connecteur sur la même fenêtre. Les
 trois minutes : 06:06 et 06:07 (ancienne machine), 15:33 (le redémarrage de la production pour son
 passage en Small).
+
+## ⏰ LA VEILLE DE PRODUCTION ET LE ROBOT VISITEUR PASSENT À L'HEURE — LEUR CRON N'ÉTAIT SERVI QUE QUELQUES FOIS PAR JOUR (2026-12-24)
+
+**Le constat, mesuré le 23/12.** Les trois alarmes posées les 22 et 23/12 (`code`, `fonctions`,
+`lenteur`) et le robot visiteur vivent dans deux workflows de GitHub, et GitHub ne sert pas leur
+horaire :
+- la veille de production (`*/30 * * * *`) : sur ses 100 derniers passages planifiés (17/11 → 23/12),
+  2,8 par jour sur 48 demandés, écart médian 7,9 h, P95 17,5 h, pire 26,6 h ; depuis le 18/12, de 3,0
+  à 9,9 h (médiane 5,4 h) ;
+- le robot visiteur (`23 * * * *`), fusionné le 23/12 à 15:49 UTC : 2 passages planifiés en 17 h
+  (21:24 et 02:45 UTC), relevés le 24/12 à 08:41 UTC — un par heure était demandé.
+
+Une base qui cale, une fonction planifiée qui plante ou un fil vide attendaient donc des heures avant
+d'être seulement LUS. La fiche 🐢 écrivait « une à cinq heures de retard » : faux, corrigé (c'était le
+chiffre de septembre).
+
+**Le correctif — sans migration.** Le remède de la Sentinelle (fiche ⏰ du 21/11), étendu : la veille
+du pilotage (pg_cron, 5 min) relance par `workflow_dispatch` le MÊME passage que le cron, dès que le
+dernier est **terminé depuis 30 min** pour la veille de production, **une heure** pour le robot — deux
+heures si ce dernier passage a cassé (chaque passage rouge est un e-mail de GitHub, et la veille
+commente `[VEILLE MUETTE]` à chacun).
+- Règle pure : `doitCadencerVeilleur` et la liste fermée `CADENCES_VEILLEURS` (`_shared/autonomie.js`
+  ④). Elle partage `cadenceDue` avec `doitCadencerSentinelle`, dont le comportement n'a pas changé (⑳).
+- Câblage (`pilotage/index.ts`) : `cadencerVeille` et `cadencerVisiteur` consultent chacune SA
+  politique, puis appellent `cadencerVeilleur` — le seul à parler à GitHub, jamais appelé d'ailleurs.
+  Plafond EN BASE à la clé de chacun (`systeme:veille-cadence` 2 par heure, `systeme:visiteur-cadence`
+  1 par heure : le nombre de passages attendus, pas un de plus), `ref: main` et rien d'autre vers
+  GitHub, marque `veilleur_cadence` (`properties.cle`) après le 204. Ce sont les deux DERNIÈRES étapes
+  d'un tour, juste avant le battement : l'alerte est déjà partie, le délestage, le réveil et les
+  remboursements sont faits — un GitHub qui ne répond pas coûte 10 s par appel et ne retarde que le
+  battement (un tour dure 1,5 s en médiane, 3,3 s au pire sur 24 h, pour un délai de 30 s côté
+  pg_cron ; un départ en ajoute environ 1,3, mesuré sur ceux de la Sentinelle). Le battement dit leur résultat
+  (`gestes.cadenceVeille`, `gestes.cadenceVisiteur` : `fait`, `run_recent`, `run_en_cours`,
+  `echec_recent`, `run_illisible`, `github_illisible`, `plafond`, `refus_github_<code>`, `inactif`,
+  `politique:<raison>`), et l'écran du pilotage l'affiche tel quel (ligne « Décisions » de la veille).
+- Politique : runbooks `cadence_veille` et `cadence_visiteur`, circuit A, autonomes.
+- Lecture : le dernier passage du robot est lu avec les autres (`runs.visiteur`, événements
+  `schedule` et `workflow_dispatch`, sur main). Il n'entre PAS dans `NOMS_RUNS` : illisible, il ne rend
+  pas « GitHub lu en partie », ne tient pas le voyant, et la relance dit `run_illisible` sans rien
+  lancer. Le robot a déjà son signal (`visiteur`) dans la veille de production.
+- Écran : une carte « Robot visiteur » parmi les machines (`pilotage/pilotage.js`), avec l'âge de son
+  dernier passage. « Inconnu » : la fonction ne l'a pas lu, ou ne le rend pas encore.
+
+**Trois choix à ne pas rouvrir sans relire ceci.**
+1. **La pause du pilote ne les suspend pas.** Elle suspend ce qui AGIT — enquêtes, correctifs. Ces
+   deux-là lisent et préviennent, et c'est pendant une pause qu'on a le plus besoin d'eux. C'était déjà
+   vrai de leur cron, que la pause n'a jamais arrêté.
+2. **Le cron de GitHub ne se retire pas.** La veille de production est le chien de garde EXTÉRIEUR de
+   la veille du pilotage (elle lit son battement). Relancée par celle qu'elle surveille, elle ne
+   prouverait plus rien si le cron disparaissait : quand la veille du pilotage s'arrête, c'est le
+   cron, et lui seul, qui la fait encore passer — au rythme mesuré plus haut. Ce délai-là n'a pas
+   changé.
+3. **Aucun seuil n'est resserré.** Ceux de la veille de production (silence ≥ 4 h, robot muet à 9 h et
+   24 h…) sont calés sur le cron seul, et doivent rester vrais quand la relance s'arrête.
+
+**Ce que ça coûte, mesuré.** Un passage relancé 30 min après la FIN du précédent, au tour de veille
+suivant : une quarantaine de passages de la veille et une vingtaine du robot par jour (dépôt public :
+les minutes d'Actions ne sont pas comptées). Sur la base : les quatre lectures les plus lourdes d'un
+passage prenaient en moyenne 2,7 s, 1,9 s, 0,95 s et 0,8 s sur l'ancienne machine
+(`pg_stat_statements`, cumulé depuis mai) ; rejouées une fois le 23/12 vers 22 h 45 (Paris) sur la
+machine Small, 18, 5, 27 et 14 ms — les deux lectures de télémétrie servies entièrement par le cache.
+Une mesure d'un soir calme, à refaire sous charge. Une lecture des journaux de la passerelle et une
+lecture du catalogue de la copie de test par passage : une quarantaine par jour au lieu de trois.
+Une soixantaine de marques `veilleur_cadence` par jour dans `analytics_events`, jamais purgées —
+comme `sentinelle_cadence`.
+
+**Ce qui n'est PAS fait.**
+- **Aucune alarme « muette » pour ces deux-là.** Si la relance s'arrête (jeton `PILOTAGE_GITHUB_TOKEN`
+  expiré — la ligne « jeton » du pilotage le dit —, GitHub qui refuse, workflow désactivé), ils
+  retombent au rythme du cron sans qu'une ligne « À faire » le dise : l'écran montre l'âge de leur
+  dernier passage, le battement dit pourquoi la relance n'est pas partie. Pour la Sentinelle, trois
+  heures sans passage font une ligne et un voyant orange ; le même montage ici touche le voyant,
+  `aFaire` et son filet — un lot à part.
+- **Un workflow sans AUCUN passage lu ne se relance pas** : une liste vide se lit comme une lecture
+  manquée (`run_illisible`). Le premier passage d'un nouveau veilleur se lance à la main.
+- **Un passage après chaque mise en ligne** (le ① de la fiche 🤖) : reste à faire.
+- **GitHub en retard sur sa propre liste** : s'il montre encore l'ancien passage au tour suivant, la
+  veille de production est relancée une seconde fois dans l'heure (son plafond est de 2), et le
+  second passage attend la fin du premier (`concurrency`). Un passage de trop, jamais deux à la fois.
+
+**Verrous.** `tests/unit/autonomie.test.mjs` ㉓ (la règle : chacun son intervalle, liste fermée, pas
+de pause, jamais en cours ni à l'aveugle) et ㉔ (le câblage, instruction par instruction) ;
+`politique-autonomie.test.mjs` ⑪ (les bornes déclarées sont celles du code) ;
+`politique-autonomie-executants.test.mjs` ⑨ (les deux workflows acceptent `workflow_dispatch` et ne
+tournent jamais deux fois à la fois ; l'escalade déclarée existe) ; `pilotage.test.mjs` ㉿④ (la
+politique avant tout appel) ; `pilotage-chemins.test.mjs` ㉟ quater (la fonction exécutée contre un
+faux GitHub : dix scénarios) ; `tests/e2e/pilotage-nuage.spec.js` (la carte du robot).

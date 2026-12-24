@@ -26,6 +26,11 @@
 // horaire ~25 %, un cron 4 h ~75 % — écarts de 2 à 5 h. Tous les seuils
 // temporels ci-dessous tolèrent donc un trou de plusieurs heures : une alarme
 // qui crie à tort finit par ne plus être lue.
+// Depuis le 2026-12-24, la veille du pilotage (pg_cron) relance ce passage dès
+// que le dernier est terminé depuis 30 min (`cadence_veille`,
+// supabase/functions/_shared/autonomie.js). Les seuils ne bougent pas : cette
+// relance peut s'arrêter (jeton, GitHub), et le cron redevient alors la seule
+// horloge — 2,8 passages par jour, écart médian 7,9 h (mesuré le 23/12).
 //
 //   node scripts/veille-production.mjs            → verdict lisible
 //   node scripts/veille-production.mjs --json     → même verdict en JSON (workflow)
@@ -1105,8 +1110,9 @@ export function verdictVeille(mesures, now) {
     ...tri.filter((s) => !HORS_ISSUE.has(s.cle)).map((s) => `- ${SYMBOLE[s.etat]} **${s.cle}** — ${s.texte}`),
     "",
     "Cette issue est ouverte par `.github/workflows/veille-production.yml` et se referme",
-    "d'elle-même quand plus aucun signal n'est en alerte. Un cron GitHub est servi toutes",
-    "les 2 à 5 h en pratique : un retour au vert peut mettre quelques heures à se voir.",
+    "d'elle-même quand plus aucun signal n'est en alerte. La veille du pilotage relance ce",
+    "passage toutes les 30 minutes ; si cette relance s'arrête, le cron de GitHub ne le sert",
+    "que quelques fois par jour : un retour au vert peut alors mettre des heures à se voir.",
     "Aucun identifiant, aucun e-mail n'y figure : le dépôt est public.",
   ].join("\n") : "";
   const etatCopie = signaux.find((s) => s.cle === "copie").etat;
