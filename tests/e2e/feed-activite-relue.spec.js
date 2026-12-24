@@ -129,7 +129,13 @@ async function verifierCarteRelue(page) {
   const relu = await page.evaluate(async () => {
     state.seed.events = []; state.userEvents = [];
     const posts = await supaLoadPosts(0);
-    document.getElementById("feedList").innerHTML = posts.map(renderPostHTML).join("");
+    // Le fil peint lui-même la carte (2026-12-24) : écrite à la main dans `#feedList`, elle disparaissait
+    // au repeint différé que déclenchent les exemples dont l'activité vient d'être vidée ci-dessus
+    // (mesuré : absente quelques secondes après la pose, dans les 3 tests). Fiche : docs/journal/passions-fil.md.
+    // ⚠️ La date d'ACTIVITE est passée : la carte se voit parce que l'activité reste INCONNUE de l'appareil.
+    state.seed.posts = []; state.userPosts = []; state.supabasePosts = posts;
+    window._feedDomSig = null;
+    goTo("feed");
     return { snapshot: posts[0]?.sharedReelData, texte: texteActivitePartagee(posts[0]) };
   });
   expect(relu.snapshot).toEqual(ACTIVITE);

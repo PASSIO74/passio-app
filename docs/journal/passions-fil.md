@@ -30,6 +30,7 @@
 - 🎯 « CRÉER UNE ACTIVITÉ » NE PROPOSE QUE LES PASSIONS DU PROFIL (2026-11-15)
 - 🏁 UNE SORTIE TERMINÉE QUITTE LE FIL ; LES SOUVENIRS VONT À L'ALBUM (2026-12-16)
 - 🖼️ UNE PHOTO PAR PASSION, LA MÊME POUR TOUT LE MONDE (2026-12-02) — migration à appliquer AVANT le client
+- 🧪 UN TEST NE POSE JAMAIS `#feedList` À LA MAIN — LE FIL SE REPEINT ET EMPORTE LA CARTE (2026-12-24)
 
 ---
 
@@ -1227,3 +1228,26 @@ Demande de Benjamin, sur capture du post de Marc (« Sortie passée » dans le f
   `sortie-terminee-visibilite.spec.js`, `ui-v3b-activite.spec.js` (dernier test),
   `partage-experience-passion.spec.js`, `ui-v7-parcours.spec.js` ⑦.
 
+## 🧪 UN TEST NE POSE JAMAIS `#feedList` À LA MAIN — LE FIL SE REPEINT ET EMPORTE LA CARTE (2026-12-24)
+
+**Constat.** « fiche depuis le fil » (`couverture-fiche-activite.spec.js`) rougissait au hasard : trois
+passages de CI sur huit le 23/12, dont un sur ses trois essais — la fusion de #1421 a attendu une relance.
+
+**Cause, prouvée.** Le test remplaçait `state.seed.events`, puis écrivait sa carte dans
+`#feedList.innerHTML`. Les publications d'exemple reliées à une activité devenaient orphelines :
+`_lireSortiesFil` relisait ces activités puis forçait un repeint complet du fil, 384 ms après la pose
+sur le passage instrumenté — et la carte posée à la main disparaissait. Clic retardé de 0 ou 150 ms :
+vert ; de 300, 600 ou 1 500 ms : rouge à chaque fois. L'app n'est pas en cause.
+
+**Correctif.** Les tests posent leurs DONNÉES (`state.userPosts` ou `state.supabasePosts`,
+`state.seed.posts = []`), invalident `_feedDomSig`, et laissent `goTo("feed")` peindre. Le premier
+provoque en plus un repeint avant de cliquer : l'ancien montage y rougit à coup sûr.
+
+**Survivants, mesurés** (même test, attente de 2 à 6 s après la pose ; le délai dépend de la machine) : `verifierCarteRelue`
+(`feed-activite-relue.spec.js`) perdait sa carte dans ses trois tests — corrigé. La republication hors
+page du même fichier (elle vide `state.seed.posts`) et « Fil et détail »
+(`capacite-medias-publics.spec.js`) la gardent — laissés tels quels. **Non mesurés** :
+`fil-plein-ecran.spec.js` et `contenu-sans-bordure.spec.js` insèrent aussi des cartes à la main
+(`insertAdjacentHTML`) ; s'ils rougissent au hasard, commencer par là.
+
+**Règle.** Un test ne pose pas `#feedList` à la main : il pose ses données et laisse le fil peindre.
