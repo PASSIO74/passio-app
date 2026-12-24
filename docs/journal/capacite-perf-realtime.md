@@ -3867,5 +3867,6 @@ fichier est admis. Les `onclick` restent l'affaire d'`audit-handlers.js`.
 
 **Où** : `npm run verif`, et en CI dans `gates-artefact` (le job qui fait `npm ci`), banc
 `tests/ci/audit-noms.test.mjs` d'abord. **Limites** : il ne voit ni `window["x"]()`, ni une fonction
-appelée avec les mauvais arguments, ni une fonction remplacée par une AUTRE fonction. Une API du
+appelée avec les mauvais arguments, ni une fonction remplacée par une AUTRE fonction ; seules les
+`function X` sont protégées de l'écrasement, pas `var f = function(){}`. Une API du
 navigateur absente de sa liste fermée le fait rougir : l'y ajouter.

@@ -26,6 +26,11 @@ test("② ce qui existe ne crie pas : autre fichier, window.X, navigateur, param
   assert.deepEqual(lire("if (typeof peutEtre === 'function') peutEtre();"), PROPRE);
   assert.deepEqual(lire("if (window.Turn) Turn.render();"), PROPRE);
   assert.deepEqual(lire("if (typeof x === 'function') x();", "x();").inconnus, ["x"], "la garde d'un fichier ne couvre pas l'autre");
+  // Trouvés en relecture : deux faux verts.
+  assert.deepEqual(lire("function a(v){ return typeof v; } function b(){ v(); }").inconnus, ["v"], "`typeof` d'une LOCALE ne garde rien");
+  assert.deepEqual(lire("function a(){ var self = this; self.x = 1; }", "x();").inconnus, ["x"], "`self` est souvent `this` : il ne déclare pas de globale");
+  assert.deepEqual(lire("window.absente();").inconnus, ["absente"], "`window.X()` sans garde est un appel");
+  assert.deepEqual(lire("if (window.x) window.x(); window.y?.(); function F(){ return new.target; }"), PROPRE);
 });
 
 test("③ une fonction globale écrasée par une valeur se voit (le défaut du bouton « Message »)", () => {

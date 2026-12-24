@@ -64,7 +64,7 @@ function lexiquesDe(liste, portee) {
   }
 }
 
-/** `fichiers` = [{ nom, source }]. Rend { inconnus, ecrasees, globales } — PUR, éprouvé par tests/unit/audit-noms.test.mjs. */
+/** `fichiers` = [{ nom, source }]. Rend { inconnus, ecrasees, globales } — PUR, éprouvé par tests/ci/audit-noms.test.mjs. */
 function analyser(fichiers) {
   const globales = new Map(); // nom → genre
   const affectes = new Set(); // window.X = …
@@ -77,15 +77,15 @@ function analyser(fichiers) {
     for (const [x, genre] of p) if (globales.get(x) !== "function") globales.set(x, genre);
     arbres.push({ nom, arbre });
     (function voir(n) {
-      if (n.type === "MemberExpression" && !n.computed && n.object.type === "Identifier" && /^(window|self|globalThis)$/.test(n.object.name)) n.surFenetre = true;
+      if (n.type === "MemberExpression" && !n.computed && n.object.type === "Identifier" && /^(window|globalThis)$/.test(n.object.name)) n.surFenetre = true; // pas `self` : `var self = this` est courant ici
       if (n.type === "AssignmentExpression" && n.left.type === "MemberExpression" && !n.left.computed && n.left.object.type === "Identifier"
-        && /^(window|self|globalThis)$/.test(n.left.object.name)) affectes.add(n.left.property.name);
+        && /^(window|globalThis)$/.test(n.left.object.name)) affectes.add(n.left.property.name);
       enfants(n).forEach(voir);
     })(arbre);
   }
   const inconnus = [], ecrasees = [];
   for (const { nom, arbre } of arbres) {
-    const gardes = new Set(), manquants = [];
+    const gardes = new Set(), manquants = [], appelsFenetre = [];
     const connu = (x, portees) => portees.some((p) => p.has(x));
     const lire = (n, portees) => {
       if (connu(n.name, portees) || globales.has(n.name) || affectes.has(n.name) || NAVIGATEUR.has(n.name)) return;
@@ -138,9 +138,15 @@ function analyser(fichiers) {
           if (n.surFenetre) { gardes.add(n.property.name); return undefined; }
           visiter(n.object, portees); return n.computed ? visiter(n.property, portees) : undefined;
         case "Property": case "MethodDefinition": case "PropertyDefinition": if (n.computed) visiter(n.key, portees); return visiter(n.value, portees);
+        case "MetaProperty": return undefined;
+        // `window.X()` sans garde : c'est un appel, pas une question.
+        case "CallExpression":
+          if (n.callee.surFenetre && !n.optional) appelsFenetre.push({ nom: n.callee.property.name, ou: nom + ":" + n.loc.start.line });
+          else visiter(n.callee, portees);
+          return n.arguments.forEach((a) => visiter(a, portees));
         case "LabeledStatement": return visiter(n.body, portees);
         case "BreakStatement": case "ContinueStatement": return undefined;
-        case "UnaryExpression": if (n.operator === "typeof" && n.argument.type === "Identifier") { gardes.add(n.argument.name); return undefined; } return visiter(n.argument, portees);
+        case "UnaryExpression": if (n.operator === "typeof" && n.argument.type === "Identifier") { if (!connu(n.argument.name, portees)) gardes.add(n.argument.name); return undefined; } return visiter(n.argument, portees);
         case "UpdateExpression": if (n.argument.type === "Identifier") return ecrire(n.argument, null, portees); return visiter(n.argument, portees);
         case "AssignmentExpression":
           if (n.left.type === "MemberExpression") visiter(n.left, portees); else { ecrire(n.left, n.operator === "=" ? n.right : null, portees); motifExprs(n.left, portees); }
@@ -149,6 +155,7 @@ function analyser(fichiers) {
       }
     }
     visiter(arbre, []);
+    for (const a of appelsFenetre) if (!globales.has(a.nom) && !affectes.has(a.nom) && !NAVIGATEUR.has(a.nom)) manquants.push(a);
     inconnus.push(...manquants.filter((m) => !gardes.has(m.nom)));
   }
   return { inconnus, ecrasees, globales };
