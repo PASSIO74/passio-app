@@ -508,7 +508,14 @@ export async function parcourir(page, { url, delais = DELAIS, journal = () => {}
     }, delais.geste, "le formulaire d'inscription");
     await geste(page.locator("#modalContent button[onclick*='allerInscription'][onclick*='commenter']").first(), formulaire, "« Créer mon compte »");
     // On ne saisit RIEN : le formulaire doit s'afficher, c'est tout. Puis on revient explorer.
-    await geste(page.locator("#frBackToExplore").first(), () => attendre(() => !document.querySelector("#onboarding.active") && !!document.querySelector("#screen-feed.active"), delais.geste, "retour au fil"), "« Continuer à explorer » depuis le formulaire");
+    // Le fil reste actif sous la discussion que le retour d’inscription rouvre.
+    // Vérifier qu’on retrouve le bon fil de réponses, puis le fermer au doigt.
+    await geste(page.locator("#frBackToExplore").first(), () => attendre((id) => {
+      const boite = document.querySelector("#modalBackdrop.active #commentsBox[data-thread]");
+      return !document.querySelector("#onboarding.active") && !!document.querySelector("#screen-feed.active")
+        && !!boite && boite.getAttribute("data-thread") === id;
+    }, delais.geste, "retour à la discussion", cibles.repondre), "« Continuer à explorer » depuis le formulaire");
+    await fermerModale("fermer la discussion retrouvée après le formulaire");
   });
 
   // ── ⑥ Rencontrer affiche ses activités ─────────────────────────────────────
