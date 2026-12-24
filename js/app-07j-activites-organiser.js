@@ -1506,6 +1506,7 @@ async function _submitEventCorps(editId, relacher) {
     for (const o of (ok ? extraOccurrences : [])) {
       if ((sourceStudio || discussion) && MY_UID !== auteurStudio) return;
       const okOcc = await supaPublishEvent(o, auteurStudio);
+      if ((sourceStudio || discussion) && MY_UID !== auteurStudio) return;
       if (okOcc) { datesPubliees++; if (typeof supaJoinEvent === "function") supaJoinEvent(o.id); }
       else if (!sourceStudio) {
         // « N dates publiées ! » comptait aussi celles que la base avait refusées.

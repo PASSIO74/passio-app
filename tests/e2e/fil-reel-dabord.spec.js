@@ -68,6 +68,21 @@ test("① les publications réelles passent devant les exemples, même plus réc
   expect(ordre.filter((x) => !x.startsWith("SEP:"))).toEqual([REEL_1, REEL_2, "d_neuve", "d_hier"]);
 });
 
+test("dans le fil affiché, une première réponse prime sur les likes, avec repli chronologique", async ({ page }) => {
+  await poser(page);
+  await page.evaluate(() => {
+    const [populaire, ouverte] = state.supabasePosts;
+    populaire.createdAt = Date.now() - 600000;
+    populaire.likes = 5000;
+    populaire.comments = [{ id: "c1", authorId: "autre", createdAt: Date.now(), text: "Déjà répondu" }];
+    ouverte.createdAt = Date.now() - 1200000;
+    ouverte.likes = 0;
+  });
+  expect((await lireFil(page)).slice(0, 2)).toEqual([REEL_2, REEL_1]);
+  await page.evaluate(() => localStorage.setItem("passio_feed_rank", "0"));
+  expect((await lireFil(page)).slice(0, 2)).toEqual([REEL_1, REEL_2]);
+});
+
 test("② le séparateur « Exemples PASSIO » se pose juste avant le premier exemple", async ({ page }) => {
   await poser(page);
   const ordre = await lireFil(page);

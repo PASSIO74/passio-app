@@ -816,10 +816,10 @@ function feedPostScore(p, nowBucket, myPassions, followingSet, signalSet) {
   var premiereReponse = vraie && ageHours < 48 && !nbCommentairesPost(p) ? 0.18 * recency : 0;
   var rencontre = 0;
   var ev = vraie && _idSortieDuPost(p) && _sortieDuPost(p);
-  if (ev && ev.date > nowBucket * 300000 && !ev.cancelled) {
-    var choixHoraire = irlTimeFilter || irlDateFilters.size || irlDistanceFilter;
+  if (ev && ev.date > nowBucket * 300000 && !_eventIsCancelled(ev)) {
+    var choixHoraire = irlTimeFilter || irlDateFilters.size;
     var proche = _eventDistanceKm(ev);
-    if ((choixHoraire || (proche != null && proche <= 25)) && _filterIrlEvents([ev]).length) {
+    if ((choixHoraire || (proche != null && (irlDistanceFilter || proche <= 25))) && _filterIrlEvents([ev]).length) {
       rencontre = 0.16;
     }
   }
@@ -1024,7 +1024,20 @@ function ordonnerFil(posts) {
   if (!filReelDabordActif()) return tries;
   var reels = [], exemples = [];
   for (var i = 0; i < tries.length; i++) (estExempleDuFil(tries[i]) ? exemples : reels).push(tries[i]);
-  return reels.concat(exemples);
+  // Classer uniquement entre publications réelles d'âge voisin. Les plus
+  // anciennes gardent leur place et les exemples restent toujours à la fin.
+  // L'ancre de chaque groupe est sa carte la plus récente, pas l'heure locale.
+  if (reels.length < 2) return reels.concat(exemples);
+  const ordonnes = [];
+  for (let debut = 0; debut < reels.length;) {
+    const limite = Number(reels[debut].createdAt) - 6 * 3600000;
+    let fin = debut + 1;
+    while (fin < reels.length && reels[fin].createdAt > limite) fin++;
+    const groupe = reels.slice(debut, fin);
+    ordonnes.push(...(groupe.length > 1 ? rankFeedPosts(groupe) : groupe));
+    debut = fin;
+  }
+  return ordonnes.concat(exemples);
 }
 
 // Repère du séparateur « Exemples PASSIO » : le PREMIER exemple de la fenêtre
