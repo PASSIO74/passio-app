@@ -266,12 +266,7 @@ test("le contrat du banc correspond au vrai client (aucune liaison CDC) et aux c
   }
   assert.deepEqual(abonnements("contrat-uid"), [], "le banc doit échouer si son profil diverge du vrai client");
   const likes = readFileSync(new URL("../../js/app-03-posts-vlogs.js", import.meta.url), "utf8");
-  for (const [nom, valeur] of [["POST_LIKE_REFRESH_MS", LIKES_VISIBLES.fraicheurMs],
-    ["POST_LIKE_REFRESH_JITTER_MS", LIKES_VISIBLES.jitterMs], ["POST_LIKE_REFRESH_MAX_POSTS", LIKES_VISIBLES.maximum],
-    ["POST_LIKE_REFRESH_INITIAL_JITTER_MS", LIKES_VISIBLES.initialJitterMs]]) {
-    const declaration = likes.match(new RegExp(`const ${nom} = (\\d+);`));
-    assert.ok(declaration, `autorité produit manquante : ${nom}`); assert.equal(Number(declaration[1]), valeur);
-  }
+  assert.doesNotMatch(likes, /POST_LIKE_REFRESH|fil_likes_visibles/);
 });
 
 test("legacy12 et transition5 restent consultables hors ligne mais aucune exécution ne peut les choisir", async () => {
@@ -932,20 +927,13 @@ test("la cadence hors mesure prévoit le fanout de deux générations et ne ré�
 });
 
 // ── Cadence adaptative des compteurs (2026-09-21) ─────────────────────────
-test("la politique de cadence du banc est la même suite que celle du produit (app-03), au pas près", () => {
-  const likes = readFileSync(new URL("../../js/app-03-posts-vlogs.js", import.meta.url), "utf8");
-  const debut = likes.indexOf("const POST_LIKE_REFRESH_MS"), fin = likes.indexOf("let _postLikeRefreshPas", debut);
-  assert.ok(debut >= 0 && fin > debut, "autorité produit introuvable");
-  const produit = runInNewContext(likes.slice(debut, fin) + "\ncompteursProchainPas;", {});
-  const plafond = likes.match(/const POST_LIKE_REFRESH_MAX_MS = (\d+);/);
-  assert.ok(plafond); assert.equal(Number(plafond[1]), LIKES_VISIBLES.plafondMs);
-  // Même suite sur un calme prolongé, un réveil, et des entrées absurdes.
-  let a = 15000, b = 15000; const suite = [];
-  for (let i = 0; i < 8; i++) { a = produit(a, false); b = compteursProchainPas(b, false); assert.equal(a, b); suite.push(a); }
+test("le banc conserve la cadence historique pour mesurer les anciens clients uniquement", () => {
+  const suite = [];
+  let pas = 15000;
+  for (let i = 0; i < 8; i++) suite.push(pas = compteursProchainPas(pas, false));
   assert.deepEqual(suite, [22500, 33750, 50625, 60000, 60000, 60000, 60000, 60000]);
-  assert.equal(produit(60000, true), compteursProchainPas(60000, true)); assert.equal(compteursProchainPas(60000, true), 15000);
+  assert.equal(compteursProchainPas(60000, true), 15000);
   for (const absurde of [undefined, null, "x", -5, 0, 3000, Infinity, NaN]) {
-    assert.equal(produit(absurde, false), compteursProchainPas(absurde, false));
     assert.equal(compteursProchainPas(absurde, false), 22500);
   }
 });

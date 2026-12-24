@@ -34,7 +34,7 @@
 // tests/unit/audit-contrats-actions.test.mjs.
 // ═══════════════════════════════════════════════════════════════════════════
 
-export const VERSION_CONTRATS = 1;
+export const VERSION_CONTRATS = 2;
 
 export const CRITICITES = Object.freeze(["critique", "important"]);
 export const REPRISES = Object.freeze(["file_locale", "rejeu_idempotent", "manuelle", "aucune"]);
@@ -145,34 +145,14 @@ export const CONTRATS = Object.freeze({
     verrous: ["tests/e2e/parcours-flux.spec.js"],
   }),
   cint: contrat({
-    id: "cint", libelle: "Réagir à un commentaire (j'aime, réponse, emoji, épingle)", domaine: "interaction", criticite: "important",
+    id: "cint", libelle: "Répondre à un commentaire ou l’épingler", domaine: "interaction", criticite: "important",
     acteur: "compte réel",
-    reaction: "la réaction s'affiche aussitôt, annulée à l'écran si le serveur refuse",
+    reaction: "la réponse ou l’épingle s’affiche aussitôt, puis disparaît si le serveur refuse",
     verite: "comment_interactions (ligne id)",
     finMs: 20e3, objectifP95Ms: 1000,
     reprise: "aucune", sensibilite: "publique",
     emetteurs: ["js/app-08-ui-modals-tour.js"],
     verrous: ["tests/e2e/parcours-flux.spec.js", "tests/e2e/reactions-commentaire-bloque.spec.js"],
-  }),
-  like_post: contrat({
-    id: "like_post", libelle: "Aimer une publication", domaine: "interaction", criticite: "important",
-    acteur: "compte réel",
-    reaction: "le cœur se remplit aussitôt, se vide si le serveur refuse",
-    verite: "post_likes (post_id, user_id)",
-    finMs: 15e3, objectifP95Ms: 1000,
-    reprise: "aucune", sensibilite: "publique",
-    emetteurs: ["js/app-03-posts-vlogs.js"],
-    verrous: ["tests/e2e/capacite-likes-visibles.spec.js"],
-  }),
-  unlike_post: contrat({
-    id: "unlike_post", libelle: "Retirer un j'aime", domaine: "interaction", criticite: "important",
-    acteur: "compte réel",
-    reaction: "le cœur se vide aussitôt, se remplit de nouveau si le serveur refuse",
-    verite: "post_likes (ligne absente)",
-    finMs: 15e3, objectifP95Ms: 1000,
-    reprise: "aucune", sensibilite: "publique",
-    emetteurs: ["js/app-03-posts-vlogs.js"],
-    verrous: ["tests/e2e/capacite-likes-visibles.spec.js"],
   }),
   follow_user: contrat({
     id: "follow_user", libelle: "Suivre un profil", domaine: "social", criticite: "important",

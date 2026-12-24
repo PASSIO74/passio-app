@@ -8,7 +8,7 @@
 //     serveur lu dans le message (`activite_complete`…) ;
 //   · se désister : DELETE, puis `promouvoir_attente(p_user_id: null)`
 //     (`_promoteNextWaitlisted`, app-07) ;
-//   · aimer, commenter : l'écriture, PUIS la notification à l'auteur, seulement
+//   · commenter : l'écriture, PUIS la notification à l'auteur, seulement
 //     si l'écriture est acceptée (`notifierApresEcriture`, SRV-02), PUIS
 //     l'appel à `notify-call` (`_pousserPushNotif`, app-08) — le client le
 //     fait à chaque notification acceptée, et c'est un mur à part (429) ;
@@ -371,14 +371,7 @@ export class Foule {
     if (r.ok) r.push = await this.pousser(f, a, kind, contenu);
     return r;
   }
-  // `supaSetPostLike` (app-03) puis `supaInsertNotif(auteur, "like", …)`.
-  async aimer(f, post, auteur) {
-    const r = await this.http("like", "/rest/v1/post_likes", { methode: "POST", jwt: f.jwt, prefer: "return=minimal", corps: { post_id: post, user_id: f.id } });
-    const accepte = r.ok || /23505/.test(r.texte);
-    const n = accepte && auteur !== f.id ? await this.notifier(f, auteur, "like", post, "a aimé ton post") : null;
-    return { like: r.status, notif: n ? n.status : null, t: r.t, ms: r.ms, detail: r.ok ? "" : court(r.texte) };
-  }
-  // `supaAddComment` (app-08) puis la notification « comment » à confirmation.
+  // Seul un commentaire confirmé notifie l’auteur de la publication.
   async commenter(f, post, auteur, texte) {
     const r = await this.http("commentaire", "/rest/v1/post_comments", { methode: "POST", jwt: f.jwt, prefer: "return=minimal",
       corps: { id: "c_" + randomUUID().replace(/-/g, "").slice(0, 16), post_id: post, author_id: f.id, content: texte, created_at: new Date().toISOString() } });

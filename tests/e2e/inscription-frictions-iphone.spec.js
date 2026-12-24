@@ -212,14 +212,9 @@ test("② repère relancé → J'aime → « Créer mon compte » : aucune bulle
   // sans elle, le cas resterait vert sur le défaut.
   await expect(page.locator(".fr-tip")).toBeVisible({ timeout: 10000 });
 
-  // J'aime (clic sur le VRAI bouton de la carte, son `onclick` inline) → la
-  // fenêtre qui explique l'action → « Créer mon compte ».
-  await page.evaluate(() => {
-    const b = document.querySelector('#feedList .post-action[data-action="like"]');
-    if (b) b.click();
-  });
-  await expect(page.locator("#modalContent")).toContainText("Crée ton compte pour aimer");
-  await page.locator("#modalContent .fr-gate-actions .btn.primary").click();
+  // Entrée visiteur par la discussion réelle de la carte.
+  await page.evaluate(() => document.querySelector("#feedList .post-action[data-cmtcount]").click());
+  await page.getByRole("button", { name: "Créer un compte pour répondre" }).click();
   await expect(page.locator("#onboarding")).toHaveClass(/active/);
 
   // Aucune bulle visible tant que l'inscription occupe l'écran…

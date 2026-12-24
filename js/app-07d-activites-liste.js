@@ -1105,10 +1105,6 @@ function renderIRL() {
   list.innerHTML = avisExemples + filtered.map(e => {
     const passion = passionById(e.passion);
     const joined = (state.user.joinedEvents || []).includes(e.id);
-    // Like ❤️ + réactions (cache window._eventLikes, hydraté par _loadEventReactions)
-    const _evL = (window._eventLikes && window._eventLikes[e.id]) || { likes: 0, liked: false, emojiCounts: {} };
-    const evLiked = (state.user.likedEvents || []).includes(e.id) || _evL.liked;
-    const evLikeCount = _evL.likes || 0;
     const d = fmtEventDate(e.date);
     const cancelled = _eventIsCancelled(e);
     const over = _eventIsOver(e);
@@ -1175,11 +1171,8 @@ function renderIRL() {
         ${cta}
       </div>
       <div class="post-actions" onclick="event.stopPropagation()">
-        <span class="post-action ${evLiked ? "liked" : ""}" data-evlike="${escapeHtml(e.id)}"${attrsLikePost(evLiked, evLikeCount)} onclick="event.stopPropagation();toggleEventLike('${escapeJsArg(e.id)}', this)">${contenuLikePost(evLiked, evLikeCount)}</span>
         <span class="post-action" data-evc="${escapeHtml(e.id)}"${attrsCommentairesPost(_eventCmtBadge(e.id))} onclick="event.stopPropagation();openCommentSheet('${escapeJsArg(e.id)}','${escapeJsArg(String(e.title||'').slice(0,40))}')">${contenuCommentairesPost(_eventCmtBadge(e.id))}</span>
-        <span class="post-action" onclick="return showEmojiPickerForEvent('${escapeJsArg(e.id)}', event);" title="Réagir">😊</span>
         <span class="post-action" onclick="event.stopPropagation();shareEvent('${escapeJsArg(e.id)}')" title="Partager" aria-label="Partager">${shareIconSvg(18)}</span>
-        <span class="event-react-chip-holder" data-evchipholder="${escapeHtml(e.id)}" style="margin-left:auto;">${_evReactChipHtml(e.id)}</span>
       </div>
       <div class="event-comments-inline" data-evcomments="${escapeHtml(e.id)}" onclick="event.stopPropagation()">${_evCommentsInlineHtml(e.id)}</div>
     </div>`;
@@ -1216,122 +1209,17 @@ function _irlChargerInteractions(ids) {
     _irlLecturesSig = sig;
     _irlLecturesA = Date.now();
     _loadEventCommentCounts(ids);
-    _loadEventReactions(ids);
     _loadEventCommentsPreviews(ids);
   }, 250);
 }
 
-// Charge en une requête les likes/réactions des événements visibles puis met à
-// jour les pastilles ❤️ et la bande de réactions en place (cache _eventLikes).
-async function _loadEventReactions(ids) {
-  window._eventLikes = window._eventLikes || {};
-  if (!ids || !ids.length) return;
-  if (typeof supaLoadEventReactions !== "function" || !window._supaReal) return;
-  try {
-    var data = await supaLoadEventReactions(ids);
-    if (!data) return;
-    Object.keys(data).forEach(function(id){
-      var d = data[id];
-      // Préserve mon like optimiste local (au cas où il n'est pas encore en base)
-      if ((state.user.likedEvents || []).indexOf(id) > -1) d.liked = true;
-      // Conserve mes GIFs optimistes locaux (pas encore relus en base) si présents.
-      var _prev = window._eventLikes[id];
-      if (_prev && _prev.gifs && _prev.gifs.length && (!d.gifs || !d.gifs.length)) d.gifs = _prev.gifs;
-      window._eventLikes[id] = d;
-      var lk = document.querySelector('[data-evlike="' + id + '"]');
-      // Tous les exemplaires (carte de la liste ET fiche), icônes de LOT-8.
-      _peindreLikeEvenement(id, d, lk);
-      if (typeof _patchEventReactChip === "function") _patchEventReactChip(id);
-    });
-  } catch (e) {}
-}
-
-// Like ❤️ d'un événement (toggle optimiste local + sync event_reactions).
-function toggleEventLike(id, el) {
-  // Mode invité : même porte que le « j'aime » d'une publication (PARC-01).
-  if (window.requireAuthentication && !requireAuthentication("aimer")) return;
-  if (_interactionExempleRefusee(id)) return;   // sujet 199 : rien en base pour un exemple
-  state.user.likedEvents = state.user.likedEvents || [];
-  window._eventLikes = window._eventLikes || {};
-  var cur = window._eventLikes[id] || { likes: 0, liked: false, emojiCounts: {} };
-  // ⚠️ LE SENS DU GESTE SUIT CE QUE LE CŒUR MONTRE (2026-11-27, sujet 149). La
-  // carte peint « aimé » d'après la mémoire locale OU la base (`_eventLikes`) ;
-  // le geste ne lisait que la mémoire locale : un j'aime posé depuis un autre
-  // appareil, cœur plein à l'écran, était… ajouté une seconde fois (doublon avalé,
-  // organisation renotifiée) au lieu d'être retiré.
-  var liked = state.user.likedEvents.indexOf(id) > -1 || !!cur.liked;
-  if (liked) {
-    state.user.likedEvents = state.user.likedEvents.filter(function(x){ return x !== id; });
-    cur.likes = Math.max(0, (cur.likes || 1) - 1); cur.liked = false;
-  } else {
-    state.user.likedEvents.push(id);
-    cur.likes = (cur.likes || 0) + 1; cur.liked = true;
-  }
-  window._eventLikes[id] = cur;
-  if (typeof saveState === "function") saveState();
-  _peindreLikeEvenement(id, cur, el);
-  if (typeof supa !== "undefined" && supa && typeof MY_UID !== "undefined" && MY_UID && window._supaReal && typeof supaSetEventLike === "function") {
-    var voulu = cur.liked;
-    // ⚠️ LE VERDICT DÉCIDE (PARC-01, audit du 2026-11-10). Le résultat de
-    // `supaSetEventLike` était jeté et l'organisateur notifié tout de suite : un
-    // « j'aime » refusé restait peint, et notifié. On envoie l'INTENTION, jamais une
-    // relecture ; un refus pour un compte rétablit l'état d'avant et le dit.
-    Promise.resolve(supaSetEventLike(id, voulu)).then(function (ok) {
-      if (ok) {
-        if (voulu) {
-          var ev = _findCanonicalEvent(id) || (typeof allEvents === "function" ? allEvents().find(function(x){ return x.id === id; }) : null);
-          if (ev && ev.organizerId && ev.organizerId !== MY_UID && ev.fromSupabase && typeof supaInsertNotif === "function") {
-            supaInsertNotif(ev.organizerId, "like", id, "a aimé ton événement");
-          }
-        }
-        return;
-      }
-      if (typeof _compteAuthReel !== "function" || !_compteAuthReel()) return;   // visiteur : rien en base, copie locale
-      var c = window._eventLikes[id] || cur;
-      if (c.liked !== voulu) return;   // un autre geste est passé depuis : il décide
-      if (voulu) {
-        state.user.likedEvents = (state.user.likedEvents || []).filter(function(x){ return x !== id; });
-        c.likes = Math.max(0, (c.likes || 1) - 1); c.liked = false;
-      } else {
-        if ((state.user.likedEvents || []).indexOf(id) === -1) state.user.likedEvents.push(id);
-        c.likes = (c.likes || 0) + 1; c.liked = true;
-      }
-      window._eventLikes[id] = c;
-      if (typeof saveState === "function") saveState();
-      _peindreLikeEvenement(id, c, el);
-      toast("« J'aime » non enregistré — réessaie");
-    });
-  }
-}
-
-// Patch TOUS les exemplaires du bouton : le même événement est affiché à la fois
-// dans la liste et dans sa fiche (et la fiche se superpose à la liste) — ne
-// repeindre que `el` laissait l'autre copie sur l'ancien compteur.
-function _peindreLikeEvenement(id, cur, el) {
-  var _els = document.querySelectorAll('[data-evlike="' + CSS.escape(String(id)) + '"]');
-  if (!_els.length && el) _els = [el];
-  [].forEach.call(_els, function (n) {
-    peindreLikePost(n, !!cur.liked, cur.likes || 0);
-  });
-}
-
-// 😊 Réagir à un événement : ouvre le MÊME sélecteur emoji + GIF que les posts
-// (grille complète, prévisualisation, bouton ✓ valider avant d'envoyer).
-function reactEventPicker(id, event) {
-  if (typeof showEmojiPickerForEvent === "function") return showEmojiPickerForEvent(id, event);
-  return false;
-}
-
-// Injecte des commentaires + réactions de DÉMO (déterministes) sur les événements
-// seed (non-Supabase), pour visualiser la fonctionnalité tant que personne n'utilise
-// encore l'app. Ne touche jamais aux vrais événements ni aux caches déjà remplis.
+// Commentaires de démonstration réservés aux événements exemples.
 var _DEMO_EV_USERS = ["u_lea", "u_karim", "u_nina", "u_sofia", "u_amira", "u_theo"];
 var _DEMO_EV_COMMENTS = [
   "Trop hâte d'y être 🙌", "Quelqu'un vient depuis le centre ?", "On peut amener des amis ?",
   "Première fois pour moi, j'ai hâte !", "C'est validé, je serai là 😄", "Ça a l'air génial, merci pour l'orga !",
   "Je ramène de quoi grignoter 🍪", "Hâte de rencontrer la communauté !"
 ];
-var _DEMO_EV_EMOJIS = ["🔥", "😍", "👏", "🎉", "💯", "😮"];
 // Les 36 activités livrées par le seed portent un identifiant court (« e1 »…) ;
 // tout le reste (uuid serveur, `evt_…` de création) est réel. Même règle que
 // `PassioFirstRun.evenementDemo`, qui n'est pas toujours chargée.
@@ -1340,9 +1228,7 @@ function _estActiviteExemple(e) {
 }
 function _seedDemoEventInteractions(events) {
   window._eventCommentsCache = window._eventCommentsCache || {};
-  window._eventLikes = window._eventLikes || {};
   window._eventCommentCounts = window._eventCommentCounts || {};
-  window._eventReactDetail = window._eventReactDetail || {};
   (events || []).forEach(function(e){
     // ⚠️ SEULES LES ACTIVITÉS D'EXEMPLE (2026-11-27, sujet 201). Une activité tout
     // juste créée n'a pas encore `fromSupabase` (copie de création, relue plus
@@ -1364,229 +1250,23 @@ function _seedDemoEventInteractions(events) {
       window._eventCommentsCache[e.id] = arr;
       if (window._eventCommentCounts[e.id] == null) window._eventCommentCounts[e.id] = arr.length;
     }
-    // Réactions démo (+ détail par utilisateur pour la pastille)
-    if (window._eventLikes[e.id] === undefined) {
-      var counts = {}, detail = [];
-      var nE = (h % 3) + 1; // 1..3 types d'emoji
-      for (var k = 0; k < nE; k++) {
-        var em = _DEMO_EV_EMOJIS[(h + k * 3) % _DEMO_EV_EMOJIS.length];
-        if (counts[em]) continue;
-        var cnt = 1 + ((h + k) % 4);
-        counts[em] = cnt;
-        for (var n = 0; n < cnt; n++) detail.push({ userId: _DEMO_EV_USERS[(h + k * 3 + n) % _DEMO_EV_USERS.length], emoji: em });
-      }
-      // Ma propre interaction est REJOUÉE par-dessus l'agrégat de démo : elle vit
-      // dans state.user (persistée), alors que ces compteurs sont régénérés à
-      // chaque chargement depuis le hash de l'id. Sans ça, mon ❤️ et ma réaction
-      // emoji sur un événement de démo disparaissaient au rechargement.
-      var _iLiked = (state.user.likedEvents || []).includes(e.id);
-      var _myReact = (state.user.eventReactions || {})[e.id];
-      var _gifs = [];
-      if (_myReact) {
-        if (/^https?:\/\//.test(_myReact)) _gifs.push(_myReact);
-        else { counts[_myReact] = (counts[_myReact] || 0) + 1; detail.push({ userId: MY_UID || "me", emoji: _myReact }); }
-      }
-      window._eventLikes[e.id] = { likes: (h % 9) + (_iLiked ? 1 : 0), liked: _iLiked, emojiCounts: counts, gifs: _gifs };
-      window._eventReactDetail[e.id] = detail;
-    }
   });
 }
 
-// ════════════════════════════════════════════════════════════════════════
-// RÉACTIONS D'ÉVÉNEMENT — pastille unique cliquable (comme demandé) + détail
-// ════════════════════════════════════════════════════════════════════════
-
-// HTML de la pastille de réactions d'un événement : un SEUL bouton « 😍🔥❤️ N »
-// (emojis distincts + total), cliquable pour voir le détail. Vide si 0 réaction.
-function _evReactChipHtml(eventId) {
-  var d = (window._eventLikes && window._eventLikes[eventId]) || {};
-  var counts = d.emojiCounts || {};
-  var keys = Object.keys(counts);
-  // Le compteur ne compte QUE les emojis (les GIF sont des commentaires, pas des
-  // réactions — même règle que les posts/commentaires).
-  var total = keys.reduce(function(s, k){ return s + counts[k]; }, 0);
-  if (!total) return "";
-  // UN SEUL emoji (le plus fréquent) + le total — clic pour voir qui a réagi.
-  var top = keys.slice().sort(function(a, b){ return counts[b] - counts[a]; })[0] || "😊";
-  return '<button class="ev-react-chip" data-evchip="' + escapeHtml(eventId) + '" onclick="event.stopPropagation();return openEventReactions(\'' + escapeJsArg(eventId) + '\', event);">'
-    + escapeHtml(top) + ' <b>' + total + '</b></button>';
-}
-// Repeint la pastille (dans son conteneur data-evchipholder) après une réaction.
-function _patchEventReactChip(eventId) {
-  // querySelectorAll : la pastille existe sur la carte ET sur la fiche.
-  var _html = _evReactChipHtml(eventId);
-  document.querySelectorAll('[data-evchipholder="' + eventId + '"]').forEach(function (h) { h.innerHTML = _html; });
-}
-// Applique une ou plusieurs réactions emoji (tableau) à un événement (optimiste +
-// sync event_reactions), puis repeint la pastille.
-function applyEventEmojiReaction(eventId, emojiArr) {
-  if (!emojiArr || !emojiArr.length) return;
-  // Le panneau envoie une réaction à la fois (dernier tap fait foi).
-  var e = emojiArr[emojiArr.length - 1];
-  if (!e) return;
-  if (e === "❤️") { // le cœur = un like (cohérent avec le bouton ❤️)
-    var lk = document.querySelector('[data-evlike="' + eventId + '"]');
-    toggleEventLike(eventId, lk); // toggle strict (le like gère déjà 1/personne)
-    return;
-  }
-  _setEventReaction(eventId, e); // une seule réaction (emoji/gif) par personne
-}
-// Un GIF sur un événement = un COMMENTAIRE (image inline), pas une réaction du
-// compteur (comme partout ailleurs). Délègue au poste de commentaire générique.
+// Envoyer un GIF comme commentaire reste possible depuis le composeur.
 function applyEventGifReaction(eventId, gifUrl) {
   if (!gifUrl) return;
   if (typeof _postGifComment === "function") return _postGifComment(eventId, gifUrl);
 }
-// Cœur commun « une seule réaction par personne » pour un événement : remplace ma
-// réaction précédente (emoji OU gif) ; re-tap de la même = toggle off. L'aperçu
-// agrégé window._eventLikes est ajusté en optimiste, l'état perso mémorisé dans
-// state.user.eventReactions (survit au reload) et Supabase resynchronisé (delete
-// de l'ancienne + insert de la nouvelle) pour rester cohérent cross-compte.
-// ⚠️ LA PORTE ET LE VERDICT (2026-11-27, sujet 148). Le correctif PARC-01 du cœur
-// (porte invité, état rétabli sur refus) n'avait pas été étendu aux emojis : un
-// visiteur « réagissait » en local, et une réaction REFUSÉE par la base (activité
-// privée fermée, blocage, débit, coupure) restait peinte et mémorisée, avec le
-// toast « Réaction envoyée » émis d'office par le panneau. Le retrait de
-// l'ancienne part AVANT la pose de la nouvelle (jamais en parallèle : l'ordre compte).
-function _setEventReaction(eventId, val) {
-  if (window.requireAuthentication && !requireAuthentication("aimer")) return;
-  if (_interactionExempleRefusee(eventId)) return;
-  window._eventLikes = window._eventLikes || {};
-  var d = window._eventLikes[eventId] || { likes: 0, liked: false, emojiCounts: {}, gifs: [] };
-  d.emojiCounts = d.emojiCounts || {}; d.gifs = d.gifs || [];
-  state.user.eventReactions = state.user.eventReactions || {};
-  var prev = state.user.eventReactions[eventId];
-  var isGif = function (x) { return /^https?:\/\//.test(x); };
-  var retirer = function (x) {
-    if (isGif(x)) d.gifs = d.gifs.filter(function (g) { return g !== x; });
-    else { d.emojiCounts[x] = Math.max(0, (d.emojiCounts[x] || 1) - 1); if (!d.emojiCounts[x]) delete d.emojiCounts[x]; }
-  };
-  var poser = function (x) { if (isGif(x)) d.gifs.push(x); else d.emojiCounts[x] = (d.emojiCounts[x] || 0) + 1; };
-  var peindre = function () {
-    window._eventLikes[eventId] = d;
-    if (typeof saveState === "function") saveState();
-    _patchEventReactChip(eventId);
-  };
-  var refusCompte = function () { return typeof _compteAuthReel === "function" && _compteAuthReel(); };
-  // Retirer ma réaction précédente de l'agrégat + du serveur.
-  var retrait = null;
-  if (prev) {
-    retirer(prev);
-    if (typeof supaRemoveEventReaction === "function") retrait = supaRemoveEventReaction(eventId, prev);
-  }
-  if (prev === val) { // re-tap de la même réaction → toggle off
-    delete state.user.eventReactions[eventId];
-    peindre();
-    Promise.resolve(retrait).then(function (ok) {
-      if (ok || !window._supaReal || !refusCompte()) return;
-      if (state.user.eventReactions[eventId]) return;   // un autre geste est passé depuis : il décide
-      state.user.eventReactions[eventId] = prev; poser(prev); peindre();
-      toast("Réaction non retirée — réessaie");
-    });
-    return;
-  }
-  // Poser la nouvelle réaction.
-  poser(val);
-  state.user.eventReactions[eventId] = val;
-  peindre();
-  var ecriture = Promise.resolve(retrait).then(function (retraitOk) {
-    var pose = (typeof supaAddEventReaction === "function") ? supaAddEventReaction(eventId, val) : false;
-    return Promise.resolve(pose).then(function (ok) {
-      if (ok) { toast("Réaction envoyée " + val); return true; }
-      if (!window._supaReal || !refusCompte()) { toast("Réaction envoyée " + val); return false; }   // local : la copie locale fait foi
-      if (state.user.eventReactions[eventId] !== val) return false;   // un autre geste est passé depuis
-      retirer(val);
-      // L'ancienne n'a pas pu partir non plus : elle est toujours en base, on la remontre.
-      if (prev && retrait && retraitOk === false) { state.user.eventReactions[eventId] = prev; poser(prev); }
-      else delete state.user.eventReactions[eventId];
-      peindre();
-      toast("Réaction non enregistrée — réessaie");
-      return false;
-    });
-  });
-  _notifyEventOrganizerReaction(eventId, ecriture);
-}
-// ⚠️ UNE ACTIVITÉ D'EXEMPLE N'EXISTE PAS EN BASE (2026-11-27, sujet 199) : pour un
-// compte connecté, le j'aime, la réaction et le commentaire partaient vers
-// `event_reactions` / `event_comments` avec `event_id = 'e3'` — refusés par la clé
-// étrangère, puis « non enregistré — réessaie » (réessayer échouait toujours) ou,
-// pour la réaction, une pastille fantôme sans un mot. Même règle que la
-// participation (`PassioFirstRun.participationPossible`) : on le dit, rien ne part.
-// Hors compte réel (mode local, visiteur), la copie locale reste le comportement.
+// Une activité de démonstration ne possède aucune ligne en base.
 function _interactionExempleRefusee(eventId) {
   // `_supaReal` dit seulement que le SDK est chargé (visiteur compris) : il faut un
   // COMPTE réel (uuid), seul cas où l'écriture part vraiment et se fait refuser.
   if (!window._supaReal || typeof _compteAuthReel !== "function" || !_compteAuthReel()) return false;
   if (!_estActiviteExemple({ id: eventId })) return false;
-  try { toast("Cette activité est un exemple : les j'aime, réactions et commentaires n'y sont pas enregistrés."); } catch (e) {}
+  try { toast("Cette activité est un exemple : les commentaires n'y sont pas enregistrés."); } catch (e) {}
   return true;
 }
-// Au verdict de l'insertion de la réaction (SRV-02 : la base exige la réaction réelle).
-function _notifyEventOrganizerReaction(eventId, ecriture) {
-  try {
-    var ev = (typeof _findCanonicalEvent === "function" && _findCanonicalEvent(eventId))
-      || (typeof allEvents === "function" ? allEvents().find(function(x){ return x.id === eventId; }) : null);
-    if (ev && ev.organizerId && ev.organizerId !== MY_UID && ev.fromSupabase && typeof notifierApresEcriture === "function") {
-      notifierApresEcriture(ecriture, ev.organizerId, "like", eventId, "a réagi à ton événement");
-    }
-  } catch(e) {}
-}
-// Panneau de détail des réactions (qui a réagi avec quoi). Chargé à la demande.
-function openEventReactions(eventId, event) {
-  if (event) { event.stopPropagation(); event.preventDefault(); }
-  var old = document.getElementById("ev-react-detail");
-  if (old) { old.remove(); return false; }
-  var panel = document.createElement("div");
-  panel.id = "ev-react-detail";
-  panel.style.cssText = "position:fixed;background:var(--bg-card);border:1px solid var(--border);border-radius:12px;padding:10px 12px;z-index:100002;box-shadow:0 8px 28px rgba(0,0,0,0.28);width:230px;max-height:280px;overflow-y:auto;";
-  panel.innerHTML = '<div style="font-size:12px;font-weight:800;color:var(--text);margin-bottom:8px;">Réactions</div><div id="evReactDetailBody" style="font-size:12px;color:var(--text-dim);">Chargement…</div>';
-  var btn = event && (event.currentTarget || event.target);
-  if (btn && btn.getBoundingClientRect) {
-    var r = btn.getBoundingClientRect();
-    panel.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 240)) + "px";
-    panel.style.bottom = Math.max(8, window.innerHeight - r.top + 8) + "px";
-  } else { panel.style.left = "50%"; panel.style.bottom = "30%"; panel.style.transform = "translateX(-50%)"; }
-  document.body.appendChild(panel);
-  setTimeout(function(){
-    var cl = function(e){ if (!panel.contains(e.target) && e.target !== btn) { panel.remove(); document.removeEventListener("click", cl); } };
-    document.addEventListener("click", cl);
-  }, 50);
-  _fillEventReactionDetail(eventId);
-  return false;
-}
-async function _fillEventReactionDetail(eventId) {
-  var body = document.getElementById("evReactDetailBody");
-  if (!body) return;
-  // Événement DÉMO : détail déjà en mémoire → affichage immédiat (pas d'attente
-  // d'une requête Supabase qui ne renverrait rien pour un événement seed).
-  var rows = (window._eventReactDetail && window._eventReactDetail[eventId]) || null;
-  if (!rows && typeof supaLoadEventReactionDetail === "function" && window._supaReal) {
-    try { rows = await supaLoadEventReactionDetail(eventId); } catch(e) {}
-    body = document.getElementById("evReactDetailBody"); if (!body) return;
-  }
-  if (rows && rows.length) {
-    body.innerHTML = rows.map(function(r){
-      var u = (typeof userById === "function" && userById(r.userId)) || { name: "Quelqu'un", profileEmoji: "👤", avatar: "#64748b" };
-      var _av = { avatar: u.avatar || "#64748b", profileEmoji: u.profileEmoji || "👤", name: u.name, photoUrl: u.photoUrl || null };
-      // escapeHtml : l'emoji vient de event_reactions (payload libre) → anti-XSS.
-      var face = /^https?:\/\//.test(r.emoji)
-        ? '<img loading="lazy" ' + passioMediaProteges.attributImage(r.emoji) + '="' + safeUrlAttr(r.emoji) + '" style="width:30px;height:30px;border-radius:6px;object-fit:cover;"/>'
-        : '<span style="font-size:18px;">' + escapeHtml(r.emoji || "") + '</span>';
-      return '<div style="display:flex;align-items:center;gap:8px;padding:4px 0;">'
-        + '<div class="avatar sm" style="background:' + avatarBg(_av) + ';flex-shrink:0;">' + avatarInner(_av) + '</div>'
-        + '<span style="flex:1;font-size:12px;color:var(--text);">' + escapeHtml(u.name) + '</span>' + face + '</div>';
-    }).join("");
-    return;
-  }
-  // Fallback (hors-ligne ou pas de détail) : décompte agrégé par emoji.
-  var d = (window._eventLikes && window._eventLikes[eventId]) || {};
-  var counts = d.emojiCounts || {};
-  var keys = Object.keys(counts);
-  if (!keys.length && !(d.gifs || []).length) { body.innerHTML = "Aucune réaction pour l'instant."; return; }
-  body.innerHTML = keys.map(function(k){ return '<div style="padding:3px 0;font-size:14px;">' + escapeHtml(k) + ' × ' + counts[k] + '</div>'; }).join("")
-    + (d.gifs || []).map(function(g){ return '<img loading="lazy" ' + passioMediaProteges.attributImage(g) + '="' + safeUrlAttr(g) + '" style="width:60px;height:60px;border-radius:6px;object-fit:cover;margin:4px 4px 0 0;"/>'; }).join("");
-}
-
 // ════════════════════════════════════════════════════════════════════════
 // COMMENTAIRES INLINE sur les cartes d'événement (aperçu visible + masquer)
 // ════════════════════════════════════════════════════════════════════════

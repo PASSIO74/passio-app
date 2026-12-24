@@ -1007,68 +1007,6 @@ async function rafraichirEvenements(force, apresLecture) {
 
 // ── Likes & réactions emoji des événements IRL (table event_reactions) ──
 // Un like = une réaction d'emoji '❤️' (toggle) ; tout autre emoji = réaction.
-// `want` = l'INTENTION (cf. supaSetStepLike) — jamais une relecture de la base.
-async function supaSetEventLike(eventId, want) {
-  if (!eventId || typeof MY_UID === "undefined" || !MY_UID) return false;
-  try {
-    if (!want) {
-      const del = await supa.from("event_reactions").delete()
-        .eq("event_id", eventId).eq("user_id", MY_UID).eq("emoji", "❤️").select("emoji");
-      return _writeVerdict(del, { label: "like d'événement (retrait)" }).ok;
-    }
-    const ins = await supa.from("event_reactions").insert({ event_id: eventId, user_id: MY_UID, emoji: "❤️" });
-    return _writeVerdict(ins, { label: "like d'événement", dupOk: true }).ok;
-  } catch(e) { console.warn("like d'événement :", e && e.message); return false; }
-}
-async function supaAddEventReaction(eventId, emoji) {
-  if (!eventId || !emoji || typeof MY_UID === "undefined" || !MY_UID) return false;
-  try {
-    const res = await supa.from("event_reactions").insert({ event_id: eventId, user_id: MY_UID, emoji: emoji });
-    return _writeVerdict(res, { label: "réaction d'événement", dupOk: true }).ok;
-  } catch(e) { console.warn("réaction d'événement :", e && e.message); return false; }
-}
-// Retire une réaction (emoji ou GIF) précise de MOI sur un événement — « une seule
-// réaction par personne » : on efface l'ancienne avant d'en poser une nouvelle. Le
-// ❤️ (like) est géré à part par supaSetEventLike et n'est jamais passé ici.
-async function supaRemoveEventReaction(eventId, emoji) {
-  if (!eventId || !emoji || typeof MY_UID === "undefined" || !MY_UID || !window._supaReal) return false;
-  try {
-    const res = await supa.from("event_reactions").delete()
-      .eq("event_id", eventId).eq("user_id", MY_UID).eq("emoji", emoji).select("emoji");
-    return _writeVerdict(res, { label: "retrait de réaction d'événement" }).ok;
-  } catch(e) { console.warn("retrait de réaction d'événement :", e && e.message); return false; }
-}
-// Charge likes + my-liked + décompte des emojis pour un lot d'événements (1 req)
-// → { eventId: { likes, liked, emojiCounts:{emoji:n} } }.
-async function supaLoadEventReactions(eventIds) {
-  if (!eventIds || !eventIds.length) return {};
-  try {
-    const { data, error } = await supa.from("event_reactions")
-      .select("event_id,user_id,emoji").in("event_id", eventIds);
-    if (error) { console.warn("event reactions:", error.message); return {}; }
-    var out = {};
-    eventIds.forEach(function(id){ out[id] = { likes: 0, liked: false, emojiCounts: {}, gifs: [] }; });
-    (data || []).forEach(function(r){
-      var o = out[r.event_id] || (out[r.event_id] = { likes: 0, liked: false, emojiCounts: {}, gifs: [] });
-      if (r.emoji === "❤️") { o.likes++; if (r.user_id === MY_UID) o.liked = true; }
-      else if (/^https?:\/\//.test(r.emoji)) { o.gifs.push(r.emoji); } // réaction GIF (URL stockée dans emoji)
-      else { o.emojiCounts[r.emoji] = (o.emojiCounts[r.emoji] || 0) + 1; }
-    });
-    return out;
-  } catch(e) { console.warn("event reactions:", e); return {}; }
-}
-// Détail des réactions d'UN événement (pour la pastille cliquable) → [{userId, emoji}].
-async function supaLoadEventReactionDetail(eventId) {
-  if (!eventId) return [];
-  try {
-    const { data, error } = await supa.from("event_reactions")
-      .select("user_id,emoji,created_at").eq("event_id", eventId).neq("emoji", "❤️")
-      .order("created_at", { ascending: false });
-    if (error) { return []; }
-    return (data || []).map(function(r){ return { userId: r.user_id, emoji: r.emoji }; });
-  } catch(e) { return []; }
-}
-// Commentaires d'un LOT d'événements (1 requête) pour l'aperçu inline sur les cartes
 // → { eventId: [ {id,authorId,author,text,at}... ] } (triés récent→ancien).
 async function supaLoadEventCommentsBatch(eventIds) {
   if (!eventIds || !eventIds.length) return {};
@@ -1123,37 +1061,6 @@ async function supaLoadEventComments(eventId) {
 // ⚠️ Le doublon de clé n'arrive PAS dans le catch : le SDK ne lève pas, il renvoie
 // { error }. L'ancien `await` sans lecture du retour rendait donc invisible aussi
 // bien le doublon que le refus RLS — le like restait affiché puis disparaissait.
-async function supaLikeComment(commentId) {
-  if (!commentId || typeof MY_UID === "undefined" || !MY_UID) return false;
-  try {
-    const res = await supa.from("comment_likes").insert({ comment_id: commentId, user_id: MY_UID });
-    return _writeVerdict(res, { label: "like de commentaire", dupOk: true }).ok;
-  } catch(e) { console.warn("like de commentaire :", e && e.message); return false; }
-}
-async function supaUnlikeComment(commentId) {
-  if (!commentId || typeof MY_UID === "undefined" || !MY_UID) return false;
-  try {
-    const res = await supa.from("comment_likes").delete()
-      .eq("comment_id", commentId).eq("user_id", MY_UID).select("comment_id");
-    return _writeVerdict(res, { label: "retrait du like de commentaire" }).ok;
-  } catch(e) { console.warn("retrait du like de commentaire :", e && e.message); return false; }
-}
-// Charge les likes d'un lot de commentaires (1 requête) → { id: {count, liked} }.
-async function supaLoadCommentLikes(commentIds) {
-  if (!commentIds || !commentIds.length) return {};
-  try {
-    const { data, error } = await supa.from("comment_likes").select("comment_id,user_id").in("comment_id", commentIds);
-    if (error) { console.warn("comment likes:", error.message); return {}; }
-    var out = {};
-    commentIds.forEach(function(id){ out[id] = { count: 0, liked: false }; });
-    (data || []).forEach(function(r){
-      var o = out[r.comment_id] || (out[r.comment_id] = { count: 0, liked: false });
-      o.count++;
-      if (r.user_id === MY_UID) o.liked = true;
-    });
-    return out;
-  } catch(e) { console.warn("comment likes:", e); return {}; }
-}
 
 // Compte des commentaires pour un lot d'événements (1 requête) → { eventId: n }.
 async function supaLoadEventCommentCounts(eventIds) {

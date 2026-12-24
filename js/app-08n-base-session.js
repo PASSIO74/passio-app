@@ -2,7 +2,7 @@
 // Emoji d'une notif dérivé de son `kind` (pas de jointure profiles : voir
 // supaLoadNotifications).
 function _notifEmoji(kind) {
-  return ({ like: "❤️", comment: "💬", follow: "➕", follow_request: "🔒", message: "✉️", mention: "📣", reaction: "😊", event_join: "🤝", event_comment: "💬", event_update: "📝", event_cancelled: "🚫", event_reminder: "⏰", event_invite: "💌", event_feedback: "⭐", live_video: "🔴", cdv_live_step: "📍", moderation: "🛡️" })[kind] || "✨";
+  return ({ comment: "💬", follow: "➕", follow_request: "🔒", message: "✉️", mention: "📣", event_join: "🤝", event_comment: "💬", event_update: "📝", event_cancelled: "🚫", event_reminder: "⏰", event_invite: "💌", event_feedback: "⭐", live_video: "🔴", cdv_live_step: "📍", moderation: "🛡️" })[kind] || "✨";
 }
 
 async function supaLoadNotifications() {
@@ -14,11 +14,12 @@ async function supaLoadNotifications() {
     // (Bug constaté le 2026-06-17 par le test 2 comptes : 0 notif chargée.) On
     // dérive l'emoji du kind ; le nom de l'émetteur est déjà dans `content`.
     // ⚠️ DEUX LECTURES (2026-12-21) : chaque message prévient désormais, et une
-    // discussion bavarde remplissait seule les 30 lignes lues — j'aime, abonnements
+    // discussion bavarde remplissait seule les 30 lignes lues — abonnements
     // et rappels n'arrivaient plus jusqu'à la cloche. Les messages se lisent à part.
     const lire = (messages) => {
       let q = supa.from("notifications").select("*").eq("user_id", MY_UID);
-      q = messages ? q.eq("kind", "message") : q.neq("kind", "message");
+      // Exclure les réactions avant la limite pour laisser leur place aux échanges.
+      q = messages ? q.eq("kind", "message") : q.neq("kind", "message").neq("kind", "like").neq("kind", "reaction");
       return q.order("created_at", { ascending: false }).limit(messages ? 40 : 30);
     };
     const [autres, messages] = await Promise.all([lire(false), lire(true)]);
@@ -713,7 +714,6 @@ async function supaInit(ouverture) {
     // 2. D\u00c9MARRER LE REFRESH AUTOMATIQUE DU FEED
     // Cela garantit que les posts d'autres utilisateurs apparaissent en temps quasi-r\u00e9el
     startFeedRefreshLoop();
-    startPostLikeRefresh();
 
     // 3. Les autres requ\u00eates peuvent attendre (moins critiques)
     setTimeout(() => {

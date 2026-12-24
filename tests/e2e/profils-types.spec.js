@@ -138,16 +138,13 @@ test.describe("profils types — parcours simulés", () => {
     expect(errors.js, "aucune exception JS sur le rejet").toEqual([]);
   });
 
-  test("utilisateur actif : like + commentaire sur un post du fil", async ({ page }) => {
+  test("utilisateur actif : commentaire sur un post du fil", async ({ page }) => {
     const errors = { js: [], console: [], network: [] };
     await bootOnboarded(page, errors);
 
     const res = await page.evaluate(() => {
       const post = state.seed.posts[0];
       const id = post.id;
-      const before = post.likes || 0;
-      likePost(id);
-      const afterLike = (state.seed.posts.find((p) => p.id === id).likes) || 0;
       // Commentaire via le vrai parcours (openComments → #newComment → submitComment)
       openComments(id);
       const ta = document.getElementById("newComment");
@@ -155,13 +152,9 @@ test.describe("profils types — parcours simulés", () => {
       submitComment(id);
       const p2 = state.seed.posts.find((p) => p.id === id);
       return {
-        likeUp: afterLike === before + 1,
-        liked: state.user.likedPosts.includes(id),
         commentAdded: (p2.comments || []).some((c) => (c.text || "").includes("[audit]")),
       };
     });
-    expect(res.likeUp, "compteur de likes +1").toBe(true);
-    expect(res.liked, "post dans likedPosts").toBe(true);
     expect(res.commentAdded, "commentaire ajouté au post").toBe(true);
     expect(errors.js).toEqual([]);
   });

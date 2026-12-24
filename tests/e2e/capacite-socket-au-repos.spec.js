@@ -33,7 +33,7 @@ async function preparer(page, opts = {}) {
   await page.waitForTimeout(2200);
   await page.clock.install();
   await page.evaluate((opts) => {
-    stopFeedRefreshLoop(); stopPostLikeRefresh();
+    stopFeedRefreshLoop();
     MY_UID = opts.visiteur ? "u_visiteur_123" : "812aee2b-214f-4949-931e-842599b6d68b"; window.MY_UID = MY_UID;
     window._supaReal = true;
     window._rechargementImminent = false;

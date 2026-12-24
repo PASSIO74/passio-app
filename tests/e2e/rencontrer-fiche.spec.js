@@ -356,7 +356,7 @@ test.describe("Rencontrer — carte et fiche d'activité", () => {
       const c = (window._eventCommentsCache || {})[ev.id] || [];
       const det = (window._eventReactDetail || {})[ev.id];
       return { likes: l ? l.likes : 0, reactions: l ? Object.keys(l.emojiCounts || {}).length : 0, commentaires: c.length,
-        auteurs: det ? Object.keys(det).length : 0, exemple: !!(window._eventLikes || {}).e1 };
+        auteurs: det ? Object.keys(det).length : 0, exemple: !!(window._eventCommentsCache || {}).e1 };
     });
     expect(r.likes, "aucun faux j'aime").toBe(0);
     expect(r.reactions, "aucune fausse réaction").toBe(0);
@@ -487,7 +487,7 @@ test.describe("Rencontrer — carte et fiche d'activité", () => {
     } finally { await o.ctx.close(); await b.ctx.close(); await t.ctx.close(); await v.ctx.close(); }
   });
 
-  test("⑱ j'aime posé ailleurs : la fiche montre le cœur plein comme la carte, et un appui le RETIRE (aucun doublon, aucune notification)", async ({ browser }) => {
+  test("⑱ un ancien j’aime ne provoque ni lecture ni réécriture sur la carte ou la fiche", async ({ browser }) => {
     const srv = new FauxServeur();
     srv.compte(ORGA, "orga_fic"); srv.compte(B, "bob_fic");
     activite(srv, "evt_fic_18", { title: "Aimée ailleurs" });
@@ -496,18 +496,11 @@ test.describe("Rencontrer — carte et fiche d'activité", () => {
     try {
       await page.evaluate(() => { state.user.likedEvents = []; saveState(); });   // l'autre appareil n'a rien dit à celui-ci
       await charger(page);
-      await expect.poll(() => page.evaluate(() => ((window._eventLikes || {}).evt_fic_18 || {}).liked)).toBe(true);
       await page.evaluate(() => openEventDetails("evt_fic_18"));
-      const coeur = page.locator('#eventDetailContent [data-evlike="evt_fic_18"]');
-      await expect(coeur).toHaveClass(/liked/);
-      const j0 = srv.journal.length;
-      await coeur.click();
-      // (Le banc commun n'a pas de policy DELETE sur cette table : on juge la DEMANDE envoyée.)
-      await expect.poll(() => srv.journal.slice(j0).filter((r) => r.table === "event_reactions" && r.m !== "GET").length).toBeGreaterThan(0);
-      await page.waitForTimeout(800);
-      await expect(coeur).not.toHaveClass(/liked/);
-      const ecrits = srv.journal.slice(j0).filter((r) => r.m !== "GET");
-      expect(ecrits.filter((r) => r.table === "event_reactions").map((r) => r.m)).toEqual(["DELETE"]);
+      await expect(page.locator("#eventDetailPage")).toContainText("Aimée ailleurs");
+      await expect(page.locator("[data-evlike], [data-evchipholder]")).toHaveCount(0);
+      const ecrits = srv.journal.filter((r) => r.m !== "GET");
+      expect(srv.journal.filter((r) => r.table === "event_reactions")).toHaveLength(0);
       expect(ecrits.filter((r) => r.table === "notifications").length, "aucune notification").toBe(0);
     } finally { await ctx.close(); }
   });

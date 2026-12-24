@@ -121,7 +121,7 @@ async function bancHostile(page) {
 test.describe("AUDIT D — XSS stockées à l'affichage (payloads d'autrui)", () => {
   test.setTimeout(120000);
 
-  test("① fil, détail de publication, discussion, réponses, réactions, repartage, publication liée à une activité", async ({ page }) => {
+  test("① fil, détail de publication, discussion, réponses, anciennes réactions masquées, repartage, publication liée à une activité", async ({ page }) => {
     await bancHostile(page);
     await page.evaluate(() => { goTo("feed"); renderFeed(); });
     await page.waitForTimeout(600);
@@ -139,17 +139,15 @@ test.describe("AUDIT D — XSS stockées à l'affichage (payloads d'autrui)", ()
     await page.evaluate((pid) => openComments(pid), "px_text');window.__xss=3;//");
     await page.waitForTimeout(500);
     await verifier(page, "discussion");
-    // Les commandes « voir qui a réagi » et « réagir » sur un commentaire hostile.
-    await page.evaluate(() => { const chip = document.querySelector("#commentsBox .cmt-react-chip"); if (chip) chip.click(); });
-    await page.waitForTimeout(200);
-    await verifier(page, "liste des réacteurs");
+    await expect(page.locator("#commentsBox")).toBeVisible();
+    await expect(page.locator("#commentsBox .cmt-react-chip, #commentsBox [data-action='like']")).toHaveCount(0);
+    await expect(page.locator("#commentsBox").getByText("Répondre", { exact: true }).first()).toBeVisible();
     await page.evaluate(() => { const m = document.querySelector("#commentsBox .cmt-mention, #commentsBox .cmt-hashtag"); if (m) m.click(); });
     await page.waitForTimeout(300);
     await verifier(page, "mention/hashtag cliqués");
     await page.evaluate(() => { try { closeModal(); } catch (e) {} });
-    await page.evaluate((pid) => { try { openPostReactors(pid, null); } catch (e) {} }, "px_text');window.__xss=3;//");
-    await page.waitForTimeout(200);
-    await verifier(page, "réacteurs d'une publication");
+    await expect(page.locator("#feedList [data-action='like'], #feedList .post-react-chip")).toHaveCount(0);
+    await verifier(page, "retour au fil sans raccourci de réaction");
   });
 
   test("② profil visité (nom, bio, liens réseaux, couverture, passions), menu ⋯, suggestions de mention", async ({ page }) => {

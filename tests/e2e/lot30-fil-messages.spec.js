@@ -52,11 +52,9 @@ test("② FIL-C26 : l'aperçu n'écrit jamais « 🤍 0 »", async ({ page }) =>
     ];
     const box = document.createElement("div");
     box.innerHTML = renderPostHTML(p);
-    const lire = (id) => box.querySelector('.comment [data-cmtlike="' + id + '"]').textContent.trim();
-    return { zero: lire("c_zero"), deux: lire("c_deux") };
+    return { commentaires: box.querySelectorAll(".comment[data-commentid]").length, coeurs: box.querySelectorAll("[data-cmtlike]").length };
   });
-  expect(r.zero).toBe("🤍");
-  expect(r.deux).toBe("🤍 2");   // aimé par d'autres, pas par moi : cœur blanc (2026-12-17)
+  expect(r).toEqual({ commentaires: 2, coeurs: 0 });
 });
 
 test("③ MSG-C07 : un × vide la recherche, et quitter l'écran aussi", async ({ page }) => {

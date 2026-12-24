@@ -244,11 +244,13 @@ self.addEventListener("push", e => {
     return;
   }
 
-  // Notif sociale (like, follow, commentaire, message…) — app fermée ou en arrière-plan.
+  // Notif sociale (follow, commentaire, message…) — app fermée ou en arrière-plan.
   // L'accusé APRÈS l'affichage (2026-11-07) : une notification sur vingt, tirée par
   // `notify-call`, porte un pid ; sans pid, rien ne part. Ni le texte, ni le genre,
   // ni l'emoji n'entrent dans l'accusé, et le tap n'en sait rien.
   if (data.type === "notif") {
+    // Un appareil resté sur une ancienne version peut encore envoyer ces alertes.
+    if (data.kind === "like" || data.kind === "reaction") return;
     const confirmation = data.kind === "event_accepted" && /^[\w-]{1,100}$/.test(data.eventId || "")
       && /^n_pi_confirmation_[0-9a-f-]{36}$/.test(data.decisionId || "");
     const opts = {

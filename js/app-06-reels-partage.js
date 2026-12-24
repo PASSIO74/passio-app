@@ -5844,6 +5844,7 @@ function renderStudio() {
 
   // LOT-15 (CRE-C05) : le brouillon automatique se propose sur un champ vide.
   try { proposerBrouillonStudio(); } catch (e) {}
+  try { rafraichirQuestionStudio(); } catch (e) {}
   // LOT-15 (CRE-C10) : qui verra la publication.
   try { var _bp = document.querySelector('#screen-studio button[onclick="publishPost()"]'); if (_bp) peindreLigneAudience(_bp.parentNode, "publication"); } catch (e) {}
   // Pages pro (2026-12-17) : « Publier au nom de », si je gère une page.
@@ -5931,7 +5932,75 @@ function choisirCategorieStudio(mood) {
     el.setAttribute("aria-pressed", String(choisie));
     if (choisie) message.placeholder = el.dataset.exemple || "";
   });
+  try { rafraichirQuestionStudio(); } catch (e) {}
 }
+
+// ── Question facultative (Studio, 2026-12-24) ─────────────────────────────
+// Chaque intention propose UNE question concrète, ajoutée seulement au geste
+// (jamais automatiquement), en fin du texte existant, sans doublon, et
+// modifiable ensuite comme le reste du message : elle est persistée dans le
+// texte même, donc dans le brouillon et dans la publication, sans aucun champ
+// nouveau. « Partage libre » (`all`) ne propose rien.
+// Coupures : window.PASSIO_STUDIO_QUESTION === false · localStorage.passio_studio_question === "0".
+function _questionStudioCoupee() {
+  try {
+    if (window.PASSIO_STUDIO_QUESTION === false) return true;
+    return localStorage.getItem("passio_studio_question") === "0";
+  } catch (e) { return false; }
+}
+function suggestionQuestionStudio(mood) {
+  let passion = "";
+  try {
+    const sel = document.getElementById("postPassion");
+    const pn = sel && sel.value && typeof passionById === "function" ? passionById(sel.value) : null;
+    passion = String((pn && pn.label) || "").trim();
+  } catch (e) { passion = ""; }
+  const cote = passion ? "Côté " + passion + ", " : "";
+  if (mood === "creation") return "Et toi, tu as déjà vécu quelque chose de pareil ?";
+  if (mood === "learn") return cote + (cote ? "tu" : "Tu") + " aurais un conseil à me donner ?";
+  if (mood === "irl") return cote + (cote ? "qui" : "Qui") + " serait partant pour se retrouver bientôt ?";
+  return "";
+}
+function questionStudioDisponible() {
+  // L'ajout enregistre immédiatement le texte. Préserver le brouillon proposé
+  // tant que son auteur n'a pas choisi de le reprendre ou de l'effacer.
+  if (_questionStudioCoupee() || document.getElementById("studioBrouillon")) return "";
+  return suggestionQuestionStudio(studioMood);
+}
+function rafraichirQuestionStudio() {
+  const btn = document.getElementById("studioQuestionBtn");
+  if (!btn) return;
+  // Le navigateur ne lie qu’une fois le même gestionnaire à ce bouton.
+  btn.addEventListener("click", ajouterQuestionStudio);
+  const ta = document.getElementById("postText");
+  const q = questionStudioDisponible();
+  const deja = !!(q && ta && String(ta.value || "").indexOf(q) !== -1);
+  btn.hidden = !q || deja;
+  btn.textContent = q ? "+ Ajouter la question : « " + q + " »" : "";
+}
+function ajouterQuestionStudio() {
+  const ta = document.getElementById("postText");
+  const q = questionStudioDisponible();
+  if (!ta || !q) return false;
+  const texte = String(ta.value || "");
+  if (texte.indexOf(q) === -1) {
+    const sep = !texte.trim() ? "" : (/\n$/.test(texte) ? "" : "\n");
+    const suite = texte + sep + q;
+    if (suite.length > 1200) { toast("Ton message est trop long pour ajouter la question."); return false; }
+    ta.value = suite;
+    try { if (window.tel && tel.action) tel.action("studio_question_ajoutee", { mood: studioMood }); } catch (e) {}
+  }
+  try { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); } catch (e) {}
+  enregistrerBrouillonStudio();
+  rafraichirQuestionStudio();
+  return true;
+}
+document.addEventListener("input", function (e) {
+  if (e.target && e.target.id === "postText") rafraichirQuestionStudio();
+});
+document.addEventListener("change", function (e) {
+  if (e.target && e.target.id === "postPassion") rafraichirQuestionStudio();
+});
 
 $$("#postMoodRow .pill").forEach(p => {
   p.addEventListener("click", () => {
@@ -6627,6 +6696,7 @@ function effacerBrouillonStudio() {
   try { localStorage.removeItem(BROUILLON_STUDIO_KEY); } catch (e) {}
   const b = document.getElementById("studioBrouillon");
   if (b && b.parentNode) b.parentNode.removeChild(b);
+  rafraichirQuestionStudio();
 }
 // Le bandeau ne se pose que sur un champ VIDE : il ne remplace jamais ce qu'on écrit.
 function proposerBrouillonStudio() {
@@ -6645,6 +6715,7 @@ function proposerBrouillonStudio() {
     + '<button type="button" class="btn small primary" onclick="reprendreBrouillonStudio()">Reprendre</button>'
     + '<button type="button" class="btn small ghost" onclick="effacerBrouillonStudio()">Effacer</button>';
   ta.parentNode.insertBefore(b, ta);
+  rafraichirQuestionStudio();
   return true;
 }
 function reprendreBrouillonStudio() {
@@ -6654,9 +6725,9 @@ function reprendreBrouillonStudio() {
   if (ta) ta.value = d.text;
   const sel = document.getElementById("postPassion");
   if (sel && d.passion && [].slice.call(sel.options).some(function (o) { return o.value === d.passion; })) sel.value = d.passion;
-  choisirCategorieStudio(d.mood);
   const b = document.getElementById("studioBrouillon");
   if (b && b.parentNode) b.parentNode.removeChild(b);
+  choisirCategorieStudio(d.mood);
   return true;
 }
 document.addEventListener("input", function (e) {

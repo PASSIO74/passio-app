@@ -65,7 +65,7 @@ test.describe("notifications : rien de fabriqué pour un compte", () => {
       // Résumé du code corrigé : jamais retiré.
       { id: "irl_digest_2026-W45", kind: "local", fromId: "me", text: "<b>1 événement</b> cette semaine près de toi — à commencer par <b>Atelier</b>", createdAt: t - 7200000, unread: true, html: true, emoji: "📍" },
       // Une vraie notification serveur.
-      { id: "c0ffee00-1111-4222-8333-444455556666", kind: "like", fromId: UID_NORA, text: "Nora a aimé ta publication", createdAt: t - 600000, unread: true, fromSupabase: true },
+      { id: "c0ffee00-1111-4222-8333-444455556666", kind: "comment", fromId: UID_NORA, text: "Nora a commenté ta publication", createdAt: t - 600000, unread: true, fromSupabase: true },
     ];
     const etat = onboardedState(1);
     etat.notifications = notifs;

@@ -180,12 +180,12 @@ test.describe("UXO-02 — session expirée : le fil local, en lecture", () => {
   test("⑤ une action engageante est refusée, et la fenêtre dit pourquoi et par où sortir", async ({ page }) => {
     await banc(page);
     const r = await page.evaluate(() => {
-      const ok = requireAuthentication("aimer");
+      const ok = requireAuthentication("commenter");
       const m = document.querySelector("#modal, .modal.active, .modal-sheet.active") || document.body;
       return { ok, texte: document.body.innerText };
     });
     expect(r.ok, "l'action ne part pas").toBe(false);
-    expect(r.texte).toMatch(/Reconnecte-toi pour aimer/);
+    expect(r.texte).toMatch(/Reconnecte-toi pour commenter/);
     expect(r.texte).toMatch(/Ta session a expiré/);
     await expect(page.locator("button", { hasText: "Se reconnecter" }).first()).toBeVisible();
   });

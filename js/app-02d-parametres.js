@@ -37,7 +37,7 @@ function openNotifSettings() {
   openModal('\
     <div class="modal-handle"></div>\
     <div class="modal-title">Notifications</div>\
-    <p class="notif-ce-qui-notifie" style="font-size:13px;line-height:1.5;margin:4px 0 12px;">Tu es prévenu·e des messages qu\'on t\'envoie, des j\'aime et des commentaires sur ce que tu publies, des abonnements, et de ce qui se passe autour des activités que tu organises ou que tu as rejointes (dont un rappel la veille et deux heures avant).</p>\
+    <p class="notif-ce-qui-notifie" style="font-size:13px;line-height:1.5;margin:4px 0 12px;">Tu es prévenu·e des messages qu\'on t\'envoie, des commentaires sur ce que tu publies, des abonnements, et de ce qui se passe autour des activités que tu organises ou que tu as rejointes (dont un rappel la veille et deux heures avant).</p>\
     ' + _notifPermissionHTML() + '\
     <p style="font-size:12px;color:var(--muted);margin:6px 0 0;">Pour couper une conversation précise : ouvre-la, puis « Paramètres » › « Couper les notifications ».</p>\
     <button class="btn primary block" onclick="closeModal()" style="margin-top:14px;">Fermer</button>\
@@ -1125,7 +1125,7 @@ function openDeleteAccountConfirm() {
       <li>ton profil et tes passions ;</li>\
       <li>toutes tes publications, photos, vidéos et stories ;</li>\
       <li>tes messages, conversations et notifications ;</li>\
-      <li>tes j\'aime, commentaires, abonnements et activités.</li>\
+      <li>tes commentaires, abonnements, activités et anciennes réactions.</li>\
     </ul>\
     <p style="font-size:12px;color:var(--muted);margin-bottom:14px;">Ton compte et ton adresse e-mail sont retirés de nos serveurs immédiatement ; en cas d’incident technique, au plus tard sous 30 jours (art. 17 RGPD). Pour toute question : ' + escapeHtml(PASSIO_EDITEUR.email) + '</p>\
     <div class="suppression-export">\

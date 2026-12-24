@@ -180,11 +180,7 @@ test.describe("Rencontrer — discussion, commentaires, notifications, rappels",
     try {
       await charger(page, "evt_dis_3");
       await raz(page);
-      // Le vrai rappel du panneau 😊 → GIF de la fiche.
-      await page.evaluate((g) => {
-        window.emojiReactPanel = (ev, surEmoji, surGif) => { surGif(g); return false; };
-        showEmojiPickerForEvent("evt_dis_3", null);
-      }, GIF);
+      await page.evaluate((g) => _gifCommentaireActivite("evt_dis_3", g), GIF);
       await expect.poll(() => srv.t.event_comments.filter((c) => c.text === GIF).length).toBe(1);
       const ligne = srv.t.event_comments.find((c) => c.text === GIF);
       await expect.poll(() => srv.t.notifications.filter((n) => n.user_id === ORGA && n.kind === "event_comment").length).toBe(1);
@@ -210,7 +206,7 @@ test.describe("Rencontrer — discussion, commentaires, notifications, rappels",
     } finally { await ctx.close(); }
   });
 
-  test("⑤ n° 152 — fiche ouverte sans lot d'aperçus : le j'aime d'un commentaire notifie son auteur", async ({ browser }) => {
+  test("⑤ fiche ouverte sans aperçus, répondre au commentaire reste possible sans réaction rapide", async ({ browser }) => {
     const srv = serveur();
     activite(srv, "evt_dis_5");
     srv.t.event_comments.push({ id: "ec_srv_5", event_id: "evt_dis_5", author_id: ORGA, author_name: "orga_dis", text: "Pensez à vos gourdes", created_at: iso(Date.now() - 60000) });
@@ -221,8 +217,10 @@ test.describe("Rencontrer — discussion, commentaires, notifications, rappels",
       await expect(page.locator("#eventCommentsList")).toContainText("Pensez à vos gourdes", { timeout: 10000 });
       const drapeaux = await page.evaluate(() => (_eventCommentsCache["evt_dis_5"] || []).map((c) => c.fromSupabase === true));
       expect(drapeaux).toEqual([true]);
-      await page.evaluate(() => likeComment("evt_dis_5", "ec_srv_5"));
-      await expect.poll(() => srv.t.notifications.filter((n) => n.user_id === ORGA && n.kind === "like" && n.from_id === B).length).toBe(1);
+      await expect(page.locator("#eventCommentsList [data-cmtlike], #eventCommentsList [data-cmtchip]")).toHaveCount(0);
+      await page.locator("#eventCommentsList").getByRole("button", { name: "Répondre", exact: true }).click();
+      await expect(page.locator("#eventCommentsList .reply-field")).toBeVisible();
+      expect(srv.t.notifications.filter((n) => n.kind === "like")).toHaveLength(0);
     } finally { await ctx.close(); }
   });
 
@@ -441,7 +439,7 @@ test.describe("Rencontrer — discussion, commentaires, notifications, rappels",
       state.notifications = [];
       mergeSupaNotifs([
         { id: "n_inv_144", kind: "event_invite", fromId: "u_orga", refId: "ev_x", text: "orga t'invite à <b>Atelier</b>", createdAt: Date.now(), unread: true, fromSupabase: true },
-        { id: "n_hostile_144", kind: "like", fromId: "u_x", refId: "p_x", text: '<b onclick="window.__xss++">piège</b><img src=x onerror="window.__xss++">', createdAt: Date.now() - 1000, unread: true, fromSupabase: true },
+        { id: "n_hostile_144", kind: "comment", fromId: "u_x", refId: "p_x", text: '<b onclick="window.__xss++">piège</b><img src=x onerror="window.__xss++">', createdAt: Date.now() - 1000, unread: true, fromSupabase: true },
       ]);
       openNotifications();
       await new Promise((r) => setTimeout(r, 500));
@@ -457,7 +455,7 @@ test.describe("Rencontrer — discussion, commentaires, notifications, rappels",
     expect(r.xss).toBe(0);
   });
 
-  test("⑯ n° 133 — un j'aime sur mon activité ouvre sa fiche, pas « Publication introuvable »", async ({ browser }) => {
+  test("⑯ un commentaire sur mon activité ouvre sa fiche", async ({ browser }) => {
     const srv = serveur();
     activite(srv, "evt_dis_17");
     const { ctx, page } = await compte(browser, srv, ORGA);
@@ -466,7 +464,7 @@ test.describe("Rencontrer — discussion, commentaires, notifications, rappels",
       await raz(page);
       await page.evaluate(([id, b]) => {
         openNotifications();
-        openNotifTarget({ id: "n_like_ev_133", kind: "like", fromId: b, refId: id, text: "bob_dis a aimé ton événement", createdAt: Date.now(), unread: true, fromSupabase: true });
+        openNotifTarget({ id: "n_comment_ev_133", kind: "event_comment", fromId: b, refId: id, text: "bob_dis a commenté ton événement", createdAt: Date.now(), unread: true, fromSupabase: true });
       }, ["evt_dis_17", B]);
       await expect.poll(() => page.evaluate(() => window._openEventDetailId), { timeout: 10000 }).toBe("evt_dis_17");
       const t = await toasts(page);

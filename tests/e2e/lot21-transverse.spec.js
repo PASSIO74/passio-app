@@ -28,7 +28,7 @@ test("① TRA-C13 / C28 : panneau Notifications — Fermer, 44 px, jour écrit, 
     const hier = new Date(); hier.setDate(hier.getDate() - 1); hier.setHours(19, 25, 0, 0);
     state.notifications = [
       { id: "n_l21_dem", kind: "follow_request", fromId: "u_lea", text: "Léa veut te suivre", createdAt: Date.now() - 60e3, unread: true },
-      { id: "n_l21_hier", kind: "like", refId: "p_x", fromId: "u_lea", text: "Léa a aimé ta publication", createdAt: hier.getTime(), unread: false },
+      { id: "n_l21_hier", kind: "comment", refId: "p_x", fromId: "u_lea", text: "Léa a commenté ta publication", createdAt: hier.getTime(), unread: false },
     ];
     openNotifications();
     const m = document.getElementById("modalContent");
@@ -49,7 +49,7 @@ test("② TRA-C12 : une cible disparue se dit, le panneau reste ouvert", async (
   await boot(page);
   const r = await page.evaluate(() => {
     marquerPostSupprime("p_l21_parti");
-    state.notifications = [{ id: "n_l21_x", kind: "like", refId: "p_l21_parti", fromId: "u_lea", text: "Léa a aimé ta publication", createdAt: Date.now(), unread: true }];
+    state.notifications = [{ id: "n_l21_x", kind: "comment", refId: "p_l21_parti", fromId: "u_lea", text: "Léa a commenté ta publication", createdAt: Date.now(), unread: true }];
     openNotifications();
     clickNotif("n_l21_x");
     return { toast: window.__t.slice(-1)[0], ouvert: document.getElementById("modalBackdrop").classList.contains("active") };

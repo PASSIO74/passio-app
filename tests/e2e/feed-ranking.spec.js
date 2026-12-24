@@ -170,3 +170,16 @@ test.describe("Fil — classement par pertinence", () => {
     expect(second).toEqual(first);
   });
 });
+
+test("un premier échange prime sans compétition sur les volumes historiques", async ({page}) => {
+  await bootOnboarded(page);
+  const scores = await page.evaluate(() => {
+    const now = Math.floor(Date.now()/300000);
+    const score = data => feedPostScore(Object.assign({ id: "dessin", passion: "dessin", authorId: "autre", createdAt: now*300000, comments: [] }, data), now, new Set(["dessin"]), new Set(), new Set());
+    return [score({}), score({likes: 2000, reactions: [{emoji:"x"}]}), score({commentsTotal: 1}), score({commentsTotal: 500}), score({_source:"seed"})];
+  });
+  expect(scores[0]).toBe(scores[1]);
+  expect(scores[0]).toBeGreaterThan(scores[2]);
+  expect(scores[2]).toBe(scores[3]);
+  expect(scores[0]).toBeGreaterThan(scores[4]);
+});

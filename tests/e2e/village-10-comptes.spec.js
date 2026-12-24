@@ -10,7 +10,7 @@
 // compte privé, le fâcheux bloqué et signalé, la suppression, l'annulation.
 //
 // Chaque personnage = un BrowserContext (session, stockage, temps réel
-// propres). On pilote les VRAIS handlers de l'app (likePost, submitComment,
+// propres). On pilote les VRAIS handlers de l'app (openComments, submitComment,
 // sharePostInFeed, setEventRsvp, blockUser, toggleCancelEvent…) et on juge
 // sur TROIS témoins : ce que l'écran de chacun montre, ce que la base contient
 // (lue avec la clé de service, jamais un 200 pris pour un succès), et ce qui
@@ -315,24 +315,26 @@ test.describe("Le village — 10 comptes, partage de contenu et activités", () 
         return { ok: false, detail: `Léa suivie à l'écran : ${d.suitLea} · « Suivis » coché : ${d.suivisCoche} · passions cochées : ${d.passionsCochees || "aucune"} · post en mémoire : ${d.enMemoire} · cartes affichées : ${d.cartes}` };
       });
 
-      // Huit likes à la même seconde : le compteur doit dire 8, pas 7 ni 9.
-      const LIKERS = [MARC, INES, HUGO, CHLOE, TOM, SARAH, KEVIN, JADE];
-      await Promise.all(LIKERS.map((i) => ev(i, (id) => likePost(id, true), postLea)));
-      await verifier("A4", "8 likes simultanés → exactement 8 lignes en base", async () => {
-        const n = await attendre(async () => { const r = await db.lire("post_likes", `select=user_id&post_id=eq.${postLea}`); return r.length === 8 ? r : null; }, { delai: 15000 });
-        const r = n || await db.lire("post_likes", `select=user_id&post_id=eq.${postLea}`);
-        return { ok: r.length === 8 && new Set(r.map((x) => x.user_id)).size === 8, detail: `${r.length} lignes` };
+      // La carte réelle et son ouverture par le lecteur, sans score.
+      await verifier("A4", "Hugo peut répondre depuis la carte, sans compteur public", async () => {
+        const ok = await ev(HUGO, (id) => {
+          const bouton = document.querySelector('#feedList [data-cmtcount="' + CSS.escape(id) + '"]');
+          return !!bouton && bouton.textContent.trim() === "Répondre" && !bouton.hasAttribute("data-n")
+            && !bouton.closest('.post-actions').querySelector('[data-action="like"], .cmt-react-chip');
+        }, postLea);
+        return { ok };
       });
-      await verifier("A5", "Léa lit le même compteur que la base (8)", async () => {
-        const n = await ev(LEA, (id) => supaGetLikeCount(id), postLea);
-        return { ok: n === 8, detail: `Léa lit ${n}` };
+      await verifier("A5", "le bouton ouvre la discussion de Léa", async () => {
+        await pages[HUGO].locator('#feedList [data-cmtcount="' + postLea + '"]').first().click();
+        const ok = await pages[HUGO].locator("#newComment").isVisible() && await pages[HUGO].locator("#commentsBox").getAttribute("data-thread") === postLea;
+        return { ok };
       });
 
       // Quatre commentaires par le vrai formulaire.
       const COMMENTAIRES = { [MARC]: "Je ramène des boissons 🥤", [INES]: "Trop bien, je viens !", [HUGO]: "Je prends le frisbee", [CHLOE]: "Il fera beau ? ☀️" };
       await Promise.all(Object.entries(COMMENTAIRES).map(async ([i, txt]) => {
         const p = pages[Number(i)];
-        await p.evaluate((id) => openComments(id), postLea);
+        if (Number(i) !== HUGO) await p.evaluate((id) => openComments(id), postLea);
         await p.waitForSelector("#newComment", { timeout: 10000 });
         await p.fill("#newComment", txt + " [village]");
         await p.evaluate((id) => submitComment(id), postLea);
@@ -348,12 +350,13 @@ test.describe("Le village — 10 comptes, partage de contenu et activités", () 
       }, { exige: false });
       await ev(HUGO, () => { try { closeModal(); } catch (e) {} });
 
-      await verifier("A8", "Léa reçoit exactement 8 notifications de like et 4 de commentaire, sans doublon", async () => {
-        const lire = () => db.lire("notifications", `select=from_id,kind&user_id=eq.${uids[LEA]}`);
-        const r = await attendre(async () => { const x = await lire(); return x.filter((n) => n.kind === "comment").length >= 4 && x.filter((n) => n.kind === "like").length >= 8 ? x : null; }, { delai: 15000 }) || await lire();
-        const likes = r.filter((n) => n.kind === "like"), comms = r.filter((n) => n.kind === "comment");
-        const uniq = (a) => new Set(a.map((n) => n.from_id)).size;
-        return { ok: likes.length === 8 && uniq(likes) === 8 && comms.length === 4 && uniq(comms) === 4, detail: `like ${likes.length} (${uniq(likes)} auteurs), comment ${comms.length} (${uniq(comms)} auteurs)` };
+      await verifier("A8", "Léa reçoit les 4 commentaires, sans doublon ni réaction rapide", async () => {
+        const lire = () => db.lire('notifications', 'select=from_id,kind&user_id=eq.' + uids[LEA] + '&ref_id=eq.' + postLea);
+        const r = await attendre(async () => { const x = await lire(); return x.filter((n) => n.kind === 'comment').length >= 4 ? x : null; }, { delai: 15000 }) || await lire();
+        const auteurs = r.filter((n) => n.kind === 'comment').map((n) => n.from_id);
+        const reactions = r.filter((n) => ['like', 'reaction'].includes(n.kind));
+        return { ok: !reactions.length && auteurs.length === 4 && Object.keys(COMMENTAIRES).every((i) => auteurs.includes(uids[i])),
+          detail: auteurs.length + ' commentaires, ' + reactions.length + ' réactions' };
       });
 
       // Inès repartage la publication de Léa dans son fil.
@@ -572,17 +575,18 @@ test.describe("Le village — 10 comptes, partage de contenu et activités", () 
         return { ok: venants.length === 5 && prev.length === venants.length, detail: `${prev.length}/${venants.length} venants ont notifié Léa` };
       });
 
-      // La discussion et les réactions de l'activité.
+      // La discussion de l'activité.
       const ecH = await ev(HUGO, (id) => supaAddEventComment(id, "Je ramène une enceinte 🔊 [village]"), evt);
       const ecC = await ev(CHLOE, (id) => supaAddEventComment(id, "On se retrouve à quelle entrée ? [village]"), evt);
       await verifier("B10", "2 messages dans la discussion de l'activité, lus par Léa", async () => {
         const c = await ev(LEA, (id) => supaLoadEventComments(id), evt);
         return { ok: !!ecH && !!ecC && Array.isArray(c) && c.length === 2, detail: `${Array.isArray(c) ? c.length : "échec"} lu(s)` };
       });
-      await Promise.all([INES, HUGO, JADE].map((i) => ev(i, (id) => supaSetEventLike(id, true), evt)));
-      await verifier("B11", "3 ❤️ sur l'activité, comptés une fois chacun", async () => {
-        const r = await db.lire("event_reactions", `select=user_id,emoji&event_id=eq.${evt}&emoji=eq.❤️`);
-        return { ok: r.length === 3, detail: `${r.length} ❤️` };
+      await verifier("B11", "Hugo et Chloé sont identifiés dans la discussion sans créer de réaction", async () => {
+        const messages = await ev(LEA, (id) => supaLoadEventComments(id), evt);
+        const reactions = await db.lire('event_reactions', 'select=user_id&event_id=eq.' + evt);
+        return { ok: Array.isArray(messages) && messages.some(m => m.id === ecH && m.authorId === uids[HUGO])
+          && messages.some(m => m.id === ecC && m.authorId === uids[CHLOE]) && reactions.length === 0 };
       });
 
       // Marc voudrait co-organiser : la coorganisation est suspendue (16/11),
@@ -726,13 +730,18 @@ test.describe("Le village — 10 comptes, partage de contenu et activités", () 
         return { ok: final.length === 1, detail: `${final.length} ligne(s) après le retour du réseau` };
       });
 
-      // Jade tape deux fois très vite sur ❤️.
-      await ev(JADE, (id) => { likePost(id, true); likePost(id, true); }, postHugo);
-      await pause(3000);
-      await verifier("C2", "double-tap sur ❤️ : l'écran de Jade et la base disent la même chose", async () => {
-        const r = await db.lire("post_likes", `select=user_id&post_id=eq.${postHugo}&user_id=eq.${uids[JADE]}`);
-        const local = await ev(JADE, (id) => { const p = findPostAnywhere(id); return !!(p && p.liked); }, postHugo);
-        return { ok: r.length <= 1 && (r.length === 1) === local, detail: `base ${r.length} like, écran ${local ? "aimé" : "pas aimé"}` };
+      // Deux appuis immédiats sur Envoyer ne doivent créer qu'un commentaire.
+      await ev(JADE, (id) => openComments(id), postHugo);
+      await pages[JADE].fill("#newComment", "Je peux venir samedi [village]");
+      await ev(JADE, (id) => { submitComment(id); submitComment(id); }, postHugo);
+      await verifier("C2", "double envoi de Jade, un commentaire et aucune réaction", async () => {
+        const filtre = 'post_id=eq.' + postHugo;
+        const lire = () => db.lire('post_comments', 'select=id&' + filtre + '&author_id=eq.' + uids[JADE]);
+        await attendre(async () => (await lire()).length, { delai: 15000 });
+        await pause(1500);
+        const r = await lire();
+        const likes = await db.lire('post_likes', 'select=user_id&' + filtre);
+        return { ok: r.length === 1 && likes.length === 0, detail: r.length + ' commentaire(s), ' + likes.length + ' like(s)' };
       });
       await capturer("C-fin", [CHLOE, JADE]);
 

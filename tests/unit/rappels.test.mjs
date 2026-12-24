@@ -546,13 +546,18 @@ test("⑫ sexies service worker : une notification SOCIALE mesurée s'affiche co
   const appels = [];
   let sw;
   sw = chargerSw({ fetch: (u, o) => { appels.push({ u, o, affichees: sw.notifs.length }); return Promise.resolve({ status: 201 }); } });
-  const sociale = { type: "notif", text: "Léa a aimé ta publication", emoji: "❤️", kind: "like" };
+  const sociale = { type: "notif", text: "Léa a commenté ta publication", emoji: "💬", kind: "comment" };
+  for (const kind of ["like", "reaction"]) {
+    await sw.push({ ...sociale, kind, pid: PID1, ack: ACK });
+  }
+  assert.equal(sw.notifs.length, 0, "une ancienne réaction ne réveille pas le téléphone");
+  assert.equal(appels.length, 0, "aucun accusé pour une notification retirée");
   await sw.push({ ...sociale, pid: PID1, ack: ACK });
   assert.equal(sw.notifs.length, 1);
   const n = sw.notifs[0];
-  assert.equal(n.titre, "❤️ PASSIO");
-  assert.equal(n.opts.body, "Léa a aimé ta publication");
-  assert.equal(n.opts.tag, "passio-notif-like", "une étiquette par genre, comme avant");
+  assert.equal(n.titre, "💬 PASSIO");
+  assert.equal(n.opts.body, "Léa a commenté ta publication");
+  assert.equal(n.opts.tag, "passio-notif-comment", "une étiquette par genre, comme avant");
   assert.equal(n.opts.renotify, true);
   // (Objets nés dans la machine virtuelle : autre royaume, on compare leur JSON.)
   assert.deepEqual(JSON.parse(JSON.stringify(n.opts.data)), { url: "./" }, "le tap ne porte ni pid ni adresse");
@@ -565,8 +570,8 @@ test("⑫ sexies service worker : une notification SOCIALE mesurée s'affiche co
   const { event_id: idAccuse, client_ts: _ts, ...stable } = corps[0];
   assert.match(idAccuse, /^[0-9a-f]{16}$/);
   assert.deepEqual(Object.keys(stable).sort(), ["action", "meta", "status", "type"], "rien d'autre ne part");
-  assert.ok(!/Léa|aimé|publication|❤️|like/.test(JSON.stringify(stable)), "ni le texte, ni l'emoji, ni le genre de la notification dans l'accusé");
-  assert.ok(!/Léa|aimé|❤️/.test(appels[0].o.body), "ni nulle part dans le corps envoyé");
+  assert.ok(!/Léa|commenté|publication|💬|comment/.test(JSON.stringify(stable)), "ni le texte, ni l'emoji, ni le genre de la notification dans l'accusé");
+  assert.ok(!/Léa|commenté|💬/.test(appels[0].o.body), "ni nulle part dans le corps envoyé");
   assert.equal(corps[0].user_id, undefined, "aucune identité");
   // La clé publiable accuse en `apikey` seulement, comme pour les autres genres.
   await sw.push({ ...sociale, kind: "message", pid: PID2, ack: { u: ACK.u, k: "sb_publishable_Abc123_def-456XYZ" } });
@@ -596,7 +601,7 @@ test("⑫ septies service worker : un affichage qui ÉCHOUE n'est jamais accusé
     { type: "pilotage", titre: "Problème", texte: "x" },
     { type: "rappel", titre: "Rando", texte: "x", eventId: "ev_1" },
     { type: "call", callId: "c1", kind: "voice", from: A, name: "Léa", emoji: "🎸" },
-    { type: "notif", text: "Léa a aimé ta publication", emoji: "❤️", kind: "like" },
+    { type: "notif", text: "Léa a commenté ta publication", emoji: "💬", kind: "comment" },
   ];
   const appels = [];
   const refuse = chargerSw({ fetch: (u, o) => { appels.push(o); return Promise.resolve({ status: 201 }); }, afficheEchoue: true });

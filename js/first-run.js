@@ -1655,7 +1655,6 @@
   // `true` sans rien afficher : le comportement des comptes existants n'est pas
   // modifié d'un octet.
   var CONTEXTES = {
-    aimer:       { titre: "Crée ton compte pour aimer cette publication" },
     commenter:   { titre: "Crée ton compte pour commenter" },
     suivre:      { titre: "Crée ton compte pour suivre cette personne" },
     message:     { titre: "Crée ton compte pour envoyer un message" },
@@ -2756,7 +2755,6 @@
   // une activité automatiquement après une création de compte serait un effet
   // externe qu'elle n'a pas confirmé.
   var RAPPELS = {
-    aimer:     "Tu peux aimer cette publication.",
     commenter: "Tu peux écrire ton commentaire.",
     suivre:    "Tu peux suivre cette personne.",
     message:   "Tu peux envoyer ton message.",

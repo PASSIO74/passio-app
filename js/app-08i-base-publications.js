@@ -853,7 +853,6 @@ async function supaLoadPosts(offset = 0, authorId = null, options = {}) {
       }
       if (!lectureValide()) return [];
     }
-    const likeReadTokens = new Map(postIds.map(id => [id, _postLikeReadToken(id)]));
     // RV-39 : les réactions d'autrui déjà sur MES copies avant la lecture — les
     // seules que sa réponse a le droit de retirer (`_recopierReactionsAutrui`, app-04).
     const reactionsAvant = (typeof _reactionsAutruiAvantLecture === "function") ? _reactionsAutruiAvantLecture(postIds) : null;
@@ -1067,7 +1066,7 @@ async function supaLoadPosts(offset = 0, authorId = null, options = {}) {
       if (cpl.reactionsLues === true && typeof _recopierReactionsAutrui === "function") {
         _recopierReactionsAutrui(r.id, loadedPost.reactions, reactionsAvant);
       }
-      const carte = _postLikeReconcileLoaded(loadedPost, likeReadTokens.get(r.id), cpl.likesLusLe);
+      const carte = loadedPost;
       _feedRevisionsAffichees.set(carte, [r.xmin, r.profiles?.xmin, _pmpRef && _pmpPresentation ? r.media_url : ""].join(":"));
       return carte;
     });
@@ -1373,10 +1372,9 @@ function _discussionChargee(postId, apercus, profils) {
 // la lecture des identifiants de R37).
 const FIL_REPLI_LIGNES_MAX = 500;
 async function _chargerComplementsFilLegacy(postIds, out) {
-  let likesData = [], commentsData = [], reactsData = [], reactionsLues = false;
+  let commentsData = [], reactsData = [], reactionsLues = false;
   try {
-    const [likesRes, commentsRes, reactsRes] = await Promise.all([
-      supa.from("post_likes").select("post_id, user_id").in("post_id", postIds),
+    const [commentsRes, reactsRes] = await Promise.all([
       // ⚠️ PAS d'embed profiles(...) : post_comments n'a pas de FK vers profiles
       // en prod → 400 (commentsData restait vide → posts du feed à "0 commentaire").
       supa.from("post_comments").select("post_id, id, author_id, content, created_at").in("post_id", postIds).order("created_at", { ascending: false }).limit(200),
@@ -1385,7 +1383,6 @@ async function _chargerComplementsFilLegacy(postIds, out) {
       // `id`, `post_id` : l'index des retraits en direct (R37, `_ciIndexer`).
       supa.from("comment_interactions").select("id, comment_id, post_id, user_id, kind, payload, created_at").in("comment_id", postIds).limit(FIL_REPLI_LIGNES_MAX),
     ]);
-    likesData = likesRes.data || [];
     commentsData = commentsRes.data || [];
     reactsData = (typeof _ciSansTombees === "function") ? _ciSansTombees(reactsRes.data || []) : (reactsRes.data || []);
     if (typeof _ciIndexer === "function") reactsData.forEach(function (x) { if (x && (x.kind === "emoji" || x.kind === "gif")) _ciIndexer(x); });
@@ -1394,12 +1391,9 @@ async function _chargerComplementsFilLegacy(postIds, out) {
     // deux cas, `supaLoadPosts` ne recopie rien dans mes copies.
     reactionsLues = !!reactsRes && !reactsRes.error && Array.isArray(reactsRes.data) && reactsRes.data.length < FIL_REPLI_LIGNES_MAX;
   } catch(e) {}
-  const moi = typeof MY_UID !== "undefined" ? MY_UID : null;
   postIds.forEach(function (id) {
-    const postLikes = likesData.filter(l => l.post_id === id);
     out.parPost.set(id, {
-      likes: postLikes.length,
-      aime: postLikes.some(l => l.user_id === moi),
+      likes: 0, aime: false,
       commentaires: undefined,
       apercus: commentsData.filter(c => c.post_id === id),
       reactions: reactsData.filter(x => x.comment_id === id && (x.kind === "emoji" || x.kind === "gif") && x.payload),
@@ -1409,18 +1403,6 @@ async function _chargerComplementsFilLegacy(postIds, out) {
   out.source = "legacy";
   out.auteursApercus = commentsData.map(c => c.author_id);
   return out;
-}
-
-// ---- LIKES ----
-// ⚠️ L'écriture d'un like vit dans app-03 (`supaSetPostLike`), PAS ici : elle doit
-// suivre l'INTENTION de l'utilisateur, jamais la re-déduire d'une lecture préalable
-// de post_likes (fiche « Like : l'écriture serveur suit l'INTENTION » de
-// docs/PIEGES_CONNUS.md). Ne pas réintroduire de toggle par relecture dans ce fichier.
-async function supaGetLikeCount(postId) {
-  try {
-    const { count } = await supa.from("post_likes").select("*", { count: "exact", head: true }).eq("post_id", postId);
-    return count || 0;
-  } catch(e) { return 0; }
 }
 
 // ---- COMMENTAIRES ----
@@ -1527,28 +1509,6 @@ async function supaEcrireInteraction(commentId, postId, kind, payload) {
 async function supaCommentInteract(commentId, postId, kind, payload) {
   return (await supaEcrireInteraction(commentId, postId, kind, payload)).ok === true;
 }
-async function supaCommentRemoveLike(commentId) {
-  try {
-    if (typeof supa === "undefined" || !supa || !MY_UID || !window._supaReal) return;
-    await supa.from("comment_interactions").delete().eq("comment_id", commentId).eq("user_id", MY_UID).eq("kind", "like");
-  } catch(e) {}
-}
-// Retire MES réactions emoji/gif sur un post ou un commentaire (comment_id = id de
-// la cible ; pour un post, comment_id === post_id). Permet d'appliquer « une seule
-// réaction par personne » : on efface l'ancienne avant d'insérer la nouvelle, sinon
-// le journal append-only de comment_interactions accumulerait plusieurs réactions
-// du même compte (bug « plusieurs emojis sur un post »).
-async function supaCommentRemoveReactions(commentId) {
-  try {
-    if (typeof supa === "undefined" || !supa || !MY_UID || !window._supaReal) return;
-    await supa.from("comment_interactions").delete().eq("comment_id", commentId).eq("user_id", MY_UID).eq("kind", "emoji");
-  } catch(e) {}
-}
-// Charge les interactions de plusieurs commentaires → { [cid]: {likes,likedBy,replies,emojis} }.
-// ⚠️ `null` quand la lecture n'a pas eu lieu (pas de client réel) ou a ÉCHOUÉ :
-// rien n'est connu, et l'appelant ne doit rien en conclure. `{}` veut dire « lue,
-// et rien ». Une source illisible n'est pas une source calme : lue comme « aucune
-// épingle », une panne retirait l'épingle de l'écran (RV-38).
 async function supaLoadCommentInteractions(commentIds, lectureValide) {
   var out = {};
   var lu = false;

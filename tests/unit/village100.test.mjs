@@ -30,8 +30,8 @@ test("le plan : 100 personnes, 20 places, 3 places pour 30 coureurs, 80 en atten
   assert.equal(a.refusCourse, 27);
   assert.equal(a.attente, 80);
   assert.equal(a.venants + a.attente, 100);
-  assert.equal(a.likes, 100);
-  assert.equal(a.likesNotifies, 99);
+  assert.equal(new Set(p.commentateurs).size, 48);
+  assert.equal(p.commentateurs.length + 2, a.commentaires);
   assert.equal(a.commentaires, 50);
   assert.equal(a.prevenusAnnulation, 99);
   // Les rôles ne se chevauchent pas (sauf désistants ⊂ précoces, voulu).

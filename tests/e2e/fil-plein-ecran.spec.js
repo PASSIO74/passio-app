@@ -81,27 +81,15 @@ test.describe("tablette", () => {
   });
 });
 
-test.describe("téléphone — likes et repartage (2026-12-15)", () => {
+test.describe("téléphone — discussion et repartage (2026-12-15)", () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
-  test("⑤ « Aimé par … » est juste sous les actions, sous le texte", async ({ page }) => {
+  test("⑤ les actions suivent le texte, sans score ni liste de personnes", async ({ page }) => {
     await bootOnboarded(page);
-    const m = await page.evaluate(() => {
-      const base = JSON.parse(JSON.stringify(state.seed.posts[0]));
-      const p = Object.assign(base, { id: "fpe_aime", _source: "me", likes: 2, createdAt: Date.now() });
-      state.userPosts = (state.userPosts || []).filter((x) => x.id !== p.id).concat([p]);
-      goTo("feed");
-      document.getElementById("feedList").insertAdjacentHTML("afterbegin", renderPostHTML(p));
-      const post = document.querySelector('#feedList .post[data-postid="fpe_aime"]');
-      const r = (s) => { const e = post.querySelector(s); return e ? e.getBoundingClientRect() : null; };
-      return { actions: r(".post-actions"), aime: r(".post-aime-par"), body: r(".post-body") };
-    });
-    expect(m.aime).not.toBeNull();
-    expect(m.aime.top).toBeGreaterThanOrEqual(m.actions.bottom - 1);
-    expect(m.aime.top - m.actions.bottom).toBeLessThan(12);
-    expect(m.body.bottom).toBeLessThanOrEqual(m.actions.top + 1);
+    const carte = page.locator("#feedList .post:has(.post-echange)").first();
+    await expect(carte.locator(".post-aime-par, [data-likers], [data-n]")).toHaveCount(0);
+    await expect(carte.locator(".post-echange")).toContainText("Répondre");
   });
-
   test("⑥ un repartage : la publication citée est sous l'en-tête, AVANT les actions", async ({ page }) => {
     await bootOnboarded(page);
     const m = await page.evaluate(() => {

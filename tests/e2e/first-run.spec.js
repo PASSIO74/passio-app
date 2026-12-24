@@ -830,17 +830,11 @@ test.describe("Gate d'authentification", () => {
     }
   });
 
-  test("un like de visiteur est ARRÊTÉ : ni état local modifié, ni écriture", async ({ page }) => {
+  test("un visiteur lit la discussion, sans écrire ni pouvoir aimer", async ({ page }) => {
     await bootVisiteur(page);
-    const avant = await page.evaluate(() => (state.user.likedPosts || []).length);
-    await page.evaluate(() => {
-      const p = allFeedPosts()[0];
-      window.__pid = p.id;
-      likePost(p.id);
-    });
-    await page.waitForTimeout(400);
-    await expect(page.locator("#modalContent")).toContainText("Crée ton compte pour aimer");
-    expect(await page.evaluate(() => (state.user.likedPosts || []).length)).toBe(avant);
+    await page.evaluate(() => openComments(allFeedPosts()[0].id));
+    await expect(page.locator("#modalContent")).toContainText("Créer un compte pour répondre");
+    await expect(page.locator("#newComment, [data-action=like]")).toHaveCount(0);
   });
 
   test("une activité de DÉMONSTRATION refuse la participation, sans promettre un compte", async ({ page }) => {
@@ -866,15 +860,14 @@ test.describe("Gate d'authentification", () => {
   test("TOUTES les portes d'écriture sont gardées, y compris celles des bobines", async ({ page }) => {
     await bootVisiteur(page);
     // ⚠️ Le lecteur de bobines et la feuille de commentaires ont leurs PROPRES
-    // chemins d'écriture : ils ne passent ni par `likePost` ni par
-    // `submitComment`. Garder seulement les points « évidents » laissait donc
+    // chemins d’écriture en plus de submitComment.
     // des portes ouvertes. Ce test énumère la surface entière : il rougira le
     // jour où un nouveau point d'écriture oubliera son gate.
     const portes = [
-      "likePost", "submitComment", "submitCommentSheet", "toggleFollowUser",
+      "submitComment", "submitCommentSheet", "toggleFollowUser",
       "sendMessage", "sendMessageFp", "publishPost", "mePublish",
       "openCreateEvent", "submitEvent", "setEventRsvp",
-      "toggleReelLike", "submitReelComment", "likeReelComment",
+      "submitReelComment",
       // ⚠️ `meOpen` a été ajoutée le 2026-09-01, après mesure. `mePublish`
       // était gardée, pas elle — or c'est `meOpen` qui OUVRE l'éditeur média en
       // `phase-capture`, donc qui demande l'accès CAMÉRA. Un visiteur touchant
@@ -1237,7 +1230,7 @@ test.describe("Transfert du mode invité", () => {
     await bootVisiteur(page, { prefs: prefsInvite });
     const r = await page.evaluate(async () => {
       const journal = [];
-      ["publishPost", "mePublish", "submitEvent", "sendMessage", "sendMessageFp", "setEventRsvp", "likePost", "submitComment", "toggleFollowUser"]
+      ["publishPost", "mePublish", "submitEvent", "sendMessage", "sendMessageFp", "setEventRsvp", "submitComment", "toggleFollowUser"]
         .forEach((n) => { if (typeof window[n] === "function") { window[n] = function () { journal.push(n); }; } });
       // Le visiteur voulait rejoindre une activité, depuis l'écran IRL.
       requireAuthentication("rejoindre");

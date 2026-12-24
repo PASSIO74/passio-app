@@ -30,7 +30,7 @@ function _inviteApresCreationActive() {
   return true;
 }
 
-function proposerInvitationActivite(ev, studio, contacts) {
+function proposerInvitationActivite(ev, studio, contacts, discussion) {
   if (!ev || !ev.id || !_inviteApresCreationActive()) return false;
   const fond = document.getElementById("modalBackdrop");
   if (!fond || fond.classList.contains("active")) return false;
@@ -64,6 +64,31 @@ function proposerInvitationActivite(ev, studio, contacts) {
   try { if (window.tel && tel.action) tel.action("activite_invite_proposee", { v: 1 }); } catch (e) {}
   // Écouteurs posés en code : aucun texte d'autrui dans un onclick inline.
   const inviter = document.getElementById("_inviteEvBtn");
+  // Accès explicite au brouillon de l’auteur, sans envoi ni inscription.
+  // Une activité privée ne se diffuse jamais dans une discussion publique.
+  if (discussion && discussion.auteur === MY_UID && !activiteEstPrivee(ev)
+      && LIEN_COURT_ID_RE.test(ev.id) && !postSupprime(discussion.id)
+      && findPostAnywhere(discussion.id)?.authorId === MY_UID) {
+    const partager = document.createElement("button");
+    partager.type = "button";
+    partager.className = "btn " + (actionStudio ? "ghost" : "primary") + " block";
+    partager.style.marginBottom = "10px";
+    partager.id = "partagerSortieDiscussion";
+    partager.textContent = "Préparer un commentaire avec la sortie";
+    if (!actionStudio) inviter.classList.replace("primary", "ghost");
+    inviter.before(partager);
+    partager.onclick = () => {
+      if (!partager.isConnected || MY_UID !== discussion.auteur || activiteEstPrivee(ev)
+          || postSupprime(discussion.id) || findPostAnywhere(discussion.id)?.authorId !== MY_UID) return;
+      openComments(discussion.id);
+      const champ = document.getElementById("newComment");
+      if (!champ || champ.value || document.getElementById("commentsBox")?.dataset.thread !== discussion.id) return;
+      champ.value = "Je propose une sortie ! " + lienSortieDiscussion(ev.id);
+      champ.dispatchEvent(new Event("input", { bubbles: true }));
+      champ.focus();
+      try { window.tel?.action("discussion_sortie_preparee", { v: 1 }); } catch (e) {}
+    };
+  }
   inviter.onclick = () => { if (!studio || MY_UID === studio.auteur) inviterActivite(ev, quand); };
   const parContacts = document.getElementById("_inviteEvContacts");
   // Dans le MÊME geste : la fenêtre « Inviter des personnes », puis le carnet

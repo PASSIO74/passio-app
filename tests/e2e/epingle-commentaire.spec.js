@@ -611,8 +611,8 @@ test.describe("RV-38 — l'épingle d'un commentaire : verdict lu, refus dit, un
       __delaiInteractions = 400;   // la lecture de l'épingle (sans délai) revient AVANT les « j'aime »
       const vus = [];
       const releve = () => {
-        const el = document.querySelector('#commentsBox [data-cmtlike="c_rv38_1"]');
-        if (el) vus.push(el.textContent.trim());
+        const el = document.querySelector('#commentsBox [data-commentid="c_rv38_1"]');
+        if (el) vus.push(!!el.querySelector("[data-cmtlike]"));
       };
       const obs = new MutationObserver(releve);
       obs.observe(document.getElementById("modalContent"), { childList: true, subtree: true, characterData: true });
@@ -633,7 +633,7 @@ test.describe("RV-38 — l'épingle d'un commentaire : verdict lu, refus dit, un
       return { vus, sauvegardes };
     }, P);
     expect(r.vus.length, "la boîte a bien été rendue").toBeGreaterThan(0);
-    expect(r.vus.filter((v) => !/ 2$/.test(v)), "jamais un rendu sans ses « j'aime » après la page relue").toEqual([]);
+    expect(r.vus.every(v => !v), "aucun cœur, même pendant la relecture").toBe(true);
     expect(r.sauvegardes, "aucune épingle n'a changé : aucune sauvegarde").toBe(0);
 
     // L'épingle CHANGE à la réouverture (mon autre appareil a épinglé C2) : sa lecture revient
@@ -643,8 +643,8 @@ test.describe("RV-38 — l'épingle d'un commentaire : verdict lu, refus dit, un
       __delaiInteractions = 400;
       const vus = [];
       const obs = new MutationObserver(() => {
-        const el = document.querySelector('#commentsBox [data-cmtlike="c_rv38_1"]');
-        if (el) vus.push(el.textContent.trim());
+        const el = document.querySelector('#commentsBox [data-commentid="c_rv38_1"]');
+        if (el) vus.push(!!el.querySelector("[data-cmtlike]"));
       });
       obs.observe(document.getElementById("modalContent"), { childList: true, subtree: true, characterData: true });
       closeModal();
@@ -656,7 +656,8 @@ test.describe("RV-38 — l'épingle d'un commentaire : verdict lu, refus dit, un
       return { vus, epingles: __etat(p).epingles };
     }, { p: P, moi: MOI });
     expect(change.epingles).toEqual(["c_rv38_2"]);
-    expect(change.vus.filter((v) => !/ 2$/.test(v)), "l'épingle lue ne repeint pas avant les « j'aime »").toEqual([]);
+    expect(change.vus.length).toBeGreaterThan(0);
+    expect(change.vus.every(v => !v), "aucun cœur au changement d’épingle").toBe(true);
 
     // L'hydratation n'attend pas une lecture d'épingle qui traîne.
     const lent = await page.evaluate(async (p) => {

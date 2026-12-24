@@ -532,6 +532,15 @@ function _liensMessage(safe) {
   return out;
 }
 function _commentBodyHtml(txt) {
+  // Seul le lien exact de l’application peut prendre l’apparence de ce bouton.
+  // Les autres URL conservent le rendu habituel, sans HTML fourni par l’auteur.
+  if (typeof txt === "string" && txt.startsWith("Je propose une sortie ! ")) {
+    const lien = txt.slice("Je propose une sortie ! ".length);
+    const id = lien.match(/(?:\/e\/|#irl-event-)([a-zA-Z0-9_-]{1,100})$/)?.[1];
+    if (id && lien === lienSortieDiscussion(id)) {
+      return '<a class="btn ghost" href="' + safeUrlAttr(lien) + '">Voir la sortie</a>';
+    }
+  }
   return _looksLikeMediaUrl(txt)
     ? '<img loading="lazy" decoding="async" ' + passioMediaProteges.attributImage(txt) + '="' + safeUrlAttr(txt) + '" style="max-width:160px;max-height:200px;object-fit:contain;border-radius:10px;margin-top:2px;display:block;" alt="GIF" />'
     : _linkifyText(escapeHtml(typeof masquerInterdits === "function" ? masquerInterdits(txt || "") : (txt || "")));
@@ -690,8 +699,7 @@ function _setCmtSort(threadId, mode) {
   return false;
 }
 function _cmtRelevance(c) {
-  var reacts = 0; try { reacts = _cmtReactions(c).length; } catch (e) {}
-  return (c.likes || 0) + reacts + ((c.replies || []).filter(function (r) { return r && r.type !== "emoji_reaction"; }).length);
+  return _reponsesComptees(c.replies).length;
 }
 
 // ════════════════════════════════════════════════════════════════════════
@@ -964,23 +972,7 @@ function _renderCommentsList(allComments, postId) {
     }
     const _cAv = { avatar: avatarColor, profileEmoji: emoji, name, photoUrl: _cu.photoUrl || null };
     const cSrc = (authorId === "me" || (typeof MY_UID !== "undefined" && authorId === MY_UID)) ? "me" : "seed";
-    // « Aimé par moi » : likeComment() enregistre le like sous MY_UID (et non
-    // state.user.id, souvent vide) → comparer la liste likedBy à TOUTES mes
-    // identités possibles, sinon le ❤️ repasse en 🤍 à chaque re-render (bug
-    // fil/IRL/CDV : le like semblait disparaître).
-    const _selfIds = [(typeof MY_UID !== "undefined" && MY_UID) ? MY_UID : null, state.user?.id, "me"].filter(Boolean);
-    const cLiked = (c.likedBy || []).some(x => _selfIds.indexOf(x) > -1);
-    const cLikes = c.likes || 0;
-    // Sépare les VRAIES réponses (texte / GIF) des réactions emoji : une réaction
-    // emoji n'est PAS un commentaire → elle ne s'affiche pas en ligne de réponse mais
-    // dans une pastille « 😍 N » cliquable (cf. _cmtReactChipHtml / openCommentReactors).
-    // Seules les réactions EMOJI vont dans la pastille « 😍 N ». Les réponses texte
-    // ET les GIF (réponse image, type gif_reaction OU réponse dont le texte est une
-    // URL) restent en LIGNE dans la liste des réponses (demande : le GIF = un
-    // commentaire, pas un compteur de réaction).
-    const cAllReplies = c.replies || [];
-    const cReplies = cAllReplies.filter(r => r.type !== "emoji_reaction");
-    const cReactChip = _cmtReactChipHtml(postId, c);
+    const cReplies = _reponsesComptees(c.replies);
     // Réponses REPLIÉES par défaut (façon Instagram/Facebook) : « ⌵ Voir les N
     // réponses » ; l'état ouvert/fermé est mémorisé par commentaire pour survivre
     // aux re-renders (patch/ajout de réponse).
@@ -998,41 +990,22 @@ function _renderCommentsList(allComments, postId) {
         <div class="comment-text">${_commentBodyHtml(c.text || c.content || "")}</div>
         <div class="comment-meta">${fmtTime(c.createdAt || c.at)}${c.edited ? " · modifié" : ""}${typeof _cmtStatusHtml === "function" ? _cmtStatusHtml(postId, c) : ""}</div>
         <div class="comment-actions">
-          <span class="comment-action ${cLiked ? "liked" : ""}" role="button" aria-label="J'aime ce commentaire — ${cLikes}" data-cmtlike="${escapeHtml(c.id)}" onclick="return likeComment('${escapeJsArg(postId)}','${escapeJsArg(c.id)}', event);">
-            ${coeurCommentaire(cLiked, cLikes)} ${cLikes}
-          </span>
-          <span class="comment-action" role="button" aria-label="Répondre" onclick="return replyToComment('${escapeJsArg(postId)}','${escapeJsArg(c.id)}','${escapeJsArg(name)}', event);" title="Répondre">💬</span>
-          <span class="comment-action" role="button" aria-label="Réagir" onclick="return showEmojiPickerForComment('${escapeJsArg(postId)}','${escapeJsArg(c.id)}', event);" title="Emoji & GIF">😊</span>
-          <span class="cmt-chip-holder" data-cmtchip="${escapeHtml(c.id)}">${cReactChip}</span>
+          <button type="button" class="comment-action" style="border:0;background:transparent;color:var(--accent-2);font-weight:700;font-size:13px;" aria-label="Répondre" onclick="return replyToComment('${escapeJsArg(postId)}','${escapeJsArg(c.id)}','${escapeJsArg(name)}', event);" title="Répondre">Répondre</button>
           ${cReplies.length > 0 ? `<span class="comment-reply-count" onclick="return toggleCommentReplies('${escapeJsArg(c.id)}', event);">${cRepOpen ? "▲ Masquer les réponses" : ("⌵ Voir " + cReplies.length + " réponse" + (cReplies.length > 1 ? "s" : ""))}</span>` : ""}
         </div>
-        ${cReplies.length > 0 ? `<div class="comment-replies" id="replies-${escapeHtml(c.id)}" style="display:${cRepOpen ? "block" : "none"};">${cReplies.map(r => _reponseLigneHtml(postId, r, _selfIds)).join("")}</div>` : ""}
+        ${cReplies.length > 0 ? `<div class="comment-replies" id="replies-${escapeHtml(c.id)}" style="display:${cRepOpen ? "block" : "none"};">${cReplies.map(r => _reponseLigneHtml(postId, r)).join("")}</div>` : ""}
       </div>
     </div>`;
   }).join("") + _olderBtn;
   return _sortBar + _listHtml;
 }
 
-// Une ligne de réponse sous un commentaire : réponse texte, GIF, ou réaction
-// emoji. UNE seule écriture, pour la discussion (`_renderCommentsList`) et pour
-// les réponses dépliées sous un aperçu de la carte du fil (`renderPostHTML`,
-// app-02, 2026-11-13 : « fais comme Facebook et Instagram »).
-function _reponseLigneHtml(postId, r, _selfIds) {
+// Réponse texte ou GIF, commune à la discussion et à la carte.
+function _reponseLigneHtml(postId, r) {
   const ru = userById(r.authorId) || { name: "?", profileEmoji: "👤", avatar: "#64748b" };
   const rSrc = r.authorId === "me" ? "me" : "seed";
 
-  // Si c'est une réaction emoji, afficher différemment
-  // ⚠️ r.text est ÉCHAPPÉ : le payload de comment_interactions est librement
-  // insérable par tout compte authentifié (RLS insert user_id only) → un
-  // payload HTML brut serait un XSS stocké rendu chez tous les lecteurs.
-  if (r.type === "emoji_reaction") {
-    const _rAv = { avatar: ru.avatar || "#64748b", profileEmoji: ru.profileEmoji || "👤", name: ru.name, photoUrl: ru.photoUrl || null };
-    return `<div class="comment-reply" style="display:flex;align-items:center;gap:6px;padding:4px 0;">
-      <div class="avatar xs" style="background:${avatarBg(_rAv)};flex-shrink:0;cursor:pointer;" onclick="event.stopPropagation();closeModal();openUserProfile('${escapeJsArg(r.authorId)}','${escapeJsArg(rSrc)}')">${avatarInner(_rAv)}</div>
-      <div><span style="font-size:11px;color:var(--text);font-weight:600;cursor:pointer;" onclick="event.stopPropagation();closeModal();openUserProfile('${escapeJsArg(r.authorId)}','${escapeJsArg(rSrc)}')">${escapeHtml(ru.name)}</span> <span style="font-size:14px;">${escapeHtml(r.text || "")}</span></div>
-    </div>`;
-  }
-
+  if (r.type === "emoji_reaction") return "";
   // Si c'est une réaction GIF — n'affiche une image QUE si le texte est une
   // vraie URL média (sinon texte échappé), même raison anti-XSS que ci-dessus.
   if (r.type === "gif_reaction") {
@@ -1047,19 +1020,12 @@ function _reponseLigneHtml(postId, r, _selfIds) {
     </div>`;
   }
 
-  // Réponse normale — avec sa propre action « réagir » + pastille de réactions
   const _rAvT = { avatar: ru.avatar || "#64748b", profileEmoji: ru.profileEmoji || "👤", name: ru.name, photoUrl: ru.photoUrl || null };
-  const rReactChip = _cmtReactChipHtml(postId, r);
-  const rLiked = (r.likedBy || []).some(x => _selfIds.indexOf(x) > -1);
-  const rLikes = r.likes || 0;
   return `<div class="comment-reply" data-replyid="${escapeHtml(r.id)}" style="display:flex;align-items:flex-start;gap:6px;padding:4px 0;">
     <div class="avatar xs" style="background:${avatarBg(_rAvT)};flex-shrink:0;cursor:pointer;" onclick="event.stopPropagation();closeModal();openUserProfile('${escapeJsArg(r.authorId)}','${escapeJsArg(rSrc)}')">${avatarInner(_rAvT)}</div>
     <div style="flex:1;min-width:0;"><span class="comment-reply-author" style="font-size:11px;font-weight:600;cursor:pointer;" onclick="event.stopPropagation();closeModal();openUserProfile('${escapeJsArg(r.authorId)}','${escapeJsArg(rSrc)}')">${escapeHtml(ru.name)}</span> ${_commentBodyHtml(r.text)}
     <div class="comment-reply-actions" style="display:flex;align-items:center;gap:10px;margin-top:2px;">
       <span style="font-size:10px;color:var(--muted);">${fmtTime(r.createdAt)}${typeof _cmtStatusHtml === "function" ? _cmtStatusHtml(postId, r) : ""}</span>
-      <span class="comment-action ${rLiked ? "liked" : ""}" data-cmtlike="${escapeHtml(r.id)}" style="font-size:12px;" onclick="return likeCommentNode('${escapeJsArg(postId)}','${escapeJsArg(r.id)}', event);" title="J'aime">${coeurCommentaire(rLiked, rLikes)} ${rLikes}</span>
-      <span class="comment-action" style="font-size:12px;" onclick="return reactToReply('${escapeJsArg(postId)}','${escapeJsArg(r.id)}', event);" title="Réagir">😊</span>
-      <span class="cmt-chip-holder" data-cmtchip="${escapeHtml(r.id)}">${rReactChip}</span>
     </div></div>
   </div>`;
 }
@@ -1067,10 +1033,7 @@ function _reponseLigneHtml(postId, r, _selfIds) {
 // Réponses d'un APERÇU de la carte du fil, dépliables sur place (façon Facebook /
 // Instagram, 2026-11-13) : le lien « ▼ N réponses » et le bloc des réponses,
 // replié par défaut, ouvert si `_repliesExpanded` le dit (l'état survit aux
-// re-rendus, comme dans la discussion). La liste est `_reponsesComptees` : la
-// carte compte les réactions emoji avec les réponses depuis toujours, elle les
-// montre donc aussi, en ligne — le compte du lien et les lignes dépliées disent
-// la même chose.
+// re-rendus, comme dans la discussion). Les anciennes réactions restent invisibles.
 function _apercuReponsesHtml(postId, c, selfIds) {
   var reps = (typeof _reponsesComptees === "function") ? _reponsesComptees(c && c.replies) : ((c && c.replies) || []);
   reps = reps.filter(Boolean);
@@ -1080,10 +1043,10 @@ function _apercuReponsesHtml(postId, c, selfIds) {
     + ' onclick="return toggleCommentReplies(\'' + escapeJsArg(c.id) + '\', event);">'
     + (ouvert ? "▲ Masquer les réponses" : _libelleApercuReponses(reps.length)) + '</span>';
   var bloc = '<div class="comment-replies" data-apercu-reps="' + escapeHtml(c.id) + '" id="replies-' + escapeHtml(c.id) + '" style="display:' + (ouvert ? "block" : "none") + ';">'
-    + reps.map(function (r) { return _reponseLigneHtml(postId, r, selfIds || []); }).join("") + '</div>';
+    + reps.map(function (r) { return _reponseLigneHtml(postId, r); }).join("") + '</div>';
   return { lien: lien, bloc: bloc };
 }
-function _libelleApercuReponses(n) { return "▼ " + n + " réponse" + (n > 1 ? "s" : ""); }
+function _libelleApercuReponses(n) { return n > 1 ? "▼ Voir les réponses" : "▼ Voir la réponse"; }
 // Une réponse ajoutée (ou confirmée, retirée) se voit aussi sous l'aperçu de la
 // carte : on repeint en place le lien et le bloc de chaque copie de l'aperçu.
 function _rafraichirApercusCarte(threadId, comments) {
@@ -1289,57 +1252,14 @@ function _expandComments(threadId) {
   else if (typeof _refreshCommentThreadUI === "function") _refreshCommentThreadUI(threadId);
 }
 
-// ════════════════════════════════════════════════════════════════════════
-// RÉACTIONS EMOJI SUR UN COMMENTAIRE — pastille unique « 😍 N » (fil/IRL/CDV).
-// Une réaction emoji n'est PAS un commentaire : toutes les réactions d'un même
-// commentaire sont agrégées en UN SEUL emoji (le plus fréquent) + le total ; un
-// clic ouvre la liste de QUI a réagi (et avec quoi). Identique partout.
-// ════════════════════════════════════════════════════════════════════════
-// Une réaction COMPTÉE : un emoji (un GIF est une réponse, rendue en image dans
-// la liste), et jamais celui d'un compte BLOQUÉ — son contenu est masqué, ses
-// interactions ignorées (`isBlocked`), comme ses commentaires. SEULE autorité de
-// ce qui entre dans une pastille « 😍 N » et dans la liste des réacteurs, d'une
-// PUBLICATION (`_postReactItems`) comme d'un COMMENTAIRE ou d'une réponse
-// (`_cmtReactions`). Filtré à l'AFFICHAGE, jamais à la lecture : la RLS laisse un
-// compte bloqué réagir sur une publication publique, ses lignes entrent dans
-// `comment.replies` (`supaLoadCommentInteractions`, app-08) comme dans
-// `post.reactions`, et un déblocage les rend sans relecture.
-// Verrou : `tests/e2e/reactions-commentaire-bloque.spec.js`.
+// Les historiques peuvent encore contenir des réactions des anciennes versions.
 function _reactionEmojiComptee(r) {
   return !!(r && r.type === "emoji_reaction" && !(typeof isBlocked === "function" && isBlocked(r.authorId)));
 }
-// `comment.replies` telle que la voit une surface qui LISTE ou COMPTE ses
-// réactions emoji AVEC ses réponses, sous « N réponses » : le panneau des
-// commentaires d'une bobine (`loadReelComments`, app-05) et l'aperçu des
-// commentaires d'une carte du fil (`renderPostHTML`, app-02). Une réaction n'y
-// reste que si elle compte (`_reactionEmojiComptee`) ; les réponses texte et les
-// GIF sont des réponses, rendues telles quelles (une entrée nulle aussi, comme
-// avant). La discussion, elle, ne compte aucune réaction comme une réponse.
 function _reponsesComptees(replies) {
-  return (replies || []).filter(function (r) { return !r || r.type !== "emoji_reaction" || _reactionEmojiComptee(r); });
+  return (replies || []).filter(r => r && r.type !== "emoji_reaction");
 }
-function _cmtReactions(comment) {
-  // Emojis SEULEMENT dans la pastille — les GIF sont des réponses (image inline).
-  // Un compte bloqué ne compte pas : la pastille, la liste des réacteurs
-  // (`openCommentReactors`) et le tri « Pertinents » (`_cmtRelevance`) lisent
-  // tous ici. Le temps réel ignorait déjà son AJOUT ; la lecture, non.
-  var arr = (comment && comment.replies || []).filter(_reactionEmojiComptee);
-  return _dedupReactionsByAuthor(arr);
-}
-// Patch EN PLACE la pastille de réactions d'un commentaire/réponse (holder
-// [data-cmtchip]) — évite de reconstruire tout le fil à chaque tap (perte de
-// scroll, composeur de réponse ouvert détruit). Retourne false si le nœud n'est
-// pas visible → l'appelant retombe sur un refresh complet.
-function _patchCmtReact(threadId, nodeId) {
-  var found = (typeof _findCommentNode === "function") ? _findCommentNode(threadId, nodeId) : null;
-  if (!found || !found.node) return false;
-  // `CSS.escape` : un identifiant est un texte choisi par un compte (E-08).
-  var holders = document.querySelectorAll('[data-cmtchip="' + CSS.escape(String(nodeId)) + '"]');
-  if (!holders.length) return false;
-  var html = _cmtReactChipHtml(threadId, found.node);
-  holders.forEach(function(h){ h.innerHTML = html; });
-  return true;
-}
+
 // Patch EN PLACE le compteur « 💬 N » d'un post partout où il est affiché (carte
 // du fil [data-cmtcount] + vue détail) — remplace le renderFeed() complet qui
 // reconstruisait tout le fil derrière la modale à chaque commentaire (gros lag).
@@ -1350,18 +1270,6 @@ function _patchPostCommentCount(postId) {
   document.querySelectorAll('[data-cmtcount="' + postId + '"]').forEach(function (el) {
     peindreCommentairesPost(el, n);
   });
-}
-// Patch EN PLACE le bouton like d'un commentaire/réponse (holder [data-cmtlike]).
-function _patchCmtLike(threadId, nodeId, pop) {
-  var found = (typeof _findCommentNode === "function") ? _findCommentNode(threadId, nodeId) : null;
-  if (!found || !found.node) return false;
-  var els = document.querySelectorAll('[data-cmtlike="' + CSS.escape(String(nodeId)) + '"]');
-  if (!els.length) return false;
-  var node = found.node;
-  var _selfIds = [(typeof MY_UID !== "undefined" && MY_UID) ? MY_UID : null, (state.user && state.user.id), "me"].filter(Boolean);
-  var liked = (node.likedBy || []).some(function(x){ return _selfIds.indexOf(x) > -1; });
-  els.forEach(function(el){ el.classList.toggle("liked", liked); el.innerHTML = coeurCommentaire(liked, node.likes) + " " + (node.likes || 0); if (pop && typeof _likePop === "function") _likePop(el); });
-  return true;
 }
 // Localise un NŒUD de commentaire — un commentaire de premier niveau OU une réponse
 // — par son id, dans n'importe quel fil (fil / IRL / CDV). Permet de réagir aussi
@@ -1382,119 +1290,7 @@ function _findCommentNode(threadId, nodeId) {
   }
   return null;
 }
-function _cmtReactChipHtml(threadId, comment) {
-  var reactions = _cmtReactions(comment);
-  if (!reactions.length) return "";
-  var counts = {};
-  // _reactKey : une URL de GIF compte comme « 🎬 » (sinon l'URL brute s'affichait
-  // dans la pastille) ; escapeHtml sur l'emoji retenu (payload libre → anti-XSS).
-  reactions.forEach(function(r){ var e = _reactKey(r.text); counts[e] = (counts[e] || 0) + 1; });
-  var top = Object.keys(counts).sort(function(a, b){ return counts[b] - counts[a]; })[0] || "❤️";
-  var _selfIds = [(typeof MY_UID !== "undefined" && MY_UID) ? MY_UID : null, (state.user && state.user.id), "me"].filter(Boolean);
-  var mine = reactions.some(function(r){ return _selfIds.indexOf(r.authorId) > -1; });
-  return '<span class="cmt-react-chip' + (mine ? " mine" : "") + '" title="Voir qui a réagi"'
-    + ' onclick="return openCommentReactors(\'' + escapeJsArg(threadId) + '\',\'' + escapeJsArg(comment.id) + '\', event);">'
-    + escapeHtml(top) + ' <b>' + reactions.length + '</b></span>';
-}
-// Popover listant les réactions emoji d'un commentaire : qui a réagi + son emoji.
-function openCommentReactors(threadId, commentId, event) {
-  if (event && event.stopPropagation) { event.stopPropagation(); event.preventDefault(); }
-  var old = document.getElementById("cmt-react-detail");
-  if (old) { old.remove(); return false; }
-  var found = _findCommentNode(threadId, commentId);
-  var c = found && found.node;
-  if (!c) return false;
-  var reactions = _cmtReactions(c);
-  if (!reactions.length) return false;
-  var pop = document.createElement("div");
-  pop.id = "cmt-react-detail";
-  pop.style.cssText = "position:fixed;background:var(--bg-card);border:1px solid var(--border);border-radius:12px;padding:10px 12px;z-index:100003;box-shadow:0 8px 28px rgba(0,0,0,0.28);width:230px;max-height:280px;overflow-y:auto;";
-  var rowsHtml = reactions.map(function(r){
-    var u = (typeof userById === "function" && userById(r.authorId)) || { name: "Quelqu'un", profileEmoji: "👤", avatar: "#64748b" };
-    var _av = { avatar: u.avatar || "#64748b", profileEmoji: u.profileEmoji || "👤", name: u.name, photoUrl: u.photoUrl || null };
-    var rSrc = (r.authorId === "me" || (typeof MY_UID !== "undefined" && r.authorId === MY_UID)) ? "me" : "seed";
-    var _face = _looksLikeMediaUrl(r.text)
-      ? '<img loading="lazy" ' + passioMediaProteges.attributImage(r.text) + '="' + safeUrlAttr(r.text) + '" style="width:30px;height:30px;border-radius:6px;object-fit:cover;"/>'
-      : '<span style="font-size:18px;">' + escapeHtml(r.text || "❤️") + '</span>';
-    return '<div style="display:flex;align-items:center;gap:8px;padding:4px 0;">'
-      + '<div class="avatar sm" style="background:' + avatarBg(_av) + ';flex-shrink:0;cursor:pointer;" onclick="event.stopPropagation();closeModal&&closeModal();openUserProfile(\'' + escapeJsArg(r.authorId) + '\',\'' + escapeJsArg(rSrc) + '\')">' + avatarInner(_av) + '</div>'
-      + '<span style="flex:1;font-size:12px;color:var(--text);">' + escapeHtml(u.name) + '</span>' + _face + '</div>';
-  }).join("");
-  pop.innerHTML = '<div style="font-size:12px;font-weight:800;color:var(--text);margin-bottom:8px;">Réactions · ' + reactions.length + '</div>' + rowsHtml;
-  var btn = event && (event.currentTarget || event.target);
-  if (btn && btn.getBoundingClientRect) {
-    var r = btn.getBoundingClientRect();
-    pop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 240)) + "px";
-    pop.style.bottom = Math.max(8, window.innerHeight - r.top + 8) + "px";
-  } else { pop.style.left = "50%"; pop.style.bottom = "30%"; pop.style.transform = "translateX(-50%)"; }
-  document.body.appendChild(pop);
-  setTimeout(function(){
-    var cl = function(e){ if (!pop.contains(e.target) && e.target !== btn) { pop.remove(); document.removeEventListener("click", cl); } };
-    document.addEventListener("click", cl);
-  }, 50);
-  return false;
-}
-
-// Réagir à une RÉPONSE de commentaire : popover emoji léger (façon Facebook), un
-// emoji par tap → agrégé dans la pastille « 😍 N » de la réponse (addEmojiToComment
-// localise indifféremment un commentaire ou une réponse). Pas de GIF ici (réponses
-// = réactions emoji uniquement, pour rester simple et cohérent).
-function reactToReply(threadId, replyId, event) {
-  // Même panneau segmenté que partout, en emoji uniquement (une réaction GIF sur
-  // une réponse ne serait pas rendue → on garde les réponses en emoji).
-  if (typeof emojiReactPanel === "function") {
-    return emojiReactPanel(event, function(e){
-      if (typeof addEmojiToComment === "function") addEmojiToComment(threadId, replyId, e);
-    });
-  }
-  return false;
-}
-
-// Like d'un NŒUD de commentaire OU de réponse (toggle 1/personne). _findCommentNode
-// localise indifféremment un commentaire de 1er niveau ou une réponse → on peut
-// « aimer » une réponse comme un commentaire (avant : le like manquait sur les
-// réponses). Re-render unifié pour refléter le ❤️ partout.
-function likeCommentNode(threadId, nodeId, event) {
-  if (event && event.stopPropagation) { event.stopPropagation(); event.preventDefault(); }
-  var found = (typeof _findCommentNode === "function") ? _findCommentNode(threadId, nodeId) : null;
-  if (!found || !found.node) return false;
-  var node = found.node, thread = found.thread;
-  if (!Array.isArray(node.likedBy)) node.likedBy = [];
-  if (typeof node.likes !== "number") node.likes = 0;
-  var meId = (typeof MY_UID !== "undefined" && MY_UID) ? MY_UID : (state.user && state.user.id) || "me";
-  var already = node.likedBy.indexOf(meId) > -1;
-  if (already) {
-    node.likedBy = node.likedBy.filter(function(x){ return x !== meId; });
-    node.likes = Math.max(0, node.likes - 1);
-    if (typeof supaCommentRemoveLike === "function") supaCommentRemoveLike(nodeId);
-  } else {
-    node.likedBy.push(meId); node.likes += 1;
-    var _ecrit = (typeof supaCommentInteract === "function") ? supaCommentInteract(nodeId, threadId, "like", "") : false;
-    // Au verdict de l'écriture (SRV-02 : la base exige le j'aime réel).
-    if (node.authorId && node.authorId !== meId && node.fromSupabase && typeof notifierApresEcriture === "function") {
-      notifierApresEcriture(_ecrit, node.authorId, "like", threadId, "a aimé ta réponse");
-    }
-  }
-  if (thread && typeof thread.save === "function") thread.save(); else { try { saveState(); } catch(e){} }
-  // Patch en place (fluidité : pas de rebuild du fil, scroll & composeur préservés).
-  if (!_patchCmtLike(threadId, nodeId, true) && typeof _refreshCommentThreadUI === "function") _refreshCommentThreadUI(threadId);
-  return false;
-}
-
-// ════════════════════════════════════════════════════════════════════════
-// PASTILLE DE RÉACTIONS GÉNÉRIQUE (post du fil / carnet / live CDV) — EXACTEMENT
-// la même que sur les commentaires (.cmt-react-chip : 1 emoji + total, clic → qui
-// a réagi). Normalise les réactions de chaque surface en [{authorId?, text}].
-// ════════════════════════════════════════════════════════════════════════
-// Clé d'agrégation : un GIF (URL) compte comme « 🎬 », sinon l'emoji lui-même.
-function _reactKey(t) {
-  return (typeof _looksLikeMediaUrl === "function" && _looksLikeMediaUrl(t)) ? "🎬" : (t || "❤️");
-}
-// UNE réaction par auteur (la PLUS RÉCENTE). Filet de sécurité central : même si
-// le journal Supabase (comment_interactions, append-only) contient plusieurs
-// réactions d'un même compte, la pastille n'en montre qu'UNE par personne —
-// « un seul emoji par post/commentaire ». Les réactions sans authorId (anonymes,
-// ex. anciens lives sans userId) sont toutes conservées.
+// Lecture des historiques uniquement. Ne produit aucune pastille publique.
 function _dedupReactionsByAuthor(list) {
   var byAuthor = {}, order = [], anon = [];
   (list || []).forEach(function (r) {
@@ -1507,101 +1303,15 @@ function _dedupReactionsByAuthor(list) {
   });
   return order.map(function (a) { return byAuthor[a]; }).concat(anon);
 }
-// items = [{authorId?, text}]. onclickAttr = handler de détail (chaîne onclick).
-function _reactionItemsChipHtml(items, onclickAttr) {
-  if (!items || !items.length) return "";
-  var counts = {};
-  items.forEach(function(it){ var k = _reactKey(it.text); counts[k] = (counts[k] || 0) + 1; });
-  var top = Object.keys(counts).sort(function(a, b){ return counts[b] - counts[a]; })[0] || "❤️";
-  var _selfIds = [(typeof MY_UID !== "undefined" && MY_UID) ? MY_UID : null, (state.user && state.user.id), "me"].filter(Boolean);
-  var mine = items.some(function(it){ return _selfIds.indexOf(it.authorId) > -1; });
-  return '<span class="cmt-react-chip' + (mine ? " mine" : "") + '" title="Voir qui a réagi" onclick="' + onclickAttr + '">'
-    + escapeHtml(top) + ' <b>' + items.length + '</b></span>';
-}
-// Popover listant les réacteurs : avatar + pseudo + emoji (ou vignette GIF) si
-// l'auteur est connu ; sinon décompte par emoji (cas des lives, sans auteur local).
-function _openReactorsList(items, event) {
-  if (event && event.stopPropagation) { event.stopPropagation(); event.preventDefault(); }
-  var old = document.getElementById("cmt-react-detail");
-  if (old) { old.remove(); return false; }
-  if (!items || !items.length) return false;
-  var pop = document.createElement("div");
-  pop.id = "cmt-react-detail";
-  pop.style.cssText = "position:fixed;background:var(--bg-card);border:1px solid var(--border);border-radius:12px;padding:10px 12px;z-index:100003;box-shadow:0 8px 28px rgba(0,0,0,0.28);width:230px;max-height:280px;overflow-y:auto;";
-  var withAuthors = items.some(function(it){ return it.authorId; });
-  var rowsHtml;
-  function face(t) {
-    return (typeof _looksLikeMediaUrl === "function" && _looksLikeMediaUrl(t))
-      ? '<img loading="lazy" ' + passioMediaProteges.attributImage(t) + '="' + safeUrlAttr(t) + '" style="width:30px;height:30px;border-radius:6px;object-fit:cover;"/>'
-      : '<span style="font-size:18px;">' + escapeHtml(t || "❤️") + '</span>';
-  }
-  if (withAuthors) {
-    rowsHtml = items.map(function(it){
-      var u = (typeof userById === "function" && userById(it.authorId)) || { name: "Quelqu'un", profileEmoji: "👤", avatar: "#64748b" };
-      var _av = { avatar: u.avatar || "#64748b", profileEmoji: u.profileEmoji || "👤", name: u.name, photoUrl: u.photoUrl || null };
-      var rSrc = (it.authorId === "me" || (typeof MY_UID !== "undefined" && it.authorId === MY_UID)) ? "me" : "seed";
-      return '<div style="display:flex;align-items:center;gap:8px;padding:4px 0;">'
-        + '<div class="avatar sm" style="background:' + avatarBg(_av) + ';flex-shrink:0;cursor:pointer;" onclick="event.stopPropagation();closeModal&&closeModal();openUserProfile(\'' + escapeJsArg(it.authorId) + '\',\'' + escapeJsArg(rSrc) + '\')">' + avatarInner(_av) + '</div>'
-        + '<span style="flex:1;font-size:12px;color:var(--text);">' + escapeHtml(u.name) + '</span>' + face(it.text) + '</div>';
-    }).join("");
-  } else {
-    var counts = {};
-    items.forEach(function(it){ var k = _reactKey(it.text); counts[k] = (counts[k] || 0) + 1; });
-    rowsHtml = Object.keys(counts).map(function(k){
-      return '<div style="display:flex;align-items:center;justify-content:space-between;padding:5px 0;">' + face(k) + '<b style="font-size:13px;color:var(--text);">' + counts[k] + '</b></div>';
-    }).join("");
-  }
-  pop.innerHTML = '<div style="font-size:12px;font-weight:800;color:var(--text);margin-bottom:8px;">Réactions · ' + items.length + '</div>' + rowsHtml;
-  var btn = event && (event.currentTarget || event.target);
-  if (btn && btn.getBoundingClientRect) {
-    var r = btn.getBoundingClientRect();
-    pop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 240)) + "px";
-    pop.style.bottom = Math.max(8, window.innerHeight - r.top + 8) + "px";
-  } else { pop.style.left = "50%"; pop.style.bottom = "30%"; pop.style.transform = "translateX(-50%)"; }
-  document.body.appendChild(pop);
-  setTimeout(function(){
-    var cl = function(e){ if (!pop.contains(e.target) && e.target !== btn) { pop.remove(); document.removeEventListener("click", cl); } };
-    document.addEventListener("click", cl);
-  }, 50);
-  return false;
-}
-// ── Post du fil / carnet (réactions = post.reactions, avec authorId) ──
 function _postReactItems(postId) {
   var post = (typeof findPostAnywhere === "function") ? findPostAnywhere(postId) : null;
   if (!post) return [];
   // post.reactions peut être un OBJET (ex. réactions agrégées des bobines/messages)
   // et non un tableau → garder Array.isArray pour éviter un crash de .filter.
-  // La pastille de réactions ne compte QUE les emojis. Un GIF n'est PAS une
-  // réaction : il est posté en COMMENTAIRE (rendu en image inline), jamais dans
-  // le compteur (demande utilisateur 2026-07-07).
   var arr = Array.isArray(post.reactions) ? post.reactions : [];
-  // Un compte BLOQUÉ ne compte pas : son contenu est masqué et ses interactions
-  // ignorées (`isBlocked`), comme ses commentaires. Filtré ICI, à l'affichage,
-  // pour toutes les copies : depuis RV-39, ma copie `userPosts` reçoit aussi ce
-  // que rend le serveur, et la RLS laisse un compte bloqué réagir à une
-  // publication publique (contre-revue du lot). La règle est celle des
-  // commentaires, écrite UNE fois (`_reactionEmojiComptee`).
   var reacts = arr.filter(_reactionEmojiComptee);
   return _dedupReactionsByAuthor(reacts).map(function(r){ return { authorId: r.authorId, text: r.text }; });
 }
-function _postReactChipHtml(postId) {
-  // ⚠️ `postId` entre dans une chaîne JS, elle-même dans un attribut onclick :
-  // c'est le contexte d'`escapeJsArg`, pas d'`escapeHtml` (le HTML décode
-  // `&#39;` AVANT le parse JS, l'apostrophe revient). En prod `posts.id` est de
-  // type TEXT : un compte authentifié CHOISIT la valeur qu'il insère. Le
-  // troisième appelant de ce même helper (app-03:2098, réactions d'étape)
-  // échappait déjà — ces deux-ci sont les survivants.
-  return _reactionItemsChipHtml(_postReactItems(postId), "return openPostReactors('" + escapeJsArg(postId) + "', event);");
-}
-function openPostReactors(postId, event) {
-  return _openReactorsList(_postReactItems(postId), event);
-}
-// ⚠️ `_liveReactItems`, `_liveReactChipHtml` et `openLiveReactors` — la pastille
-// de réactions d'un live CDV — ont été RETIRÉES avec le Carnet de voyage
-// (ADR-011 §5). Elles lisaient `getCdvLives()`, qui n'existe plus, et aucune
-// surface ne les peignait. La pastille des COMMENTAIRES et celle des POSTS,
-// juste au-dessus, partagent le même moteur (`_reactionItemsChipHtml`) et sont
-// intactes.
 
 function _peutChargerDiscussion(post) {
   if (typeof supa === "undefined" || !supa) return false;
@@ -1609,6 +1319,56 @@ function _peutChargerDiscussion(post) {
     return !!(window._supaReal && post && post.fromSupabase);
   }
   return typeof MY_UID !== "undefined" && !!MY_UID;
+}
+
+// Les liens d'invitation personnels ne sont jamais repris dans la discussion.
+function lienSortieDiscussion(id) {
+  const lien = new URL(lienPartageDe("event", id));
+  lien.search = "";
+  return lien.href;
+}
+
+function proposerDepuisDiscussion(postId) {
+  const post = findPostAnywhere(postId);
+  if (!post || postSupprime(postId) || !window.PassioUIV3?.isEnabled()) return;
+  const bouton = document.getElementById("sortieDiscussion");
+  if (!bouton || document.getElementById("commentsBox")?.dataset.thread !== postId) return;
+  const sortie = PassioUIV3.eventRefOf(post);
+  const natif = messageDisponiblePourSortie(postId);
+  const auteur = MY_UID;
+  const disponible = auteur && post.authorId === auteur && !post.isReel && !post.sharedFromPostId
+    && !post.sharedReelData && !post.sortieARelier && !post.eventId && post.sortieDifferee !== "publiee";
+  if (!sortie && !disponible) return;
+  bouton.hidden = false;
+  bouton.style.display = "";
+  bouton.textContent = sortie ? "Voir la sortie" : "Proposer une sortie";
+  bouton.onclick = () => {
+    if (!bouton.isConnected || MY_UID !== auteur || postSupprime(postId)) return;
+    if (document.getElementById("newComment")?.value.trim() || document.querySelector("#commentsBox .reply-field")?.value.trim()) {
+      toast("Envoie ou efface ton commentaire avant d’ouvrir la sortie.");
+      return;
+    }
+    if (sortie) {
+      closeModal();
+      PassioUIV3.openActivity(sortie, postId);
+      return;
+    }
+    const actuel = findPostAnywhere(postId);
+    if (!actuel || actuel.authorId !== auteur || PassioUIV3.eventRefOf(actuel) || actuel.sortieARelier) return;
+    if (natif && !messageDisponiblePourSortie(postId)) return;
+    closeModal();
+    // La RPC relier_publication_sortie exige « irl ». Les autres intentions
+    // permettent de préparer un commentaire avec le lien après confirmation.
+    if (natif) ouvrirSortieDepuisMessage(actuel);
+    else PassioUIV3.proposeOuting(actuel.passion, postId);
+    const champ = document.getElementById("evTitle");
+    if (!champ || document.getElementById("modalContent")?.dataset.feedIrlSource !== postId) return;
+    champ.dataset.discussionSource = postId;
+    champ.dataset.discussionAuteur = auteur;
+    const auFil = document.getElementById("evAuFil");
+    if (auFil) auFil.checked = false;
+    try { window.tel?.action("discussion_sortie_proposee", { v: 1 }); } catch (e) {}
+  };
 }
 
 async function openComments(postId) {
@@ -1628,7 +1388,7 @@ async function openComments(postId) {
   window._cmtThreadLoadedAt = window._cmtThreadLoadedAt || {};
   var _fresh = (Date.now() - (window._cmtThreadLoadedAt[postId] || 0)) < 20000;
   var _willLoad = !_fresh && _peutChargerDiscussion(post);
-  var _emptyStateHtml = '<div class="empty"><div class="empty-icon">💭</div><div class="empty-title">Sois le premier à réagir</div></div>';
+  var _emptyStateHtml = '<div class="empty"><div class="empty-icon">💭</div><div class="empty-title">Lance la discussion</div></div>';
   const saisie = window.PassioFirstRun && PassioFirstRun.estVisiteur()
     ? `<button type="button" class="btn primary block" onclick="PassioFirstRun.allerInscription('commenter','${escapeJsArg(postId)}')">Créer un compte pour répondre</button>`
     : `
@@ -1641,14 +1401,16 @@ async function openComments(postId) {
   openModal(`
     <div class="modal-handle"></div>
     <div class="modal-title">Discussion</div>
+    <button type="button" class="btn ghost block" id="sortieDiscussion" hidden style="display:none;margin-bottom:10px;"></button>
     <div id="commentsBox" data-thread="${escapeHtml(postId)}" class="cmt-fil-liste" aria-live="polite">
       ${localComments.length ? _renderCommentsList(localComments, postId) : (_willLoad ? _commentSkeletonHtml(4) : _emptyStateHtml)}
     </div>
     ${saisie}
   `);
+  proposerDepuisDiscussion(postId);
   // Bouton d'envoi désactivé tant que le champ est vide (état initial).
   var _nc = document.getElementById("newComment");
-  if (_nc) _syncComposerSendState(_nc);
+  _poserAmorcesCommentaire(_nc, post);
   // Le sujet privé de cette discussion (`fil:<id>`, app-08) : la demande part
   // AVANT la lecture ci-dessous, qui finit donc le plus souvent après lui.
   try { if (typeof _filsRtReconcilier === "function") _filsRtReconcilier(); } catch (e) {}
@@ -1687,18 +1449,15 @@ async function openComments(postId) {
         if (box) {
           _setThreadHtml(box, post.comments.length
             ? _renderCommentsList(post.comments, postId)
-            : '<div class="empty"><div class="empty-icon">💭</div><div class="empty-title">Sois le premier à réagir</div></div>');
+            : '<div class="empty"><div class="empty-icon">💭</div><div class="empty-title">Lance la discussion</div></div>');
         }
-        // Mettre à jour le titre
-        const title = document.querySelector(".modal-title");
-        if (title) title.textContent = `Discussion (${nbCommentairesPost(post)})`;
       }
     } catch(e) {}
   } else if (typeof supa === "undefined" || !supa || typeof MY_UID === "undefined" || !MY_UID) {
     // Pas de Supabase : afficher les locaux
     const box = document.getElementById("commentsBox");
     if (box && localComments.length === 0) {
-      box.innerHTML = '<div class="empty"><div class="empty-icon">💭</div><div class="empty-title">Sois le premier à réagir</div></div>';
+      box.innerHTML = '<div class="empty"><div class="empty-icon">💭</div><div class="empty-title">Lance la discussion</div></div>';
     }
   }
 }
@@ -1765,7 +1524,9 @@ function submitComment(postId) {
   // EXPLIQUE l'action puis propose la création de compte ; il ne rejoue jamais
   // l'action après coup. Rend `true` — donc inerte — hors mode invité.
   if (window.requireAuthentication && !requireAuthentication("commenter")) return;
-  const text = $("#newComment").value.trim();
+  const champ = document.getElementById("newComment");
+  if (!champ || _amorceSeule(champ)) return;
+  const text = champ.value.trim();
   if (text.length < 2) { toast("Écris au moins 2 caractères"); return; }
   if (contientInterdit(text)) { toast(MESSAGE_CONTENU_INTERDIT, "warning"); return; }
   let post = findPostAnywhere(postId);
@@ -1808,15 +1569,13 @@ function submitComment(postId) {
   }
   // FLUIDITÉ (façon Instagram/Facebook) : NE PAS fermer la discussion. On vide le
   // champ, on ré-affiche le fil (rapide, scroll préservé) avec le nouveau
-  // commentaire mis en avant, et on met à jour le compteur du titre. Le compteur
+  // commentaire mis en avant. Le compteur
   // 💬 de la carte du fil est rafraîchi en arrière-plan (la modale reste au-dessus).
   var _ta = document.getElementById("newComment");
   if (_ta) { _ta.value = ""; try { autoResizeTextarea(_ta); } catch (e) {} }
   if (typeof _refreshCommentThreadUINow === "function") _refreshCommentThreadUINow(postId);
   var _box = document.getElementById("commentsBox");
   if (_box) { _box.scrollTop = 0; _flashNewComment(_box, _cid); } // nouveau = en tête (unshift)
-  var _tt = document.querySelector(".modal-title");
-  if (_tt) _tt.textContent = "Discussion (" + nbCommentairesPost(post) + ")"; // LOT-50 (FIL-C05) : une seule forme
   if (typeof _syncComposerSendState === "function") _syncComposerSendState(_ta);
   // Compteur 💬 de la carte/du détail patché EN PLACE (fini le renderFeed complet
   // derrière la modale : ~100 ms de rebuild du fil à CHAQUE commentaire publié).
@@ -1829,14 +1588,68 @@ function submitComment(postId) {
 function _syncComposerSendState(ta) {
   if (!ta) return;
   try {
+    if (ta._amorces) ta._amorces.hidden = !!ta.value;
+    if (!ta.value) ta._amorceChoisie = "";
     var tools = ta.nextElementSibling;
-    var send = tools && tools.querySelector ? tools.querySelector(".btn.primary") : null;
+    if (ta.id === "newComment" && tools && tools.classList.contains("cmt-compteur")) tools = tools.nextElementSibling;
+    var send = ta.id === "reelCommentInput" ? ta.parentElement.querySelector(".reel-comments-send")
+      : (tools && tools.querySelector ? tools.querySelector(".btn.primary") : null);
     if (!send) return;
-    var empty = !ta.value.trim();
+    var empty = !ta.value.trim() || _amorceSeule(ta);
     send.disabled = empty;
     send.style.opacity = empty ? "0.45" : "1";
     send.style.pointerEvents = empty ? "none" : "auto";
   } catch (e) {}
+}
+
+// Deux pistes facultatives, communes au fil et aux bobines. Le texte de la
+// publication n'entre jamais dans les boutons. Les points restent hors du champ.
+function _poserAmorcesCommentaire(champ, post) {
+  if (!champ) return;
+  const bobine = champ.id === "reelCommentInput";
+  const ancre = bobine ? champ.parentElement : champ;
+  // Le lecteur réutilise le même champ. Retirer seulement une amorce intacte
+  // en changeant de bobine, jamais le texte écrit par le membre.
+  if (champ._amorces) {
+    champ._amorces.remove();
+    champ._amorces = null;
+    if (_amorceSeule(champ)) champ.value = "";
+    champ._amorceChoisie = "";
+    _syncComposerSendState(champ);
+  }
+  if (!post || (window.PassioFirstRun && PassioFirstRun.estVisiteur())) return;
+  const choix = post.mood === "learn" ? ["Je te conseille", "J’ai testé"]
+    : post.mood === "irl" ? ["Je suis dispo", "On pourrait"]
+    : post.mood === "creation" ? ["De mon côté,", "Tu as essayé"]
+    : ["Ça me rappelle", "Je me demande"];
+  const ligne = document.createElement("div");
+  ligne.className = "cmt-amorces";
+  ligne.setAttribute("role", "group");
+  ligne.setAttribute("aria-label", "Commencer une réponse");
+  choix.forEach(function (debut) {
+    const bouton = document.createElement("button");
+    bouton.type = "button";
+    bouton.textContent = debut.replace(/,$/, "") + "…";
+    bouton.setAttribute("aria-controls", champ.id);
+    // Garder le clavier ouvert si le membre a déjà touché le champ.
+    bouton.addEventListener("pointerdown", function (e) { e.preventDefault(); });
+    bouton.addEventListener("click", function () {
+      if (champ.value || champ._amorces !== ligne) return;
+      champ._amorceChoisie = debut;
+      champ.value = debut + " ";
+      champ.focus();
+      champ.setSelectionRange(champ.value.length, champ.value.length);
+      champ.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    ligne.appendChild(bouton);
+  });
+  champ._amorces = ligne;
+  ancre.before(ligne);
+  _syncComposerSendState(champ);
+}
+
+function _amorceSeule(champ) {
+  return !!champ._amorceChoisie && champ.value.trim() === champ._amorceChoisie;
 }
 
 // Met brièvement en avant le commentaire fraîchement inséré (feedback optimiste).
@@ -2062,8 +1875,8 @@ function _ciRetirerParCiAffiche(ids) {
   var cherches = new Set(ids || []), vus = {}, n = 0;
   if (!cherches.size) return false;
   try {
-    document.querySelectorAll("[data-postchip]").forEach(function (h) {
-      var pid = h.getAttribute("data-postchip");
+    document.querySelectorAll(".post[data-postid]").forEach(function (h) {
+      var pid = h.getAttribute("data-postid");
       if (!pid || vus[pid]) return;
       vus[pid] = 1;
       var ici = 0;
@@ -2176,7 +1989,7 @@ function _ciRattraper() {
 }
 document.addEventListener("visibilitychange", _ciRattraper);
 window.addEventListener("pageshow", _ciRattraper);
-// Les publications À L'ÉCRAN (une pastille `[data-postchip]` dans le DOM) dont
+// Les publications À L'ÉCRAN (une carte ou sa fiche dans le DOM) dont
 // une réaction d'un autre compte n'a pas encore son identifiant, tant que leurs
 // réactions connues tiennent sous la borne. Une publication qui la dépasse
 // seule n'est jamais demandée : son retrait attend le filet du fil, et rien ne
@@ -2184,9 +1997,9 @@ window.addEventListener("pageshow", _ciRattraper);
 function _ciPostsAVerifier() {
   var ids = [], attendues = 0;
   try {
-    document.querySelectorAll("[data-postchip]").forEach(function (h) {
+    document.querySelectorAll(".post[data-postid]").forEach(function (h) {
       if (ids.length >= CI_VERIF_POSTS_MAX) return;
-      var pid = h.getAttribute("data-postchip");
+      var pid = h.getAttribute("data-postid");
       if (!pid || ids.indexOf(pid) !== -1) return;
       var p = (typeof findPostAnywhere === "function") ? findPostAnywhere(pid) : null;
       if (!p || _ciEstExemple(p) || !Array.isArray(p.reactions) || !p.reactions.length) return;
@@ -2542,25 +2355,16 @@ function _applyCommentInteractionEvent(r, op) {
         comment.replies.push({ id: gid, ci: r.id || null, authorId: r.user_id, text: r.payload, type: "gif_reaction", createdAt: supaTs(r.created_at) });
     }
     if (typeof thread.save === "function") thread.save(); else saveState();
-    // Fluidité : un like/une réaction d'un autre compte se patche EN PLACE (ne
-    // détruit pas un composeur de réponse ouvert ni le scroll) ; ce qui change
-    // la LISTE des réponses (une réponse, un GIF — rendu en ligne, pas dans la
-    // pastille) déclenche un refresh complet.
-    var _patched = false;
-    if (r.kind === "like") _patched = _patchCmtLike(r.post_id, r.comment_id);
-    // Un GIF (genre hérité `gif`) est rendu EN LIGNE, jamais dans la pastille :
-    // patcher la pastille ne le montrait pas — la liste se rafraîchit.
-    else if (r.kind === "emoji") _patched = _patchCmtReact(r.post_id, r.comment_id);
-    if (!_patched && typeof _refreshCommentThreadUI === "function") _refreshCommentThreadUI(r.post_id);
-    // Le cœur n'affiche qu'un compteur, déjà mis à jour. Seules les
-    // réponses et réactions avec un auteur affiché ont besoin de son profil.
+    // Les anciens clients peuvent encore synchroniser leurs réactions. Elles ne
+    // modifient plus ni le rendu, ni le classement, ni la saisie en cours.
+    if (r.kind === "like" || r.kind === "emoji") return;
+    if (typeof _refreshCommentThreadUI === "function") _refreshCommentThreadUI(r.post_id);
     if (op === "add" && (r.kind === "reply" || (_type && r.payload))
         && r.user_id && typeof userById === "function" && !userById(r.user_id)
         && typeof _resolveProfilesByIds === "function") {
       const courante = _ciGardeLecture();
       _resolveProfilesByIds([r.user_id], courante).then(function(){
         if (!courante()) return;
-        if (r.kind === "emoji" && _patchCmtReact(r.post_id, r.comment_id)) return;
         if (typeof _refreshCommentThreadUI === "function") _refreshCommentThreadUI(r.post_id);
       }).catch(function(){});
     }
@@ -2669,13 +2473,6 @@ function _refreshCommentThreadUINow(threadId) {
     if (window._openCommentsPostId === threadId) {
       var box = document.getElementById("commentsBox");
       if (box) _setThreadHtml(box, _renderCommentsList(thread.comments, threadId));
-      // Le titre suit l'autorité du compte (une réponse ou un GIF confirmé,
-      // une ligne retirée : la liste bouge, le titre aussi).
-      if (thread.kind === "post" && typeof nbCommentairesPost === "function" && typeof findPostAnywhere === "function") {
-        var _titre = document.querySelector("#commentsModal .modal-title, .modal-title");
-        var _postTitre = findPostAnywhere(threadId);
-        if (_titre && _postTitre && /^Discussion/.test(_titre.textContent || "")) _titre.textContent = "Discussion (" + nbCommentairesPost(_postTitre) + ")";
-      }
     }
   } catch(e) {}
   // ⚠️ La feuille de commentaires d'ÉTAPE (`#stepCommentsBox`, `kind: "step"`) a
@@ -2722,7 +2519,7 @@ function _refreshCommentThreadUINow(threadId) {
     if (sheet && sheet.getAttribute("data-thread") === threadId) {
       _setThreadHtml(sheet, thread.comments.length
         ? _renderCommentsList(thread.comments, threadId)
-        : '<div class="empty"><div class="empty-icon">💭</div><div class="empty-title">Sois le premier à réagir</div></div>');
+        : '<div class="empty"><div class="empty-icon">💭</div><div class="empty-title">Lance la discussion</div></div>');
     }
   } catch(e) {}
 }
@@ -2740,8 +2537,7 @@ function openCommentOptions(threadId, commentId, mine, event) {
     text: c.text || c.content || "" };
   var rows = ""
     + _cmtRow(picto("repondre"), "Répondre", "reply")
-    + _cmtRow(picto("emoji"), "Réagir avec un emoji", "react")
-    + _cmtRow(picto("gif"), "Réagir avec un GIF", "gif")
+    + _cmtRow(picto("gif"), "Répondre avec un GIF", "gif")
     + _cmtRow(picto("copier"), "Copier le texte", "copy");
   window._cmtSheetCtx.owner = (typeof _isThreadOwner === "function") ? _isThreadOwner(threadId) : false;
   // Épingler : réservé au propriétaire du fil (auteur du post/événement/live) — et
@@ -2775,7 +2571,6 @@ function _cmtAct(kind) {
   var ctx = window._cmtSheetCtx; if (!ctx) return;
   _closeCmtSheet();
   if (kind === "reply") { try { replyToComment(ctx.threadId, ctx.commentId, ctx.name, null); } catch(e){} }
-  else if (kind === "react") { try { showEmojiPickerForComment(ctx.threadId, ctx.commentId, null); } catch(e){} }
   else if (kind === "gif") { try { showGifPickerForComment(ctx.threadId, ctx.commentId, null); } catch(e){} }
   else if (kind === "copy") {
     // FIL-C09 : le succès s'annonce APRÈS la réponse du presse-papiers (le
@@ -3427,7 +3222,7 @@ function openCommentSheet(threadId, title) {
   // ⚠️ PAS d'entrée d'historique ici non plus : `openModal`, appelé juste en
   // dessous, en pose déjà une. Cf. openComments.
   window._openCommentsPostId = null; // ce n'est pas la modale post
-  var empty = '<div class="empty"><div class="empty-icon">💭</div><div class="empty-title">Sois le premier à réagir</div></div>';
+  var empty = '<div class="empty"><div class="empty-icon">💭</div><div class="empty-title">Lance la discussion</div></div>';
   var initial = thread.comments.length ? _renderCommentsList(thread.comments, threadId) : empty;
   openModal(
     '<div class="modal-handle"></div>'
@@ -3519,6 +3314,7 @@ function _cmtInsertAtCursor(inp, text) {
     } else { inp.value += text; }
   } catch (err) { inp.value += text; }
   inp.focus();
+  if (inp._amorces) _syncComposerSendState(inp);
   if (typeof autoResizeTextarea === "function") { try { autoResizeTextarea(inp); } catch (e) {} }
 }
 

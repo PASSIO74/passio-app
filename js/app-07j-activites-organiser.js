@@ -1165,10 +1165,14 @@ async function republierActivite(id) {
 
 async function _submitEventCorps(editId, relacher) {
   const formulaire = document.getElementById("evTitle");
-  const sourceStudio = !editId && formulaire?.dataset.publicationStudio;
-  const auteurStudio = sourceStudio && formulaire.dataset.auteurStudio;
+  const discussion = !editId && formulaire?.dataset.discussionSource
+    ? { id: formulaire.dataset.discussionSource, auteur: formulaire.dataset.discussionAuteur } : null;
+  // Le passage en privé annule le rattachement public proposé dans la discussion.
+  const sourceStudio = !editId && formulaire?.dataset.publicationStudio && !(discussion && _lireVisibilite() === "privee")
+    ? formulaire.dataset.publicationStudio : null;
+  const auteurStudio = discussion?.auteur || (sourceStudio && formulaire.dataset.auteurStudio);
   const formulaireStudioActif = () => MY_UID === auteurStudio && formulaire === document.querySelector("#modalBackdrop.active #evTitle");
-  if (sourceStudio && !formulaireStudioActif()) return;
+  if ((sourceStudio || discussion) && !formulaireStudioActif()) return;
   // Mode invité (première visite) : cette action engage le compte. Le gate
   // EXPLIQUE l'action puis propose la création de compte ; il ne rejoue jamais
   // l'action après coup. Rend `true` — donc inerte — hors mode invité.
@@ -1177,7 +1181,7 @@ async function _submitEventCorps(editId, relacher) {
   // demande AVANT d'écrire, pour ne pas laisser le refus RLS se manifester par
   // une écriture à zéro ligne — l'échec silencieux que CLAUDE.md interdit.
   if (!(await requireAdmission("activite", function () { return submitEvent(editId); }))) return;
-  if (sourceStudio && !formulaireStudioActif()) return;
+  if ((sourceStudio || discussion) && !formulaireStudioActif()) return;
   // Invitation DIRECTE tenue dès maintenant : les attentes qui suivent (passion,
   // géocodage) laissent le temps de fermer la fenêtre, et le bouton avait promis
   // « Publier et inviter N personnes » — les invités ne se perdent pas en route.
@@ -1342,7 +1346,11 @@ async function _submitEventCorps(editId, relacher) {
   }
   // La première validation ferme la modale avant toute nouvelle attente.
   // Un double appui ou une fermeture pendant le géocodage s'arrête ici.
-  if (sourceStudio && !formulaireStudioActif()) return;
+  if ((sourceStudio || discussion) && !formulaireStudioActif()) return;
+  if (sourceStudio && discussion && activiteEstPrivee(ev)) {
+    toast("La visibilité a changé. Vérifie ton choix avant de publier.", "warning");
+    return;
+  }
   if (sourceStudio && !window._supaReal && messageDisponiblePourSortie(sourceStudio)?.sortieDifferee === "aProposer") {
     toast("Reconnecte-toi pour publier la sortie et la relier à ton message.", "warning");
     return;
@@ -1384,7 +1392,7 @@ async function _submitEventCorps(editId, relacher) {
 
   // Occurrences suivantes d'un événement récurrent : de VRAIS événements qui
   // partagent le seriesId (chacun a ses inscrits et sa discussion).
-  if (sourceStudio && MY_UID !== auteurStudio) return;
+  if ((sourceStudio || discussion) && MY_UID !== auteurStudio) return;
   if (sourceStudio && !messageDisponiblePourSortie(sourceStudio)) {
     toast("La proposition de sortie a changé. Rouvre le menu de ton message.");
     return;
@@ -1434,6 +1442,7 @@ async function _submitEventCorps(editId, relacher) {
     } finally {
       if (postStudio) sortiesStudioEnCreation.delete(ev.id);
     }
+    if (discussion && MY_UID !== auteurStudio) return;
     // ⚠️ UN REFUS NE LAISSE PLUS UNE ACTIVITÉ FANTÔME (2026-11-27). L'activité était
     // posée dans `state.userEvents` AVANT l'écriture, et y restait quel que soit le
     // verdict : l'organisateur la voyait dans sa liste, personne d'autre, et aucun
@@ -1495,8 +1504,9 @@ async function _submitEventCorps(editId, relacher) {
     // Les occurrences suivantes partent ensuite (en série, pour ne pas saturer).
     // Seulement si la première est partie : sinon elles ont suivi son sort ci-dessus.
     for (const o of (ok ? extraOccurrences : [])) {
-      if (sourceStudio && MY_UID !== auteurStudio) return;
+      if ((sourceStudio || discussion) && MY_UID !== auteurStudio) return;
       const okOcc = await supaPublishEvent(o, auteurStudio);
+      if ((sourceStudio || discussion) && MY_UID !== auteurStudio) return;
       if (okOcc) { datesPubliees++; if (typeof supaJoinEvent === "function") supaJoinEvent(o.id); }
       else if (!sourceStudio) {
         // « N dates publiées ! » comptait aussi celles que la base avait refusées.
@@ -1519,11 +1529,11 @@ async function _submitEventCorps(editId, relacher) {
     try { if (window.tel && tel.action) tel.action("activite_privee_creee", { v: 1, conv: !!(inviteConv && !inviteConv.direct), directe: !!(inviteConv && inviteConv.direct), serie: extraOccurrences.length > 0 }); } catch (e) {}
   }
   renderIRL();
-  if (sourceStudio && MY_UID !== auteurStudio) return;
+  if ((sourceStudio || discussion) && MY_UID !== auteurStudio) return;
   const studioQuitte = sourceStudio && (!ecranStudio?.classList.contains("active")
     || document.getElementById("modalBackdrop")?.classList.contains("active"));
   const confirmationStudio = sourceStudio && !studioQuitte && ok && backend && !inviteConv
-    && proposerInvitationActivite(ev, { postId: sourceStudio, auteur: auteurStudio, lien: lienStudio });
+    && proposerInvitationActivite(ev, { postId: sourceStudio, auteur: auteurStudio, lien: lienStudio }, false, discussion);
   // ⚠️ LE TYPE EST CONDITIONNEL, ET C'EST LE POINT. Le message d'échec a perdu son
   // « ⚠️ » de tête : sans un type distinct, il serait peint exactement comme la
   // confirmation juste au-dessus, et « pas encore envoyé » se lirait comme
@@ -1571,7 +1581,7 @@ async function _submitEventCorps(editId, relacher) {
       if (!(contactsChoisis.length && ouvrirContactsChoisis(ev, contactsChoisis))) proposerInvitationActivite(ev, null, true);
     }
   } else if (ok && backend && !editId && !sourceStudio) {
-    if (!(contactsChoisis.length && ouvrirContactsChoisis(ev, contactsChoisis))) proposerInvitationActivite(ev, null, contactsApres);
+    if (!(contactsChoisis.length && ouvrirContactsChoisis(ev, contactsChoisis))) proposerInvitationActivite(ev, null, contactsApres, discussion);
   }
   // …et sa carte arrive dans le fil, sans geste de plus (cf. `publierActiviteAuFil`).
   // …seulement si la personne l'a choisi (« Publier aussi dans le fil »). Refusée,

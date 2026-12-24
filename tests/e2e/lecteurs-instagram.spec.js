@@ -8,11 +8,10 @@
 //   ② au-delà de 520 px, la story reste une carte 9:16 ;
 //   ③ bobines au doigt : plus de flèches, l'indice dit les gestes du doigt, la
 //      légende reprend la place de la flèche du bas ;
-//   ④ double toucher sur une bobine = j'aime (cœur), jamais « je n'aime plus » ;
+//   ④ aucun j'aime par double toucher,
 //      un bouton posé sur la bobine garde son propre toucher ;
 //   ⑤ à la souris, les flèches restent (rien ne change hors tactile) ;
-//   ⑥ ⑦ double toucher : le second sur « ▶ Lire » compte ; une bobine aimée côté
-//      serveur n'est jamais « désaimée » ;
+//   ⑥ ⑦ le second toucher sur « ▶ Lire » et les anciens j'aime restent sans effet social ;
 //   ⑧ story : fermer et « ⋯ » restent au-dessus d'un sticker posé tout en haut.
 // ═══════════════════════════════════════════════════════════════════════════
 const { test, expect } = require("@playwright/test");
@@ -64,7 +63,7 @@ test.describe("téléphone (tactile)", () => {
     expect(carte.y, "depuis le haut de l'écran").toBeLessThanOrEqual(1);
     expect(carte.b, "la story s'arrête AU-DESSUS de la barre de réponse").toBeLessThanOrEqual(barre.y + 1);
     expect(carte.h, "bien plus haute que l'ancienne carte (615 px)").toBeGreaterThan(680);
-    for (const sel of ["#storyViewer .story-viewer-close", "#storyReplyBar .story-reply-input", "#storyLikeBtn", "#storyShareBtn", "#storyCommentBtn"]) {
+    for (const sel of ["#storyViewer .story-viewer-close", "#storyReplyBar .story-reply-input", "#storyShareBtn", "#storyCommentBtn"]) {
       expect(await atteint(page, sel), sel + " reçoit le toucher").toBe(true);
     }
     // Les zones de toucher couvrent la story : à droite la suivante, à gauche la précédente.
@@ -76,10 +75,10 @@ test.describe("téléphone (tactile)", () => {
     const texte = await page.evaluate(() => { const r = document.getElementById("storyContent").getBoundingClientRect(); return { b: r.bottom, h: r.height }; });
     expect(texte.h).toBeGreaterThan(10);
     expect(texte.b).toBeLessThanOrEqual(barre.y);
-    // Le champ de réponse en main : les réactions rapides se posent au-dessus, la story reste.
+    // Le champ reste accessible sans palette de réactions.
     await page.locator("#storyReplyBar .story-reply-input").tap();
-    await expect(page.locator("#storyReactions .story-reaction-btn").first()).toBeVisible();
-    expect(await atteint(page, "#storyReactions .story-reaction-btn:first-child")).toBe(true);
+    await expect(page.locator("#storyReactions, #storyLikeBtn")).toHaveCount(0);
+    await expect(page.locator("#storyReplyBar .story-reply-input")).toBeFocused();
   });
 
   test("③ bobines au doigt : plus de flèches, indice des gestes, légende redescendue", async ({ page }) => {
@@ -88,7 +87,7 @@ test.describe("téléphone (tactile)", () => {
     await expect(page.locator("#reelsViewer")).toHaveClass(/open/);
     await expect(page.locator("#reelsPrevBtn")).toBeHidden();
     await expect(page.locator("#reelsNextBtn")).toBeHidden();
-    await expect(page.locator("#reelsHint .reels-hint-tactile")).toHaveText("Glisse vers le haut · touche deux fois pour aimer");
+    await expect(page.locator("#reelsHint .reels-hint-tactile")).toHaveText("Glisse vers le haut pour la suite");
     expect(await page.evaluate(() => ({ doigt: getComputedStyle(document.querySelector("#reelsHint .reels-hint-tactile")).display, souris: getComputedStyle(document.querySelector("#reelsHint .reels-hint-souris")).display }))).toEqual({ doigt: "inline", souris: "none" });
     // La légende est posée en bas (22 px), plus à 76 px pour dégager une flèche absente.
     const r = await page.evaluate(() => {
@@ -99,9 +98,9 @@ test.describe("téléphone (tactile)", () => {
     });
     expect(r.ecart).toBe(22);
     expect(r.infoDroite, "la légende ne passe pas sous la colonne d'actions").toBeLessThanOrEqual(r.colGauche);
-    // Les quatre actions de la colonne reçoivent leur toucher.
+    // Les trois actions de la colonne reçoivent leur toucher.
     const n = await page.locator("#reelsList .reel-item").first().locator(".reel-action-btn").count();
-    expect(n).toBe(4);
+    expect(n).toBe(3);
     for (let i = 0; i < n; i++) {
       const ok = await page.locator("#reelsList .reel-item").first().locator(".reel-action-btn").nth(i).evaluate((el) => { const b = el.getBoundingClientRect(); const t = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 3); return !!t && (t === el || el.contains(t)); });
       expect(ok, "action " + i).toBe(true);
@@ -111,69 +110,53 @@ test.describe("téléphone (tactile)", () => {
     await expect.poll(() => page.evaluate(() => reelsState.current)).toBe(1);
   });
 
-  test("④ double toucher = j'aime, jamais « je n'aime plus » ; un bouton garde son toucher", async ({ page }) => {
+  test("④ les touchers n'aiment plus une bobine et les boutons restent actifs", async ({ page }) => {
     await bootOnboarded(page);
     await page.evaluate(() => { window.requireAuthentication = () => true; openReels(); });
     const item = page.locator("#reelsList .reel-item").first();
-    const coeur = item.locator("[data-reellike]");
-    const avant = Number(await coeur.locator(".reel-action-label").textContent());
-    await expect(coeur).not.toHaveClass(/liked/);
+    await expect(item.locator("[data-reellike]")).toHaveCount(0);
+    await expect(item.locator(".reel-action-label")).toHaveText(["Répondre", "Partager", "Plus"]);
+    const stateAvant = await page.evaluate(() => state.user.likedPosts || []);
     const zone = await item.locator(".reel-media-container").boundingBox();
     const x = zone.x + zone.width / 2, y = zone.y + zone.height / 3;
     // Un seul toucher n'aime pas.
     await page.touchscreen.tap(x, y);
     await page.waitForTimeout(450);
-    await expect(coeur).not.toHaveClass(/liked/);
-    // Deux touchers rapprochés : aimée, compteur + 1, cœur au centre.
     await doubleToucher(page, x, y);
-    await expect(coeur).toHaveClass(/liked/);
-    await expect(coeur.locator(".reel-action-label")).toHaveText(String(avant + 1));
-    await expect(item.locator(".reel-media-container .heart-burst")).toHaveCount(1);
-    const id = await item.getAttribute("data-post-id");
-    expect(await page.evaluate((i) => state.user.likedPosts.includes(i), id)).toBe(true);
-    // Recommencer ne retire PAS le j'aime (seul le cœur de la colonne le fait).
-    await page.waitForTimeout(450);
-    await doubleToucher(page, x, y);
-    await page.waitForTimeout(200);
-    await expect(coeur).toHaveClass(/liked/);
-    await expect(coeur.locator(".reel-action-label")).toHaveText(String(avant + 1));
-    // Le cœur de la colonne retire le j'aime, comme avant (passé l'anti double-clic de 800 ms).
-    await page.waitForTimeout(900);
-    await coeur.tap();
-    await expect(coeur).not.toHaveClass(/liked/);
-    await expect(coeur.locator(".reel-action-label")).toHaveText(String(avant));
-    // Deux touchers sur un BOUTON de la bobine (le son, la colonne) ne valent pas un j'aime.
+    await expect(item.locator(".heart-burst")).toHaveCount(0);
+    expect(await page.evaluate(() => state.user.likedPosts || [])).toEqual(stateAvant);
     await page.evaluate(() => {
       const it = document.querySelector("#reelsList .reel-item");
       const b = document.createElement("button"); b.id = "boutonSurBobine"; b.textContent = "x";
       b.style.cssText = "position:absolute;left:40px;top:160px;width:60px;height:60px;z-index:9;";
+      b.onclick = () => { b.textContent += "x"; };
       it.querySelector(".reel-media-container").appendChild(b);
     });
     const bb = await page.locator("#boutonSurBobine").boundingBox();
     await doubleToucher(page, bb.x + 30, bb.y + 30);
     await page.waitForTimeout(200);
-    await expect(coeur).not.toHaveClass(/liked/);
+    await expect(page.locator("#boutonSurBobine")).toHaveText("xxx");
+    await expect(item.locator(".heart-burst")).toHaveCount(0);
   });
 });
 
 test.describe("téléphone (tactile) — double toucher, cas de bord", () => {
   test.use({ viewport: { width: 390, height: 780 }, hasTouch: true });
 
-  test("⑥ le second toucher tombe sur « ▶ Lire » (vidéo mise en pause par le premier) : c'est quand même un j'aime", async ({ page }) => {
+  test("⑥ le second toucher sur ▶ Lire reprend la lecture sans aimer", async ({ page }) => {
     await bootOnboarded(page);
     await page.evaluate(() => {
       window.requireAuthentication = () => true;
       // Vidéo factice : sans ces deux gardes, son erreur de décodage remplacerait le
       // lecteur par un repli (et retirerait « ▶ Lire », l'objet du test).
       window._reelVideoError = () => {};
-      HTMLMediaElement.prototype.play = function () { return Promise.resolve(); };
+      HTMLMediaElement.prototype.play = function () { window.__lectures = (window.__lectures || 0) + 1; return Promise.resolve(); };
       state.supabasePosts = [{ id: "reel_dt_video", authorId: "u_bob", authorName: "Bob", isReel: true, type: "video", video: "data:video/mp4;base64,AAAA", passion: "cuisine", mood: "all", text: "Vidéo", fromSupabase: true, createdAt: Date.now() - 60000, likes: 3, comments: [] }];
       openReelById("reel_dt_video");
     });
     const item = page.locator('#reelsList .reel-item[data-post-id="reel_dt_video"]');
     await expect(item).toHaveCount(1);
-    const coeur = item.locator("[data-reellike]");
-    await expect(coeur).not.toHaveClass(/liked/);
+    await expect(item.locator("[data-reellike]")).toHaveCount(0);
     // « ▶ Lire » est au centre, par-dessus la vidéo — exactement là où tombe le second toucher.
     const lireEl = item.locator("[data-video-public-play]");
     const enLecture = () => item.locator("video").evaluate((v) => {
@@ -187,7 +170,7 @@ test.describe("téléphone (tactile) — double toucher, cas de bord", () => {
     const lire = await lireEl.boundingBox();
     await page.touchscreen.tap(lire.x + lire.width / 2, lire.y + lire.height / 2);
     await page.waitForTimeout(450);
-    await expect(coeur).not.toHaveClass(/liked/);
+    await expect(item.locator(".heart-burst")).toHaveCount(0);
     // La lecture est lancée : PAS de barre native dans le lecteur de bobines — elle
     // captait les touchers (ni pause au toucher, ni double toucher au centre).
     expect(await item.locator("video").evaluate((v) => ({ src: v.hasAttribute("src"), natives: v.controls }))).toEqual({ src: true, natives: false });
@@ -203,10 +186,11 @@ test.describe("téléphone (tactile) — double toucher, cas de bord", () => {
     // l'application qui fait paraître « ▶ Lire » sous le doigt ; le second tombe dessus.
     await enLecture();
     await expect(lireEl).toBeHidden();
+    const lecturesAvant = await page.evaluate(() => window.__lectures || 0);
     await doubleToucher(page, lire.x + lire.width / 2, lire.y + lire.height / 2);
-    await expect(coeur).toHaveClass(/liked/);
-    await expect(coeur.locator(".reel-action-label")).toHaveText("4");
-    await expect(item.locator(".reel-media-container .heart-burst")).toHaveCount(1);
+    await expect(item.locator(".heart-burst, [data-reellike]")).toHaveCount(0);
+    expect(await page.evaluate(() => state.supabasePosts[0].likes)).toBe(3);
+    expect(await page.evaluate(() => window.__lectures)).toBeGreaterThan(lecturesAvant);
   });
 
   test("⑦ bobine déjà aimée CÔTÉ SERVEUR (liste locale en retard) : le double toucher ne retire rien", async ({ page }) => {
@@ -216,21 +200,18 @@ test.describe("téléphone (tactile) — double toucher, cas de bord", () => {
       state.user.likedPosts = [];
       state.supabasePosts = [{ id: "reel_dt_serveur", authorId: "u_bob", authorName: "Bob", isReel: true, type: "photo", image: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=", passion: "cuisine", mood: "all", text: "Photo", fromSupabase: true, liked: true, createdAt: Date.now() - 60000, likes: 7, comments: [] }];
       window.__bascules = 0;
-      const vrai = window.toggleReelLike;
-      window.toggleReelLike = function () { window.__bascules++; return vrai.apply(this, arguments); };
+      window.toggleReelLike = function () { window.__bascules++; };
       openReelById("reel_dt_serveur");
     });
     const item = page.locator('#reelsList .reel-item[data-post-id="reel_dt_serveur"]');
-    const coeur = item.locator("[data-reellike]");
-    // Le cœur de la colonne est déjà rouge : la copie serveur « aimée » compte.
-    await expect(coeur).toHaveClass(/liked/);
+    await expect(item.locator("[data-reellike]")).toHaveCount(0);
     const zone = await item.locator(".reel-media-container").boundingBox();
     await doubleToucher(page, zone.x + zone.width / 2, zone.y + zone.height / 3);
-    await expect(item.locator(".reel-media-container .heart-burst")).toHaveCount(1);
+    await expect(item.locator(".reel-media-container .heart-burst")).toHaveCount(0);
     await page.waitForTimeout(200);
     expect(await page.evaluate(() => window.__bascules), "aucune bascule : rien n'est retiré").toBe(0);
-    await expect(coeur).toHaveClass(/liked/);
-    await expect(coeur.locator(".reel-action-label")).toHaveText("7");
+    await expect(item.locator(".reel-action-label")).toHaveText(["Répondre", "Partager", "Plus"]);
+    expect(await page.evaluate(() => state.supabasePosts[0].likes)).toBe(7);
   });
 
   test("⑧ story : un sticker posé tout en haut ne recouvre ni « fermer » ni « ⋯ »", async ({ page }) => {

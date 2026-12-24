@@ -5,7 +5,8 @@
 //  avant de commencer. »  — §9
 //
 // Cible :
-//   Que veux-tu partager ?  [Expériences] [Conseils] [À faire ensemble] [Sans étiquette]
+//   Quel échange aimerais-tu lancer ?  [Échanger] [Demander conseil] [Se retrouver] [Partage libre]
+//   [+ Ajouter la question : « … »]   (facultative, au toucher seulement)
 //   [Écris quelque chose…]
 //   [Ajouter photo ou vidéo]
 //   Passio : [préremplie]                   Modifier

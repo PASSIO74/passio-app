@@ -122,38 +122,6 @@ test("suivre, chaque compte a son verrou et un refus tardif ne défait pas le no
   expect(r.fin).toBe("Suivre");
 });
 
-test("un J’aime est immédiat, son anti-rebond reste propre à chaque compte", async ({ page }) => {
-  const r = await page.evaluate(async (uid) => {
-    const appels = [], premier = __attente(), second = __attente();
-    window.supaSetPostLike = (_id, etat) => {
-      appels.push([MY_UID, etat]);
-      return appels.length === 1 ? premier.promesse : second.promesse;
-    };
-    document.body.insertAdjacentHTML("beforeend", '<button data-postlike="p_geste" aria-pressed="false"></button>');
-    const aimer = () => likePost("p_geste");
-    const lire = () => document.querySelector('[data-postlike="p_geste"]').getAttribute("aria-pressed");
-    aimer(); aimer();
-    const sousA = lire();
-    await new Promise(requestAnimationFrame);
-    MY_UID = uid;
-    window.MY_UID = uid;
-    state.user.likedPosts = [];
-    const post = findPostAnywhere("p_geste");
-    post.likes = 0; post.liked = false;
-    _paintPostLike("p_geste", false, 0);
-    aimer(); aimer();
-    const sousB = lire();
-    premier.finir({ ok: false });
-    await new Promise(requestAnimationFrame);
-    const tardif = lire();
-    second.finir({ ok: false });
-    await new Promise(requestAnimationFrame);
-    return { sousA, sousB, tardif, fin: lire(), appels };
-  }, B);
-  expect(r).toEqual({ sousA: "true", sousB: "true", tardif: "true", fin: "false",
-    appels: [[A, true], [B, true]] });
-});
-
 test("la vraie purge écarte les verdicts de la session précédente, même à UID égal", async ({ page }) => {
   const r = await page.evaluate(async () => {
     const compte = MY_UID;

@@ -79,7 +79,6 @@ async function preparer(page) {
     _filRelectureArmer("post:rep_1");
     // Ses deux filets et les compteurs repartent sous l'horloge du banc.
     stopFeedRefreshLoop(); startFeedRefreshLoop();
-    stopPostLikeRefresh(); startPostLikeRefresh();
     // Point de départ : un geste, maintenant.
     document.dispatchEvent(new Event("pointerdown", { bubbles: true }));
   });
@@ -128,7 +127,7 @@ test("onglet visible inactif : aucun tour de filet après 15 minutes ; reprise a
   expect(actif.repos).toBe(false);
   expect(actif.fil, "le fil se relit tant qu'on regarde").toBeGreaterThan(0);
   expect(actif.lives).toBeGreaterThan(0);
-  expect(actif.compteurs).toBeGreaterThan(0);
+  expect(actif.compteurs).toBe(0);
   expect(actif.discussion).toBeGreaterThan(0);
   expect(battements.filter((b) => !b.repos).length, "le battement part chaque minute").toBeGreaterThanOrEqual(8);
 
@@ -154,7 +153,7 @@ test("onglet visible inactif : aucun tour de filet après 15 minutes ; reprise a
   expect(reprise.repos).toBe(false);
   expect(reprise.fil - silence.fil, "le fil se relit tout de suite").toBe(1);
   expect(reprise.lives - silence.lives, "les lives aussi").toBe(1);
-  expect(reprise.compteurs - silence.compteurs, "les compteurs aussi").toBe(1);
+  expect(reprise.compteurs).toBe(0);
   expect(reprise.discussion - silence.discussion, "la discussion en panne aussi").toBe(1);
   expect(battements.length - battementsTu, "un battement part au premier geste").toBe(1);
   expect(battements[battements.length - 1].repos).toBe(false);
@@ -165,7 +164,7 @@ test("onglet visible inactif : aucun tour de filet après 15 minutes ; reprise a
   const apres = await compter(page);
   expect(apres.fil).toBeGreaterThan(reprise.fil);
   expect(apres.lives).toBeGreaterThan(reprise.lives);
-  expect(apres.compteurs).toBeGreaterThan(reprise.compteurs);
+  expect(apres.compteurs).toBe(0);
   expect(battements.length - battementsTu).toBeGreaterThanOrEqual(5);
 });
 

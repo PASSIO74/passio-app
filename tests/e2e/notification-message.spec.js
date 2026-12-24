@@ -232,7 +232,7 @@ test.describe("Notification d'un message privé", () => {
         n("n1", "conv_p", "u_leane", 1000), n("n2", "conv_p", "u_leane", 2000), n("n3", "conv_p", "u_leane", 3000, true),
         n("n4", "evgrp_a", "u_a", 4000), n("n5", "evgrp_a", "u_b", 5000),
         n("n6", "conv_seule", "u_c", 6000),
-        { id: "l1", kind: "like", refId: "p1", fromId: "u_a", text: "a aimé", createdAt: t - 7000, unread: false },
+        { id: "l1", kind: "comment", refId: "p1", fromId: "u_a", text: "a commenté", createdAt: t - 7000, unread: false },
         // Conversation INCONNUE de la messagerie : le genre se lit dans le gabarit du serveur.
         Object.assign(n("n7", "grp_inconnu", "u_a", 8000), { text: "Alex a écrit dans un groupe" }),
         Object.assign(n("n8", "grp_inconnu", "u_b", 9000), { text: "Zoé a écrit dans un groupe" }),
@@ -275,14 +275,14 @@ test.describe("Notification d'un message privé", () => {
       for (var i = 0; i < 11; i++) liste.push({ id: "k" + i, kind: "message", refId: "evgrp_k", fromId: "u_a", text: "Alex a écrit dans un groupe", createdAt: t - i, unread: i === 0, fromSupabase: true });
       var lire = function (l) { var b = document.createElement("div"); b.innerHTML = _notifListHtml(l); return b.querySelector(".notif-text").textContent.trim(); };
       var unNeuf = lire(liste);
-      state.notifications = liste.concat([{ id: "j1", kind: "like", refId: "p1", fromId: "u_b", text: "a aimé", createdAt: t - 50, unread: true }]);
+      state.notifications = liste.concat([{ id: "j1", kind: "comment", refId: "p1", fromId: "u_b", text: "a commenté", createdAt: t - 50, unread: true }]);
       liste[1].unread = true; liste[2].unread = true;
       var pastille = unreadCount();
       liste.forEach(function (x) { x.unread = false; });
       return { unNeuf: unNeuf, pastille: pastille, tousLus: lire(liste) };
     });
     expect(suite.unNeuf).toBe("Alex a écrit dans un groupe");
-    expect(suite.pastille).toBe(2);   // trois messages non lus d'UNE conversation + un j'aime
+    expect(suite.pastille).toBe(2);   // trois messages non lus d'UNE conversation + un commentaire
     expect(suite.tousLus).toBe("11 nouveaux messages dans Rando");
   });
 
@@ -365,19 +365,19 @@ test.describe("Notification d'un message privé", () => {
     const r = await page.evaluate(() => {
       var t = Date.now(), liste = [];
       for (var i = 0; i < 60; i++) liste.push({ id: "m" + i, kind: "message", refId: "evgrp_b", fromId: "u_a", text: "m", createdAt: t - i, unread: true });
-      for (var j = 0; j < 55; j++) liste.push({ id: "k" + j, kind: "like", refId: "p" + j, fromId: "u_b", text: "a aimé", createdAt: t - 1000 - j, unread: false });
+      for (var j = 0; j < 55; j++) liste.push({ id: "k" + j, kind: "comment", refId: "p" + j, fromId: "u_b", text: "a commenté", createdAt: t - 1000 - j, unread: false });
       for (var k = 0; k < 3; k++) liste.push({ id: "v" + k, kind: "message", refId: "conv_vieille", fromId: "u_c", text: "m", createdAt: t - 5000 - k, unread: true });
       var g = _bornerNotifs(liste);
       return {
         messages: g.filter(function (x) { return x.refId === "evgrp_b"; }).length,
-        jaime: g.filter(function (x) { return x.kind === "like"; }).length,
+        commentaires: g.filter(function (x) { return x.kind === "comment"; }).length,
         vieille: g.filter(function (x) { return x.refId === "conv_vieille"; }).length,
         lignes: _regrouperNotifs(g).length,
         max: NOTIF_MESSAGES_PAR_CONV,
       };
     });
     expect(r.messages).toBe(r.max);  // 20 gardés sur 60, pour UNE ligne
-    expect(r.jaime).toBe(49);        // l'ancien `slice(0, 50)` n'en gardait AUCUN
+    expect(r.commentaires).toBe(49);        // l'ancien `slice(0, 50)` n'en gardait AUCUN
     expect(r.vieille).toBe(0);       // au-delà des 50 lignes : rien, pas même une suite sans tête
     expect(r.lignes).toBe(50);
   });
@@ -390,6 +390,7 @@ test.describe("Notification d'un message privé", () => {
       var t = Date.now(), lectures = [];
       var base = [];
       for (var i = 0; i < 35; i++) base.push({ id: "n_m" + i, user_id: MY_UID, kind: "message", from_id: "u_a", ref_id: "evgrp_z", content: "A a écrit dans un groupe", seen: false, created_at: new Date(t - i * 1000).toISOString() });
+      for (var k = 0; k < 35; k++) base.push({ id: "n_old" + k, user_id: MY_UID, kind: k % 2 ? "like" : "reaction", created_at: new Date(t).toISOString() });
       base.push({ id: "n_f1", user_id: MY_UID, kind: "follow", from_id: "u_b", ref_id: null, content: "B s'est abonné", seen: false, created_at: new Date(t - 3600000).toISOString() });
       _poser("from", function (table) {
         var f = { eq: [], neq: [], limite: 0 };
@@ -416,7 +417,7 @@ test.describe("Notification d'un message privé", () => {
       return { lectures: lectures.sort(), abonnement: ns.some(function (n) { return n.id === "n_f1"; }), messages: ns.filter(function (n) { return n.kind === "message"; }).length,
                avant: ancienne.some(function (l) { return l.id === "n_f1"; }) };
     }, FAUX_SUPA);
-    expect(r.lectures).toEqual(["notifications eq[] neq[kind=message]", "notifications eq[kind=message] neq[]"]);
+    expect(r.lectures).toEqual(["notifications eq[] neq[kind=message,kind=like,kind=reaction]", "notifications eq[kind=message] neq[]"]);
     expect(r.avant).toBe(false);      // le défaut qu'aurait créé « chaque message prévient »
     expect(r.abonnement).toBe(true);
     expect(r.messages).toBe(35);

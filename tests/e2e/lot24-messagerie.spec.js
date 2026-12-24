@@ -88,7 +88,7 @@ test("④ MSG-C14 / C15 : non-lus des archives dits ; un message compte une fois
       { id: "c_arch", userId: "a1b2c3d4-0000-4000-8000-00000000c0a2", userName: "Malik", archived: true, unread: 2, lastAt: Date.now(), messages: [{ id: "x", from: "a1b2c3d4-0000-4000-8000-00000000c0a2", text: "hé", at: Date.now() }] },
       { id: "c_vis", userId: "a1b2c3d4-0000-4000-8000-00000000c0a3", userName: "Nina", unread: 1, lastAt: Date.now(), messages: [{ id: "y", from: "a1b2c3d4-0000-4000-8000-00000000c0a3", text: "yo", at: Date.now() }] },
     ];
-    state.notifications = [{ id: "n_msg", kind: "message", unread: true, createdAt: Date.now() }, { id: "n_like", kind: "like", unread: true, createdAt: Date.now() }];
+    state.notifications = [{ id: "n_msg", kind: "message", unread: true, createdAt: Date.now() }, { id: "n_comment", kind: "comment", unread: true, createdAt: Date.now() }];
     goTo("messages");
     renderMessages();
     renderBell();

@@ -637,7 +637,6 @@
   //    Rien n'est mesuré hors de cette liste : un clic non classé ressort
   //    immédiatement, sans rAF ni allocation.
   var CIBLES = [
-    ['.post-action[data-action="like"],[data-postlike],[data-livelike],[data-steplike]', "like"],
     ["[data-cmtcount]", "comment_open"],
     ['[id^="followBtn_"],.cdv-live-follow-btn', "follow"],
     [".nav-item[data-screen]", "tab"],

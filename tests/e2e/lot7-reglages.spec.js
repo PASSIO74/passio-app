@@ -22,6 +22,8 @@ test("① TRA-C04 : plus d'interrupteur inerte ; ce qui notifie est dit ; plus d
     await expect(m.locator("#" + id), id + " : retiré").toHaveCount(0);
   }
   await expect(m.locator(".notif-ce-qui-notifie")).toContainText("messages");
+  await expect(m.locator(".notif-ce-qui-notifie")).toContainText("commentaires");
+  await expect(m.locator(".notif-ce-qui-notifie")).not.toContainText(/like|j.aime/i);
   await expect(m.locator("[data-notif-perm]")).toHaveCount(1);
   await expect(m.locator("#notifRecap"), "case du récap : retirée").toHaveCount(0);
   await expect(m.locator("button", { hasText: "Sauvegarder" })).toHaveCount(0);

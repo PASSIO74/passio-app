@@ -2954,7 +2954,6 @@ const reelsState = {
   open: false,
   items: [],
   current: 0,
-  liked: new Set(),
   viewedSinceOpen: 0,
   pausePrompted: false,
   observer: null,
@@ -3191,25 +3190,12 @@ function getSeedReelPostsWithComments(seedUsers) {
         });
       }
 
-      if (Math.random() > 0.8) {
-        const emojiReactions = ["😂", "❤️", "🔥", "👍", "🎉"];
-        replies.push({
-          type: "emoji_reaction",
-          text: emojiReactions[Math.floor(Math.random() * emojiReactions.length)],
-          authorId: "u_" + ["jade", "noah", "zoe", "oliver"][Math.floor(Math.random() * 4)],
-          authorName: ["Jade", "Noah", "Zoé", "Olivier"][Math.floor(Math.random() * 4)],
-          createdAt: Date.now() - 2 * 3600000
-        });
-      }
-
       comments.push({
         id: "comment_" + r.id + "_" + i,
         text: comment.text,
         authorId: comment.author,
         authorName: comment.name,
         createdAt: Date.now() - (i + 1) * 3600000,
-        likes: Math.floor(Math.random() * 15),
-        likedBy: [],
         replies: replies
       });
     }
@@ -3243,9 +3229,7 @@ function getSeedReelPostsWithComments(seedUsers) {
       mood: r.mood,
       text: r.text,
       createdAt: r.createdAt,
-      likes: Math.floor(Math.random() * 280) + 30,
       comments: comments,
-      reactions: {},
       _source: "seed_reel",
     };
   });
@@ -3268,9 +3252,7 @@ function getSeedReelPosts() {
     mood: r.mood,
     text: r.text,
     createdAt: r.createdAt,
-    likes: Math.floor(Math.random() * 280) + 30,
     comments: [],
-    reactions: {},
     _source: "seed_reel",
   }));
 }
@@ -3550,7 +3532,7 @@ function _brancherSuivreBobines() {
     if (!uidAuteur || typeof toggleFollowUser !== "function") return;
     // ⚠️ SUR UNE BOBINE, « ✓ Suivi » EST UN ACCUSÉ, PAS UN BOUTON. Ailleurs, un toucher
     // sur « ✓ Suivi » désabonne ; ici, le second toucher est presque toujours le reste
-    // d'un double toucher (« j'aime ») ou une impatience — il défaisait le suivi qu'on
+    // d'un double toucher ou une impatience — il défaisait le suivi qu'on
     // venait de poser. On ne se désabonne pas depuis une bobine : depuis le profil.
     // Verdict tombé : l'accusé s'efface au toucher. Écriture encore en vol : on ne
     // retire rien (un refus doit pouvoir rendre « Suivre »), et on ne désabonne pas.
@@ -3584,9 +3566,6 @@ function renderReelHTML(post, idx) {
   const author = authorOfReel(post);
   const passion = passionById(post.passion) || { label: post.passion, emoji: "✨" };
   const moodLabel = moodShortLabel(post.mood);
-  // Source de vérité = l'état persisté des likes (partagé avec le fil), pas le Set
-  // volatil du viewer : un post aimé dans le fil doit apparaître aimé en Bobines.
-  const isLiked = ((typeof postAimeParMoi === "function") ? postAimeParMoi(post) : ((state.user.likedPosts || []).indexOf(post.id) > -1)) || reelsState.liked.has(post.id);
   const txt = post.text || post.caption || "";
   const filtreBobine = (typeof storyFiltreClasse === "function") ? storyFiltreClasse(post.overlays) : "";
   return `
@@ -3612,17 +3591,11 @@ function renderReelHTML(post, idx) {
         <div class="reel-caption">${escapeHtml(apercuLegendeBobine(txt))}</div>
       </div>
       <div class="reel-actions">
-        <button class="reel-action-btn ${isLiked ? "liked" : ""}" data-reellike="${escapeHtml(post.id)}" onclick="toggleReelLike('${escapeJsArg(post.id)}', this)" aria-label="Aimer">
-          <span class="reel-action-icon">
-            <svg viewBox="0 0 24 24"><path d="M12 21 C5.5 16 2 12.5 2 8.5 C2 5.5 4.5 3 7.5 3 C9.5 3 11 4 12 5.5 C13 4 14.5 3 16.5 3 C19.5 3 22 5.5 22 8.5 C22 12.5 18.5 16 12 21 Z"/></svg>
-          </span>
-          <span class="reel-action-label">${post.likes || 0}</span>
-        </button>
-        <button class="reel-action-btn" onclick="openReelComments('${escapeJsArg(post.id)}')" aria-label="Commenter">
+        <button class="reel-action-btn" onclick="openReelComments('${escapeJsArg(post.id)}')" aria-label="Répondre">
           <span class="reel-action-icon">
             <svg viewBox="0 0 24 24"><path d="M21 12 C21 16 16.5 19 12 19 C10.8 19 9.7 18.85 8.7 18.55 L4 20 L5.5 16 C4 14.85 3 13.5 3 12 C3 8 7.5 5 12 5 C16.5 5 21 8 21 12 Z"/></svg>
           </span>
-          <span class="reel-action-label">${(typeof nbCommentairesPost === "function") ? nbCommentairesPost(post) : ((post.comments || []).length)}</span>
+          <span class="reel-action-label">Répondre</span>
         </button>
         <button class="reel-action-btn" onclick="shareReel('${escapeJsArg(post.id)}')" aria-label="Partager">
           <span class="reel-action-icon">
@@ -3712,7 +3685,6 @@ function openReels(pinnedId) {
 
   // Lance la lecture du premier item visible et observe les changements de visibilité
   setupReelsObserver();
-  _brancherDoubleToucherBobines();
   _brancherSuivreBobines();
   // Auto-focus sur le premier reel
   list.scrollTop = 0;
@@ -3842,48 +3814,6 @@ function basculerLectureBobine(conteneur, ev) {
     try { vid.pause(); } catch (e) {}
     videoPubliqueBouton(vid, true);
   }
-}
-
-// DOUBLE TOUCHER = J'AIME (2026-11-27, façon Instagram) — jamais un « je n'aime
-// plus » : seul le cœur de la colonne retire un j'aime. Branché UNE fois sur la
-// liste (son contenu est réécrit à chaque ouverture), en phase de CAPTURE : le
-// `onclick` du conteneur vidéo arrête la propagation, un écouteur ordinaire ne
-// verrait jamais ces touchers. Les deux touchers basculent chacun lecture/pause
-// (le second annule le premier) : la vidéo continue, seul le j'aime reste.
-function _brancherDoubleToucherBobines() {
-  const liste = document.getElementById("reelsList");
-  if (!liste || liste._doubleToucher) return;
-  liste._doubleToucher = true;
-  let dernier = { t: 0, id: null };
-  liste.addEventListener("click", function (e) {
-    const cible = e.target && e.target.closest ? e.target : null;
-    const item = cible ? cible.closest(".reel-item") : null;
-    const id = item ? item.getAttribute("data-post-id") : null;
-    const zone = item ? item.querySelector(".reel-media-container") : null;
-    // La surface de la bobine ; un bouton ou un sticker posé dessus garde son propre toucher.
-    const surSurface = !!(zone && zone.contains(cible) && !cible.closest("button, a, .story-sticker"));
-    // ⚠️ Le PREMIER toucher met la vidéo en pause, ce qui fait paraître « ▶ Lire »
-    // au centre — sous le doigt du second. Il compte donc comme second toucher
-    // (et relance la lecture, comme il se doit) ; seul, il n'arme rien.
-    const surLire = !!cible && !!cible.closest("[data-video-public-play]");
-    const maintenant = Date.now();
-    const second = !!id && dernier.id === id && maintenant - dernier.t <= 320;
-    if (!second || !(surSurface || surLire)) {
-      dernier = surSurface && id ? { t: maintenant, id: id } : { t: 0, id: null };
-      return;
-    }
-    dernier = { t: 0, id: null };
-    // Même autorité que `likePost` : une copie serveur « aimée » compte, sinon le
-    // double toucher RETIRAIT un j'aime posé depuis un autre appareil.
-    const aimee = function () {
-      const p = (typeof findPostAnywhere === "function") ? findPostAnywhere(id) : null;
-      if (p && typeof postAimeParMoi === "function") return postAimeParMoi(p);
-      return (state.user.likedPosts || []).indexOf(id) > -1;
-    };
-    if (!aimee()) toggleReelLike(id, item.querySelector("[data-reellike]"));
-    // Le cœur n'éclot que si la bobine est VRAIMENT aimée (un visiteur est renvoyé à l'inscription).
-    if (aimee() && zone && typeof _heartBurst === "function") _heartBurst(zone);
-  }, true);
 }
 
 // Fine barre de progression au bas d'une bobine vidéo (façon Instagram) : le
@@ -4053,29 +3983,6 @@ function maybePromptPause() {
   }
 }
 
-// Like d'une bobine — DÉLÈGUE au like canonique des posts (`likePost`) : une
-// bobine EST un post (is_reel). Avant, cette fonction ne faisait que basculer une
-// classe CSS et un Set en mémoire : aucun compteur, rien de persisté (perdu au
-// rechargement), rien envoyé à Supabase, et l'auteur n'était jamais notifié — le
-// même contenu apparaissait « aimé » dans les Bobines et « non aimé » dans le fil.
-function toggleReelLike(postId, btn) {
-  // Mode invité (première visite) : cette action engage le compte. Le gate
-  // EXPLIQUE l'action puis propose la création de compte ; il ne rejoue jamais
-  // l'action après coup. Rend `true` — donc inerte — hors mode invité.
-  if (window.requireAuthentication && !requireAuthentication("aimer")) return;
-  if (typeof likePost === "function") likePost(postId, true, null);
-  var post = (typeof findPostAnywhere === "function") ? findPostAnywhere(postId) : null;
-  var liked = (state.user.likedPosts || []).indexOf(postId) > -1;
-  // reelsState.liked reste alimenté : d'autres écrans du viewer le consultent.
-  if (liked) reelsState.liked.add(postId); else reelsState.liked.delete(postId);
-  document.querySelectorAll('[data-reellike="' + postId + '"]').forEach(function (el) {
-    el.classList.toggle("liked", liked);
-    var lab = el.querySelector(".reel-action-label");
-    if (lab) lab.textContent = (post && post.likes) || 0;
-  });
-  if (liked && typeof _likePop === "function") _likePop(btn);
-}
-
 function openReelComments(postId) {
   // Afficher le panel de commentaires en bas style Instagram
   const panel = document.getElementById("reelCommentsPanel");
@@ -4090,6 +3997,7 @@ function openReelComments(postId) {
 
     // Stocker le postId courant
     window.currentReelCommentPostId = postId;
+    _poserAmorcesCommentaire(document.getElementById("reelCommentInput"), findPostAnywhere(postId));
     // Charger les commentaires : d'abord ce qu'on a (aperçus, locaux), puis la
     // première page serveur — le fil ne porte plus que DEUX aperçus (2026-09-21).
     loadReelComments(postId);
@@ -4100,6 +4008,7 @@ function openReelComments(postId) {
 
     // Focus sur l'input
     setTimeout(() => {
+      if (!panel.classList.contains("open") || window.currentReelCommentPostId !== postId) return;
       const input = document.getElementById("reelCommentInput");
       if (input) {
         input.focus();
@@ -4168,8 +4077,7 @@ function loadReelComments(postId) {
     commentsList.innerHTML = `
       <div class="reel-comments-empty">
         <div style="font-size:32px;margin-bottom:8px;">💬</div>
-        <div>Aucun commentaire pour le moment</div>
-        <div style="font-size:12px;opacity:0.7;margin-top:4px;">Sois le premier à commenter!</div>
+        <div>Une question ou un conseil à partager ?</div>
       </div>
     `;
     return;
@@ -4183,13 +4091,9 @@ function loadReelComments(postId) {
     // d'il y a six mois — s'affichaient « Maintenant ».
     const _ts = c.createdAt || c.timestamp || c.at;
     const timeStr = _ts ? fmtTime(_ts) : "Maintenant";
-    const likesCount = c.likes || 0;
-    const isLiked = (c.likedBy || []).includes(state.user?.id || "me");
-    // Ce panneau liste les réactions emoji d'un commentaire et les COMPTE dans
-    // « N réponses » : celle d'un compte BLOQUÉ n'y entre pas, même règle que la
-    // pastille du fil (`_reponsesComptees`, app-04). Les réponses texte et les
-    // GIF sont des réponses, pas des réactions : ce filtre n'y touche pas.
-    const replies = (typeof _reponsesComptees === "function") ? _reponsesComptees(c.replies) : (c.replies || []);
+    // Les anciennes réactions rapides ne sont pas des réponses écrites.
+    const replies = ((typeof _reponsesComptees === "function") ? _reponsesComptees(c.replies) : (c.replies || []))
+      .filter(r => r && r.type !== "emoji_reaction");
 
     let commentHTML = `
       <div class="reel-comment-item">
@@ -4201,9 +4105,8 @@ function loadReelComments(postId) {
           </div>
           <div class="reel-comment-text">${_texteApercuCommentaire(c.text || c.content || "")}</div>
           <div class="reel-comment-footer">
-            <button type="button" class="reel-comment-like ${isLiked ? 'liked' : ''}" aria-pressed="${isLiked ? 'true' : 'false'}" aria-label="J'aime ce commentaire — ${likesCount}" onclick="likeReelComment('${escapeJsArg(postId)}', ${idx})">${coeurCommentaire(isLiked, likesCount)} ${likesCount}</button>
             <button type="button" class="reel-comment-reply" aria-label="Répondre à ${escapeHtml(commenter.name)}" onclick="replyToReelCommentBox('${escapeJsArg(postId)}', ${idx}, '${escapeJsArg(commenter.name)}')">💬 Répondre</button>
-            ${replies.length > 0 ? `<span class="reel-comment-reply-count" onclick="toggleReelCommentReplies(${idx})">${replies.length} réponse${replies.length > 1 ? 's' : ''}</span>` : ''}
+            ${replies.length > 0 ? `<button type="button" class="reel-comment-reply-count" aria-expanded="true" aria-controls="reel-replies-${idx}" onclick="toggleReelCommentReplies(${idx}, this)">Masquer les réponses</button>` : ''}
           </div>
         </div>
       </div>
@@ -4216,14 +4119,7 @@ function loadReelComments(postId) {
       `;
       replies.forEach(r => {
         const replyAuthor = userById(r.authorId) || { name: r.authorName || "?", profileEmoji: "👤", avatar: "#64748b" };
-        if (r.type === "emoji_reaction") {
-          commentHTML += `
-            <div class="reel-reply-item">
-              <span class="reel-reply-author" onclick="openUserProfile('${escapeJsArg(r.authorId)}')">${escapeHtml(replyAuthor.name)}</span>
-              <span style="font-size:18px;margin-left:6px;letter-spacing:1px;">${escapeHtml(r.text || "")}</span>
-            </div>
-          `;
-        } else if (r.type === "gif_reaction") {
+        if (r.type === "gif_reaction") {
           commentHTML += `
             <div class="reel-reply-item">
               <span class="reel-reply-author" onclick="openUserProfile('${escapeJsArg(r.authorId)}')">${escapeHtml(replyAuthor.name)}</span>
@@ -4252,6 +4148,7 @@ function loadReelComments(postId) {
 function autoResizeReelCommentInput() {
   const input = document.getElementById("reelCommentInput");
   if (!input) return;
+  _syncComposerSendState(input);
   input.style.height = "auto";
   input.style.height = Math.min(input.scrollHeight, 100) + "px";
 }
@@ -4296,7 +4193,7 @@ function submitReelComment() {
   // l'action après coup. Rend `true` — donc inerte — hors mode invité.
   if (window.requireAuthentication && !requireAuthentication("commenter")) return;
   const input = document.getElementById("reelCommentInput");
-  if (!input || !window.currentReelCommentPostId) return;
+  if (!input || !window.currentReelCommentPostId || _amorceSeule(input)) return;
 
   const text = input.value.trim();
   if (!text) {
@@ -4350,8 +4247,6 @@ function submitReelComment() {
       authorName: newReply.authorName,
       text: text,
       createdAt: Date.now(),
-      likes: 0,
-      likedBy: [],
       replies: []
     };
     // En TÊTE, comme `submitComment` (app-04) : la liste vit récent → ancien
@@ -4370,46 +4265,9 @@ function submitReelComment() {
 
   input.value = "";
   input.style.height = "auto";
+  _syncComposerSendState(input);
   window.replyingToCommentIdx = null;
   window.replyingToPostId = null;
-  loadReelComments(postId);
-}
-
-function likeReelComment(postId, commentIdx) {
-  // Mode invité (première visite) : cette action engage le compte. Le gate
-  // EXPLIQUE l'action puis propose la création de compte ; il ne rejoue jamais
-  // l'action après coup. Rend `true` — donc inerte — hors mode invité.
-  if (window.requireAuthentication && !requireAuthentication("aimer")) return;
-  const reel = findPostAnywhere(postId);
-  if (!reel || !reel.comments || !reel.comments[commentIdx]) return;
-
-  const comment = reel.comments[commentIdx];
-  // MY_UID en priorité (comme likeComment/likeCommentNode) : avec state.user.id
-  // ou "me", le même compte était vu comme DEUX personnes différentes selon la
-  // surface → un like posé ici restait « non aimé » ailleurs, et re-liker depuis
-  // le fil ajoutait une seconde entrée (compteur doublé).
-  const userId = (typeof MY_UID !== "undefined" && MY_UID) ? MY_UID : (state.user?.id || "me");
-
-  if (!comment.likedBy) comment.likedBy = [];
-  if (!comment.likes) comment.likes = 0;
-
-  const idx = comment.likedBy.indexOf(userId);
-  if (idx > -1) {
-    comment.likedBy.splice(idx, 1);
-    comment.likes = Math.max(0, comment.likes - 1);
-    if (typeof supaCommentRemoveLike === "function") supaCommentRemoveLike(comment.id);
-  } else {
-    comment.likedBy.push(userId);
-    comment.likes++;
-    // Sync cross-compte : sans elle, le like restait dans ce seul navigateur.
-    const ecrit = (typeof supaCommentInteract === "function") ? supaCommentInteract(comment.id, postId, "like", "") : false;
-    // Au verdict de l'écriture (SRV-02 : la base exige le j'aime réel).
-    if (comment.authorId && comment.authorId !== userId && comment.fromSupabase && typeof notifierApresEcriture === "function") {
-      notifierApresEcriture(ecrit, comment.authorId, "like", postId, "a aimé ton commentaire");
-    }
-  }
-
-  saveState();
   loadReelComments(postId);
 }
 
@@ -4426,19 +4284,17 @@ function replyToReelCommentBox(postId, commentIdx, authorName) {
   }
 }
 
-function toggleReelCommentReplies(commentIdx) {
+function toggleReelCommentReplies(commentIdx, bouton) {
   const repliesDiv = document.getElementById(`reel-replies-${commentIdx}`);
   if (repliesDiv) {
-    repliesDiv.style.display = repliesDiv.style.display === "none" ? "block" : "none";
+    const visible = repliesDiv.style.display === "none";
+    repliesDiv.style.display = visible ? "" : "none";
+    if (bouton) {
+      bouton.setAttribute("aria-expanded", String(visible));
+      bouton.textContent = visible ? "Masquer les réponses" : "Voir les réponses";
+    }
   }
 }
-
-// LOT-14 (audit UX/UI du 2026-11-10, BOB-C18) — RETIRÉ : la rangée de réactions
-// de bobine (masquée, `reactToReel`) et la réaction « 😊 » / GIF à un commentaire
-// de bobine (`showQuickEmojiForReelComment`, sélecteurs emoji et GIF,
-// `addEmojiReactionToReelComment`, `addGifReactionToReelComment`). Elles
-// n'écrivaient que dans l'état local : une réaction que personne d'autre ne
-// voyait jamais, et qui disparaissait au rechargement. J'aime et Répondre restent.
 
 function shareReel(postId) {
   openReelShareModal(postId);
@@ -4519,7 +4375,6 @@ async function shareReelInFeed(postId) {
     // sa jumelle, le portait déjà.
     createdAt: Date.now(),
     timestamp: Date.now(),
-    likes: 0,
     comments: [],
     passion: passionDeRepartage(reel.passion),   // cf. `sharePostInFeed` (app-03)
     // ⚠️ Le repli était `"chill"` — une valeur que le Studio ne propose plus
@@ -4602,7 +4457,6 @@ const VLIVE_VIDEO_QUALITY = {
   height: { ideal: 720, max: 720 },
   frameRate: { ideal: 30, max: 30 },
 };
-const VLIVE_REACTIONS = ["❤️", "🔥", "👏", "😂", "😮"];  // palette réactions live (IG/TikTok-style)
 const VLIVE_CHATLOG_MAX = 25;         // messages rejoués aux arrivants tardifs
 // ── Scaling GRATUIT par relais P2P (arbre de profondeur 1) ──
 // Sans serveur média (SFU) on ne peut PAS atteindre l'échelle Twitch. Mais on
@@ -4610,7 +4464,7 @@ const VLIVE_CHATLOG_MAX = 25;         // messages rejoués aux arrivants tardifs
 // DIRECTS : chaque spectateur direct « prêt » sert jusqu'à VLIVE_FANOUT enfants.
 // Capacité ≈ VLIVE_MAX_VIEWERS × (1 + VLIVE_FANOUT). Le chemin direct (host↔
 // spectateur) est INCHANGÉ ; le relais n'utilise que des events dédiés (r*) →
-// aucune régression sur le cas courant. Le chat/réactions/présence passent par
+// aucune régression sur le cas courant. Le chat et la présence passent par
 // le broadcast du canal (touchent tout le monde) : seule la VIDÉO est relayée.
 const VLIVE_FANOUT = 3;               // enfants servis par spectateur-relais
 const VLIVE_RELAY_BR = 1200000;       // débit vidéo d'un relais (uplink spectateur)
@@ -5010,8 +4864,6 @@ function _vliveBindHost(chan) {
     } catch (e) {}
   });
   chan.on("broadcast", { event: "chat" }, (msg) => { _vliveChatMsg(msg.payload); });
-  chan.on("broadcast", { event: "react" }, (msg) => { _vliveSpawnReaction((msg.payload || {}).emoji); });
-  chan.on("broadcast", { event: "heart" }, () => { _vliveSpawnReaction("❤️"); });
 }
 
 // Ouvre (ou ré-ouvre) la connexion vers UN spectateur et lui envoie l'offre.
@@ -5284,8 +5136,6 @@ function _vliveBindViewer(chan) {
     toast("Ce live est complet 😅"); leaveVideoLive();
   });
   chan.on("broadcast", { event: "chat" }, (msg) => { _vliveChatMsg(msg.payload); });
-  chan.on("broadcast", { event: "react" }, (msg) => { _vliveSpawnReaction((msg.payload || {}).emoji); });
-  chan.on("broadcast", { event: "heart" }, () => { _vliveSpawnReaction("❤️"); });
   chan.on("broadcast", { event: "sys" }, (msg) => { if (_vliveDeLHote(msg.payload)) _vliveSysMsg((msg.payload || {}).text); });
   chan.on("broadcast", { event: "pause" }, (msg) => { if (_vliveDeLHote(msg.payload)) _vliveShowPaused(!!(msg.payload || {}).on, false); });
   // Rejeu de l'historique du chat à l'arrivée (envoyé par le host, ciblé).
@@ -5505,7 +5355,7 @@ function _vliveShowEnded(text) {
   setTimeout(() => { if (window._vliveView) leaveVideoLive(); supaRefreshVideoLives(); }, 1800);
 }
 
-// ═══════════════ COMMUN (chat, cœurs, compteur, UI) ═══════════════
+// ═══════════════ COMMUN (chat, compteur, UI) ═══════════════
 function _vliveUpdateViewers() {
   const chan = _vliveChan();
   const el = document.getElementById("vliveViewers");
@@ -5564,33 +5414,6 @@ function _vliveSendChat() {
   _vliveChatMsg(Object.assign({ from: MY_UID }, payload));
 }
 window._vliveSendChat = _vliveSendChat;
-
-// Réaction (une des emotes de VLIVE_REACTIONS) : diffuse + anime localement.
-function _vliveReact(emoji) {
-  const now = Date.now();
-  if (window._vliveLastReact && now - window._vliveLastReact < 250) return; // anti-spam
-  window._vliveLastReact = now;
-  const e = VLIVE_REACTIONS.indexOf(emoji) >= 0 ? emoji : "❤️";
-  _vliveSend("react", { emoji: e });
-  _vliveSpawnReaction(e);
-}
-window._vliveReact = _vliveReact;
-
-// Compat rétro : double-tap / anciens clients → cœur.
-function _vliveHeart() { _vliveReact("❤️"); }
-window._vliveHeart = _vliveHeart;
-
-function _vliveSpawnReaction(emoji) {
-  const layer = document.getElementById("vliveHearts");
-  if (!layer) return;
-  const el = document.createElement("div");
-  el.className = "vlive-heart";
-  el.textContent = (emoji && String(emoji).slice(0, 4)) || "❤️";
-  el.style.left = (55 + Math.random() * 35) + "%";
-  el.style.setProperty("--vlx", (Math.random() * 40 - 20) + "px");
-  layer.appendChild(el);
-  setTimeout(() => { try { layer.removeChild(el); } catch (e) {} }, 2600);
-}
 
 let _vliveTimerInt = null;
 function _vliveStartTimer(startMs) {
@@ -5757,16 +5580,12 @@ function _vliveRenderUI(mode, row) {
   const iFollow = !isHost && authorId && (typeof etatSuivi === "function" ? etatSuivi(authorId) !== "aucun" : (state.user && (state.user.following || []).includes(authorId)));
   const canFollow = !isHost && authorId && authorId !== MY_UID;
 
-  const reactionRail = VLIVE_REACTIONS.map(e =>
-    '<button class="vlive-react-btn" onclick="_vliveReact(\'' + escapeJsArg(e) + '\')" aria-label="Réagir ' + escapeHtml(e) + '">' + escapeHtml(e) + '</button>'
-  ).join("");
-
   el.innerHTML =
     '<video id="vliveVideo" class="vlive-video' + (isHost ? " mirror" : "") + '" autoplay playsinline' + (isHost ? " muted" : "") +
-      (isHost ? "" : ' ondblclick="_vliveHeart()"') + '></video>' +
+      '></video>' +
     '<div class="vlive-topbar">' +
       '<span class="vlive-badge">🔴 EN DIRECT</span>' +
-      '<span class="vlive-chip" id="vliveViewers">👁 0</span>' +
+      (isHost ? '<span class="vlive-chip" id="vliveViewers">👁 0</span>' : "") +
       '<span class="vlive-chip" id="vliveTimer">00:00</span>' +
       '<span class="vlive-name">' + escapeHtml(name) + '</span>' +
       // ⚠️ CINQUIÈME SURFACE, et c'est celle qui rouvrait le défaut au PREMIER
@@ -5787,11 +5606,9 @@ function _vliveRenderUI(mode, row) {
     '<div class="vlive-paused" id="vlivePaused" style="display:none;">⏸<span>Le live est en pause</span>' +
       (isHost ? '<button class="vlive-resume-btn" onclick="toggleVlivePause()" aria-label="Reprendre le live">▶ Reprendre le live</button>' : "") +
     '</div>' +
-    '<div class="vlive-hearts" id="vliveHearts"></div>' +
     '<button id="vliveUnmuteBtn" class="vlive-unmute" style="display:none;" onclick="_vliveUnmute()">🔊 Activer le son</button>' +
     '<div class="vlive-bottom">' +
       '<div class="vlive-chat-list" id="vliveChatList" aria-live="polite"></div>' +
-      (isHost ? "" : '<div class="vlive-react-rail">' + reactionRail + '</div>') +
       '<div class="vlive-chat-bar">' +
         '<input id="vliveChatInput" placeholder="Commenter…" maxlength="200" autocomplete="off"' +
           ' onkeydown="if(event.key===&quot;Enter&quot;){_vliveSendChat();}"/>' +
@@ -5800,7 +5617,7 @@ function _vliveRenderUI(mode, row) {
           ? '<button class="vlive-bar-btn" id="vlivePauseBtn" onclick="toggleVlivePause(this)" aria-label="Mettre en pause">⏸</button>' +
             '<button class="vlive-bar-btn" id="vliveMicBtn" onclick="toggleVliveMic(this)" aria-label="Couper le micro" aria-pressed="false">🎙</button>' +
             '<button class="vlive-bar-btn" onclick="flipVliveCamera()" aria-label="Changer de caméra">🔄</button>'
-          : '<button class="vlive-bar-btn heart" onclick="_vliveHeart()" aria-label="Envoyer un cœur">❤️</button>') +
+          : "") +
       '</div>' +
     '</div>';
   el.classList.add("active");

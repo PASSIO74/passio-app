@@ -141,10 +141,12 @@ test.describe("R25 — ajouts et notifications poussés sur user:<moi>", () => {
       window.toast = (texte) => { window.__toasts.push(texte); };
       // La charge EXACTE de `diffuser_notification` (même forme qu'au banc SQL) :
       // `record` colonne par colonne, et l'`id` de message que `realtime.send` ajoute.
-      const ligne = { id: "n_like_rt_1", user_id: MY_UID, kind: "like", from_id: "u_lea", ref_id: "post_9",
-        content: "Léa <b>aime</b> ta publication", seen: false, created_at: "2026-11-03T10:00:00.123456" };
+      const ligne = { id: "n_comment_rt_1", user_id: MY_UID, kind: "comment", from_id: "u_lea", ref_id: "post_9",
+        content: "Léa <b>commente</b> ta publication", seen: false, created_at: "2026-11-03T10:00:00.123456" };
       const message = (rec) => ({ type: "broadcast", event: "notifications:INSERT",
         payload: { "table": "notifications", "operation": "INSERT", "record": rec, "id": "9f2c7d0e-0000-4000-8000-000000000001" } });
+      recevoir(message({ ...ligne, id: "n_like", kind: "like" }));
+      recevoir(message({ ...ligne, id: "n_reaction", kind: "reaction" }));
       recevoir(message(ligne));
       recevoir(message(ligne)); // rejeu : aucune seconde entrée, aucun second toast
       recevoir(message({ ...ligne, id: "n_pour_un_autre", user_id: autre }));
@@ -153,7 +155,7 @@ test.describe("R25 — ajouts et notifications poussés sur user:<moi>", () => {
       recevoir(message({ ...ligne, id: "n_bloque", from_id: "u_bloque", content: "Je reviens" }));
       // Une apostrophe échappée par l'émetteur : le toast la montre en clair.
       recevoir(message({ ...ligne, id: "n_apostrophe", from_id: "u_equipe", content: "L&#39;équipe t&#39;a invité" }));
-      const n = state.notifications.filter((x) => x.id === "n_like_rt_1");
+      const n = state.notifications.filter((x) => x.id === "n_comment_rt_1");
       return { n: n.length, unread: n[0] && n[0].unread, kind: n[0] && n[0].kind, de: n[0] && n[0].fromId, cible: n[0] && n[0].refId,
                texte: n[0] && n[0].text, quand: n[0] && n[0].createdAt,
                garde: ["n_ancienne", "n_locale"].map((id) => state.notifications.some((x) => x.id === id)),
@@ -161,17 +163,17 @@ test.describe("R25 — ajouts et notifications poussés sur user:<moi>", () => {
                autre: state.notifications.some((x) => x.id === "n_pour_un_autre"), toasts: window.__toasts };
     }, { autre: AUTRE_COMPTE });
     expect(r.n).toBe(1);
-    expect([r.unread, r.kind, r.de, r.cible]).toEqual([true, "like", "u_lea", "post_9"]);
+    expect([r.unread, r.kind, r.de, r.cible]).toEqual([true, "comment", "u_lea", "post_9"]);
     // Le point de passage UNIQUE (`mergeSupaNotifs`) neutralise le texte d'autrui :
     // le nouveau transport n'a pas de chemin de côté.
-    expect(r.texte).toBe("Léa &lt;b&gt;aime&lt;/b&gt; ta publication");
+    expect(r.texte).toBe("Léa &lt;b&gt;commente&lt;/b&gt; ta publication");
     expect(r.quand).toBe(Date.parse("2026-11-03T10:00:00.123Z")); // `timestamp` sans fuseau = UTC (supaTs)
     expect(r.autre, "un canal est un transport : la garde `user_id === MY_UID` reste").toBe(false);
     expect(r.garde, "la cloche garde ce qu'elle avait : distante ET locale").toEqual([true, true]);
     expect(r.bloque, "un émetteur bloqué n'entre pas dans la cloche").toBe(false);
     // `toast()` écrit en `textContent` : du texte BRUT, ni « &lt;b&gt; » ni « &#39; »,
     // et rien pour l'émetteur bloqué.
-    expect(r.toasts).toEqual(["Léa aime ta publication", "L'équipe t'a invité"]);
+    expect(r.toasts).toEqual(["Léa commente ta publication", "L'équipe t'a invité"]);
   });
 
   test("④ un ajout poussé fait apparaître la conversation, sans message fantôme ; celui d'un autre compte est ignoré", async ({ page }) => {

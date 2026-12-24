@@ -94,7 +94,7 @@ test.describe("le robot visiteur", () => {
     // Et il a fini là où un visiteur finit : dans le fil, sans fenêtre ouverte.
     expect(await page.locator("#screen-feed.active").count()).toBe(1);
     expect(await page.locator("#modalBackdrop.active").count()).toBe(0);
-    // LECTURE SEULE, mesurée des deux côtés : l'état de l'appareil (deux « J'aime » touchés, aucun
+    // LECTURE SEULE, mesurée des deux côtés : l'état de l'appareil (deux « Répondre » touchés, aucun
     // enregistré ; pas de compte, personne de suivi) et le réseau (aucune écriture vers la base).
     const traces = await page.evaluate(() => ({ aimes: (state.user.likedPosts || []).length, compte: state.onboarded === true, suivis: (state.user.following || []).length }));
     expect(traces).toEqual({ aimes: 0, compte: false, suivis: 0 });
@@ -139,9 +139,9 @@ test.describe("le robot visiteur", () => {
     expect(r.verdict.ok).toBe(false);
   });
 
-  test("④ un geste INERTE — « J'aime » ne répond plus : « inscription » échoue sur le geste, sans erreur de code", async ({ page, baseURL }) => {
+  test("④ un geste INERTE — « Répondre » ne répond plus : « inscription » échoue sur le geste, sans erreur de code", async ({ page, baseURL }) => {
     await sansDonneesDistantes(page);
-    await saboter(page, "likePost", () => function () {});
+    await saboter(page, "openComments", () => function () {});
     const r = await jouer(page, baseURL, { delais: COURTS });
     expect(causes(r)).toEqual(["inscription"]);
     expect(r.parId.inscription.motif).toBe("inerte");
@@ -280,16 +280,16 @@ test.describe("le robot visiteur", () => {
     expect(autresOk(r, ["rencontrer"])).toEqual([]);
   });
 
-  test("⑮ « J'aime » répond une fois, puis plus : la porte du compte ne se rouvre pas — « inscription » échoue sur le SECOND geste", async ({ page, baseURL }) => {
+  test("⑮ « Répondre » répond une fois, puis plus : la porte du compte ne se rouvre pas — « inscription » échoue sur le SECOND geste", async ({ page, baseURL }) => {
     await sansDonneesDistantes(page);
-    await saboter(page, "likePost", (vrai) => {
+    await saboter(page, "openComments", (vrai) => {
       let appels = 0;
       return function () { return ++appels >= 2 ? undefined : vrai.apply(this, arguments); };
     });
     const r = await jouer(page, baseURL, { delais: COURTS });
     expect(causes(r)).toEqual(["inscription"]);
     expect(r.parId.inscription.motif).toBe("inerte");
-    expect(r.parId.inscription.detail).toContain("second « J'aime » sans compte");
+    expect(r.parId.inscription.detail).toContain("second « Répondre » sans compte");
     expect(r.mesures.erreursPage).toBe(0);
     expect(autresOk(r, ["inscription"])).toEqual([]);
   });

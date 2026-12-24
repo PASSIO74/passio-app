@@ -26,7 +26,7 @@ async function demarrer(page) {
   await page.waitForFunction(() => window._supaInitTerminee === true || !window._supaReal, null, { timeout: 15000 }).catch(() => {});
   await page.evaluate((moi) => {
     stopFeedRefreshLoop();
-    stopPostLikeRefresh();
+
     MY_UID = moi; window.MY_UID = moi;
     window._supaReal = true;
     window._lecturesGroupeesIndispo = {};
@@ -127,50 +127,43 @@ test("réactions : plus de 300 cibles → la lecture d'avant, aucune cible perdu
   expect(r.nb).toBe(301);
 });
 
-test("stories : activité, commentaires et compte en un appel chacun, rendu inchangé", async ({ page }) => {
+test("stories : activité et commentaires en un appel chacun, aucune popularité", async ({ page }) => {
   await demarrer(page);
   const r = await page.evaluate(async ({ moi, autre }) => {
     __repondreRpc = (fn) => {
       if (fn === "story_activite") return { data: { vues: [{ user_id: autre, seen_at: "2026-11-22T09:00:00+00:00" }, { user_id: moi, seen_at: "2026-11-22T09:01:00+00:00" }], jaime: [autre] }, error: null };
       if (fn === "story_commentaires_lire") return { data: [{ id: "k1", author_id: autre, content: "bravo", created_at: "2026-11-22T12:00:00+00:00" }], error: null };
-      if (fn === "story_nb_commentaires") return { data: 7, error: null };
       return { data: null, error: { code: "PGRST202" } };
     };
     const a = await supaStoryActivite("S1");
     const c = await supaStoryCommentaires("S1");
-    const n = await supaStoryNbCommentaires("S1");
-    return { a: { vues: a.vues.map((v) => v.userId), jaime: a.jaime, at: typeof a.vues[0].at }, c: c.liste.map((x) => [x.id, x.authorId, x.text]), n,
+    return { a: { vues: a.vues.map((v) => v.userId), jaime: a.jaime, at: typeof a.vues[0].at }, c: c.liste.map((x) => [x.id, x.authorId, x.text]),
       rpc: __rpc.map((x) => x.fn + ":" + JSON.stringify(x.args)), tables: __lectures.map((q) => q.table) };
   }, { moi: MOI, autre: AUTRE });
-  expect(r.rpc).toEqual(['story_activite:{"_story_id":"S1"}', 'story_commentaires_lire:{"_story_id":"S1","_limite":300}', 'story_nb_commentaires:{"_story_id":"S1"}']);
+  expect(r.rpc).toEqual(['story_activite:{"_story_id":"S1"}', 'story_commentaires_lire:{"_story_id":"S1","_limite":300}']);
   expect(r.tables, "aucune lecture des tables de stories").toEqual([]);
-  expect(r.a).toEqual({ vues: [AUTRE], jaime: [AUTRE], at: "number" });
+  expect(r.a).toEqual({ vues: [AUTRE], jaime: undefined, at: "number" });
   expect(r.c).toEqual([["k1", AUTRE, "bravo"]]);
-  expect(r.n).toBe(7);
 });
 
 test("stories : fonction absente → lecture d'avant ; erreur passagère → échec sans lecture de table", async ({ page }) => {
   await demarrer(page);
   const absente = await page.evaluate(async (autre) => {
     __repondreRpc = () => ({ data: null, error: { code: "PGRST202", message: "Could not find the function" }, status: 404 });
-    __repondre = (req) => req.table === "story_comments" && req.options && req.options.count
-      ? { data: null, error: null, count: 4 }
-      : { data: [{ user_id: autre, seen_at: "2026-11-22T09:00:00+00:00", id: "k1", author_id: autre, content: "x", created_at: "2026-11-22T12:00:00+00:00" }], error: null };
-    const a = await supaStoryActivite("S1"), c = await supaStoryCommentaires("S1"), n = await supaStoryNbCommentaires("S1");
-    return { a: a.jaime, c: c.liste.length, n, tables: __lectures.map((q) => q.table) };
+    __repondre = () => ({ data: [{ user_id: autre, seen_at: "2026-11-22T09:00:00+00:00", id: "k1", author_id: autre, content: "x", created_at: "2026-11-22T12:00:00+00:00" }], error: null });
+    const a = await supaStoryActivite("S1"), c = await supaStoryCommentaires("S1");
+    return { a: a.vues.map((v) => v.userId), c: c.liste.length, tables: __lectures.map((q) => q.table) };
   }, AUTRE);
-  expect(absente.tables).toEqual(["story_views", "story_likes", "story_comments", "story_comments"]);
+  expect(absente.tables).toEqual(["story_views", "story_comments"]);
   expect(absente.a).toEqual([AUTRE]);
   expect(absente.c).toBe(1);
-  expect(absente.n).toBe(4);
   const passagere = await page.evaluate(async () => {
     _lecturesGroupeesIndispo = {}; __lectures = [];
     __repondreRpc = () => ({ data: null, error: { message: "Service Unavailable" }, status: 503 });
-    const a = await supaStoryActivite("S1"), c = await supaStoryCommentaires("S1"), n = await supaStoryNbCommentaires("S1");
-    return { a, c, n, tables: __lectures.map((q) => q.table) };
+    const a = await supaStoryActivite("S1"), c = await supaStoryCommentaires("S1");
+    return { a, c, tables: __lectures.map((q) => q.table) };
   });
   expect(passagere.a).toEqual({ erreur: true });
   expect(passagere.c).toEqual({ erreur: true });
-  expect(passagere.n).toBeNull();
   expect(passagere.tables, "aucune lecture de table en pleine charge").toEqual([]);
 });

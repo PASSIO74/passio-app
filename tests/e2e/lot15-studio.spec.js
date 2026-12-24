@@ -54,8 +54,8 @@ test("② CRE-C05 : le texte du Studio survit au rechargement et se propose", as
   await page.locator('#postMoodRow [data-postmood="irl"]').click();
   await bandeau.getByRole("button", { name: "Reprendre", exact: true }).click();
   await expect(page.locator("#postText")).toHaveValue("Mon brouillon de luthier");
-  await expect(page.locator('#postMoodRow [aria-pressed="true"]')).toHaveText("Conseils");
-  await expect(page.locator("#postText")).toHaveAttribute("placeholder", /Mon astuce/);
+  await expect(page.locator('#postMoodRow [aria-pressed="true"]')).toHaveText("Demander conseil");
+  await expect(page.locator("#postText")).toHaveAttribute("placeholder", /par quoi commencer/);
   await expect(bandeau).toHaveCount(0);
   await page.evaluate(() => { document.getElementById("postText").value = ""; proposerBrouillonStudio(); });
   await page.locator("#studioBrouillon button", { hasText: "Effacer" }).click();
@@ -77,7 +77,7 @@ test("③ CRE-C06 / C07 / C15 : envies 44 px dans l'ordre du Fil, plus de zone d
     PassioUIV2.closeCreateSheet();
     return out;
   });
-  expect(r.ordre).toEqual(["Expériences", "Conseils", "À faire ensemble", "Sans étiquette"]);
+  expect(r.ordre).toEqual(["Échanger", "Demander conseil", "Se retrouver", "Partage libre"]);
   expect(r.hauteur).toBeGreaterThanOrEqual(44);
   expect(r.zone, "la zone d'envoi sombre est retirée sous UI-6").toBe("none");
   expect(r.sousTitre).toContain("Texte, photo ou vidéo");

@@ -299,19 +299,14 @@ async function supaReport(targetType, targetId, reason) {
 }
 
 // ---- STORIES : VUES SYNCHRONISÉES (cross-appareil) ----
-// ═══ J'AIME, « VU PAR », COMMENTAIRES D'UNE STORY (2026-11-14) ═════════════
-// Tables `story_likes` / `story_comments` et la policy « Vu par » de
-// `story_views` : migration_story_interactions_2026-11-14.sql. Tant qu'elle
-// n'est pas appliquée, la base répond 42P01 / PGRST205 : `_storyIxDispo`
-// passe à faux et la visionneuse garde son repli (j'aime et réactions en
-// message direct). Seules les stories RÉELLES (`fromSupabase`) d'un COMPTE en
-// ont : une story d'exemple n'a pas de ligne en base.
+// Vues privées et commentaires publics des stories des membres.
+// Si les commentaires sont indisponibles, seule la messagerie reste proposée.
 var _storyIxDispo = null; // null = inconnu, true = tables présentes, false = absentes
 function _storyIxAbsente(err) {
   if (!err) return false;
   var code = String(err.code || "");
   var m = String(err.message || "");
-  return code === "42P01" || code === "PGRST205" || /story_(likes|comments)/.test(m) && /does not exist|schema cache|introuvable/i.test(m);
+  return code === "42P01" || code === "PGRST205" || /story_comments/.test(m) && /does not exist|schema cache|introuvable/i.test(m);
 }
 function _storyIxNoter(res) {
   if (res && res.error && _storyIxAbsente(res.error)) { _storyIxDispo = false; return false; }
@@ -323,28 +318,7 @@ function storyIxPossible(s) {
     && !!window._supaReal && typeof supa !== "undefined" && !!supa
     && typeof _compteAuthReel === "function" && _compteAuthReel();
 }
-// J'aime : l'INTENTION locale part telle quelle (jamais re-déduite d'une
-// lecture). Rend { ok, absente }.
-async function supaStoryAimer(storyId, aime) {
-  try {
-    var r = aime
-      ? await supa.from("story_likes").upsert({ story_id: String(storyId), user_id: MY_UID }, { onConflict: "story_id,user_id", ignoreDuplicates: true })
-      : await supa.from("story_likes").delete().eq("story_id", String(storyId)).eq("user_id", MY_UID);
-    if (!_storyIxNoter(r)) return { ok: false, absente: true };
-    if (r.error) { try { diagLog("story_like_refus " + String(r.error.code || "")); } catch (_) {} return { ok: false }; }
-    return { ok: true };
-  } catch (e) { return { ok: false }; }
-}
-// Mes j'aime parmi une liste de stories (pour peindre le cœur).
-async function supaStoryMesJaime(ids) {
-  try {
-    if (!ids || !ids.length) return [];
-    var r = await supa.from("story_likes").select("story_id").eq("user_id", MY_UID).in("story_id", ids.map(String));
-    if (!_storyIxNoter(r) || r.error) return null;
-    return (r.data || []).map(function (x) { return x.story_id; });
-  } catch (e) { return null; }
-}
-// Activité de MA story : qui l'a vue, qui l'a aimée.
+// Activité privée de ma story, sans conserver les anciens j'aime.
 async function supaStoryActivite(storyId) {
   try {
     var id = String(storyId);
@@ -354,16 +328,13 @@ async function supaStoryActivite(storyId) {
       if (g.error || !g.data || typeof g.data !== "object") return { erreur: true };
       return {
         vues: (Array.isArray(g.data.vues) ? g.data.vues : []).filter(function (v) { return v && v.user_id !== MY_UID; }).map(function (v) { return { userId: v.user_id, at: supaTs(v.seen_at) }; }),
-        jaime: (Array.isArray(g.data.jaime) ? g.data.jaime : []).filter(function (u) { return typeof u === "string"; }),
       };
     }
     var rv = await supa.from("story_views").select("user_id, seen_at").eq("story_id", id).order("seen_at", { ascending: false }).limit(500);
-    var rl = await supa.from("story_likes").select("user_id").eq("story_id", id).limit(1000);
-    if (!_storyIxNoter(rl)) return { absente: true };
-    if (rv.error || rl.error) return { erreur: true };
+    if (!_storyIxNoter(rv)) return { absente: true };
+    if (rv.error) return { erreur: true };
     return {
       vues: (rv.data || []).filter(function (v) { return v.user_id !== MY_UID; }).map(function (v) { return { userId: v.user_id, at: supaTs(v.seen_at) }; }),
-      jaime: (rl.data || []).map(function (l) { return l.user_id; }),
     };
   } catch (e) { return { erreur: true }; }
 }
@@ -376,16 +347,6 @@ async function supaStoryCommentaires(storyId) {
     if (r.error) return { erreur: true };
     return { liste: (r.data || []).map(function (c) { return { id: c.id, authorId: c.author_id, text: c.content || "", at: supaTs(c.created_at) }; }) };
   } catch (e) { return { erreur: true }; }
-}
-async function supaStoryNbCommentaires(storyId) {
-  try {
-    // D14-01 (2026-11-22) : un compte en un appel, sans contrôle de visibilité par ligne comptée.
-    var g = await _lectureGroupee("story_nb_commentaires", { _story_id: String(storyId) });
-    if (g) return (!g.error && typeof g.data === "number") ? g.data : null;
-    var r = await supa.from("story_comments").select("id", { count: "exact", head: true }).eq("story_id", String(storyId));
-    if (!_storyIxNoter(r) || r.error) return null;
-    return typeof r.count === "number" ? r.count : null;
-  } catch (e) { return null; }
 }
 async function supaStoryCommenter(storyId, texte) {
   try {

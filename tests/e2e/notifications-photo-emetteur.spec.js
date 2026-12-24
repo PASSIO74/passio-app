@@ -17,7 +17,7 @@ test("une notification d'une personne montre sa photo ; un rappel garde son emoj
     state.seed.users.push({ id: "u_hostile", name: "Hostile", avatar: "#000",
       photoUrl: "https://x.test/a.jpg') ;background:url(x);\" onmouseover=\"window.__XSS_AV=true" });
     state.notifications = [
-      { id: "n1", kind: "like", fromId: "u_photo", text: "Léa Test a aimé ton post", emoji: "❤️", createdAt: Date.now(), unread: true },
+      { id: "n1", kind: "comment", fromId: "u_photo", text: "Léa Test a commenté ton post", emoji: "💬", createdAt: Date.now(), unread: true },
       { id: "n2", kind: "local", fromId: "me", text: "Rappel : activité", emoji: "⏰", createdAt: Date.now() - 1000, unread: false },
       { id: "n3", kind: "comment", fromId: "u_hostile", text: "Hostile a commenté", emoji: "💬", createdAt: Date.now() - 2000, unread: false },
     ];
@@ -36,13 +36,13 @@ test("une notification d'une personne montre sa photo ; un rappel garde son emoj
     };
     const hostile = rows[2] && rows[2].querySelector(".notif-avatar .avatar");
     if (hostile) hostile.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
-    return { n: rows.length, like: lire(rows[0]), rappel: lire(rows[1]), hostile: lire(rows[2]),
+    return { n: rows.length, commentaire: lire(rows[0]), rappel: lire(rows[1]), hostile: lire(rows[2]),
       attrs: hostile ? hostile.getAttributeNames() : [], xss: window.__XSS_AV };
   });
   expect(r.n).toBe(3);
-  expect(r.like.avatar).toBe(true);
-  expect(r.like.fond).toContain("exemple.test/a.jpg");
-  expect(r.like.pastille).toBe("❤️");
+  expect(r.commentaire.avatar).toBe(true);
+  expect(r.commentaire.fond).toContain("exemple.test/a.jpg");
+  expect(r.commentaire.pastille).toBe("💬");
   expect(r.rappel.avatar).toBe(false);
   expect(r.rappel.tuile).toBe("⏰");
   expect(r.hostile.avatar).toBe(true);
