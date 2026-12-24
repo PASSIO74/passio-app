@@ -29,7 +29,11 @@ test.describe("Profil visité — options dans le menu ⋯", () => {
     await bootOnboarded(page);
     await ouvrirProfilVisite(page);
     const modale = page.locator(".modal.modal-fullscreen");
-    for (const mot of ["Partager", "Signaler", "Bloquer"]) {
+    // Seules les publications ont un bouton Partager visible. Les trois
+    // actions sur le profil restent dans le menu de la couverture.
+    await expect(modale.locator('.post-actions button[aria-label="Partager"]:visible').first()).toBeVisible();
+    await expect(modale.locator('button:visible:has-text("Partager"):not(.post-actions button[aria-label="Partager"])')).toHaveCount(0);
+    for (const mot of ["Signaler", "Bloquer"]) {
       await expect(modale.locator(`button:visible:has-text("${mot}")`)).toHaveCount(0);
     }
   });

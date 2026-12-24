@@ -304,7 +304,7 @@ test.describe("Les anciennes réactions ne sont jamais publiques", () => {
     await page.evaluate(() => closeReelComments());
   });
 
-  test("⑤ l'aperçu des commentaires d'une carte du fil ne compte pas la réaction d'un compte bloqué ; réponse texte et GIF restent comptés, comme dans la discussion", async ({ page }) => {
+  test("⑤ l’aperçu invite à lire les réponses, la discussion compte le texte et le GIF sans les réactions bloquées", async ({ page }) => {
     await preparer(page);
     await ouvrirDiscussion(page);
 
@@ -326,11 +326,11 @@ test.describe("Les anciennes réactions ne sont jamais publiques", () => {
       document.body.appendChild(div);
       return __carte("[data-cmt-bloque-carte]");
     });
-    expect(carte.reponses).toBe("▼ 2 réponses");
+    expect(carte.reponses).toBe("▼ Voir les réponses");
     expect(carte.pastille).toBeNull();
   });
 
-  test("⑥ bloquer ou débloquer un compte qui n'est qu'un réacteur repeint le fil : pastille de la publication et aperçu des commentaires suivent", async ({ page }) => {
+  test("⑥ bloquer ou débloquer un ancien réacteur laisse l’aperçu sans pastille ni compteur", async ({ page }) => {
     await preparer(page);
     await ouvrirDiscussion(page);
     const avant = await page.evaluate((alice) => {
@@ -341,7 +341,7 @@ test.describe("Les anciennes réactions ne sont jamais publiques", () => {
       renderFeed();
       return __carte("#feedList");
     }, ALICE);
-    expect(avant).toEqual({ pastille: null, reponses: "▼ 2 réponses" });
+    expect(avant).toEqual({ pastille: null, reponses: "▼ Voir les réponses" });
 
     // Les vrais gestes de modération : ils écrivent l'état puis appellent `renderFeed()`.
     const debloques = await page.evaluate(async ([mal, mal2]) => {
