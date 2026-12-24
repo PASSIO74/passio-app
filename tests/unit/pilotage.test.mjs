@@ -1195,6 +1195,8 @@ import { palierCroissance, PALIERS_CROISSANCE } from "../../supabase/functions/_
 test("㊵ paliers : le bon palier, montré la semaine du franchissement sans compter comme un problème, rien sur un total illisible", () => {
   assert.equal(palierCroissance(14).nom, "Lancement");
   assert.equal(palierCroissance(850, 40).seuil, 300);
+  assert.doesNotMatch(palierCroissance(300).geste, /lancer la structure|micro-entreprise/i);
+  assert.match(palierCroissance(300).geste, /marque PASSIO/);
   assert.equal(palierCroissance(850, 40).suivant.seuil, 1000);
   assert.equal(palierCroissance(1000, 0).seuil, 1000, "le seuil lui-même est atteint");
   assert.equal(palierCroissance(1040, 60).franchiCetteSemaine, true, "980 il y a 7 j → franchi cette semaine");

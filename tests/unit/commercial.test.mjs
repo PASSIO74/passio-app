@@ -7,6 +7,8 @@
 // ═══════════════════════════════════════════════════════════════════════════
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { resolve } from "node:path";
+import { chargerTextes } from "../../scripts/generer-pages-publiques.js";
 import * as C from "../../supabase/functions/_shared/commercial.js";
 import * as P from "../../supabase/functions/_shared/pilotage.js";
 
@@ -70,7 +72,7 @@ test("le message porte tout : présentation, intérêt, vidéo, lien suivi, Link
   assert.ok(m.texte.includes(REGLAGES.lien_linkedin));
   assert.ok(m.texte.includes(PROSPECT.accroche));
   assert.ok(m.texte.includes(des));
-  assert.match(m.texte, /Benjamin LADAME\n\nFondateur de PASSIO/);
+  assert.match(m.texte, /Benjamin LADAME EI\n\nFondateur de PASSIO/);
   assert.deepEqual(C.contenuComplet(m, REGLAGES, PROSPECT, des, video), []);
   assert.ok(m.html.includes(`<a href="${C.echapper(des)}">`));
   // Aucune donnée de la fiche n'entre en HTML sans échappement.
@@ -81,6 +83,49 @@ test("le message porte tout : présentation, intérêt, vidéo, lien suivi, Link
   assert.match(sansPj.texte, /vidéo de présentation est à voir ici : https:\/\/passio-app\.netlify\.app\/presentation\//);
   const rien = C.composer(PROSPECT, REGLAGES, { desinscription: des, video: { jointe: false, lien: null } });
   assert.deepEqual(C.contenuComplet(rien, REGLAGES, PROSPECT, des, { jointe: false, lien: null }), ["vidéo"]);
+});
+
+test("les deux formats livrés à Brevo et Resend identifient PASSIO, y compris en relance", () => {
+  const desinscription = "https://passio.example/stop";
+  const video = { jointe: false, lien: REGLAGES.lien_video };
+  for (const piste of ["acquisition", "investisseur"]) {
+    const prospect = { ...PROSPECT, piste };
+    for (const relance of [false, true]) {
+      const m = C.composer(prospect, REGLAGES, { desinscription, video, relance });
+      assert.deepEqual(C.contenuComplet(m, REGLAGES, prospect, desinscription, video), []);
+      for (const fournisseur of ["brevo", "resend"]) {
+        const { corps } = C.charge(fournisseur, REGLAGES, prospect, { ...m, desinscription }, video);
+        const formats = fournisseur === "brevo" ? [corps.textContent, corps.htmlContent] : [corps.text, corps.html];
+        for (const contenu of formats) {
+          assert.match(contenu, /Benjamin LADAME EI/);
+          assert.match(contenu, /SIRET 791 951 718 00026/);
+          assert.match(contenu, /791 951 718 RCS Annecy/);
+          assert.ok(contenu.includes(desinscription));
+        }
+      }
+    }
+  }
+});
+
+test("un numéro manquant dans un seul format bloque le message, même si le texte le cite ailleurs", () => {
+  const des = "https://passio.example/stop";
+  const video = { jointe: true };
+  const m = C.composer(PROSPECT, REGLAGES, { desinscription: des, video });
+  for (const format of ["texte", "html"]) {
+    for (const numero of ["791 951 718 00026", "791 951 718 RCS Annecy"]) {
+      const incomplet = { ...m, [format]: numero + " " + m[format].replace(numero, "") };
+      assert.deepEqual(C.contenuComplet(incomplet, REGLAGES, PROSPECT, des, video), ["signature"]);
+    }
+  }
+  assert.deepEqual(C.contenuComplet({ ...m, html: "" }, REGLAGES, PROSPECT, des, video), ["signature"]);
+});
+
+test("la signature commerciale reprend les identifiants des mentions publiques de l'entrepreneur", (t) => {
+  const { PASSIO_EDITEUR } = chargerTextes(resolve(import.meta.dirname, "../.."));
+  if (!PASSIO_EDITEUR.entrepreneur) return t.skip("Mentions de l'entrepreneur absentes avant la PR #1430");
+  assert.equal(PASSIO_EDITEUR.regime, "entrepreneur");
+  const { siret, rcs } = PASSIO_EDITEUR.entrepreneur;
+  assert.ok(C.SIGNATURE.includes(`SIRET ${siret} — ${rcs}`));
 });
 
 test("créateur, investisseur, relance : l'angle change, jamais une promesse inventée", async () => {

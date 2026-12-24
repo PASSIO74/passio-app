@@ -41,7 +41,17 @@ export function egaliteConstante(a, b) {
 export const MONTEE = [15, 30, 50, 75, 100];          // envois/jour, semaine 1 → 5 (puis le plafond)
 export const PASSAGE_MINUTES = 15;
 export const ACQ_RE = /^[a-z0-9_-]{1,32}$/;
-export const SIGNATURE = ["Benjamin LADAME", "Fondateur de PASSIO"];
+// La fonction est déployée séparément de l'application. Le test commercial
+// compare ces identifiants à ceux des mentions légales de l'entrepreneur.
+export const SIGNATURE = Object.freeze([
+  "Benjamin LADAME EI",
+  "Fondateur de PASSIO",
+  "SIRET 791 951 718 00026 — 791 951 718 RCS Annecy",
+]);
+const SIGNATURE_TEXTE = SIGNATURE.join("\n\n");
+const SIGNATURE_HTML = SIGNATURE.map((ligne, i) =>
+  i === 0 ? `<strong>${echapper(ligne)}</strong>` : echapper(ligne)
+).join("<br>");
 
 // ─── Temps (Europe/Paris) ──────────────────────────────────────────────────
 export function heureParis(date) {
@@ -208,12 +218,12 @@ export function composer(prospect, reglages, { desinscription, video, relance = 
   const fin = "Au plaisir d'échanger avec vous.";
   const mention = `Vous recevez ce message car l'adresse ${prospect.email} est publiée comme contact professionnel${prospect.source_url ? ` (${prospect.source_url})` : ""}. Pour ne plus recevoir de message de PASSIO : ${desinscription}`;
 
-  const texte = [...p, "", ...liens.map(([l, u]) => `${l} : ${u}`), "", fin, "", ...SIGNATURE, "", "—", mention].join("\n\n").replace(/\n{3,}/g, "\n\n");
+  const texte = [...p, "", ...liens.map(([l, u]) => `${l} : ${u}`), "", fin, "", SIGNATURE_TEXTE, "", "—", mention].join("\n\n").replace(/\n{3,}/g, "\n\n");
   const lienHtml = (u) => `<a href="${echapper(u)}">${echapper(u)}</a>`;
   const html = `<!doctype html><html lang="fr"><body style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.55;color:#1f2937;max-width:600px">`
     + p.map((x) => `<p>${echapper(x).replace(/(https:\/\/[^\s<]+)/g, (u) => `<a href="${u}">${u}</a>`)}</p>`).join("")
     + liens.map(([l, u]) => `<p><strong>${echapper(l)} :</strong> ${lienHtml(u)}</p>`).join("")
-    + `<p>${echapper(fin)}</p><p><strong>${SIGNATURE[0]}</strong><br>${SIGNATURE[1]}</p>`
+    + `<p>${echapper(fin)}</p><p>${SIGNATURE_HTML}</p>`
     + `<hr style="border:none;border-top:1px solid #e5e7eb;margin-top:28px"><p style="font-size:12px;color:#6b7280">${echapper(mention).replace(echapper(desinscription), `<a href="${echapper(desinscription)}">${echapper(desinscription)}</a>`)}</p>`
     + `</body></html>`;
   return { objet, texte, html };
@@ -225,7 +235,7 @@ export function contenuComplet(message, reglages, prospect, desinscription, vide
   if (!message.texte.includes(lienApp(reglages, prospect))) manque.push("lien de l'application");
   if (!message.texte.includes(reglages.lien_linkedin)) manque.push("lien LinkedIn");
   if (!message.texte.includes(desinscription)) manque.push("désinscription");
-  if (!message.texte.includes(SIGNATURE[0]) || !message.texte.includes(SIGNATURE[1])) manque.push("signature");
+  if (!message.texte.includes(SIGNATURE_TEXTE) || !message.html?.includes(SIGNATURE_HTML)) manque.push("signature");
   if (!video.jointe && !(video.lien && message.texte.includes(video.lien))) manque.push("vidéo");
   return manque;
 }
