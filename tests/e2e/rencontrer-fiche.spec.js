@@ -497,7 +497,7 @@ test.describe("Rencontrer — carte et fiche d'activité", () => {
       await page.evaluate(() => { state.user.likedEvents = []; saveState(); });   // l'autre appareil n'a rien dit à celui-ci
       await charger(page);
       await page.evaluate(() => openEventDetails("evt_fic_18"));
-      await expect(page.locator("#eventDetailContent")).toContainText("Aimée ailleurs");
+      await expect(page.locator("#eventDetailPage")).toContainText("Aimée ailleurs");
       await expect(page.locator("[data-evlike], [data-evchipholder]")).toHaveCount(0);
       const ecrits = srv.journal.filter((r) => r.m !== "GET");
       expect(srv.journal.filter((r) => r.table === "event_reactions")).toHaveLength(0);

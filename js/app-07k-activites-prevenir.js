@@ -67,7 +67,8 @@ function proposerInvitationActivite(ev, studio, contacts, discussion) {
   // Accès explicite au brouillon de l’auteur, sans envoi ni inscription.
   // Une activité privée ne se diffuse jamais dans une discussion publique.
   if (discussion && discussion.auteur === MY_UID && !activiteEstPrivee(ev)
-      && LIEN_COURT_ID_RE.test(ev.id) && !postSupprime(discussion.id)) {
+      && LIEN_COURT_ID_RE.test(ev.id) && !postSupprime(discussion.id)
+      && findPostAnywhere(discussion.id)?.authorId === MY_UID) {
     const partager = document.createElement("button");
     partager.type = "button";
     partager.className = "btn " + (actionStudio ? "ghost" : "primary") + " block";

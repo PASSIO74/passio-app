@@ -122,7 +122,7 @@ test("depuis une discussion à plusieurs, la sortie du post À faire ensemble es
   await page.evaluate(() => { state.userPosts[0].authorId = "autre"; openComments("p_ensemble"); });
   await expect(page.locator("#sortieDiscussion")).toHaveText("Voir la sortie");
   await page.locator("#sortieDiscussion").click();
-  await expect(page.locator("#eventDetailContent")).toContainText("Répétition");
+  await expect(page.locator("#eventDetailPage")).toContainText("Répétition");
 });
 
 test("une question peut mener à une sortie, avec un commentaire préparé sur demande seulement", async ({ page }) => {
@@ -174,6 +174,7 @@ test("aucun partage public suggéré pour une sortie privée ou une discussion d
   await expect(page.locator("#sortieDiscussion")).toBeHidden();
   await page.evaluate(() => {
     closeModal();
+    state.userPosts[0].authorId = MY_UID;
     proposerInvitationActivite({ id: "evt_prive", visibilite: "privee", title: "Sortie privée", date: Date.now() },
       null, false, { id: "p_lu", auteur: MY_UID });
   });
