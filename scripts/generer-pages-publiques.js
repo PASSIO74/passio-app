@@ -5,8 +5,8 @@
 // dans des fenêtres : aucun n'avait d'adresse qu'on puisse donner à un store.
 //
 // ⚠️ UNE SEULE SOURCE : js/legal-textes.js. Ce script l'EXÉCUTE et recopie ce
-// que ses fonctions rendent ; il ne réécrit aucun texte légal. Les deux pages
-// d'aide (suppression, aide) ne disent rien que ces textes ne disent déjà, et
+// que ses fonctions rendent ; il ne réécrit aucun texte légal. Les pages
+// d'aide (suppression, aide, protection des mineurs) ne disent rien que ces textes ne disent déjà, et
 // renvoient à la politique pour les durées, jamais recopiées ici.
 // Pages STATIQUES, sans script : lisibles par un robot de store comme par une
 // personne. Écrites par le build (étape 11), donc présentes dans dist/ en local.
@@ -39,6 +39,7 @@ const PAGES = [
   { dossier: "mentions-legales", titre: "Mentions légales" },
   { dossier: "suppression-compte", titre: "Supprimer son compte PASSIO" },
   { dossier: "aide", titre: "Aide et contact" },
+  { dossier: "protection-des-mineurs", titre: "Protection des mineurs" },
 ];
 
 function gabarit(page, corps) {
@@ -110,6 +111,33 @@ function corpsAide(t) {
 <p><a href="/conditions/">Conditions générales d’utilisation</a> · <a href="/confidentialite/">Politique de confidentialité</a> · <a href="/mentions-legales/">Mentions légales</a></p>`;
 }
 
+// Exigée par Google Play pour toute app « Social », même réservée aux adultes :
+// une page publique qui interdit l'exploitation sexuelle des mineurs (CSAE), nomme
+// l'app et l'éditeur, et donne un contact. N'y promettre que ce que l'éditeur fait :
+// aucune détection automatique, aucun délai chiffré.
+function corpsProtectionMineurs(t) {
+  const mail = echapper(t.PASSIO_EDITEUR.email);
+  return `<p>PASSIO est réservé aux personnes majeures. PASSIO, édité par Benjamin LADAME, ne tolère aucune forme d’abus ni d’exploitation sexuelle d’un mineur.</p>
+<h2>Ce qui est interdit</h2>
+<ul>
+<li>Toute image, vidéo, tout texte ou son qui sexualise un mineur, y compris dessiné ou créé par une intelligence artificielle.</li>
+<li>Approcher un mineur à des fins sexuelles, lui demander des images intimes ou le faire chanter.</li>
+<li>Rechercher, échanger, vendre ou promouvoir ces contenus, ou orienter vers eux.</li>
+</ul>
+<h2>Comment signaler</h2>
+<ul>
+<li><strong>Dans l’application :</strong> menu « ⋯ » ou « Signaler » sur une publication, un commentaire, un message ou un profil.</li>
+<li><strong>Par e-mail :</strong> <a href="mailto:${mail}?subject=Protection%20des%20mineurs">${mail}</a>. N’envoie jamais l’image elle-même : indique où elle se trouve.</li>
+<li><strong>Aux autorités, en France :</strong> <a href="https://www.internet-signalement.gouv.fr/">internet-signalement.gouv.fr</a> (PHAROS). Enfant en danger : 119. Danger immédiat : 17 ou 112.</li>
+</ul>
+<h2>Ce que nous faisons</h2>
+<p>Dès que nous avons connaissance d’un tel contenu, nous le retirons, nous fermons le compte en cause et nous le signalons aux autorités compétentes, conformément à la loi. Un compte dont nous apprenons qu’il appartient à un mineur est supprimé.</p>
+<h2>Contact</h2>
+<p>Benjamin LADAME, éditeur de PASSIO : <a href="mailto:${mail}">${mail}</a>.</p>
+<h2 lang="en">Child safety standards (English summary)</h2>
+<p lang="en">PASSIO, published by Benjamin LADAME, is for adults only (18+) and prohibits child sexual abuse and exploitation (CSAE) in any form, including grooming, sextortion and child sexual abuse material (CSAM). Users can report content, messages and profiles in the app. Once we have actual knowledge of CSAM, we remove it, close the account and report it to the competent authorities. Contact: <a href="mailto:${mail}">${mail}</a>.</p>`;
+}
+
 function construire(racine) {
   const t = chargerTextes(racine);
   const corps = {
@@ -118,6 +146,7 @@ function construire(racine) {
     "mentions-legales": t.passioTexteMentionsLegales(),
     "suppression-compte": corpsSuppression(t),
     "aide": corpsAide(t),
+    "protection-des-mineurs": corpsProtectionMineurs(t),
   };
   return PAGES.map((p) => ({ dossier: p.dossier, html: gabarit(p, corps[p.dossier]) }));
 }

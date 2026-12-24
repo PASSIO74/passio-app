@@ -14,9 +14,9 @@ const racine = path.resolve(import.meta.dirname, "..", "..");
 const textes = chargerTextes(racine);
 const pages = Object.fromEntries(construire(racine).map((p) => [p.dossier, p.html]));
 
-test("① les cinq pages attendues par les stores existent", () => {
+test("① les six pages attendues par les stores existent", () => {
   assert.deepEqual(PAGES.map((p) => p.dossier),
-    ["confidentialite", "conditions", "mentions-legales", "suppression-compte", "aide"]);
+    ["confidentialite", "conditions", "mentions-legales", "suppression-compte", "aide", "protection-des-mineurs"]);
 });
 
 test("② chaque texte légal est celui de js/legal-textes.js, à l'octet près", () => {
@@ -31,6 +31,12 @@ test("③ la page de suppression donne les deux chemins et l'adresse de l'édite
   assert.ok(html.includes("mailto:" + textes.PASSIO_EDITEUR.email), "la demande sans l'application");
   assert.ok(html.includes('href="/confidentialite/"'), "les durées renvoient à la politique");
   assert.doesNotMatch(html.replace(/sous un mois/g, ""), /\d+\s*(jours|mois)/, "aucune durée de conservation recopiée");
+});
+
+test("③ bis la page de protection des mineurs dit ce que Google Play exige : l'interdit, l'app, le contact, le signalement", () => {
+  const html = pages["protection-des-mineurs"];
+  for (const attendu of ["CSAE", "CSAM", "PASSIO", "Benjamin LADAME", "Signaler", "internet-signalement.gouv.fr"]) assert.ok(html.includes(attendu), attendu);
+  assert.ok(html.includes("mailto:" + textes.PASSIO_EDITEUR.email));
 });
 
 test("④ pages statiques : aucun script, une langue, un titre, des liens entre elles", () => {
