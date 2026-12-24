@@ -348,7 +348,7 @@ function openAbout() {
     </div>\
     <div style="font-size:13px;color:var(--text);line-height:1.6;margin-bottom:14px;">Le premier réseau social pensé pour tes passions. Crée, partage, rencontre — autour de ce qui t\'anime vraiment.</div>\
     <div style="font-size:11px;color:var(--muted);line-height:1.5;">\
-      ' + (_editeurParticulier() ? '' : _champEditeur("raisonSociale") + '<br>') + '\
+      ' + (_editeurParticulier() ? '' : _editeurNomPro() + '<br>') + '\
       ' + escapeHtml(PASSIO_EDITEUR.email) + '<br>\
       ' + escapeHtml(PASSIO_EDITEUR.site) + '<br><br>\
       Fondé avec ❤️ par des passionnés.\

@@ -307,6 +307,36 @@ test("⑧ bis régime « societe » : les huit champs redeviennent exigibles", a
   expect((texte.match(/\[à compléter\]/g) || []).length).toBe(vides);
 });
 
+test("⑧ ter régime « entrepreneur » : nom, SIRET, et un champ vide se voit", async ({ page }) => {
+  await ouvrirAuth(page);
+  const r = await page.evaluate(() => {
+    const lire = () => {
+      const d = document.createElement("div");
+      d.innerHTML = passioTexteMentionsLegales() + passioTexteCGU() + passioTextePolitique();
+      return d.textContent;
+    };
+    PASSIO_EDITEUR.regime = "entrepreneur";
+    Object.assign(PASSIO_EDITEUR.entrepreneur, { adresse: "", telephone: "", rcs: "" });
+    const vide = lire();
+    Object.assign(PASSIO_EDITEUR.entrepreneur, { adresse: "1 rue <b>Test</b>", telephone: "01 00 00 00 00", rcs: "Annecy 791 951 718" });
+    const plein = lire();
+    openAbout();
+    return { vide, plein, apropos: document.querySelector(".modal-backdrop.active .modal").innerText };
+  });
+  expect(r.vide).toContain("Benjamin Ladame, entrepreneur individuel");
+  expect(r.vide).toContain("791 951 718 00026");
+  expect(r.vide).toContain("immatriculation en cours");
+  expect((r.vide.match(/\[à compléter\]/g) || []).length).toBe(2);   // adresse, téléphone
+  // Rien d'une société, et plus rien du non-professionnel, dans les TROIS textes.
+  for (const t of [r.vide, r.plein]) {
+    expect(t).not.toMatch(/à titre non professionnel|conserve l’anonymat|capital social/i);
+  }
+  expect(r.plein).not.toContain("[à compléter]");
+  expect(r.plein).toContain("1 rue <b>Test</b>");                       // échappé
+  expect(r.plein).toContain("Annecy 791 951 718");
+  expect(r.apropos).toContain("Benjamin Ladame, entrepreneur individuel");
+});
+
 test("⑨ « À propos » lit la même source, il ne redit pas une identité à lui", async ({ page }) => {
   await ouvrirAuth(page);
   await page.evaluate(() => openAbout());
