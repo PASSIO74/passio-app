@@ -1824,8 +1824,8 @@ function _ciRetirerParCiAffiche(ids) {
   var cherches = new Set(ids || []), vus = {}, n = 0;
   if (!cherches.size) return false;
   try {
-    document.querySelectorAll("[data-postchip]").forEach(function (h) {
-      var pid = h.getAttribute("data-postchip");
+    document.querySelectorAll(".post[data-postid]").forEach(function (h) {
+      var pid = h.getAttribute("data-postid");
       if (!pid || vus[pid]) return;
       vus[pid] = 1;
       var ici = 0;
@@ -1938,7 +1938,7 @@ function _ciRattraper() {
 }
 document.addEventListener("visibilitychange", _ciRattraper);
 window.addEventListener("pageshow", _ciRattraper);
-// Les publications À L'ÉCRAN (une pastille `[data-postchip]` dans le DOM) dont
+// Les publications À L'ÉCRAN (une carte ou sa fiche dans le DOM) dont
 // une réaction d'un autre compte n'a pas encore son identifiant, tant que leurs
 // réactions connues tiennent sous la borne. Une publication qui la dépasse
 // seule n'est jamais demandée : son retrait attend le filet du fil, et rien ne
@@ -1946,9 +1946,9 @@ window.addEventListener("pageshow", _ciRattraper);
 function _ciPostsAVerifier() {
   var ids = [], attendues = 0;
   try {
-    document.querySelectorAll("[data-postchip]").forEach(function (h) {
+    document.querySelectorAll(".post[data-postid]").forEach(function (h) {
       if (ids.length >= CI_VERIF_POSTS_MAX) return;
-      var pid = h.getAttribute("data-postchip");
+      var pid = h.getAttribute("data-postid");
       if (!pid || ids.indexOf(pid) !== -1) return;
       var p = (typeof findPostAnywhere === "function") ? findPostAnywhere(pid) : null;
       if (!p || _ciEstExemple(p) || !Array.isArray(p.reactions) || !p.reactions.length) return;
