@@ -38,7 +38,9 @@ const bilanDe = (lignes, opts = {}) => bilanParcours(lignes, { maintenant: T0, .
 const parcoursDe = (b, id) => b.parcours.find((p) => p.id === id);
 
 test("① le registre est valide, versionné, et ses coupures sont dans la liste blanche", () => {
-  assert.equal(VERSION_CONTRATS, 1);
+  assert.equal(VERSION_CONTRATS, 2);
+  assert.equal(contratDe("like_post"), null);
+  assert.equal(contratDe("unlike_post"), null);
   assert.deepEqual(validerContrats(CONTRATS, COUPURES_AUTORISEES), []);
   assert.ok(contratsCritiques().includes("send_message") && contratsCritiques().includes("report_content"));
   assert.equal(contratDe("send_message").id, "send_message");
@@ -158,12 +160,12 @@ test("⑦ bis un compte qui rejoue cent faux succès ne fait pas passer une pann
 });
 
 test("⑧ pas d'état sain sans volume ; non observé n'est pas sain non plus", () => {
-  const peu = [...flux("like_post"), ...flux("like_post")];
-  const p = parcoursDe(bilanDe(peu), "like_post");
+  const peu = [...flux("cint"), ...flux("cint")];
+  const p = parcoursDe(bilanDe(peu), "cint");
   assert.equal(p.etat, "insuffisant");
   assert.equal(parcoursDe(bilanDe(peu), "send_message").etat, "non_observe");
-  const assez = Array.from({ length: SEUILS.minJuges }, () => flux("like_post")).flat();
-  assert.equal(parcoursDe(bilanDe(assez), "like_post").etat, "sain");
+  const assez = Array.from({ length: SEUILS.minJuges }, () => flux("cint")).flat();
+  assert.equal(parcoursDe(bilanDe(assez), "cint").etat, "sain");
   assert.deepEqual(raisonsVerdict(bilanDe(peu)), { rouge: [], orange: [] }, "l'insuffisant ne sonne pas");
 });
 
@@ -200,9 +202,9 @@ test("⑪ sondes et actions hors contrat sont comptées à part", () => {
 
 test("⑫ ordre des parcours à régler, couverture calculée", () => {
   const panne = [...Array.from({ length: 3 }, (_, i) => flux("send_message", { ok: false, rc: "42501", compte: "c" + i })).flat()];
-  const degrade = [...flux("like_post", { ok: false, compte: "a" }), ...flux("like_post", { ok: false, compte: "b" }), ...Array.from({ length: 6 }, () => flux("like_post")).flat()];
+  const degrade = [...flux("cint", { ok: false, compte: "a" }), ...flux("cint", { ok: false, compte: "b" }), ...Array.from({ length: 6 }, () => flux("cint")).flat()];
   const b = bilanDe([...degrade, ...panne]);
-  assert.deepEqual(parcoursARegler(b).map((p) => [p.id, p.etat]), [["send_message", "panne"], ["like_post", "degrade"]]);
+  assert.deepEqual(parcoursARegler(b).map((p) => [p.id, p.etat]), [["send_message", "panne"], ["cint", "degrade"]]);
   const cv = couverture(b);
   assert.equal(cv.sousContrat, Object.keys(CONTRATS).length);
   assert.equal(cv.recenses, Object.keys(CONTRATS).length + PARCOURS_NON_INSTRUMENTES.length);
@@ -286,12 +288,12 @@ test("⑱ codes FERMÉS : un mot choisi devient « autre » ; SQLSTATE, PostgRES
 
 test("⑲ la fonction lit `meta` à plat ; robots et émulations ne pèsent pas ; coupures réseau majoritaires = dégradé", () => {
   const aPlat = [
-    { event_id: "p1", correlation_id: "fl_plat01", action: "start", status: "ok", flow_action: "like_post", auth_uid: "u1", received_at: iso(T0 - 600e3), client_ts: iso(T0 - 600e3) },
+    { event_id: "p1", correlation_id: "fl_plat01", action: "start", status: "ok", flow_action: "cint", auth_uid: "u1", received_at: iso(T0 - 600e3), client_ts: iso(T0 - 600e3) },
     { event_id: "p2", correlation_id: "fl_plat01", action: "step", status: "error", step: "saved", rc: "42501", auth_uid: "u1", received_at: iso(T0 - 600e3), client_ts: iso(T0 - 600e3) },
   ];
-  assert.deepEqual(parcoursDe(bilanDe(aPlat), "like_post").codes, [{ code: "42501", n: 1 }]);
-  const robots = flux("like_post", { compte: "r1" }).map((l) => (l.action === "start" ? { ...l, meta: { ...l.meta, trafic: "robot" } } : l));
-  const pr = parcoursDe(bilanDe(robots), "like_post");
+  assert.deepEqual(parcoursDe(bilanDe(aPlat), "cint").codes, [{ code: "42501", n: 1 }]);
+  const robots = flux("cint", { compte: "r1" }).map((l) => (l.action === "start" ? { ...l, meta: { ...l.meta, trafic: "robot" } } : l));
+  const pr = parcoursDe(bilanDe(robots), "cint");
   assert.equal(pr.horsPublic, 1);
   assert.equal(pr.tentes, 0);
   const coupures = ["a", "b", "c"].flatMap((u) => flux("cint", { ok: false, rc: "reseau", compte: u }));

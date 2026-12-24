@@ -869,11 +869,9 @@ function trierFilChronologique(posts) {
 // à chaque ouverture, `buildSeed`), donc toujours fraîche : une publication
 // réelle d'avant-hier passait derrière une vingtaine d'exemples.
 //
-// L'ordre devient : TOUTES les publications réelles (serveur, les miennes, le
-// direct), en chronologique ; PUIS les exemples, en chronologique entre eux.
-// Les deux groupes gardent `trierFilChronologique` : rien ne réordonne À
-// L'INTÉRIEUR d'un groupe, donc la garantie du 2026-10-24 (« le plus récent en
-// haut ») tient toujours pour le réel.
+// Le fil affiche les publications réelles par groupes de six heures du plus
+// récent au plus ancien. Dans chaque groupe, le classement favorise les
+// échanges. Les exemples suivent, dans l’ordre chronologique.
 //
 // ⚠️ LE DISCRIMINANT EST `p._source === "seed"`, posé par `allFeedPosts` — le
 // même que l'étiquette « Exemple PASSIO » (`PassioFirstRun.etiquetteDemo`) et
@@ -1375,7 +1373,7 @@ function renderFeedExplorationFallback(list, absenceConfirmee) {
   });
 
   var aExplorer = [];
-  // Le réel d'abord, ici aussi (2026-11-01) : `ordonnerFil` = chronologique par groupe.
+  // Le réel d’abord, avec le même classement que dans le fil.
   try { aExplorer = ordonnerFil(candidats).slice(0, FEED_EXPLORATION_MAX); }
   catch (e) { aExplorer = candidats.slice(0, FEED_EXPLORATION_MAX); }
 
@@ -2511,16 +2509,8 @@ function renderFeed() {
   var emptyEl2 = $("#feedEmpty");
   if (emptyEl2) emptyEl2.style.display = "none";
 
-  // ✅ ORDRE CHRONOLOGIQUE STRICT : le plus récent en haut, TOUJOURS (2026-10-24).
-  // Demande de Benjamin après l'essai à trois comptes : « il faut mettre toujours
-  // les posts les plus récents en haut du feed ». Le classement par pertinence
-  // (`rankFeedPosts` / bonus d'envie) n'ordonne plus le fil : une publication
-  // neuve sortait derrière des publications plus anciennes mais plus engagées,
-  // jusqu'à disparaître des 20 cartes peintes. Les envies FILTRENT toujours
-  // (`_envieRetient`, plus haut) ; elles ne réordonnent plus rien.
-  //
-  // ✅ ET LE RÉEL D'ABORD (2026-11-01) : toutes les publications réelles, puis
-  // les exemples — chacun des deux groupes en chronologique (`ordonnerFil`).
+  // Les envies filtrent les cartes en amont. À âge voisin, le fil privilégie
+  // les premières réponses et les affinités. Les exemples restent à la fin.
   const sortedPosts = ordonnerFil(posts);
 
   const renderLimit = window._feedRenderLimit || 20;
