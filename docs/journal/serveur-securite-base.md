@@ -3042,3 +3042,5 @@ branche avec les jetons de deux vrais comptes, par `fonction-reelle.js` :
 **Imités** : le service push et l'API de l'assistant ; le reste du réseau est fermé. **Restent hors de ce
 filet** : `private-media` (sa fumée le sonde sur la copie), `pilotage` et `commercial` (appelées par
 l'horloge de la base et le pilote, bancs `*-chemins` seulement). Le moteur est Node, pas Deno.
+Chaque passage laisse sur la copie les compteurs `edge_ask-ai-global` et, une fois sur vingt, une note
+`push_envoye` sans accusé.

@@ -53,6 +53,8 @@ test("export, notifications, assistant : vraies fonctions, vraie base, deux vrai
     const ouvrir = async (prenom) => {
       const contexte = await browser.newContext({ baseURL: testInfo.project.use.baseURL });
       contextes.push(contexte);
+      // L'app pousse elle-même vers la fonction DÉPLOYÉE sur la copie : elle réserverait la notification à notre place.
+      await contexte.route(/\/functions\/v1\/notify-call(\?|$)/, (route) => route.abort());
       const page = await contexte.newPage();
       const uid = await signupUser(page, prenom);
       const vise = await page.evaluate(() => (typeof SUPABASE_URL === "string" ? SUPABASE_URL : null));
@@ -66,9 +68,11 @@ test("export, notifications, assistant : vraies fonctions, vraie base, deux vrai
     await nettoyer();
 
     const envoi = { default: { setVapidDetails() {}, sendNotification: async (abonnement, charge) => { pushes.push({ a: abonnement.endpoint, ...JSON.parse(charge) }); return { statusCode: 201 }; } } };
-    const exporter = await chargerFonctionReelle("export-account", { cfg, cible });
-    const notifier = await chargerFonctionReelle("notify-call", { cfg, cible, env: { VAPID_PUBLIC_KEY: "cle-publique-imitee", VAPID_PRIVATE_KEY: "cle-privee-imitee" }, modules: { "npm:web-push@3.6.7": envoi } });
-    const assister = await chargerFonctionReelle("ask-ai", { cfg, cible, env: { ASK_AI_ACTIF: "1", ANTHROPIC_API_KEY: "cle-imitee" } });
+    // ⚠️ Un seul `env` pour les trois : chaque chargement remplace `globalThis.Deno`, la dernière chargée décide.
+    const env = { VAPID_PUBLIC_KEY: "cle-publique-imitee", VAPID_PRIVATE_KEY: "cle-privee-imitee", ASK_AI_ACTIF: "1", ANTHROPIC_API_KEY: "cle-imitee" };
+    const exporter = await chargerFonctionReelle("export-account", { cfg, cible, env });
+    const notifier = await chargerFonctionReelle("notify-call", { cfg, cible, env, modules: { "npm:web-push@3.6.7": envoi } });
+    const assister = await chargerFonctionReelle("ask-ai", { cfg, cible, env });
     const appeler = async (fonction, qui, corps = {}) => {
       const r = await fonction(new Request("https://banc.local/", { method: "POST", headers: { "Content-Type": "application/json", ...(qui ? { Authorization: "Bearer " + qui.jeton } : {}) }, body: JSON.stringify(corps) }));
       return { statut: r.status, corps: await r.json(), entetes: r.headers };
@@ -87,8 +91,6 @@ test("export, notifications, assistant : vraies fonctions, vraie base, deux vrai
     const [ligne] = await base("GET", `notifications?user_id=eq.${lea.uid}&from_id=eq.${ben.uid}&select=*`);
     expect(ligne && ligne.kind, "la base a écrit la notification").toBe("follow");
     const nom = (await base("GET", `profiles?id=eq.${ben.uid}&select=username`))[0].username;
-    // L'app a pu la pousser elle-même vers la fonction DÉPLOYÉE sur la copie : on rend la ligne à réserver.
-    await base("PATCH", `notifications?id=eq.${encodeURIComponent(ligne.id)}`, { push_le: null });
     expect((await reveiller()).corps.sent).toBe(1);
     expect(pushes).toHaveLength(1);
     expect(pushes[0].text, "le texte vient du serveur").toBe(`${nom} a commencé à te suivre`);
@@ -114,6 +116,7 @@ test("export, notifications, assistant : vraies fonctions, vraie base, deux vrai
     const { tables, bilan } = dossier.corps;
     expect(tables.profiles.map((l) => l.id)).toEqual([ben.uid]);
     expect(tables.follows.map((l) => l.following_id)).toContain(lea.uid);
+    expect(tables.follows.every((l) => l.follower_id === ben.uid), "ses abonnements à lui seulement").toBe(true);
     expect(bilan.erreurs, "toutes les tables annoncées se lisent").toEqual([]);
     expect(bilan.instantane && bilan.instantane.snapshot, "un seul instantané").toBeTruthy();
 
