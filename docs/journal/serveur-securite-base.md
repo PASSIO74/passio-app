@@ -3051,7 +3051,7 @@ pilote, avec son avis à côté). La politique d'automatisation le dit en deux l
 messages privés, les stories, les profils, les ACTIVITÉS et leurs commentaires (une RÉPONSE, elle, est toujours
 lue, où qu'elle soit accrochée). Les activités sont la suite logique.
 
-La livraison a été relue QUATRE fois avant sa mise en ligne (`audit-passio` et `passio-red-team` à chaque passe).
+La livraison a été relue CINQ fois avant sa mise en ligne (`audit-passio` et `passio-red-team` à chaque passe).
 La première version passait tous ses bancs et avait trois trous que seuls des adversaires ont vus : les réponses
 n'étaient pas lues (la moitié des « commentaires » de l'app), une panne du modèle jetait les contenus en huit
 minutes sous un écran vert, et un seul compte pouvait éteindre l'agent pour la journée. La deuxième a trouvé
@@ -3063,7 +3063,15 @@ encadrées, une réponse « hors du fil », un texte écrit à l'envers), qu'un 
 parade de la troisième (reconstituer l'affichage d'un texte inversé : il y a d'autres marques que U+202E), montré
 que la carte du pilote pouvait être tout à fait aimable au-dessus d'un contenu masqué pour une menace (les 160
 premiers signes, jamais les mots posés sur l'image), que « la troisième fois » masquait un texte jamais lu, et que
-l'agent se disait « En service » quand la base refusait ses lectures. Ce qui suit est ce qu'il en reste.
+l'agent se disait « En service » quand la base refusait ses lectures. La cinquième a montré que la carte du
+pilote, refaite à la quatrième, ne montrait toujours pas ce qu'elle disait : l'écran la bornait à TROIS LIGNES
+(les trois quarts hors champ, « Extrait partiel » compris — et le banc comparait une chaîne, jamais ce qui se
+peint) ; entre deux seuils la fin d'un texte manquait sans que rien le dise ; des signes invisibles ou des émojis
+poussaient une menace hors de l'extrait ; une incrustation à l'envers n'était jamais retournée ; et « ouvre le
+contenu dans l'app » renvoyait vers un contenu masqué, que seul son auteur voit encore. Elle a aussi contourné
+« morcelé » avec deux signes invisibles, montré que l'agent repassait au vert ENTRE deux lots que la base
+refusait, et que la carte d'un signalement disait « rien à signaler pour lui » d'un contenu qu'il voulait masquer
+deux minutes plus tôt. Ce qui suit est ce qu'il en reste.
 
 - ⚠️ **ON NE TRIE PAS CE QUI « N'EST PAS UN TEXTE ».** Trois versions ont voulu épargner un appel : « l'adresse
   d'un GIF n'est rien à lire » (les commentaires de bobine l'affichent en TEXTE — `app-05` peint `escapeHtml(r.text)`
@@ -3103,7 +3111,9 @@ l'agent se disait « En service » quand la base refusait ses lectures. Ce qui s
   réponse jugés graves AVEC leur contexte sont relus SANS** — encore graves, ils sont masqués ; sinon ils remontent
   (`contexte`), et la carte du pilote MONTRE ce contexte. « Encore grave » veut dire : la relecture, à elle seule,
   aurait masqué (même liste, même seuil) — pas le mot « grave » dans un verdict qui se contredit. Le service ne
-  répond pas à la relecture : le contenu attend ; toute autre relecture manquée : il remonte tout de suite, avec ce
+  répond pas à la relecture : le contenu attend ; toute autre relecture manquée (refus, délai, réponse illisible) :
+  il remonte tout de suite sous SA raison — `relecture`, « il n'a pas pu le relire seul », jamais `contexte`, qui
+  dirait « relu, il n'est plus sûr » d'une relecture qui n'a pas eu lieu —, avec ce
   que le premier verdict a vu. Un appel de plus, pour les seuls verdicts qui allaient masquer.
 
 - ⚠️ **Un masque se tient sur TOUTES les lectures, pas seulement sur la table.** Les policies RESTRICTIVES
@@ -3189,7 +3199,17 @@ l'agent se disait « En service » quand la base refusait ses lectures. Ce qui s
   sûr sur un texte changé n'est pas consigné), et pas ceux auxquels le pilote a déjà répondu « rien ». Et un texte
   lu quatre fois dans l'heure, jugé sain une fois de plus, remonte (`instable`) : l'agent lit APRÈS la publication,
   toutes les deux minutes — qui réécrit son texte autour de chaque lecture montrerait sinon, entre-temps, un texte
-  que personne n'a lu. Puis les plafonds, sous
+  que personne n'a lu. **Et les lectures JETÉES d'affilée se comptent** (`moderation_file.jetes`) : un verdict sur
+  un texte changé pendant l'examen ne consigne rien — pas même un « grave » peu sûr ou lu en observation : c'est le
+  texte neuf qui sera jugé, deux minutes après —, donc la règle des quatre lectures ne voyait JAMAIS celui qui
+  réécrit son texte pendant chaque lecture (sain à l'instant où l'agent le prend, autre chose le reste du temps).
+  À la troisième lecture jetée de suite, il remonte lui aussi (`instable`) ; une réécriture ne remet pas ce compte
+  à zéro, une lecture qui aboutit le clôt. Ces deux remontées (`modifie`, `instable`) restent à l'écran tant que
+  le pilote n'a pas répondu : il suffisait sinon de laisser UNE lecture aboutir pour les faire disparaître.
+  L'empreinte, elle, ne s'en remet pas à la classe « ponctuation » pour les marques de sens d'écriture (elles sont
+  écartées en toutes lettres de ce qu'on retire) : sous la libc U+202E est une ponctuation, sous ICU non — la
+  règle tenait au fournisseur de locale, et le banc était rouge sous la libc sans que personne le joue ainsi.
+  Puis les plafonds, sous
   verrou (`pg_advisory_xact_lock`) : 10 masquages par heure et 40 par jour demandés, 20 et 100 au plus quoi que
   demande l'appelant. Au-delà, un masquage devient une remontée en tête de liste et le pilote est sonné ; **le
   plafond de l'HEURE rouvre** : la cible reste en file en REPRISE (`reprise`, vingt minutes), trois fois au plus.
@@ -3205,9 +3225,19 @@ l'agent se disait « En service » quand la base refusait ses lectures. Ce qui s
   LIRE : une clé affichée demain serait un angle mort. « https://… un texte », « 2026-01-01 un texte »,
   « M O R T », « 0612345678 » se lisent. Un `shared_data` que la base ne sait pas lire comme du JSON (un
   `\u0000`) mais que l'app affiche est lu TEL QUEL. Ce qui est enfoui sous plus de douze niveaux, dépasse 20 000
-  signes (début ET fin gardés) ou est MORCELÉ (quatre textes joints d'un ou deux signes « à lettre » : une lettre
-  par incrustation s'affiche d'après sa PLACE sur l'image, pas d'après son rang dans le tableau), la cible le DIT
-  (`tronque`) : elle n'est alors jamais classée « rien ». Les
+  signes (début ET fin gardés) ou est MORCELÉ, la cible le DIT (`tronque`) : elle n'est alors jamais classée
+  « rien ». **Morcelé** (`moderation_morceaux`) : quatre morceaux « à lettre » — d'un à TROIS signes sur l'image
+  (une syllabe), d'un ou deux ailleurs (un partage porte des prénoms et des villes de trois lettres) —, comptés en
+  signes VISIBLES : blancs, signes sans largeur, marques de sens et sélecteurs de variante sont retirés AVANT de
+  mesurer (« j » suivi de deux U+200B faisait trois signes, donc plus un morceau : c'est ainsi que la règle se
+  contournait). Un drapeau entier n'est pas un morceau ; « Oui », « Non », la licence d'une musique, posés par
+  l'app, ne comptent pas. **Et les incrustations sont lues dans l'ordre où elles S'AFFICHENT**
+  (`moderation_incrustations` : de haut en bas par bandes de huit points, puis de gauche à droite — pas dans
+  l'ordre du tableau, que l'auteur choisit) ; une place donnée autrement que par un nombre (l'app la convertit, la
+  base ne la range pas) fait dire `tronque`. **Une `moderation_cible` qui lève n'est pas mise en file — donc jamais
+  lue** (le déclencheur attrape tout pour ne pas retenir une publication) : aucune conversion de TEXTE en nombre
+  dans ces fonctions, et un CASE — jamais un « et », dont l'ordre d'évaluation n'est pas garanti — devant
+  `jsonb_array_elements`, qui lève sur ce qui n'est pas un tableau. Le banc joue toutes les formes. Les
   identifiants de compte (UUID) sont remplacés par `[id]` avant de partir — dans la base pour les textes joints,
   et dans le module pour TOUT ce qui part (texte, contexte, joints).
 - ⚠️ **Un masque sort aussi du journal de diffusion.** Un commentaire, une réponse sont DIFFUSÉS en direct à leur
@@ -3250,11 +3280,17 @@ l'agent se disait « En service » quand la base refusait ses lectures. Ce qui s
   font pas sonner dix fois. Mais refusée, une sonnerie de détresse ou de masquage reste EN ATTENTE et part au
   premier passage après la période : une fausse détresse ne rend pas muette la vraie, arrivée cinq minutes après.
   « Plafond » et « panne » décrivent un état : ils ne sonnent que tant qu'il dure, jamais en différé.
+- ⚠️ **Ce que l'agent n'a pas pu lire sûrement a SES places à l'écran.** « Ordre d'affichage changé », « pas lu en
+  entier », « réécrit sans cesse », « non jugé » s'obtiennent À COUP SÛR, sans tromper le modèle (une marque
+  invisible suffit) : rangés avec les doutes, vingt textes de ce genre sortaient un vrai doute de la liste. Quatre
+  classes dans `moderation_etat` — détresse (30 places), « voulait masquer » et remontées JUGÉES (10), puis « pas lu
+  sûrement » (10, après) — : aucune ne prend les places d'une autre.
 - ⚠️ **La liste du pilote ne se laisse pas enterrer.** `moderation_etat` range les remontées par classe (détresse,
   « voulait masquer », le reste), À TOUR DE RÔLE entre auteurs et la plus ANCIENNE d'abord, le rang pris AVANT
   toute borne : trente leurres plus récents d'un même compte n'ont qu'un tour comme les autres. Les totaux
   (`a_voir_total`, `masques_total`) disent ce qui attend derrière les lignes montrées.
-- ⚠️ **L'agent qui ne LIT plus est un problème, pas une information** (modèle injoignable, plafond du jour,
+- ⚠️ **L'agent qui ne LIT plus est un problème, pas une information** (modèle injoignable, plafond du jour, base
+  qui refuse ses lectures ou ses conclusions, lecture du fil réécrite sans la garde du masque,
   minuteur muet, état illisible) : sa ligne est en `prio` 1 — sinon le filet du voyant ajoutait « À vérifier » et
   un bouton qui relance la Sentinelle, laquelle n'y peut rien. Ce qui lui manque ne passe pas par GitHub
   (`horsGithub`) : sans jeton, sa ligne garde son texte. Pause et observation, choisies, restent « pour info ».
@@ -3284,31 +3320,60 @@ l'agent se disait « En service » quand la base refusait ses lectures. Ce qui s
   l'écran, colore le voyant (`detressesMasquees` — un masque « pour info » seul ne l'allumait pas), et son geste
   principal s'appelle « J'ai lu », pas « Régler ». Une détresse lue dans un contenu SUPPRIMÉ pendant l'examen ne
   consigne rien et ne sonne pas : il n'y a plus rien à montrer, ni personne à qui écrire.
-- ⚠️ **Le pilote décide sur ce qu'il LIT : la carte montre le début ET la fin, les mots posés sur l'image, et dit
-  quand elle est partielle** (`detailModeration`). Avant : les 160 premiers signes du texte, et les textes joints
-  seulement si le texte était vide — une menace posée sur l'image d'une publication « Belle balade au lac », ou
-  écrite après 170 signes aimables, donnait une carte aimable au-dessus du bouton « La rétablir ». Une remontée
-  `contexte` montre ce contexte ; un contenu dont des marques changent l'ordre d'affichage est montré dans les
-  deux sens ; et la carte d'un SIGNALEMENT ne dit plus « l'agent l'a lu : rien à signaler pour lui » quand il ne
-  l'a pas lu comme il s'affiche (`RAISONS_SANS_AVIS`) — elle dit qu'il n'a pas pu en juger.
-- ⚠️ **« En service » veut dire qu'il lit.** Un passage qui ne peut pas prendre son lot, ou dont AUCUNE conclusion
-  ne s'écrit, bat `base_illisible` : l'agent passe à l'état `base` (un problème, le voyant le dit). Avant,
-  `resumerAgent` n'avait pas de branche pour ce battement : vert, jusqu'au « retard » d'une heure.
+- ⚠️ **LE PILOTE DÉCIDE SUR CE QU'IL LIT — et trois relectures de suite ont trouvé une façon de lui montrer
+  l'extrait aimable d'un contenu qui ne l'était pas.** D'abord les 160 premiers signes, jamais les mots posés sur
+  l'image ; puis un extrait coupé en base à la taille affichée (trois cents signes invisibles passaient devant une
+  menace, et entre 301 et 450 signes la fin manquait sans que rien le dise), compté en unités UTF-16 (160 émojis
+  en font 320), dont un seul morceau était retourné (la légende, pas l'incrustation à l'envers) — le tout rendu
+  dans une ligne que l'écran bornait à TROIS LIGNES. Quatre règles, tenues à UN endroit (`lectureApercu`,
+  moderation-agent.js) :
+  (1) la base rend le DÉBUT, la FIN et la LONGUEUR de chaque texte (`moderation_apercu`), jamais « l'extrait » ;
+  le module NETTOIE puis coupe, par SIGNES ; (2) `partiel` dit vrai — faux seulement si TOUT ce que la base lit de
+  la cible est montré ; (3) chaque morceau qui porte des marques d'inversion est aussi donné retourné, le texte ET
+  les textes joints ; (4) la carte porte des MORCEAUX à rôle fermé (`lecture`), les libellés sont posés par le
+  serveur et l'écran les rend À PART du texte de l'auteur (dans une seule chaîne, un contenu écrivait « » — En
+  réponse à : « … » et de fausses mentions). **L'écran ne coupe rien** (`.ligne-lecture`, sans borne de lignes ; le
+  texte passe AVANT les boutons de décision) et `pilotage-nuage` ㊺ le MESURE : le point au milieu du mot est bien
+  dans son bloc. Un banc qui compare une chaîne ne dit rien de ce qui se peint.
+- ⚠️ **« Extrait partiel » ne se décide pas à l'aveugle : « Lire en entier ».** L'ancienne mention renvoyait à
+  l'app — où un contenu masqué n'est plus visible que de son auteur, et où une carte ne mène nulle part. L'action
+  `moderation_lire` de la fonction `pilotage` rend le contenu ENTIER (texte, textes joints, contexte, retournés
+  là où il le faut), tel que l'agent le reçoit. `moderation_lire` (SQL) ne lit qu'une cible qui a un DOSSIER — un
+  examen de l'agent, un masque, un signalement : ce n'est pas une porte sur toute la base —, est STABLE (elle ne
+  peut rien écrire) et réservée à `service_role` ; `moderation_apercu`, elle, n'a aucune porte directe. La carte
+  d'un SIGNALEMENT porte le même geste (« Lire le contenu ») quand l'agent en connaît la cible.
+- ⚠️ **Une remontée garde TOUJOURS sa carte, même quand le signalement du même contenu en a une.** Une version n'en
+  montrait qu'une — celle du signalement, qui n'a ni le texte ni « Masquer » — et prenait pour avis le DERNIER
+  examen : signalé, jugé grave, réécrit pendant la lecture, relu « rien », le contenu s'affichait « rien à
+  signaler pour lui (sûr à 96 %) ». Les deux cartes restent : celle de l'agent dit « un membre l'a aussi signalé »,
+  celle du signalement renvoie à elle ; et dans `moderation_etat`, ce que l'agent VOULAIT masquer prime sur la
+  relecture du texte neuf tant que le pilote n'a pas répondu (`juges`). La carte d'un signalement ne dit pas non
+  plus « rien à signaler pour lui » de ce qu'il n'a pas lu comme il s'affiche (`RAISONS_SANS_AVIS`).
+- ⚠️ **« En service » veut dire qu'il lit — y compris ENTRE deux lots.** Un passage qui ne peut pas lire son état,
+  prendre son lot, ou dont AUCUNE conclusion ne s'écrit, bat `base_illisible` : l'agent passe à l'état `base` (un
+  problème, le voyant le dit). Mais les contenus refusés restent RÉSERVÉS dix minutes : les quatre passages
+  suivants prenaient un lot vide et battaient « ok » — l'écran était vert quatre fois sur cinq, d'une base qui
+  refusait tout. `moderation_prendre` dit donc ce qu'un passage précédent tient encore (`en_cours`, et
+  `en_souffrance` au-delà de trois minutes : aucun passage vivant ne tient un texte si longtemps), et un passage
+  qui n'a rien écrit ne repasse pas au vert tant qu'il en reste. `attente_min` compte aussi les cibles réservées
+  (elles étaient écartées : « il prend du retard » ne sortait jamais dans ce cas).
 - **Limites connues, dites** : le contexte d'un commentaire peut être réécrit APRÈS sa lecture (une menace postée
   sous « tournoi Mario Kart », puis la publication réécrite) : un signalement le fait relire, avec le contexte du
   moment ; supprimer une réponse masquée rediffuse sa ligne aux abonnés du fil (l'app ne l'affiche pas, et son
   auteur pourrait aussi bien la republier) ; l'agent lit APRÈS la publication : qui réécrit son texte autour de
-  chaque lecture peut afficher par moments un texte non lu (au-delà de quatre lectures en une heure le pilote le
-  voit ; un signalement fait relire) ; homoglyphes, lettres « mathématiques », écriture « leet » : le modèle les
-  lit à peu près comme un humain, rien de plus ; les traits DESSINÉS sur une image ne sont pas du texte ; l'extrait
-  du pilote reste un extrait (il le dit) : le contenu entier se lit dans l'app ; un compte qui a épuisé son quota
+  chaque lecture — ou pendant — peut afficher par moments un texte non lu (au-delà de quatre lectures en une heure,
+  ou de trois lectures jetées de suite, le pilote le voit ; un signalement fait relire) ; homoglyphes, lettres « mathématiques », écriture « leet » : le modèle les
+  lit à peu près comme un humain, rien de plus ; les traits DESSINÉS sur une image ne sont pas du texte ; des mots
+  de quatre signes et plus posés sur l'image à cheval sur deux bandes, tournés ou superposés se lisent autrement
+  que le modèle ne les reçoit (l'ordre lu est celui des places, pas l'image) ; l'extrait du pilote reste un
+  extrait (il le dit, et « Lire en entier » donne le reste) ; un compte qui a épuisé son quota
   du jour (200 textes) n'est plus lu jusqu'au lendemain — le pilotage le dit (« un compte publie en rafale ») ; le
   plafond de masquages est commun à tous (un compte qui publierait dix contenus
   graves par heure consomme celui de l'heure — au-delà, tout remonte au pilote, qui est sonné : le service
   redevient « niveau 1 », il ne se tait pas) ; le plafond du jour des examens se consomme à plusieurs comptes
-  (35 comptes déterminés) ; les signalements ouverts montrés à l'écran restent bornés à 20 ; un signalement traité
-  depuis sa carte laisse apparaître ensuite la remontée de l'agent sur le même contenu (c'est elle qui porte
-  « Masquer ») ; un contenu masqué disparaît des autres écrans à leur prochain chargement (le masque n'est pas
+  (35 comptes déterminés) ; les signalements ouverts montrés à l'écran restent bornés à 20 ; un contenu signalé ET
+  remonté par l'agent a deux cartes (celle du signalement, celle de l'agent — qui porte le texte et « Masquer ») ;
+  un contenu masqué disparaît des autres écrans à leur prochain chargement (le masque n'est pas
   diffusé en temps réel, et l'agent lit APRÈS la publication : deux minutes de visibilité au plus court) ; le
   modèle ne lit ni les images ni les vidéos.
 
@@ -3321,12 +3386,13 @@ Sans lui, le pilotage affiche « il attend sa clé » et rien d'autre ne change 
 l'app s'en sert), l'agent démarre dès la migration appliquée. Interrupteur, mode « observation » et
 « Réessayer » : pilotage › Réglages › Modération automatique.
 
-Bancs : `tests/unit/moderation-agent.test.mjs` (21 : la décision, ce qui s'affiche et ce qui est écrit, le
-contexte, l'étalonnage, le passage, les pannes, les quotas), `moderation-agent-sql` (7 : les listes du module et
+Bancs : `tests/unit/moderation-agent.test.mjs` (22 : la décision, ce qui s'affiche et ce qui est écrit, le
+contexte, l'étalonnage, le passage, les pannes, les quotas, ce que le pilote lit), `moderation-agent-sql` (7 : les listes du module et
 celles de la migration disent la même chose ; ce que la base revérifie elle-même ; la garde des lectures ; les noms
 des arguments que le module envoie sont ceux que la base attend),
 `politique-autonomie` ⑪, `pilotage-chemins` ㊴ à ㊶ ter (la fonction exécutée : la porte, le passage, la panne,
-l'écran, les gestes), `pilotage` ㉿③ bis, `tests/sql/migration-moderation-agent.test.sh` (279 scénarios sur un
-PostgreSQL jetable, en UTF-8 sous ICU, avec les lectures du fil de production),
-`tests/e2e/moderation-contestation.spec.js` (7 : lire une décision, contester). Réinjections : 161 défauts
-remis un à un (94 dans le code, 67 dans la migration), chacun rougit sa suite.
+l'écran, les gestes), `pilotage` ㉿③ bis, `tests/sql/migration-moderation-agent.test.sh` (324 scénarios sur un
+PostgreSQL jetable, en UTF-8 sous ICU, avec les lectures du fil de production ; vert aussi sous la libc),
+`tests/e2e/moderation-contestation.spec.js` (7 : lire une décision, contester), `tests/e2e/pilotage-nuage.spec.js`
+㊺ et ㊺ bis (l'écran du pilote au gabarit iPhone : ce qui se PEINT d'une carte de modération, « Lire en entier »).
+Réinjections : 235 défauts remis un à un (129 dans le code, 106 dans la migration), chacun rougit sa suite.

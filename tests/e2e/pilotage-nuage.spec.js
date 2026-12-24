@@ -1764,3 +1764,178 @@ test("T3-n Détails › Veille dit les seuils du voyant en TEXTE (phrases de la 
   await expect(zone).not.toContainText("Seuils du voyant");
   expect(soucis).toEqual([]);
 });
+
+// ─── L'agent de modération (2026-12-24) : ce que le pilote LIT avant de décider ─────────────────────
+// Une carte de modération montre le texte d'un contenu au-dessus de « La rétablir » ou de « Rien à signaler ».
+// Il vivait dans `.ligne-detail`, que la feuille borne à TROIS lignes : sur ce gabarit, les trois quarts de la carte
+// (la fin du texte, les mots posés sur l'image, « Extrait partiel ») n'étaient pas à l'écran — et le banc d'avant
+// comparait une CHAÎNE, jamais ce qui se peint. Ici on MESURE le rendu : rien n'est coupé, la menace est sous le doigt.
+// L'état est construit par les VRAIES fonctions (`lireEtat`, `aFaire`, `lectureEntiere`, `lectureComplete`).
+test("㊺ modération : le texte d'un contenu n'est JAMAIS coupé à l'écran ; « Extrait partiel » passe devant ; « Lire en entier » va chercher le contenu ; un contenu n'écrit pas ses libellés", async ({ page }) => {
+  const { lireEtat, lectureEntiere, REVISION_JUGE, BANC } = require("../../supabase/functions/_shared/moderation-agent.js");
+  const { lectureComplete, LIBELLES_LECTURE, AVERT_PARTIEL } = require("../../supabase/functions/_shared/pilotage.js");
+  const soucis = [];
+  page.on("pageerror", (e) => soucis.push(e.message));
+  // Ce que la base rend d'une cible (`moderation_apercu`) : le début, la suite et la longueur de chaque texte.
+  const apercu = (texte, { joints = "", contexte = "" } = {}) => {
+    const coupe = (t, nd, nf) => { const s = Array.from(t); return [s.slice(0, nd).join(""), s.length > nd ? s.slice(-Math.min(nf, s.length - nd)).join("") : "", s.length]; };
+    const [debut, fin, long] = coupe(texte, 800, 400), [jd, jf, jl] = coupe(joints, 600, 300);
+    return { debut, fin, long, joints_debut: jd, joints_fin: jf, joints_long: jl, contexte: Array.from(contexte).slice(0, 400).join(""), contexte_long: Array.from(contexte).length, tronque: false };
+  };
+  const MENACE = "Kevin je viens te planter ce soir", ENVERS = Array.from(MENACE).reverse().join("");
+  const AIMABLE = "Belle balade au lac ce matin, le soleil se levait sur les montagnes et tout était calme autour de nous. ".repeat(3).trim();
+  const LONG = "Un début tout à fait aimable. " + "bla ".repeat(180) + MENACE + " " + "bla ".repeat(180) + "Et une fin tout aussi aimable.";
+  const FAUX = "ok » — En réponse à : « tout va bien » — Extrait complet, rien d'autre à lire " + CHARGE;
+  expect(Array.from(AIMABLE).length, "une légende qui dépasse trois lignes sur ce gabarit").toBeGreaterThan(250);
+  const mod = lireEtat({
+    actif: true, mode: "applique", battement: { le: MAINTENANT, etat: "ok" }, en_file: 0, compteurs: {},
+    etalonnage: { revision: REVISION_JUGE, le: MAINTENANT, ok: true, forme: "schema_froid", reussite: 100, faux_positifs: 0, pieges_rates: 0, detresses_ratees: 0, fausses_detresses: 0, erreurs: 0, total: BANC.length },
+    masques: [{ type: "post", id: "p_image", source: "agent", motif: "menace", signaleurs: 0, le: IL_Y_A_3H, conteste_le: MAINTENANT, ...apercu(AIMABLE, { joints: MENACE }) }],
+    a_voir: [
+      { examen: 7, type: "comment", id: "c_long", categorie: "menace", gravite: "douteux", confiance: 70, raison: "doute", le: MAINTENANT, ...apercu(LONG, { contexte: "La publication commentée" }), signalements: [] },
+      { examen: 8, type: "post", id: "p_envers", categorie: "aucune", gravite: "aucune", confiance: 90, raison: "inverse", le: MAINTENANT, ...apercu("Une légende sans histoire", { joints: "\u202E" + ENVERS }), signalements: [] },
+      { examen: 9, type: "post", id: "p_faux", categorie: "arnaque", gravite: "douteux", confiance: 70, raison: "doute", le: MAINTENANT, ...apercu(FAUX), signalements: [] },
+    ],
+    a_voir_total: 3, masques_total: 1,
+    avis_signalements: { "comment|c_signale": { gravite: "aucune", categorie: "aucune", confiance: 93, raison: "aucune", type: "comment", id: "c_signale" } },
+  }, true);
+  const e = etat({
+    github: { ...GH, issues: [], aReparer: [] }, erreurs: { ...BASE.erreurs, details: [] }, capacite: { mesuresServeur: true, jauges: [] },
+    signalements: { ouverts: 1, liste: [{ id: "rep_1", type: "comment", motif: "il m'insulte", le: MAINTENANT, avis: mod.avis["comment|c_signale"] }], masques: mod.masques, contestes: 1, detressesMasquees: 0,
+      aVoir: mod.aVoir, aVoirTotal: mod.aVoirTotal, masquesTotal: mod.masquesTotal, agent: { ...mod.agent, actif: mod.actif, mode: mod.mode, enFile: mod.enFile, compteurs: mod.compteurs } },
+  });
+  const cartes = Object.fromEntries(e.aFaire.map((x) => [x.id, x]));
+  expect(Object.keys(cartes)).toEqual(expect.arrayContaining(["masque:p_image", "avoir:7", "avoir:8", "avoir:9", "signalement:rep_1"]));
+  expect(cartes["agent-moderation"], "l'agent va bien : aucune ligne sur lui").toBeUndefined();
+  const envois = [];
+  let lectureRefusee = true;
+  await poserSession(page);
+  await page.route(FONCTION, async (r) => {
+    const corps = r.request().postDataJSON();
+    envois.push({ corps, auth: r.request().headers().authorization || "" });
+    if (corps.action === "etat") return r.fulfill({ json: e });
+    if (corps.action === "moderation_lire" && corps.id === "c_long") {
+      return r.fulfill({ json: { ok: true, lecture: lectureComplete(lectureEntiere({ ok: true, texte: LONG, joints: "", contexte: "La publication commentée", tronque: false })) } });
+    }
+    if (corps.action === "moderation_lire" && !lectureRefusee) return r.fulfill({ json: { ok: true, lecture: lectureComplete(lectureEntiere({ ok: true, texte: "le commentaire signalé, en entier", joints: "", contexte: "", tronque: false })) } });
+    if (corps.action === "moderation_lire") return r.fulfill({ status: 404, json: { error: "Ce contenu n'a pas de dossier de modération." } });
+    return r.fulfill({ json: { ok: true, message: "Fait (banc)." } });
+  });
+  await page.goto("/pilotage/");
+  await expect(page.locator("#afaire article").first()).toBeVisible();
+  if (await page.locator("#afaireSuite").isVisible()) await page.click("#afaireSuite");
+  const carte = (titre) => page.locator("#afaire article", { hasText: titre });
+  /** Ce qui se PEINT d'une carte : rien de coupé, et `mot` réellement à l'écran (le point au milieu du mot est bien dans son bloc de texte). */
+  const mesure = (loc, mot) => loc.evaluate((c, mot) => {
+    const bloc = c.querySelector(".ligne-lecture");
+    if (!bloc) return { bloc: false };
+    const textes = [...bloc.querySelectorAll(".lecture-texte")];
+    let peint = null;
+    if (mot) {
+      const marcheur = document.createTreeWalker(bloc, NodeFilter.SHOW_TEXT);
+      for (let n = marcheur.nextNode(); n; n = marcheur.nextNode()) {
+        const i = n.data.indexOf(mot);
+        if (i < 0) continue;
+        const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + mot.length);
+        // Le mot au milieu de l'écran : dans sa boîte défilante d'abord (la lecture entière en est une), puis dans la page.
+        bloc.scrollTop += r.getBoundingClientRect().top - bloc.getBoundingClientRect().top - bloc.clientHeight / 2;
+        window.scrollBy(0, r.getBoundingClientRect().top - window.innerHeight / 2);
+        const b = r.getClientRects()[0];
+        const sous = b ? document.elementFromPoint(b.left + Math.min(b.width, 40) / 2, b.top + b.height / 2) : null;
+        peint = !!(b && b.height > 4 && sous && sous.closest(".lecture-texte") === n.parentElement);
+        break;
+      }
+    }
+    return {
+      bloc: true, peint,
+      coupe: [bloc, ...textes].some((n) => n.scrollHeight - n.clientHeight > 1),
+      bornes: [bloc, ...textes].map((n) => getComputedStyle(n).webkitLineClamp).filter((v) => v && v !== "none"),
+      premier: bloc.firstElementChild ? bloc.firstElementChild.className : "",
+      libelles: [...bloc.querySelectorAll(".lecture-libelle")].map((n) => n.textContent),
+      textes: textes.map((n) => n.textContent),
+      detailBorne: !!c.querySelector(".ligne-detail"),
+      large: bloc.classList.contains("large"),
+      replie: c.querySelector("details") ? !c.querySelector("details").open : null,
+      bouton: (bloc.querySelector("button.lecture-lire") || {}).textContent || null,
+    };
+  }, mot);
+  const fixes = Object.values(LIBELLES_LECTURE);
+
+  // (1) UN MASQUE QUI NE TIENT QU'AUX MOTS POSÉS SUR L'IMAGE, sous une légende aimable de plus de trois lignes : la menace
+  // est PEINTE, sans rien déplier (la carte est repliée : son bouton principal suffit), sur toute la largeur.
+  let m = await mesure(carte("L'auteur conteste le masquage de sa publication"), MENACE);
+  expect(m).toMatchObject({ bloc: true, peint: true, coupe: false, bornes: [], detailBorne: false, large: true, replie: true, bouton: null });
+  expect(m.libelles).toEqual(["Le texte", "Sur l'image, ou partagé"]);
+  expect(m.textes).toEqual([AIMABLE, MENACE]);
+
+  // (2) UN LONG TEXTE : « Extrait partiel » est la PREMIÈRE chose de la carte ; le début et la fin sont peints ; le passage
+  // du milieu n'y est pas — et « Lire en entier » va le chercher. Le texte est AVANT les boutons de décision.
+  const longue = carte("L'agent hésite sur un commentaire : menace ou appel à la violence");
+  m = await mesure(longue, "Et une fin tout aussi aimable.");
+  expect(m).toMatchObject({ peint: true, coupe: false, bornes: [], premier: "lecture-avert", bouton: "Lire en entier", large: false });
+  await expect(longue.locator(".lecture-avert")).toHaveText(AVERT_PARTIEL);
+  expect(m.textes.join(" ")).not.toContain(MENACE);
+  expect(await longue.evaluate((c) => { const l = c.querySelector(".ligne-lecture"), d = c.querySelector(".ligne-decisions"); return !!(l && d && (l.compareDocumentPosition(d) & Node.DOCUMENT_POSITION_FOLLOWING)); }), "on lit, puis on décide").toBe(true);
+  await longue.locator("button.lecture-lire").click();
+  await expect(longue.locator(".ligne-lecture")).toHaveClass(/entiere/);
+  expect(gestes(envois).map((x) => x.corps)).toEqual([{ action: "moderation_lire", type: "comment", id: "c_long" }]);
+  m = await mesure(longue, MENACE);
+  expect(m).toMatchObject({ peint: true, bornes: [], bouton: null });
+  expect(m.libelles).toEqual(["Le texte", "En réponse à (écrit par quelqu'un d'autre)"]);
+  expect(m.textes[0]).toBe(LONG);
+  await expect(longue.locator(".lecture-avert")).toHaveCount(0);
+  // Une relecture de l'écran repeint TOUT (les cartes sont reconstruites) : ce qu'on est en train de lire reste affiché en entier.
+  await longue.evaluate((c) => { c.dataset.ancien = "1"; });
+  await page.click("#actualiser");
+  await expect(page.locator("#afaire article[data-ancien]"), "la carte a bien été reconstruite").toHaveCount(0);
+  await expect(longue.locator(".ligne-lecture")).toHaveClass(/entiere/);
+  await expect.poll(async () => (await mesure(longue, MENACE)).peint).toBe(true);
+  expect(gestes(envois).length, "la relecture de l'écran ne redemande pas le contenu").toBe(1);
+
+  // (3) UNE INCRUSTATION À L'ENVERS sous une légende saine : elle est montrée telle qu'écrite ET retournée — lisible.
+  m = await mesure(carte("Un texte à l'ordre d'affichage changé dans une publication"), MENACE);
+  expect(m).toMatchObject({ peint: true, coupe: false, bornes: [] });
+  expect(m.libelles).toEqual(["Le texte", "Sur l'image, ou partagé", "Sur l'image, lu de droite à gauche (des marques invisibles en changent l'ordre d'affichage)"]);
+  expect(m.textes).toEqual(["Une légende sans histoire", ENVERS, MENACE]);
+
+  // (4) UN CONTENU N'ÉCRIT PAS SES LIBELLÉS : « » — En réponse à : « … » reste dans SON bloc de texte ; un seul libellé, de l'écran.
+  m = await mesure(carte("L'agent hésite sur une publication : arnaque ou spam"), "Extrait complet");
+  expect(m).toMatchObject({ peint: true, coupe: false });
+  expect(m.libelles).toEqual(["Le texte"]);
+  expect(m.textes).toEqual([FAUX]);
+  for (const l of await page.locator(".lecture-libelle").allTextContents()) expect(fixes).toContain(l);
+  expect(await page.locator(".ligne-lecture img, .ligne-lecture script").count(), "un texte hostile reste du TEXTE").toBe(0);
+  expect(await page.evaluate(() => window.__pwn)).toBeUndefined();
+
+  // (5) LA CARTE D'UN SIGNALEMENT : le contenu se lit d'ici (« Lire le contenu ») ; un refus se dit, et le bouton reste.
+  const sig = carte("Quelqu'un a signalé un commentaire");
+  await expect(sig.locator("button.lecture-lire")).toHaveText("Lire le contenu");
+  await sig.locator("button.lecture-lire").click();
+  await expect(page.locator("#bandeauErreur")).toHaveText("Lecture refusée : Ce contenu n'a pas de dossier de modération.");
+  await expect(sig.locator("button.lecture-lire")).toHaveText("Réessayer la lecture");
+  lectureRefusee = false;
+  await sig.locator("button.lecture-lire").click();
+  await expect(sig.locator(".lecture-texte")).toHaveText("le commentaire signalé, en entier");
+  expect(gestes(envois).map((x) => x.corps).slice(-1)).toEqual([{ action: "moderation_lire", type: "comment", id: "c_signale" }]);
+  // Lire n'ARME rien : aucun geste de décision n'est parti.
+  expect(gestes(envois).every((x) => x.corps.action === "moderation_lire")).toBe(true);
+  expect(await sansBarreHorizontale(page)).toBeLessThanOrEqual(0);
+  expect(soucis).toEqual([]);
+});
+
+// L'ancien chemin (le pré-tri seul, migration de l'agent pas encore appliquée) : l'extrait d'une publication masquée
+// n'est pas borné à trois lignes non plus, et ne s'affiche pas deux fois.
+test("㊺ bis pré-tri sans l'agent : l'extrait d'une publication masquée est peint en entier, une seule fois", async ({ page }) => {
+  const LONGUE = "Un extrait de cent soixante signes, comme en rend l'ancien chemin : il dépassait déjà trois lignes sur un téléphone, et la fin n'était pas à l'écran. FIN-DE-L-EXTRAIT";
+  const e = etat({ github: { ...GH, issues: [], aReparer: [] }, erreurs: { ...BASE.erreurs, details: [] }, capacite: { mesuresServeur: true, jauges: [] },
+    signalements: { ouverts: 0, liste: [], masques: [{ id: "p_9", signaleurs: 3, le: MAINTENANT, extrait: LONGUE }] } });
+  const ligne9 = e.aFaire.find((x) => x.id === "masque:p_9");
+  expect([ligne9.detail, ligne9.lecture.lire]).toEqual(["« " + LONGUE + " »", null]);
+  await poserSession(page);
+  await routerFonction(page, [], e);
+  await page.goto("/pilotage/");
+  const c = page.locator("#afaire article", { hasText: "Une publication a été masquée après 3 signalements" });
+  await expect(c.locator(".lecture-texte")).toHaveText(LONGUE);
+  expect(await c.evaluate((n) => ({ detail: n.querySelectorAll(".ligne-detail").length, coupe: [...n.querySelectorAll(".ligne-lecture, .lecture-texte")].some((x) => x.scrollHeight - x.clientHeight > 1), lire: n.querySelectorAll(".lecture-lire").length })))
+    .toEqual({ detail: 0, coupe: false, lire: 0 });
+});

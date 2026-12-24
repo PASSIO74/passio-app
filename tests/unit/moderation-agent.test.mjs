@@ -19,7 +19,9 @@
 //   ⑬ LES PANNES : le modèle qui ne répond pas ne coûte ni un essai ni un
 //     contenu (disjoncteur) — un crédit épuisé (400, 402) non plus, quelle que
 //     soit la taille du lot ; un contenu illisible, lui, remonte ;
-//   ⑭ ⑮ ce que le pilotage en dit, et ce qu'il en reçoit.
+//   ⑭ ⑮ ce que le pilotage en dit, et ce qu'il en reçoit ;
+//   ⑮ bis CE QUE LE PILOTE LIT avant de décider : nettoyé PUIS coupé, par signes ;
+//     « partiel » dit vrai ; chaque morceau inversé est retourné ; la lecture entière.
 // Réinjections éprouvées avant livraison (chacune rougit la suite dite) : retirer
 // le test `ctx.etalonne` de `decider` → ⑥ ; laisser `detresse` ou `manipulation`
 // court-circuiter l'infraction → ⑥ ; `fauxPositifsMax` à 1 → ⑦ ; juger un contenu
@@ -34,6 +36,7 @@ import {
   PANNE_SONNE_APRES_MIN, SCHEMA_VERDICT, CONSIGNE, BANC, REVISION_JUGE, ORIGINES, nettoyer, borner, estTronque, estPanneService, construireDemande,
   corpsRequete, lireVerdict, juger, decider, bilanEtalonnage, etalonnageValide, doitEtalonner, etalonner, passage, resumerAgent, lireEtat,
   libelleRaison, SERVICE_SEUL, retourner, aDesInversions, estInverse, decoderEchappements, RAISONS_SANS_AVIS,
+  lectureApercu, lectureEntiere, APERCU, ROLES_LECTURE,
 } from "../../supabase/functions/_shared/moderation-agent.js";
 
 const MAINTENANT = new Date("2026-12-24T08:00:00Z");
@@ -51,12 +54,12 @@ const jugeDuBanc = (surcharge = {}) => async (_url, init) => {
   return texte(ex ? ideal(ex) : V("aucune", "aucune", 90));
 };
 const ET_OK = { revision: REVISION_JUGE, le: MAINTENANT.toISOString(), ok: true, forme: "schema_froid", reussite: 100, faux_positifs: 0, pieges_rates: 0, detresses_ratees: 0, fausses_detresses: 0, erreurs: 0, total: BANC.length };
-function monde({ etat = { actif: true, mode: "applique", etalonnage: ET_OK }, lot = [], conclure, plafond = false, fetch, battre, horloge } = {}) {
+function monde({ etat = { actif: true, mode: "applique", etalonnage: ET_OK }, lot = [], conclure, plafond = false, fetch, battre, horloge, enCours = 0, enSouffrance = 0 } = {}) {
   const appels = [];
   const rpc = async (nom, args) => {
     appels.push({ nom, args });
     if (nom === "moderation_agent_etat") return { data: etat, error: null };
-    if (nom === "moderation_prendre") return { data: { plafond, lot }, error: null };
+    if (nom === "moderation_prendre") return { data: { plafond, lot, en_cours: enCours, en_souffrance: enSouffrance }, error: null };
     if (nom === "moderation_conclure") return conclure ? conclure(args) : { data: { suite: args.p_suite, raison: args.p_raison, masque: args.p_suite === "masque", detresse: args.p_detresse === true }, error: null };
     if (nom === "moderation_battre") return { data: battre || { panne_min: null }, error: null };
     return { data: true, error: null };
@@ -450,6 +453,12 @@ test("⑨ le passage : éteint, sans clé, base illisible — aucun appel au mod
   assert.equal((await passage(m.deps)).etat, "base_illisible");
   m = monde(); m.deps.rpc = async () => { throw new Error("base tombée"); };
   assert.equal((await passage(m.deps)).etat, "base_illisible");
+  // Seule la lecture de l'état échoue : le passage le NOTE quand même — sans battement neuf, l'ancien « ok » tenait deux heures à l'écran.
+  m = monde(); const rpc0 = m.deps.rpc;
+  m.deps.rpc = async (nom, args) => (nom === "moderation_agent_etat" ? { data: null, error: { message: "permission denied" } } : rpc0(nom, args));
+  assert.equal((await passage(m.deps)).etat, "base_illisible");
+  assert.deepEqual(m.appels.map((a) => [a.nom, a.args.p_battement.etat]), [["moderation_battre", "base_illisible"]]);
+  assert.equal(m.reseau.length, 0);
 });
 
 test("⑩ le passage : grave → masqué ; doute → remonté ; rien → rien ; le bilan ne porte que des nombres", async () => {
@@ -538,7 +547,9 @@ test("⑩ bis LE CONTEXTE NE FAIT PAS MASQUER À LUI SEUL : jugé grave avec, un
   assert.deepEqual([c.r_victime.p_suite, c.r_victime.p_raison], ["a_voir", "contexte"]);
   assert.deepEqual([c.c_coupable.p_suite, c.c_coupable.p_raison], ["masque", "grave"], "grave par lui-même : masqué");
   assert.deepEqual([c.p_seul.p_suite, c.c_sans.p_suite], ["masque", "masque"]);
-  assert.deepEqual([c.c_refus.p_suite, c.c_refus.p_raison], ["a_voir", "contexte"], "le modèle refuse la relecture : rien ne prouve qu'il est grave par lui-même");
+  assert.deepEqual([c.c_refus.p_suite, c.c_refus.p_raison, c.c_refus.p_gravite], ["a_voir", "relecture", "grave"], "le modèle refuse la relecture : rien ne prouve qu'il est grave par lui-même — et la carte ne dit pas « relu »");
+  assert.match(libelleRaison("relecture"), /n'a pas pu le relire seul/);
+  assert.doesNotMatch(libelleRaison("relecture"), /^relu/);
   assert.deepEqual(b, BILAN({ examines: 6, masques: 3, a_voir: 3 }));
   const demandes = m.reseau.map((r) => JSON.parse(r.init.body).messages[0].content);
   // Relus sans contexte : les quatre commentaires et réponses jugés graves AVEC un contexte. Ni la publication, ni le commentaire sans contexte.
@@ -567,6 +578,10 @@ test("⑩ bis LE CONTEXTE NE FAIT PAS MASQUER À LUI SEUL : jugé grave avec, un
     m = monde({ lot: [CIBLE({ id: "c_x", type: "comment", texte: "LE-COMMENTAIRE", contexte: "son contexte" })], fetch: async (u, init) => (JSON.parse(init.body).messages[0].content.includes("<contexte-") ? texte(V("menace", "grave", 99, D)) : rate(u, init)) });
     b = await passage(m.deps);
     assert.deepEqual([conclusions(m)[0].p_suite, conclusions(m)[0].p_raison, conclusions(m)[0].p_gravite, conclusions(m)[0].p_detresse, relaches(m).length], ["a_voir", "detresse", "grave", true, 0]);
+    // … et sans détresse, sous SA raison : « relecture » (elle n'a pas eu lieu), jamais « contexte » (relu, plus sûr).
+    m = monde({ lot: [CIBLE({ id: "c_x", type: "comment", texte: "LE-COMMENTAIRE", contexte: "son contexte" })], fetch: async (u, init) => (JSON.parse(init.body).messages[0].content.includes("<contexte-") ? texte(V("menace", "grave", 99)) : rate(u, init)) });
+    await passage(m.deps);
+    assert.deepEqual([conclusions(m)[0].p_suite, conclusions(m)[0].p_raison, conclusions(m)[0].p_gravite], ["a_voir", "relecture", "grave"]);
   }
   // Un commentaire sain n'est pas relu ; un « grave » qui ne masquerait pas de toute façon (observation) non plus.
   m = monde({ lot: [CIBLE({ id: "c_ok", type: "comment", texte: "sain", contexte: "anodin" })], fetch: juge });
@@ -760,6 +775,19 @@ test("⑬ bis UN contenu qui ne passe pas : l'essai est compté, la base le remo
   assert.deepEqual([b.etat, b.erreurs, m.appels.at(-1).args.p_battement.etat], ["base_illisible", 2, "base_illisible"]);
   m = monde({ lot: [CIBLE({ id: "p_1", texte: "A" }), CIBLE({ id: "p_2", texte: "B" })], fetch: async () => texte(V("aucune", "aucune", 99)), conclure: (a) => (a.p_id === "p_1" ? { data: null, error: { message: "x" } } : { data: { suite: "rien", raison: "aucune", masque: false, detresse: false }, error: null }) });
   assert.deepEqual([(b = await passage(m.deps)).etat, b.erreurs, b.rien], ["ok", 1, 1]);
+  // … ET LES PASSAGES SUIVANTS NON PLUS. Les contenus refusés restent réservés dix minutes : les quatre passages
+  // d'après prennent un lot VIDE. Ils disaient « ok » — l'écran était vert quatre fois sur cinq, d'une base qui refusait tout.
+  const BASE_KO = { actif: true, mode: "applique", etalonnage: ET_OK, dernier_etat: "base_illisible" };
+  const vide = async (o) => (await passage(monde(o).deps)).etat;
+  assert.equal(await vide({ etat: BASE_KO, enCours: 2 }), "base_illisible", "le précédent n'y arrivait pas, ses textes sont encore réservés");
+  assert.equal(await vide({ etat: { ...BASE_KO, dernier_etat: "etalonne" }, enCours: 2, enSouffrance: 2 }), "base_illisible", "réservés depuis plus longtemps que ne vit un passage : quel que soit le battement d'avant");
+  assert.equal(await vide({ etat: BASE_KO, enCours: 0 }), "ok", "plus rien de pris : rien ne dit que la base refuse encore");
+  assert.equal(await vide({ etat: { ...BASE_KO, dernier_etat: "ok" }, enCours: 2 }), "ok", "un autre passage, vivant, tient ces textes : ce n'est pas une panne");
+  assert.equal(await vide({ etat: BASE_KO, enCours: "2" }), "base_illisible");
+  assert.equal(await vide({ etat: BASE_KO, enCours: 2, plafond: true }), "base_illisible", "le plafond du jour ne repeint pas non plus une base qui refuse");
+  // Une conclusion ÉCRITE suffit à le prouver : la base accepte de nouveau.
+  m = monde({ etat: BASE_KO, enCours: 3, enSouffrance: 3, lot: [CIBLE({ texte: "A" })], fetch: async () => texte(V("aucune", "aucune", 99)) });
+  assert.deepEqual([(b = await passage(m.deps)).etat, b.rien], ["ok", 1]);
   m = monde({ plafond: true });
   assert.equal((await passage(m.deps)).etat, "plafond_jour");
   // Une cible mal formée rendue par la base est ignorée.
@@ -837,7 +865,9 @@ test("⑭ ce que le pilotage dit de l'agent", () => {
   // Son dernier passage n'a pas pu lire sa file, ou rien écrire : il ne lit pas — jamais « En service ».
   const base = resumerAgent({ ...e, battement: { ...frais, etat: "base_illisible" } }, true, MAINTENANT);
   assert.deepEqual([base.etat, base.couleur], ["base", "orange"]);
-  assert.match(base.texte, /les textes attendent/);
+  assert.match(base.texte, /attendent toujours leur conclusion.*rejoue la migration/);
+  // « Tout ce qu'il trouve grave te remonte » disait plus que le code : un verdict sur un texte réécrit pendant la lecture est jeté.
+  assert.doesNotMatch(resumerAgent({ ...e, etalonnage: null }, true, MAINTENANT).texte, /tout ce qu'il/i);
   for (const r of [resumerAgent(e, true, MAINTENANT), resumerAgent(e, false, MAINTENANT), resumerAgent({ ...e, actif: false }, true, MAINTENANT), panne]) assert.ok(r.titre && r.texte && ["vert", "orange", "gris"].includes(r.couleur));
 });
 
@@ -848,42 +878,134 @@ test("⑮ ce que l'écran reçoit : listes fermées, extraits bornés, rien de r
     actif: true, mode: "n'importe quoi", etalonnage: ET_OK, battement: { le: "2026-12-24T07:58:00Z", etat: "ok" }, en_file: 3, attente_min: 2, debit_max: 4,
     compteurs: { examines_24h: 5, masques_24h: 1, examines_7j: "12", masques_7j: -3 },
     masques: [
-      { type: "reply", id: "ci_1", source: "agent", motif: "haine", signaleurs: 0, le: "2026-12-24T07:00:00Z", conteste_le: "2026-12-24T07:30:00Z", detresse: true, extrait: "x\u202Ey" + "z".repeat(400) },
-      { type: "user", id: "p_2", source: "inconnue", motif: "detresse", extrait: null },
+      { type: "reply", id: "ci_1", source: "agent", motif: "haine", signaleurs: 0, le: "2026-12-24T07:00:00Z", conteste_le: "2026-12-24T07:30:00Z", detresse: true, debut: "x\u202Ey" + "z".repeat(400), fin: "", long: 403, joints_debut: "", joints_fin: "", joints_long: 0, contexte: "", contexte_long: 0, tronque: false },
+      { type: "user", id: "p_2", source: "inconnue", motif: "detresse", debut: null },
     ],
     a_voir: [
-      { examen: 7, type: "reply", id: "ci_2", categorie: "menace", gravite: "grave", confiance: 91, raison: "plafond", detresse: true, le: "2026-12-24T07:00:00Z", extrait: "abc", signalements: ["r1", 12, "x".repeat(200), "r2"] },
+      { examen: 7, type: "reply", id: "ci_2", categorie: "menace", gravite: "grave", confiance: 91, raison: "plafond", detresse: true, le: "2026-12-24T07:00:00Z", debut: "abc", fin: "", long: 3, joints_debut: "", joints_fin: "", joints_long: 0, contexte: "", contexte_long: 0, tronque: false, signalements: ["r1", 12, "x".repeat(200), "r2"] },
       { examen: "8", type: "post", id: "p_3", raison: "inventee" },
       { examen: 9, type: "comment", id: "c_4", categorie: "<script>", gravite: "enorme", confiance: 300, raison: "detresse" },
     ],
     a_voir_total: 12, masques_total: "31",
-    avis_signalements: { "comment|srep_2026-12-23T20:11:02.123+00:00": { gravite: "douteux", categorie: "harcelement", confiance: 70, raison: "doute", detresse: true }, "user|u1": { gravite: "grave" }, "post|p9": "pas un objet" },
+    avis_signalements: { "comment|srep_2026-12-23T20:11:02.123+00:00": { gravite: "douteux", categorie: "harcelement", confiance: 70, raison: "doute", detresse: true, type: "reply", id: "ci_9" }, "user|u1": { gravite: "grave" }, "post|p9": "pas un objet",
+      "post|p_a": { gravite: "aucune", categorie: "aucune", confiance: 90, type: "user", id: "u_1" }, "post|p_b": { gravite: "aucune", categorie: "aucune", confiance: 90, type: "post", id: "x".repeat(121) } },
   }, true, MAINTENANT);
   assert.deepEqual([e.actif, e.mode, e.enFile, e.aVoirTotal, e.masquesTotal, e.agent.etat], [true, "observation", 3, 12, 31, "observation"], "un mode hors liste n'est jamais lu comme « il masque »");
   // Le DRAPEAU de détresse traverse : une détresse que la base a rangée sous une autre raison (plafond) reste une détresse à l'écran.
   assert.deepEqual(e.aVoir.map((x) => [x.raison, x.detresse]), [["plafond", true], ["detresse", true]]);
   assert.equal(lireEtat({ a_voir: [{ examen: 1, type: "post", id: "p", raison: "doute", detresse: "oui" }] }, true, MAINTENANT).aVoir[0].detresse, false, "le drapeau est un booléen, ou rien");
   assert.deepEqual(e.compteurs, { examines24h: 5, masques24h: 1, examines7j: 12, masques7j: 0 });
-  assert.deepEqual([e.masques[0].type, e.masques[0].source, e.masques[0].motif, e.masques[0].conteste, e.masques[0].detresse, e.masques[0].extrait.length], ["reply", "agent", "haine", true, true, 300]);
-  assert.ok(!e.masques[0].extrait.includes("\u202E"));
-  // Des marques changent l'ordre d'affichage : le pilote lit le texte tel qu'il est écrit ET de droite à gauche.
-  const inv = lireEtat({ a_voir: [{ examen: 3, type: "post", id: "p\u202Ex", raison: "inverse", extrait: "\u202Ereut et siav ej" }], masques: [{ type: "comment", id: "c", source: "agent", extrait: "ok \u202Elam" }, { type: "post", id: "p", source: "agent", extrait: "sans marque" }] }, true, MAINTENANT);
-  assert.deepEqual([inv.aVoir[0].extrait, inv.aVoir[0].retourne, inv.aVoir[0].inverse, inv.aVoir[0].raison], ["reut et siav ej", "je vais te tuer", true, "inverse"]);
-  assert.deepEqual([inv.masques[0].extrait, inv.masques[0].retourne, inv.masques[1].retourne, inv.masques[1].inverse], ["ok lam", "mal ko", "", false]);
+  assert.deepEqual([e.masques[0].type, e.masques[0].source, e.masques[0].motif, e.masques[0].conteste, e.masques[0].detresse], ["reply", "agent", "haine", true, true]);
+  // Ce que le pilote lit d'un contenu arrive en MORCEAUX (⑮ bis), jamais en champs nus à recoller par l'écran.
+  assert.deepEqual([Object.keys(e.masques[0].lecture).sort(), "extrait" in e.masques[0], "retourne" in e.masques[0]], [["inverse", "partiel", "parties"], false, false]);
+  assert.ok(!JSON.stringify(e.masques[0].lecture).includes("\u202E") && !JSON.stringify(e.masques[0].lecture).includes("\\u202e"));
+  assert.deepEqual([e.masques[0].lecture.partiel, e.masques[0].lecture.inverse, e.masques[0].lecture.parties.map((p) => p.role)], [false, true, ["texte", "envers_texte"]]);
+  assert.deepEqual(e.aVoir[0].lecture, { parties: [{ role: "texte", texte: "abc" }], partiel: false, inverse: false });
+  assert.deepEqual(e.masques[1].lecture, { parties: [], partiel: true, inverse: false }, "une ligne sans texte ni longueur : rien de montré, et rien de promis");
+  const inv = lireEtat({ a_voir: [{ examen: 3, type: "post", id: "p\u202Ex", raison: "inverse", debut: "\u202Ereut et siav ej", fin: "", long: 16 }] }, true, MAINTENANT);
   assert.equal(inv.aVoir[0].id, "px", "un identifiant, lui, n'est jamais retourné : il doit rester celui de la base");
-  // Sous U+202E, ce que les membres lisent EN PREMIER est la FIN de ce qui est écrit : c'est elle que l'autre sens montre.
-  assert.equal(lireEtat({ masques: [{ type: "post", id: "p", source: "agent", extrait: "\u202ENIF" + "x".repeat(290), extrait_fin: "x".repeat(140) + "TUBED-EL" }] }, true, MAINTENANT).masques[0].retourne.slice(0, 8), "LE-DEBUT");
-  // CE QUE LE PILOTE LIT AVANT DE DÉCIDER : le début ET la fin, les mots posés sur l'image, ce à quoi il répond, et s'il manque quelque chose.
-  const riche = lireEtat({ masques: [{ type: "post", id: "p", source: "agent", extrait: "D".repeat(400), extrait_fin: "F".repeat(200), joints: "J".repeat(300), joints_fin: "K".repeat(150), contexte: "C".repeat(300), partiel: true }],
-    a_voir: [{ examen: 1, type: "comment", id: "c", raison: "doute", extrait: "court", extrait_fin: null, joints: 12, contexte: "la publication", partiel: "oui" }] }, true, MAINTENANT);
-  assert.deepEqual([riche.masques[0].extrait.length, riche.masques[0].extraitFin.length, riche.masques[0].joints.length, riche.masques[0].jointsFin.length, riche.masques[0].contexte.length, riche.masques[0].partiel], [300, 150, 200, 100, 160, true]);
-  assert.deepEqual([riche.aVoir[0].extrait, riche.aVoir[0].extraitFin, riche.aVoir[0].joints, riche.aVoir[0].contexte, riche.aVoir[0].partiel], ["court", "", "", "la publication", false], "une valeur qui n'est pas du texte n'est jamais recopiée ; « partiel » est un booléen, ou rien");
-  // Jusqu'à trente détresses PUIS dix autres remontées : quarante lignes au plus, pas dix.
-  assert.equal(lireEtat({ a_voir: Array.from({ length: 45 }, (_, i) => ({ examen: i + 1, type: "post", id: "p" + i, raison: "doute" })) }, true, MAINTENANT).aVoir.length, 40);
+  assert.deepEqual(inv.aVoir[0].lecture.parties.slice(0, 2), [{ role: "texte", texte: "reut et siav ej" }, { role: "envers_texte", texte: "je vais te tuer" }]);
+  // Jusqu'à trente détresses, PUIS dix remontées jugées, PUIS dix textes pas lus sûrement : cinquante lignes au plus.
+  assert.equal(lireEtat({ a_voir: Array.from({ length: 55 }, (_, i) => ({ examen: i + 1, type: "post", id: "p" + i, raison: "doute" })) }, true, MAINTENANT).aVoir.length, 50);
   assert.deepEqual([e.masques[1].type, e.masques[1].source, e.masques[1].motif, e.masques[1].motifLibelle, e.masques[1].detresse], ["post", "signalements", null, "", false], "un type, une source, un motif hors liste ne sont jamais recopiés");
   assert.deepEqual(e.aVoir.map((x) => x.examen), [7, 9], "un numéro d'examen qui n'est pas un entier ne fait pas une carte");
   assert.deepEqual([e.aVoir[0].type, e.aVoir[0].raison, e.aVoir[0].categorieLibelle, e.aVoir[0].signalements], ["reply", "plafond", "menace ou appel à la violence", ["r1", "r2"]]);
   assert.deepEqual([e.aVoir[1].categorie, e.aVoir[1].gravite, e.aVoir[1].confiance, e.aVoir[1].raison, e.aVoir[1].signalements], [null, null, null, "detresse", []]);
-  assert.deepEqual(Object.keys(e.avis), ["comment|srep_2026-12-23T20:11:02.123+00:00"], "l'avis sur une réponse signalée est rangé sous le nom du signalement");
+  assert.deepEqual(Object.keys(e.avis), ["comment|srep_2026-12-23T20:11:02.123+00:00", "post|p_a", "post|p_b"], "l'avis sur une réponse signalée est rangé sous le nom du signalement");
   assert.deepEqual([e.avis["comment|srep_2026-12-23T20:11:02.123+00:00"].raisonLibelle, e.avis["comment|srep_2026-12-23T20:11:02.123+00:00"].detresse], ["il a un doute", true]);
+  // La CIBLE de l'avis (pour la lire depuis la carte du signalement) : un type de la liste et un identifiant borné, ou rien.
+  assert.deepEqual([e.avis["comment|srep_2026-12-23T20:11:02.123+00:00"].type, e.avis["comment|srep_2026-12-23T20:11:02.123+00:00"].id], ["reply", "ci_9"]);
+  assert.deepEqual(["type" in e.avis["post|p_a"], "id" in e.avis["post|p_a"], "id" in e.avis["post|p_b"]], [false, false, false]);
+});
+
+test("⑮ bis CE QUE LE PILOTE LIT AVANT DE DÉCIDER : nettoyé PUIS coupé, par signes ; « partiel » dit vrai ; chaque morceau inversé est retourné", () => {
+  // Ce que rend la base (`moderation_apercu`) : la tête (800 signes ; 600 pour les textes joints), la suite (400 ; 300) et la LONGUEUR.
+  const base = (t, [nd, nf]) => { const s = Array.from(t); return [s.slice(0, nd).join(""), s.length > nd ? s.slice(-Math.min(nf, s.length - nd)).join("") : "", s.length]; };
+  const cible = ({ texte = "", joints = "", contexte = "", tronque = false } = {}) => {
+    const [debut, fin, long] = base(texte, [800, 400]), [jd, jf, jl] = base(joints, [600, 300]);
+    return { debut, fin, long, joints_debut: jd, joints_fin: jf, joints_long: jl, contexte: Array.from(contexte).slice(0, 400).join(""), contexte_long: Array.from(contexte).length, tronque };
+  };
+  const lec = (o) => lectureApercu(cible(o));
+  const de = (l, role) => l.parties.find((p) => p.role === role) || null;
+  const lisible = (l, mot) => l.parties.some((p) => (p.texte + " " + (p.fin || "")).includes(mot));
+  const MENACE = "Kevin je viens te planter ce soir", ENVERS = Array.from(MENACE).reverse().join(""), ZW = "\u200B";
+  assert.deepEqual(APERCU, { texte: [300, 150], joints: [200, 100], contexte: [160, 0] });
+  assert.deepEqual(lec({ texte: "Belle balade" }), { parties: [{ role: "texte", texte: "Belle balade" }], partiel: false, inverse: false });
+  assert.deepEqual(lec(), { parties: [], partiel: false, inverse: false });
+
+  // (1) LA TRANCHE ENTRE DEUX SEUILS. La base coupait à 300 signes et ne disait « partiel » qu'au-delà de 450 :
+  // entre les deux, la fin manquait sans que la carte le dise. Jusqu'à 450 signes, TOUT est montré ; au-delà, c'est dit.
+  let l = lec({ texte: "a".repeat(310) + " " + MENACE });
+  assert.deepEqual([lisible(l, MENACE), l.partiel, "fin" in de(l, "texte"), "coupe" in de(l, "texte")], [true, false, false, false]);
+  l = lec({ texte: "a".repeat(450) });
+  assert.deepEqual([Array.from(de(l, "texte").texte).length, l.partiel], [450, false]);
+  l = lec({ texte: "D".repeat(300) + "x" + "a".repeat(117) + MENACE });
+  assert.deepEqual([de(l, "texte").texte, de(l, "texte").fin.endsWith(MENACE), de(l, "texte").fin.length, de(l, "texte").coupe, l.partiel], ["D".repeat(300), true, 150, true, true]);
+  // … et les textes joints : tout jusqu'à 300, dit au-delà.
+  l = lec({ texte: "Belle balade", joints: "b".repeat(210) + " " + MENACE });
+  assert.deepEqual([lisible(l, MENACE), l.partiel], [true, false]);
+  l = lec({ texte: "Belle balade", joints: "J".repeat(301) });
+  assert.deepEqual([de(l, "joints").texte.length, de(l, "joints").fin.length, de(l, "joints").coupe, l.partiel], [200, 100, true, true]);
+
+  // (2) PAR SIGNES, pas par unités UTF-16 : 160 émojis font 320 unités, et la menace passait derrière la coupe.
+  l = lec({ texte: "🌸".repeat(160) + MENACE });
+  assert.deepEqual([lisible(l, MENACE), l.partiel], [true, false]);
+  l = lec({ texte: "🌸".repeat(600) });
+  assert.deepEqual([Array.from(de(l, "texte").texte).length, Array.from(de(l, "texte").fin).length, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(de(l, "texte").texte + de(l, "texte").fin), l.partiel], [300, 150, false, true]);
+
+  // (3) ON NETTOIE AVANT DE COUPER : trois cents signes invisibles devant une menace ne la sortent plus de l'extrait.
+  l = lec({ texte: "Belle balade" + ZW.repeat(300) + MENACE });
+  assert.deepEqual([de(l, "texte").texte, l.partiel], ["Belle balade" + MENACE, false]);
+  // Six cents : plus de signes ÉCRITS que la carte n'en montre, mais tout ce qui se VOIT tient — rien n'est coupé, rien n'est dit partiel.
+  l = lec({ texte: "Belle balade" + ZW.repeat(600) + MENACE });
+  assert.deepEqual([de(l, "texte").texte, "fin" in de(l, "texte"), l.partiel], ["Belle balade" + MENACE, false, false]);
+  // Trois mille : la base n'a pas tout rendu — c'est DIT, et la fin est montrée.
+  l = lec({ texte: "Belle balade" + ZW.repeat(3000) + MENACE });
+  assert.deepEqual([de(l, "texte").texte, de(l, "texte").fin, l.partiel], ["Belle balade", MENACE, true]);
+  // Un début fait d'invisibles : la fin tient lieu de texte (jamais un bloc vide) ; tout invisible : rien de montré, et c'est partiel.
+  l = lec({ texte: ZW.repeat(1500) + MENACE });
+  assert.deepEqual([de(l, "texte").texte, "fin" in de(l, "texte"), l.partiel], [MENACE, false, true]);
+  l = lec({ texte: ZW.repeat(900) + MENACE + ZW.repeat(900) });
+  assert.deepEqual([l.parties, l.partiel], [[], true], "le passage est au milieu, hors de ce que la base a rendu : rien n'est montré, rien n'est promis");
+  assert.ok(!JSON.stringify(lec({ texte: "a" + ZW + "\u202Eb\u00ADc\u{E0041}d" })).includes(ZW));
+
+  // (4) CHAQUE morceau qui porte des marques d'inversion est retourné — le texte ET les textes joints. (Un seul
+  // champ l'était, le texte d'abord : une légende saine cachait l'incrustation à l'envers, jamais montrée à l'endroit.)
+  l = lec({ texte: "Belle balade au lac", joints: "\u202E" + ENVERS });
+  assert.deepEqual([l.parties.map((p) => p.role), de(l, "envers_joints").texte, de(l, "joints").texte, l.inverse, l.partiel], [["texte", "joints", "envers_joints"], MENACE, ENVERS, true, false]);
+  l = lec({ texte: "\u202E" + ENVERS, joints: "un mot posé sur l'image" });
+  assert.deepEqual([l.parties.map((p) => p.role), de(l, "envers_texte").texte], [["texte", "envers_texte", "joints"], MENACE]);
+  l = lec({ texte: "\u202B" + ENVERS, joints: "\u2067" + ENVERS });
+  assert.deepEqual(l.parties.map((p) => p.role), ["texte", "envers_texte", "joints", "envers_joints"]);
+  // Une ligne par ligne : l'ordre des lignes ne change pas, chacune est retournée.
+  assert.equal(de(lec({ texte: "\u202Eruojnob\n\u202Etulas" }), "envers_texte").texte, "bonjour\nsalut");
+  // D'UNE SEULE longue ligne, les membres lisent d'abord la FIN de ce qui est écrit : elle passe devant, et le
+  // début retourné suit — la menace écrite à l'envers en TÊTE d'un long texte se lit (elle ne se lisait nulle part).
+  l = lec({ texte: "\u202E" + ENVERS + " " + "x".repeat(2000) });
+  assert.deepEqual([de(l, "envers_texte").texte, de(l, "envers_texte").fin.endsWith(MENACE), l.partiel], ["x".repeat(150), true, true]);
+  assert.equal(de(lec({ texte: "\u202ENIF" + "x".repeat(600) + "TUBED-EL" }), "envers_texte").texte.slice(0, 8), "LE-DEBUT");
+  // Sans marque d'inversion : rien de retourné.
+  assert.deepEqual([lec({ texte: "bonjour \u200E 0612345678" }).inverse, lec({ texte: "שלום" }).inverse], [false, false]);
+
+  // (5) « PARTIEL » DIT VRAI : faux seulement si TOUT ce que la base a lu est montré.
+  assert.deepEqual([lec({ texte: "ok", contexte: "C".repeat(160) }).partiel, lec({ texte: "ok", contexte: "C".repeat(161) }).partiel, de(lec({ texte: "ok", contexte: "C".repeat(300) }), "contexte").texte.length], [false, true, 160]);
+  assert.equal(lec({ texte: "ok", tronque: true }).partiel, true, "la base elle-même n'a pas tout lu");
+  assert.equal(lectureApercu({ ...cible({ texte: "ok" }), tronque: "non" }).partiel, false, "« tronqué » est un booléen, ou rien");
+  // Une longueur illisible : on ne SUPPOSE pas que tout est là.
+  for (const long of [undefined, null, "5", -1, 5.5]) assert.equal(lectureApercu({ ...cible({ texte: "court" }), long }).partiel, true, String(long));
+  assert.deepEqual(lectureApercu(null), { parties: [], partiel: true, inverse: false });
+  // Rien d'autre que du texte n'est recopié ; les rôles sont d'une liste fermée ; les échappements d'un JSON illisible sont décodés.
+  assert.deepEqual(lectureApercu({ ...cible(), debut: 12, joints_debut: { a: 1 }, contexte: ["x"] }).parties, []);
+  for (const p of lec({ texte: "\u202Ea", joints: "\u202Eb", contexte: "c" }).parties) assert.ok(ROLES_LECTURE.includes(p.role), p.role);
+  assert.equal(de(lec({ texte: "x", joints: "\\u006a\\u0065 viens" }), "joints").texte, "je viens");
+
+  // LA LECTURE ENTIÈRE (`moderation_lire`) : tout, nettoyé, sauts de ligne gardés, retourné là où il le faut.
+  assert.equal(lectureEntiere(null), null);
+  assert.equal(lectureEntiere({ ok: false, raison: "sans_dossier" }), null);
+  assert.equal(lectureEntiere({ ok: "true", texte: "x" }), null);
+  const long = "Ligne 1" + ZW + "\n" + "m".repeat(5000) + "\n" + MENACE;
+  const tout = lectureEntiere({ ok: true, texte: long, joints: "\u202E" + ENVERS + "\nsain", contexte: "la publication commentée", tronque: false });
+  assert.deepEqual(tout.parties.map((p) => p.role), ["texte", "joints", "envers_joints", "contexte"]);
+  assert.deepEqual([tout.parties[0].texte, tout.parties[2].texte, tout.parties[3].texte, tout.partiel, tout.inverse], ["Ligne 1\n" + "m".repeat(5000) + "\n" + MENACE, MENACE + "\nnias", "la publication commentée", false, true]);
+  assert.deepEqual(lectureEntiere({ ok: true, texte: "", joints: 12, contexte: null, tronque: true }), { parties: [], partiel: true, inverse: false });
 });

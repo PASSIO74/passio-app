@@ -498,6 +498,57 @@
     return id.startsWith("pr:") ? "Voir le détail" : id.startsWith("run:") ? "Voir l'exécution" : "Ouvrir sur GitHub";
   }
   const lignesOuvertes = new Set();
+  // ─── Ce que le pilote LIT d'un contenu (cartes de modération, 2026-12-24) ───
+  // Des MORCEAUX : chacun a son libellé (posé par le serveur, d'une liste fermée) et son texte (écrit par
+  // l'auteur du contenu, rendu en TEXTE dans un bloc À PART) — un contenu ne peut pas écrire de faux libellés.
+  // ⚠️ RIEN n'est coupé à l'écran : c'est sur ce texte que « La rétablir » et « Rien à signaler » se décident.
+  // (Il vivait dans `.ligne-detail`, bornée à trois lignes : sur un téléphone, les trois quarts de la carte —
+  // la fin du texte, les mots posés sur l'image, « Extrait partiel » — n'étaient pas à l'écran.)
+  // « Lire en entier » va chercher le contenu complet (`moderation_lire`) ; il reste affiché d'une relecture
+  // de l'écran à l'autre, tant que l'extrait de la carte n'a pas changé.
+  const lecturesEntieres = new Map();
+  function blocLecture(id, lecture) {
+    if (!lecture || typeof lecture !== "object") return null;
+    const parties = (l) => (Array.isArray(l.parties) ? l.parties : []).filter((p) => p && typeof p.texte === "string" && typeof p.libelle === "string");
+    if (!lecture.avert && !parties(lecture).length && !lecture.lire) return null;
+    const source = JSON.stringify(lecture);
+    const z = el("div", "ligne-lecture");
+    const peindre = (l) => {
+      while (z.firstChild) z.removeChild(z.firstChild);
+      z.classList.toggle("entiere", l.entier === true);
+      if (l.avert) z.append(el("p", "lecture-avert", l.avert));
+      parties(l).forEach((p) => {
+        const m = el("div", "lecture-partie");
+        m.append(el("span", "lecture-libelle", p.libelle), el("blockquote", "lecture-texte", p.texte));
+        if (p.fin || p.coupe) m.append(el("span", "lecture-coupe", "[…]"));
+        if (typeof p.fin === "string" && p.fin) m.append(el("blockquote", "lecture-texte", p.fin));
+        z.append(m);
+      });
+      const lire = l.lire && typeof l.lire === "object" && l.lire.action === "moderation_lire" ? l.lire : null;
+      if (!lire) return;
+      const b = el("button", "btn lecture-lire", parties(l).length ? "Lire en entier" : "Lire le contenu"); b.type = "button";
+      b.addEventListener("click", async (e) => {
+        // Dans un résumé dépliable, un toucher sur ce bouton ne doit pas replier la carte.
+        e.preventDefault(); e.stopPropagation();
+        if (b.disabled) return;
+        b.disabled = true; b.textContent = "…";
+        try {
+          const r = await appeler({ action: "moderation_lire", type: String(lire.type || ""), id: String(lire.id || "") });
+          if (!r || !r.lecture || !Array.isArray(r.lecture.parties)) throw new Error("réponse illisible");
+          const entiere = { ...r.lecture, entier: true, lire: null };
+          if (id) {
+            lecturesEntieres.set(id, { source, lecture: entiere });
+            if (lecturesEntieres.size > 30) lecturesEntieres.delete(lecturesEntieres.keys().next().value);
+          }
+          peindre(entiere);
+        } catch (err) { erreur("Lecture refusée : " + err.message); b.disabled = false; b.textContent = "Réessayer la lecture"; }
+      });
+      z.append(b);
+    };
+    const gardee = id ? lecturesEntieres.get(id) : null;
+    peindre(gardee && gardee.source === source ? gardee.lecture : lecture);
+    return z;
+  }
   function ligne(x) {
     const c = el("article", "ligne" + (x.couleur ? " " + x.couleur : ""));
     const gestes = (Array.isArray(x.gestes) ? x.gestes : []).filter((g) => g && (g.corps || g.special || g.ouvrir));
@@ -507,7 +558,9 @@
     const titre = el("span", "ligne-titre", x.titre);
     const vus = [titre];
     if (x.quoi) vus.push(el("span", "ligne-quoi", x.quoi));
-    if (x.detail) vus.push(el("span", "ligne-detail", x.detail));
+    const lecture = blocLecture(x.id, x.lecture);
+    // Ce qu'un contenu donne à lire passe par `lecture` (jamais borné) ; `detail` n'en est que le repli d'une page ancienne.
+    if (x.detail && !lecture) vus.push(el("span", "ligne-detail", x.detail));
     const suite = [];
     if (x.reference) suite.push(el("span", "ligne-reference", x.reference));
     if (autres.length || url) {
@@ -531,11 +584,14 @@
       c.append(repli);
     } else {
       visible = el("div", "ligne-texte");
-      visible.append(...vus, ...suite);
+      // Le texte AVANT les boutons : on lit, puis on décide.
+      visible.append(...vus, ...(lecture ? [lecture] : []), ...suite);
       c.append(visible);
     }
     const b = principal ? boutonPrincipal(principal, visible) : null;
     if (b) c.append(b);
+    // Carte repliable (un bouton principal à droite) : le texte reste sous les yeux, HORS du repli, sur toute la largeur.
+    if (lecture && !lecture.parentNode) { lecture.classList.add("large"); c.append(lecture); }
     return c;
   }
 

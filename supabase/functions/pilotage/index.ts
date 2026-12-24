@@ -20,7 +20,7 @@
 //
 // ② PILOTE — JWT de la personne, réservé au compte de l'éditeur (`autorise`,
 //    échec fermé : 401 sans session, 403 pour tout autre compte).
-//      etat · inscrits · connectes · ouvertures · relancer · fusionner · fermer · pause · reprendre · signalement · masquage · moderation_avis · moderation_agent · reparer · reglages
+//      etat · inscrits · connectes · ouvertures · relancer · fusionner · fermer · pause · reprendre · signalement · masquage · moderation_avis · moderation_lire · moderation_agent · reparer · reglages
 //    Les gestes GitHub exigent le secret PILOTAGE_GITHUB_TOKEN (sinon 501, dit).
 //    Plafond 30/min, 600/h.
 //
@@ -34,7 +34,7 @@ import webpush from "npm:web-push@3.6.7";
 import { abandonEnEchec, avecDelai, endpointPushSur, envoyerPushBorne, estApns, MAX_ABONNEMENTS_LUS } from "../_shared/push-sur.js";
 import { verifierPlafondEnBase, reponsePlafond } from "../_shared/plafond.js";
 import { REVISION } from "../_shared/revision.js";
-import { aalDuJeton, egaliteConstante, fusionAutorisee, bornerFetch } from "../_shared/pilotage.js";
+import { aalDuJeton, egaliteConstante, fusionAutorisee, bornerFetch, lectureComplete } from "../_shared/pilotage.js";
 // UNE file pour tout l'isolat : huit appels simultanés de l'écran partagent la même borne
 // (voir bornerFetch). Seul le client `admin` y passe — c'est lui qui fait les rafales.
 // PAS `userClient` : son unique `getUser` précède le contrôle d'accès et le plafond de débit,
@@ -67,7 +67,7 @@ import {
 import { bilanParcours, couverture as couvertureParcours, confirmerPannes, comptesAVerifier, melanger } from "../_shared/parcours.js";
 import { POLITIQUE, autoriser, resumerPolitique } from "../_shared/politique-autonomie.js";
 // L'agent de modération (2026-12-23) : son passage, et ce que l'écran en lit.
-import { passage as passageModeration, lireEtat as lireEtatModeration, RUNBOOK as RUNBOOK_MODERATION, SONNERIES as SONNERIES_MODERATION, PANNE_SONNE_APRES_MIN, TYPES as TYPES_MODERATION } from "../_shared/moderation-agent.js";
+import { passage as passageModeration, lireEtat as lireEtatModeration, lectureEntiere as lectureEntiereModeration, RUNBOOK as RUNBOOK_MODERATION, SONNERIES as SONNERIES_MODERATION, PANNE_SONNE_APRES_MIN, TYPES as TYPES_MODERATION } from "../_shared/moderation-agent.js";
 import { BATTEMENT, AUTEUR_BATTEMENT, BATTEMENT_TOUTES_MS, contenuBattement, resumerBattement } from "../_shared/battement.js";
 import { EVT_ENVOI, TYPE_ACCUSE, ACTION_ACCUSE, DELAI_ACCUSE_MS, JUGEMENT_MAX_MS, FENETRE_RAPPELS_MS, FENETRE_APPELS_MS, UID_APPELS, NOTES_RAPPELS_MAX, NOTES_APPELS_MAX, FENETRE_NOTIFS_MS, UID_NOTIFS, NOTES_NOTIFS_MAX, PAQUET_RAPPELS, PLAFOND_PAQUET, adresseAccuse, pidNeuf, avecAccuse, bilanReception, serviceDe, pidsEnvoi, essaiDu } from "../_shared/reception.js";
 import { APPELS_ACTIFS } from "../_shared/appels.js";
@@ -104,7 +104,7 @@ const ACCUSE = ADRESSE.accuse;
 type Admin = ReturnType<typeof createClient>;
 
 // Les actions qui n'écrivent rien : interrompues, elles ne laissent aucun doute derrière elles.
-const LECTURES_SEULES = new Set(["etat", "inscrits", "connectes", "ouvertures", "retour_apercu"]);
+const LECTURES_SEULES = new Set(["etat", "inscrits", "connectes", "ouvertures", "retour_apercu", "moderation_lire"]);
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
@@ -161,6 +161,7 @@ Deno.serve(async (req) => {
       case "signalement": return traiterSignalement(admin, String(corps.id || ""), String(corps.statut || ""));
       case "masquage": return deciderMasquage(admin, String(corps.id || ""), String(corps.decision || ""), String(corps.type || "post"));
       case "moderation_avis": return avisModeration(admin, Number(corps.examen), String(corps.avis || ""));
+      case "moderation_lire": return lireContenuModeration(admin, String(corps.type || ""), String(corps.id || ""));
       case "moderation_agent": return reglerModeration(admin, corps);
       case "reparer": return reparer(admin, corps);
       case "reglages": return poserReglage(admin, corps);
@@ -1773,10 +1774,9 @@ async function lireSignalements(admin: Admin) {
   const liste = (data || []).filter((r) => !cibles.has(String(r.target_type) + "|" + String(r.target_id)))
     .map((r) => ({ id: String(r.id), type: String(r.target_type || "autre").slice(0, 40), motif: String(r.reason || "").slice(0, 200), le: r.created_at,
       avis: (mod && mod.avis[String(r.target_type) + "|" + String(r.target_id)]) || null }));
-  // Une remontée de l'agent dont le signalement est DÉJÀ une carte de cet écran ne fait pas deux cartes
-  // (l'avis de l'agent y est dit). Si le signalement n'est pas affiché (plus de 20), la remontée reste.
-  const affiches = new Set(liste.map((r) => r.id));
-  const aVoir = (mod ? mod.aVoir : []).map((x: { signalements: string[] }) => ({ ...x, dejaListe: x.signalements.some((s: string) => affiches.has(s)) }));
+  // Une remontée de l'agent garde TOUJOURS sa carte, même quand le signalement du même contenu en a une : c'est
+  // elle qui porte le texte et « Masquer » (`aFaire` y renvoie depuis la carte du signalement).
+  const aVoir = mod ? mod.aVoir : [];
   return { ouverts: liste.length, liste, masques, contestes: masques.filter((m) => m.conteste).length,
     // Masqué ET son auteur semble aller très mal : le voyant le compte (un masque « pour info » ne l'allume pas).
     detressesMasquees: masques.filter((m) => m.detresse === true).length,
@@ -1882,6 +1882,19 @@ async function avisModeration(admin: Admin, examen: number, avis: string) {
   if (error) return json({ error: "Écriture refusée : " + String(error.message || error).slice(0, 120) }, 502);
   if (!data || (data as { ok?: boolean }).ok !== true) return json({ error: "Déjà répondu, ou introuvable." }, 409);
   return json({ ok: true, message: avis === "masquer" ? ((data as { masque?: boolean }).masque ? "Masqué. L'auteur est prévenu." : "Noté : il était déjà masqué ou supprimé.") : "Noté : rien à signaler." });
+}
+
+// LE PILOTE LIT EN ENTIER CE SUR QUOI IL DÉCIDE (`moderation_lire`) : le texte, les textes joints et le contexte
+// d'une cible qui fait l'objet d'un dossier de modération — une carte n'en montre qu'un extrait, et un contenu
+// masqué n'est plus visible que de son auteur. Lecture seule ; rendue en MORCEAUX à libellé fermé, que la page
+// écrit en TEXTE. Rien n'est journalisé ici : ni le texte, ni l'identifiant.
+async function lireContenuModeration(admin: Admin, type: string, id: string) {
+  if (!(TYPES_MODERATION as readonly string[]).includes(type) || !id || id.length > 120) return json({ error: "Contenu inconnu." }, 400);
+  const { data, error } = await admin.rpc("moderation_lire", { p_type: type, p_id: id });
+  if (error) return json({ error: estObjetAbsent(error) ? "La lecture entière arrive avec la migration de l'agent de modération." : "Lecture refusée : " + String(error.message || error).slice(0, 120) }, estObjetAbsent(error) ? 501 : 502);
+  const lecture = lectureEntiereModeration(data);
+  if (!lecture) return json({ error: (data as { raison?: string } | null)?.raison === "disparu" ? "Ce contenu n'existe plus." : "Ce contenu n'a pas de dossier de modération." }, 404);
+  return json({ ok: true, lecture: lectureComplete(lecture) });
 }
 
 // L'interrupteur de l'agent, et son mode (« applique » : il masque ; « observation » : il lit et remonte).

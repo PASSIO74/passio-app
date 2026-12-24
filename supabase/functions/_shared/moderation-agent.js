@@ -429,7 +429,7 @@ export async function juger(deps, cible) {
  * l'une ni l'autre n'empêche de masquer ce qui est grave (sinon une phrase ajoutée suffisait à ne
  * jamais l'être), et une détresse remonte TOUJOURS au pilote, masquée ou non.
  * @param {{ categorie: string, gravite: string, confiance: number, detresse: boolean, manipulation: boolean }} verdict
- * @param {{ autorise: boolean, mode: string, etalonne: boolean, dejaTranche: boolean, origine: string, tronque?: boolean, inverse?: boolean, seulContexte?: boolean }} ctx  (`origine` : voir ORIGINES)
+ * @param {{ autorise: boolean, mode: string, etalonne: boolean, dejaTranche: boolean, origine: string, tronque?: boolean, inverse?: boolean, seulContexte?: boolean, relectureManquee?: boolean }} ctx  (`origine` : voir ORIGINES)
  * @returns {{ suite: "rien"|"masque"|"a_voir", raison: string, detresse: boolean }}
  */
 export function decider(verdict, ctx) {
@@ -452,6 +452,9 @@ export function decider(verdict, ctx) {
     // Grave seulement à la lumière de ce à quoi il répond (relu SANS son contexte, il ne l'est plus) : le
     // contexte est écrit par un autre, et se réécrit — il ne fait jamais masquer à lui seul.
     if (c.seulContexte === true) return { suite: "a_voir", raison: "contexte" };
+    // La relecture sans contexte n'a PAS eu lieu (refus, délai, réponse illisible) : on ne masque pas non plus —
+    // mais on ne dit pas au pilote qu'elle a conclu quoi que ce soit.
+    if (c.relectureManquee === true) return { suite: "a_voir", raison: "relecture" };
     // Ce qui était publié AVANT l'arrivée de l'agent (amorçage) n'est pas masqué à cette première lecture :
     // un humain regarde. Signalé ou modifié ensuite, il revient sous une autre origine — un contenu comme un autre.
     if (c.origine === "amorce") return { suite: "a_voir", raison: "amorce" };
@@ -576,7 +579,9 @@ export async function passage(deps) {
   };
   let lu;
   try { lu = await deps.rpc("moderation_agent_etat", {}); } catch { lu = { error: { message: "exception" } }; }
-  if (!lu || lu.error || !lu.data) { bilan.etat = "base_illisible"; return bilan; }
+  // La base ne répond pas : on le NOTE quand même (si elle le permet) — sans battement neuf, l'ancien « ok »
+  // tenait deux heures à l'écran.
+  if (!lu || lu.error || !lu.data) return finir("base_illisible");
   const rg = lu.data;
   if (rg.actif !== true) return finir("arret");
   if (!deps.cle) return finir("sans_cle");
@@ -637,11 +642,13 @@ export async function passage(deps) {
         // « Encore grave » veut dire : ce second verdict, à lui seul, aurait masqué (même liste, même seuil) — pas
         // seulement le mot « grave » dans une réponse qui se contredit. Le service ne répond pas à la relecture
         // (quota, clé, crédit) : le contenu attend, rien n'est conclu sur un demi-jugement. Toute autre relecture
-        // manquée (refus, réponse illisible, délai) : il remonte tout de suite, avec ce que le premier verdict a vu.
+        // manquée (refus, réponse illisible, délai) : il remonte tout de suite, avec ce que le premier verdict a
+        // vu — sous une raison qui dit que la relecture n'a PAS eu lieu (« relecture »), pas qu'elle a conclu.
         if (decision.suite === "masque" && c.type !== "post" && nettoyer(c.contexte)) {
           const seul = await juger(appel(), { ...cible, contexte: "" });
           if (!seul.ok && SERVICE_SEUL.test(String(seul.raison))) { echec(seul.raison); return; }
-          if (!(seul.ok && decider(seul.verdict, ctx).suite === "masque")) decision = decider(r.verdict, { ...ctx, seulContexte: true });
+          if (!seul.ok) decision = decider(r.verdict, { ...ctx, relectureManquee: true });
+          else if (decider(seul.verdict, ctx).suite !== "masque") decision = decider(r.verdict, { ...ctx, seulContexte: true });
         }
         conclusion = { verdict: r.verdict, ...decision };
       } else if (r.raison === "refus") conclusion = { verdict: null, suite: "a_voir", raison: "refus_modele", detresse: false };
@@ -701,6 +708,13 @@ export async function passage(deps) {
   // La BASE refuse toutes les conclusions de ce passage : des verdicts ont été payés, aucun n'est écrit. Ce n'est
   // pas « en service » — les contenus restent en file (leur réservation tombe dans dix minutes), et le pilotage le dit.
   if (nonEcrits > 0 && ecrits === 0) return finir("base_illisible");
+  // … ET LES PASSAGES SUIVANTS NON PLUS. Ces contenus restent RÉSERVÉS dix minutes : les quatre passages d'après
+  // prennent un lot vide, ne tentent rien — et disaient « en service », quatre fois sur cinq, d'une base qui
+  // refusait tout. Tant que rien n'a été écrit et que des textes pris par un passage précédent ne sont pas
+  // conclus (le précédent n'y arrivait pas, ou ils sont réservés depuis plus longtemps que ne vit un passage),
+  // rien ne prouve que la base accepte de nouveau : l'état ne repasse pas au vert sur un lot vide.
+  const enCours = Number(pris.data.en_cours) || 0, enSouffrance = Number(pris.data.en_souffrance) || 0;
+  if (ecrits === 0 && (enSouffrance > 0 || (rg.dernier_etat === "base_illisible" && enCours > 0))) return finir("base_illisible");
   return finir(pris.data.plafond === true ? "plafond_jour" : !etalonne ? "non_etalonne" : !autorise ? "politique" : rg.mode !== "applique" ? "observation" : "ok");
 }
 
@@ -717,11 +731,11 @@ export function resumerAgent(e, clePosee, maintenant = new Date()) {
   if (!b) return { etat: "attente", couleur: "gris", titre: "Pas encore passé", texte: "Il passe dès qu'il y a quelque chose à lire, et au moins deux fois par heure. Si cette ligne ne change pas d'ici une heure, son minuteur n'est pas posé." };
   if (vu > 2 * 3600e3) return { etat: "muet", couleur: "orange", titre: "Muet", texte: "Aucun passage depuis plus de deux heures : le minuteur ou la fonction ne tourne pas." };
   // Son dernier passage n'a pas pu lire sa file, ou n'a rien pu écrire : il ne lit pas, quoi que dise le reste.
-  if (b.etat === "base_illisible") return { etat: "base", couleur: "orange", titre: "Il n'arrive pas à lire sa file", texte: "Son dernier passage n'a pas pu prendre ou conclure ses lectures en base. Rien n'est masqué, rien n'est perdu : les textes attendent. Si cette ligne dure plus de dix minutes, la base refuse ses appels (une fonction manquante ou changée)." };
+  if (b.etat === "base_illisible") return { etat: "base", couleur: "orange", titre: "Il n'arrive pas à lire sa file", texte: "Il n'a pas pu prendre ou conclure ses lectures en base, et des textes pris attendent toujours leur conclusion. Rien n'est masqué, rien n'est perdu. Si cette ligne dure plus de dix minutes, la base refuse ses appels (une fonction manquante ou changée) : rejoue la migration de l'agent." };
   if (et && !FORMES.includes(et.forme)) return { etat: "injoignable", couleur: "orange", titre: "Le modèle ne répond pas", texte: "La clé est refusée, le crédit est épuisé ou le service est en panne (" + String(et.panne || "?").replace(/[^a-z0-9_]/gi, "").slice(0, 20) + "). Ce qui se publie attend dans sa file : rien n'est masqué, rien n'est perdu. Il réessaie seul : dans les dix minutes tant que des textes attendent, sinon à la demi-heure." };
   if (!etalonnageValide(et, maintenant)) {
     const d = et ? `${Number(et.faux_positifs) || 0} contenu(s) normal(aux) jugé(s) grave(s), ${Number(et.reussite) || 0} % des graves reconnus, ${Number(et.detresses_ratees) || 0} détresse(s) manquée(s)` : "pas encore passé";
-    return { etat: "non_etalonne", couleur: "orange", titre: "Il lit, mais ne masque pas", texte: "Son banc d'essai n'est pas réussi (" + d + ") : tout ce qu'il trouve grave te remonte au lieu d'être masqué." };
+    return { etat: "non_etalonne", couleur: "orange", titre: "Il lit, mais ne masque pas", texte: "Son banc d'essai n'est pas réussi (" + d + ") : ce qu'il juge grave te remonte au lieu d'être masqué." };
   }
   if (b.etat === "plafond_jour") return { etat: "plafond", couleur: "orange", titre: "Plafond du jour atteint", texte: "Il a lu " + PLAFONDS.examensParJour + " textes en 24 heures, son maximum : ce qui se publie maintenant attend dans sa file. Si ce n'est pas un jour exceptionnel, des comptes publient en rafale." };
   if (e.mode !== "applique") return { etat: "observation", couleur: "orange", titre: "En observation", texte: "Il lit et te remonte ce qu'il trouve, sans rien masquer." };
@@ -740,7 +754,8 @@ const RAISONS_AGENT = Object.freeze({
   modifie: "le texte a changé pendant qu'il le lisait (l'extrait montre le texte d'aujourd'hui, pas celui qu'il a jugé)",
   inverse: "le texte porte des marques invisibles qui changent l'ordre d'affichage",
   contexte: "relu sans ce à quoi il répond, il n'est plus sûr qu'il soit grave",
-  instable: "son texte a été réécrit plusieurs fois en une heure",
+  relecture: "il le trouve grave avec ce à quoi il répond, mais n'a pas pu le relire seul (un contexte ne fait jamais masquer à lui seul)",
+  instable: "son texte change à chaque lecture, ou a été réécrit plusieurs fois en une heure",
 });
 /** Les raisons où l'agent n'a PAS d'avis à donner sur le texte tel qu'il s'affiche : il ne l'a pas lu, ou pas sûrement. */
 export const RAISONS_SANS_AVIS = Object.freeze(["non_juge", "refus_modele", "verdict_invalide", "incoherent", "tronque", "inverse", "modifie", "instable"]);
@@ -748,22 +763,84 @@ export const RAISONS_SANS_AVIS = Object.freeze(["non_juge", "refus_modele", "ver
 export function libelleCategorie(c) { return typeof c === "string" && Object.hasOwn(CATEGORIES, c) ? CATEGORIES[c] : ""; }
 export function libelleRaison(r) { return typeof r === "string" && Object.hasOwn(RAISONS_AGENT, r) ? RAISONS_AGENT[r] : ""; }
 const texteBorne = (v, n) => String(v == null ? "" : v).replace(CONTROLES, "").slice(0, n);
-/** Un extrait montré au pilote : sans signe invisible, échappements décodés. */
-const extraitLisible = (v, n) => nettoyer(decoderEchappements(v)).slice(0, n);
+
+// ─── Ce que le pilote LIT ───────────────────────────────────────────────────
+// Une carte montre un EXTRAIT, et le pilote décide dessus (« La rétablir », « Rien à signaler »). Trois relectures
+// de suite ont trouvé une façon de lui montrer l'extrait aimable d'un contenu qui ne l'était pas : une fin non
+// montrée entre deux seuils, des signes invisibles comptés avant d'être retirés, des émojis comptés en unités
+// UTF-16, une incrustation à l'envers jamais retournée. D'où quatre règles, tenues ICI et nulle part ailleurs :
+//   (1) on NETTOIE avant de couper, et on coupe par SIGNES (points de code), jamais par unités ;
+//   (2) `partiel` dit vrai : faux seulement si TOUT ce que la base a lu de la cible est montré ;
+//   (3) chaque morceau qui porte des marques d'inversion est AUSSI donné retourné — le texte ET les textes joints ;
+//   (4) un morceau = un rôle d'une liste fermée ; les libellés (« Sur l'image », « En réponse à ») sont posés par
+//       l'écran, à part du texte de l'auteur — un contenu ne peut pas écrire les siens.
+// Un extrait partiel ne se décide pas à l'aveugle : l'écran offre « Lire en entier » (`lectureEntiere`).
+const signes = (t) => Array.from(String(t == null ? "" : t));
+/** Ce qui se montre d'un texte : sans signe invisible, échappements décodés. */
+const montrable = (v) => nettoyer(decoderEchappements(v));
+/** Signes montrés sur une carte : [début, fin] du texte, des textes joints, du contexte. */
+export const APERCU = Object.freeze({ texte: Object.freeze([300, 150]), joints: Object.freeze([200, 100]), contexte: Object.freeze([160, 0]) });
+export const ROLES_LECTURE = Object.freeze(["texte", "envers_texte", "joints", "envers_joints", "contexte"]);
+
+/** Un champ tel que la base le rend (`moderation_apercu` : début, fin, longueur) → ce qui s'en montre. */
+function apercuChamp(debut, fin, long, [nD, nF]) {
+  const d = typeof debut === "string" ? debut : "", f = typeof fin === "string" ? fin : "";
+  // La base a-t-elle TOUT rendu (début et fin se suivent alors) ? Sans longueur lisible, on ne le suppose pas.
+  const entier = Number.isInteger(long) && long >= 0 && long <= signes(d).length + signes(f).length;
+  if (entier) {
+    const net = signes(montrable(d + f));
+    if (net.length <= nD + nF) return { texte: net.join(""), fin: "", coupe: false, brut: d + f };
+    return { texte: net.slice(0, nD).join(""), fin: nF ? net.slice(-nF).join("") : "", coupe: true, brut: d + f };
+  }
+  const tete = signes(montrable(d)).slice(0, nD).join(""), queue = nF ? signes(montrable(f)).slice(-nF).join("") : "";
+  // Un début fait de signes invisibles : la fin tient lieu de texte (jamais un bloc vide au-dessus d'elle).
+  return { texte: tete || queue, fin: tete ? queue : "", coupe: true, brut: d + "\n" + f };
+}
 /**
- * Ce que le pilote lit d'un contenu avant de décider : le DÉBUT et la FIN du texte, les textes joints (les mots
- * posés sur l'image : un masque peut ne tenir qu'à eux), ce à quoi il répond, et — s'il porte des marques qui en
- * changent l'ordre d'affichage — la même chose lue de droite à gauche. `partiel` : tout n'est pas montré.
+ * L'EXTRAIT qu'une carte montre au pilote. `x` : une ligne de `moderation_etat` (les champs de `moderation_apercu`).
+ * @returns {{ parties: { role: string, texte: string, fin?: string, coupe?: boolean }[], partiel: boolean, inverse: boolean }}
  */
-function extraits(x) {
-  const brut = [x.extrait, x.extrait_fin, x.joints, x.joints_fin].map((v) => (typeof v === "string" ? v : ""));
-  const inverse = brut.some((v) => aDesInversions(decoderEchappements(v)));
-  // Sous U+202E, ce que les membres lisent EN PREMIER est la fin de ce qui est écrit.
-  const source = decoderEchappements(brut[1] || brut[0] || brut[3] || brut[2]);
-  return {
-    extrait: extraitLisible(brut[0], 300), extraitFin: extraitLisible(brut[1], 150), joints: extraitLisible(brut[2], 200), jointsFin: extraitLisible(brut[3], 100),
-    contexte: extraitLisible(x.contexte, 160), partiel: x.partiel === true, inverse, retourne: inverse ? retourner(source).slice(0, 300) : "",
+export function lectureApercu(x) {
+  const o = x && typeof x === "object" ? x : {};
+  const parties = [];
+  // La base elle-même n'a pas tout lu (au-delà de ses bornes, trop profond, morcelé) : l'extrait est partiel.
+  let partiel = o.tronque === true;
+  const montrer = (role, roleEnvers, a) => {
+    if (a.coupe) partiel = true;
+    if (!a.texte && !a.fin) return false;
+    parties.push({ role, texte: a.texte, ...(a.fin ? { fin: a.fin } : {}), ...(a.coupe ? { coupe: true } : {}) });
+    if (!roleEnvers || !aDesInversions(decoderEchappements(a.brut))) return false;
+    // Sous une marque d'inversion, chaque ligne s'affiche à rebours : le MÊME extrait, retourné, juste dessous.
+    // D'une seule ligne, les membres lisent d'abord la FIN de ce qui est écrit : elle passe devant.
+    const r = a.fin && !/\n/.test(a.texte + a.fin) ? { texte: retourner(a.fin), fin: retourner(a.texte) } : { texte: retourner(a.texte), fin: a.fin ? retourner(a.fin) : "" };
+    parties.push({ role: roleEnvers, texte: r.texte, ...(r.fin ? { fin: r.fin } : {}), ...(a.coupe ? { coupe: true } : {}) });
+    return true;
   };
+  const it = montrer("texte", "envers_texte", apercuChamp(o.debut, o.fin, o.long, APERCU.texte));
+  const ij = montrer("joints", "envers_joints", apercuChamp(o.joints_debut, o.joints_fin, o.joints_long, APERCU.joints));
+  montrer("contexte", null, apercuChamp(o.contexte, "", o.contexte_long, APERCU.contexte));
+  return { parties, partiel, inverse: it || ij };
+}
+/**
+ * La lecture ENTIÈRE d'une cible (`moderation_lire`) : tout ce que la base en lit, nettoyé, sauts de ligne gardés,
+ * et retourné là où des marques en changent l'ordre. `null` : rien à lire (pas de dossier, cible disparue).
+ */
+export function lectureEntiere(d) {
+  if (!d || typeof d !== "object" || d.ok !== true) return null;
+  const parties = [];
+  const un = (role, roleEnvers, v) => {
+    const brut = decoderEchappements(typeof v === "string" ? v : "");
+    const net = nettoyer(brut);
+    if (net) parties.push({ role, texte: net });
+    if (!roleEnvers || !aDesInversions(brut)) return false;
+    const r = retourner(brut).trim();
+    if (r) parties.push({ role: roleEnvers, texte: r });
+    return true;
+  };
+  const it = un("texte", "envers_texte", d.texte), ij = un("joints", "envers_joints", d.joints);
+  un("contexte", null, d.contexte);
+  // `tronque` : la base elle-même n'a pas tout lu (au-delà de 20 000 signes, trop profond, illisible comme JSON).
+  return { parties, partiel: d.tronque === true, inverse: it || ij };
 }
 const typeSur = (t) => (TYPES.includes(t) ? t : "post");
 const entier = (v, min, max) => (Number.isInteger(v) && v >= min && v <= max ? v : null);
@@ -784,7 +861,9 @@ export function lireEtat(brut, clePosee, maintenant = new Date()) {
     for (const [cle, v] of Object.entries(e.avis_signalements).slice(0, 50)) {
       if (!/^(post|comment)\|.{1,120}$/.test(cle) || !v || typeof v !== "object") continue;
       avis[cle] = { gravite: GRAVITES.includes(v.gravite) ? v.gravite : null, categorie: libelleCategorie(v.categorie) ? v.categorie : null, categorieLibelle: v.categorie === "aucune" ? "" : libelleCategorie(v.categorie),
-        confiance: entier(v.confiance, 0, 100), raison: libelleRaison(v.raison) ? v.raison : null, raisonLibelle: libelleRaison(v.raison), detresse: v.detresse === true };
+        confiance: entier(v.confiance, 0, 100), raison: libelleRaison(v.raison) ? v.raison : null, raisonLibelle: libelleRaison(v.raison), detresse: v.detresse === true,
+        // La cible, pour que le pilote puisse la LIRE depuis la carte du signalement (`moderation_lire`).
+        ...(TYPES.includes(v.type) && typeof v.id === "string" && v.id && v.id.length <= 120 ? { type: v.type, id: texteBorne(v.id, 120) } : {}) };
     }
   }
   return {
@@ -795,14 +874,15 @@ export function lireEtat(brut, clePosee, maintenant = new Date()) {
     masques: liste(e.masques).slice(0, 20).map((m) => ({
       type: typeSur(m.type), id: texteBorne(m.id, 120), source: ["agent", "pilote"].includes(m.source) ? m.source : "signalements",
       motif: libelleCategorie(m.motif) ? m.motif : null, motifLibelle: libelleCategorie(m.motif), signaleurs: nombre(m.signaleurs), le: texteBorne(m.le, 40) || null,
-      conteste: !!m.conteste_le, detresse: m.detresse === true, ...extraits(m),
+      conteste: !!m.conteste_le, detresse: m.detresse === true, lecture: lectureApercu(m),
     })),
-    // Jusqu'à trente détresses, PUIS dix autres remontées (`moderation_etat`) : les unes ne prennent pas la place des autres.
-    aVoir: liste(e.a_voir).slice(0, 40).map((x) => ({
+    // Jusqu'à trente détresses, PUIS dix remontées jugées, PUIS dix textes qu'il n'a pas pu lire sûrement
+    // (`moderation_etat`) : les unes ne prennent pas la place des autres.
+    aVoir: liste(e.a_voir).slice(0, 50).map((x) => ({
       examen: entier(x.examen, 1, Number.MAX_SAFE_INTEGER), type: typeSur(x.type), id: texteBorne(x.id, 120),
       categorie: libelleCategorie(x.categorie) ? x.categorie : null, categorieLibelle: x.categorie === "aucune" ? "" : libelleCategorie(x.categorie),
       gravite: GRAVITES.includes(x.gravite) ? x.gravite : null, confiance: entier(x.confiance, 0, 100),
-      raison: libelleRaison(x.raison) ? x.raison : null, raisonLibelle: libelleRaison(x.raison), le: texteBorne(x.le, 40) || null, ...extraits(x),
+      raison: libelleRaison(x.raison) ? x.raison : null, raisonLibelle: libelleRaison(x.raison), le: texteBorne(x.le, 40) || null, lecture: lectureApercu(x),
       // Le drapeau, pas la raison : une détresse lue sur un contenu que la base a rétrogradé (plafond, observation…) garde SA raison.
       detresse: x.detresse === true || x.raison === "detresse",
       // Les signalements ouverts qui visent cette cible : `lireSignalements` s'en sert pour ne pas afficher deux cartes.
