@@ -8,6 +8,8 @@
 //   ③ « Partage libre » ne propose rien et publie simplement, sans question ;
 //   ④ la suggestion s'adapte à la passion choisie quand c'est naturel ;
 //   ⑤ la coupure locale retire la suggestion sans rien casser.
+//   ⑥ un brouillon en attente reste intact jusqu'au choix de son auteur ;
+//   ⑦ la limite de 1 200 caractères inclut le retour à la ligne.
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
 
@@ -90,7 +92,61 @@ test.describe("Studio — question facultative", () => {
     await ouvrirStudio(page);
     await page.evaluate(() => { localStorage.setItem("passio_studio_question", "0"); rafraichirQuestionStudio(); });
     await expect(page.locator("#studioQuestionBtn")).toBeHidden();
+    expect(await page.evaluate(() => ajouterQuestionStudio())).toBe(false);
+    await expect(page.locator("#postText")).toHaveValue("");
     await page.evaluate(() => { localStorage.removeItem("passio_studio_question"); rafraichirQuestionStudio(); });
     await expect(page.locator("#studioQuestionBtn")).toBeVisible();
+  });
+
+  test("⑥ la question attend la reprise ou l'effacement du brouillon", async ({ page }) => {
+    await bootOnboarded(page, null, 1);
+    await ouvrirStudio(page);
+    const message = page.locator("#postText");
+    const suggestion = page.locator("#studioQuestionBtn");
+    const bandeau = page.locator("#studioBrouillon");
+    const texte = "Mon premier essai au tour de potier";
+    await message.fill(texte);
+    await expect.poll(() => page.evaluate(() => lireBrouillonStudio()?.text)).toBe(texte);
+
+    // Recharger l'application avec le même stockage et les accès distants neutralisés.
+    await bootOnboarded(page, null, 1);
+    await ouvrirStudio(page);
+    await expect(bandeau).toContainText(texte);
+    await expect(suggestion).toBeHidden();
+    expect(await page.evaluate(() => ajouterQuestionStudio())).toBe(false);
+    await expect(message).toHaveValue("");
+    expect(await page.evaluate(() => lireBrouillonStudio().text)).toBe(texte);
+
+    await bandeau.getByRole("button", { name: "Reprendre" }).click();
+    await expect(message).toHaveValue(texte);
+    await suggestion.click();
+    const complete = texte + "\nEt toi, tu as déjà vécu quelque chose de pareil ?";
+    await expect(message).toHaveValue(complete);
+    expect(await page.evaluate(() => lireBrouillonStudio().text)).toBe(complete);
+
+    await page.evaluate(() => { document.getElementById("postText").value = ""; proposerBrouillonStudio(); });
+    await bandeau.getByRole("button", { name: "Effacer" }).click();
+    await expect(suggestion).toBeVisible();
+    expect(await page.evaluate(() => lireBrouillonStudio())).toBeNull();
+  });
+
+  test("⑦ accepte exactement 1 200 caractères et refuse de tronquer le message", async ({ page }) => {
+    await bootOnboarded(page, null, 1);
+    await ouvrirStudio(page);
+    const message = page.locator("#postText");
+    const suggestion = page.locator("#studioQuestionBtn");
+    const question = "Et toi, tu as déjà vécu quelque chose de pareil ?";
+    const tropLong = "x".repeat(1200 - question.length);
+    await message.fill(tropLong);
+    await expect.poll(() => page.evaluate(() => lireBrouillonStudio()?.text)).toBe(tropLong);
+    await suggestion.click();
+    await expect(message).toHaveValue(tropLong);
+    expect(await page.evaluate(() => lireBrouillonStudio().text)).toBe(tropLong);
+
+    const juste = tropLong.slice(1);
+    await message.fill(juste);
+    await suggestion.click();
+    await expect(message).toHaveValue(juste + "\n" + question);
+    expect(await page.evaluate(() => lireBrouillonStudio().text)).toBe(juste + "\n" + question);
   });
 });

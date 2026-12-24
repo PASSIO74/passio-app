@@ -5961,18 +5961,24 @@ function suggestionQuestionStudio(mood) {
   if (mood === "irl") return cote + (cote ? "qui" : "Qui") + " serait partant pour se retrouver bientôt ?";
   return "";
 }
+function questionStudioDisponible() {
+  // L'ajout enregistre immédiatement le texte. Préserver le brouillon proposé
+  // tant que son auteur n'a pas choisi de le reprendre ou de l'effacer.
+  if (_questionStudioCoupee() || document.getElementById("studioBrouillon")) return "";
+  return suggestionQuestionStudio(studioMood);
+}
 function rafraichirQuestionStudio() {
   const btn = document.getElementById("studioQuestionBtn");
   if (!btn) return;
   const ta = document.getElementById("postText");
-  const q = _questionStudioCoupee() ? "" : suggestionQuestionStudio(studioMood);
+  const q = questionStudioDisponible();
   const deja = !!(q && ta && String(ta.value || "").indexOf(q) !== -1);
   btn.hidden = !q || deja;
   btn.textContent = q ? "+ Ajouter la question : « " + q + " »" : "";
 }
 function ajouterQuestionStudio() {
   const ta = document.getElementById("postText");
-  const q = suggestionQuestionStudio(studioMood);
+  const q = questionStudioDisponible();
   if (!ta || !q) return false;
   const texte = String(ta.value || "");
   if (texte.indexOf(q) === -1) {
@@ -6522,7 +6528,6 @@ async function publishPost() {
   // de partir, avant que la personne puisse commencer un autre brouillon.
   $("#postText").value = "";
   try { effacerBrouillonStudio(); } catch (e) {}
-  try { rafraichirQuestionStudio(); } catch (e) {}
   photoDataUrl = null;
   videoDataUrl = null;
   audioDataUrl = null;
@@ -6689,6 +6694,7 @@ function effacerBrouillonStudio() {
   try { localStorage.removeItem(BROUILLON_STUDIO_KEY); } catch (e) {}
   const b = document.getElementById("studioBrouillon");
   if (b && b.parentNode) b.parentNode.removeChild(b);
+  rafraichirQuestionStudio();
 }
 // Le bandeau ne se pose que sur un champ VIDE : il ne remplace jamais ce qu'on écrit.
 function proposerBrouillonStudio() {
@@ -6707,6 +6713,7 @@ function proposerBrouillonStudio() {
     + '<button type="button" class="btn small primary" onclick="reprendreBrouillonStudio()">Reprendre</button>'
     + '<button type="button" class="btn small ghost" onclick="effacerBrouillonStudio()">Effacer</button>';
   ta.parentNode.insertBefore(b, ta);
+  rafraichirQuestionStudio();
   return true;
 }
 function reprendreBrouillonStudio() {
@@ -6716,9 +6723,9 @@ function reprendreBrouillonStudio() {
   if (ta) ta.value = d.text;
   const sel = document.getElementById("postPassion");
   if (sel && d.passion && [].slice.call(sel.options).some(function (o) { return o.value === d.passion; })) sel.value = d.passion;
-  choisirCategorieStudio(d.mood);
   const b = document.getElementById("studioBrouillon");
   if (b && b.parentNode) b.parentNode.removeChild(b);
+  choisirCategorieStudio(d.mood);
   return true;
 }
 document.addEventListener("input", function (e) {
