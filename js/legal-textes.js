@@ -32,7 +32,8 @@
 // ⚠️ MAIS UN TROU N'EST PAS TOUJOURS UN TROU : LE RÉGIME DÉCIDE DE CE QUI DOIT
 // ÊTRE PUBLIÉ. La première version affichait huit « [à compléter] » parce
 // qu'elle supposait un éditeur professionnel. Il n'y a pas de société : PASSIO
-// est aujourd'hui édité par une personne physique, à titre non professionnel.
+// a été édité par une personne physique, à titre non professionnel, jusqu'au
+// 2026-12-24 ; il l'est depuis par un entrepreneur individuel.
 // Ce régime-là ne demande PAS ces huit champs — annoncer huit manques là où la
 // loi n'en voit aucun est une deuxième façon de dire faux.
 const PASSIO_EDITEUR = {
@@ -55,9 +56,17 @@ const PASSIO_EDITEUR = {
   //   déclencheur direct (ADR-013) — il faut basculer sur "societe", et les huit
   //   champs redeviennent obligatoires. Ce n'est pas une destination, c'est un
   //   abri temporaire.
+  // "entrepreneur" — entrepreneur individuel (micro-entreprise), éditeur
+  //   PROFESSIONNEL sans société (2026-12-24). Ni capital, ni raison sociale :
+  //   la loi veut le nom, l'adresse, le téléphone et l'immatriculation
+  //   (bloc `entrepreneur` ci-dessous). ⚠️ L'adresse et le téléphone
+  //   deviennent PUBLICS : ils se remplissent sur décision de Benjamin, et un
+  //   champ vide s'affiche « [à compléter] » à l'écran.
   // "societe" — éditeur professionnel : les huit champs sont EXIGÉS et tout
   //   champ vide s'affiche « [à compléter] » EN CLAIR, à l'écran.
-  regime: "particulier",
+  // 2026-12-24 : "entrepreneur". Benjamin a choisi de publier son adresse de
+  // Sevrier et son portable plutôt qu'une domiciliation.
+  regime: "entrepreneur",
 
   // ── RESPONSABLE DU TRAITEMENT (RGPD art. 13) — donné À LA COLLECTE ──────
   // L'anonymat de l'éditeur non professionnel (LCEN art. 1-1, II) vaut pour
@@ -69,6 +78,18 @@ const PASSIO_EDITEUR = {
   // régime "societe") : un trou visible plutôt qu'une promesse de le dire
   // « plus tard ». Verrou : tests/e2e/responsable-traitement.spec.js.
   responsable: { nom: "Benjamin Ladame", contact: "passioadmin@gmail.com" },
+
+  // Lus par le régime "entrepreneur" UNIQUEMENT. SIRET donné par Benjamin le
+  // 2026-12-24 (synthèse INPI du 22/12). `rcs` : extrait Kbis du 2026-12-24.
+  // Vide, la ligne dit « en cours au RCS ».
+  entrepreneur: {
+    nom: "Benjamin Ladame",
+    nomCommercial: "PASSIO",
+    siret: "791 951 718 00026",
+    adresse: "1279 route d’Albertville, 74320 Sevrier, France",
+    telephone: "06 79 24 19 50",
+    rcs: "791 951 718 RCS Annecy",
+  },
 
   // Exigés par le régime "societe" UNIQUEMENT. Les laisser vides tant qu'il
   // n'y a pas de structure : sous "particulier" ils ne sont jamais lus.
@@ -101,7 +122,8 @@ const PASSIO_EDITEUR = {
 // « petit groupe » ne vaut pas pour celles-ci.
 // 2026-12-16 : art. 3, vrais noms obligatoires (fin de l'anonymat).
 // 2026-12-19 : art. 3, un compte sans vrai nom n'est plus masqué.
-const PASSIO_CGU_VERSION = "2026-12-19";
+// 2026-12-24 : art. 1, l'éditeur est un entrepreneur individuel nommé.
+const PASSIO_CGU_VERSION = "2026-12-24";
 
 // Version de la politique de confidentialité, affichée en tête du texte. Elle
 // SUIT le texte, comme celle des CGU : une politique qui annonce « juin 2026 »
@@ -118,7 +140,8 @@ const PASSIO_CGU_VERSION = "2026-12-19";
 // approximatifs de la connexion, déduite par Netlify de l'adresse IP (netlify/edge-functions/geo.js) ;
 // l'adresse IP elle-même n'est pas enregistrée.
 // 2026-12-16 : §2, le vrai prénom et le vrai nom remplacent le nom d'utilisateur ; §2 ter, ils sont publics.
-const PASSIO_CONFIDENTIALITE_VERSION = "2026-12-16";
+// 2026-12-24 : §1, l'éditeur agit à titre professionnel.
+const PASSIO_CONFIDENTIALITE_VERSION = "2026-12-24";
 
 // Même table que `escapeHtml` (app-02). Dupliquée ici parce que ce fichier
 // s'exécute AVANT l'application ; ne jamais y ajouter un cas sans l'ajouter
@@ -129,17 +152,29 @@ function _legalEscapeHtml(s) {
   });
 }
 
-// Vrai quand l'éditeur est une personne physique non professionnelle.
-function _editeurParticulier() {
-  try { return (PASSIO_EDITEUR && PASSIO_EDITEUR.regime) !== "societe"; } catch (e) { return true; }
+function _editeurRegime() {
+  try {
+    var r = PASSIO_EDITEUR && PASSIO_EDITEUR.regime;
+    return (r === "societe" || r === "entrepreneur") ? r : "particulier";
+  } catch (e) { return "particulier"; }
 }
+// Vrai quand l'éditeur est une personne physique non professionnelle.
+function _editeurParticulier() { return _editeurRegime() === "particulier"; }
 
 // Rend un champ d'identité, ou un marqueur VISIBLE quand il n'est pas renseigné.
-function _champEditeur(cle) {
+// `bloc` : sous-objet de PASSIO_EDITEUR où lire la clé (ex. "entrepreneur").
+function _champEditeur(cle, bloc) {
   var v = "";
-  try { v = (PASSIO_EDITEUR && PASSIO_EDITEUR[cle]) || ""; } catch (e) {}
+  try { v = ((bloc ? PASSIO_EDITEUR[bloc] : PASSIO_EDITEUR) || {})[cle] || ""; } catch (e) {}
   if (!v) return '<em style="color:#b45309;font-style:normal;font-weight:700;">[à compléter]</em>';
   return _legalEscapeHtml(String(v));
+}
+
+// Le nom de l'éditeur PROFESSIONNEL, échappé, pour les CGU et « À propos ».
+function _editeurNomPro() {
+  return _editeurRegime() === "entrepreneur"
+    ? _champEditeur("nom", "entrepreneur") + ', entrepreneur individuel'
+    : _champEditeur("raisonSociale");
 }
 
 function _legalTitre(t) {
@@ -156,11 +191,22 @@ function _legalParagraphe(titre, corps) {
 // ---------------------------------------------------------------------------
 function passioTexteMentionsLegales() {
   var p = _legalParagraphe;
-  // ⚠️ DEUX RÉGIMES, DEUX TEXTES — et le mauvais texte est un texte FAUX.
+  // ⚠️ TROIS RÉGIMES, TROIS TEXTES — et le mauvais texte est un texte FAUX.
   // Sous « particulier », réclamer un RCS ou un directeur de la publication
   // annoncerait huit manquements que la loi ne constate pas ; sous « societe »,
   // s'en passer masquerait de vraies obligations. `regime` tranche, une fois.
-  var identite = _editeurParticulier()
+  var ei = "entrepreneur";
+  var identite = _editeurRegime() === ei
+    ? p("Éditeur du service.",
+        _champEditeur("nom", ei) + ', entrepreneur individuel (EI), sous le nom commercial '
+        + _champEditeur("nomCommercial", ei)
+        + '.<br>Adresse : ' + _champEditeur("adresse", ei)
+        + '.<br>Téléphone : ' + _champEditeur("telephone", ei)
+        + '.<br>SIRET : ' + _champEditeur("siret", ei)
+        + ' — Immatriculation : ' + (PASSIO_EDITEUR.entrepreneur.rcs ? _champEditeur("rcs", ei) : 'en cours au RCS')
+        + '.')
+      + p("Directeur de la publication.", _champEditeur("nom", ei) + '.')
+    : _editeurParticulier()
     ? p("Éditeur du service.",
         'PASSIO est édité par une personne physique, à titre non professionnel. '
         + 'Conformément à l’article 1-1, II de la loi pour la confiance dans l’économie '
@@ -208,7 +254,7 @@ function passioTexteCGU() {
       '<strong>⚠️ Version beta — lis ceci avant de créer un compte.</strong><br>' +
       'PASSIO est un service jeune, ouvert gratuitement à tous et encore en construction. Il est gratuit, fourni EN L’ÉTAT, sans garantie, et il peut à tout moment tomber en panne, perdre tes contenus ou s’arrêter. Les rencontres en vrai sont organisées par les membres, jamais par PASSIO, et <strong>aucun membre n’est vérifié</strong>. Tu utilises ce service sous ta seule responsabilité.' +
     '</p>' +
-    p("1. Objet.", "Les présentes conditions régissent l’accès et l’utilisation de PASSIO, réseau social dédié aux passions, accessible à l’adresse " + _legalEscapeHtml(PASSIO_EDITEUR.site) + ". Créer un compte vaut acceptation pleine et entière de ce texte. L’éditeur du service est " + (_editeurParticulier() ? "une personne physique éditant à titre non professionnel" : _champEditeur("raisonSociale")) + " (voir les mentions légales).") +
+    p("1. Objet.", "Les présentes conditions régissent l’accès et l’utilisation de PASSIO, réseau social dédié aux passions, accessible à l’adresse " + _legalEscapeHtml(PASSIO_EDITEUR.site) + ". Créer un compte vaut acceptation pleine et entière de ce texte. L’éditeur du service est " + (_editeurParticulier() ? "une personne physique éditant à titre non professionnel" : _editeurNomPro()) + " (voir les mentions légales).") +
     p("2. Accès au service — VERSION BETA.", "PASSIO est un service <strong style=\"color:var(--text);\">en cours de développement, ouvert gratuitement au public</strong> dans une version encore incomplète. Il est fourni <strong style=\"color:var(--text);\">gratuitement, EN L’ÉTAT, sans aucune garantie</strong> de fonctionnement, de disponibilité, de sécurité, d’exactitude ni d’adaptation à un usage particulier. Il comporte, par nature, des défauts et des interruptions. Il peut à tout moment, sans préavis ni indemnité, évoluer, perdre une fonctionnalité, être suspendu ou définitivement arrêté. <strong style=\"color:var(--text);\">Tes contenus peuvent être perdus, altérés ou effacés à tout moment</strong> : aucune sauvegarde n’est garantie. N’y dépose donc rien d’unique, d’irremplaçable, de confidentiel ou de sensible, et conserve toujours ta propre copie de ce qui compte pour toi. En utilisant cette beta, tu acceptes ces conditions en connaissance de cause.") +
     p("3. Inscription.", "L’inscription est réservée aux personnes <strong style=\"color:var(--text);\">majeures — 18 ans révolus</strong> et suppose une adresse e-mail valide, que tu confirmes en cliquant sur le lien reçu. Tu t’engages à fournir des informations exactes, à ne créer qu’un seul compte et à garder ton mot de passe confidentiel. <strong style=\"color:var(--text);\">Sur PASSIO, il n’y a pas d’anonymat : tu t’inscris sous ton vrai prénom et ton vrai nom</strong>, qui sont affichés sur ton profil et à côté de ce que tu publies. Tant que tu ne les as pas donnés, ton compte s’affiche sous le nom que tu avais choisi ou, à défaut, sous le nom de ton compte d’inscription (Google compris). L’éditeur pourra te demander de confirmer ce nom par une pièce d’identité ; un faux nom ou l’usurpation de l’identité d’autrui peut entraîner la suspension du compte. Toute activité effectuée depuis ton compte est réputée être la tienne.") +
     p("4. Tes contenus.", "Tu restes propriétaire de tout ce que tu publies (textes, photos, vidéos, sons, messages). Tu accordes à PASSIO le droit, gratuit et non exclusif, d’héberger, d’afficher et de transmettre ces contenus <em>aux seules fins de faire fonctionner le service</em>, pour la durée de leur publication. Supprimer un contenu ou ton compte met fin à ce droit. Tu garantis détenir les droits sur ce que tu publies et disposer de l’accord des personnes reconnaissables.") +
@@ -242,7 +288,7 @@ function passioLigneResponsable() {
 function passioTextePolitique() {
   return '\
       <p style="margin:0 0 10px;"><strong style="color:var(--text);">Dernière mise à jour : ' + _legalEscapeHtml(PASSIO_CONFIDENTIALITE_VERSION) + ' — PASSIO</strong></p>\
-      <p style="margin:0 0 10px;"><strong style="color:var(--text);">1. Qui traite tes données.</strong> Le responsable du traitement est <strong style="color:var(--text);">' + _legalEscapeHtml(passioNomResponsable()) + '</strong>, personne physique éditant PASSIO à titre non professionnel, joignable à <strong style="color:var(--text);">' + _legalEscapeHtml(PASSIO_EDITEUR.responsable.contact || PASSIO_EDITEUR.email) + '</strong>. Cette identité t\'est donnée dès l\'inscription (art. 13 RGPD) et à la CNIL sur demande. Il n\'y a pas de délégué à la protection des données : le service n\'y est pas tenu.</p>\
+      <p style="margin:0 0 10px;"><strong style="color:var(--text);">1. Qui traite tes données.</strong> Le responsable du traitement est <strong style="color:var(--text);">' + _legalEscapeHtml(passioNomResponsable()) + '</strong>, ' + (_editeurParticulier() ? 'personne physique éditant PASSIO à titre non professionnel' : 'éditeur de PASSIO à titre professionnel') + ', joignable à <strong style="color:var(--text);">' + _legalEscapeHtml(PASSIO_EDITEUR.responsable.contact || PASSIO_EDITEUR.email) + '</strong>. Cette identité t\'est donnée dès l\'inscription (art. 13 RGPD) et à la CNIL sur demande. Il n\'y a pas de délégué à la protection des données : le service n\'y est pas tenu.</p>\
       <p style="margin:0 0 10px;"><strong style="color:var(--text);">2. Ce que tu nous donnes.</strong> À l\'inscription : <strong style="color:var(--text);">adresse e-mail</strong>, <strong style="color:var(--text);">vrai prénom et vrai nom</strong>, nom d\'utilisateur (@identifiant) et <strong style="color:var(--text);">année de naissance</strong> (PASSIO est réservé aux personnes majeures ; jamais affichée sur ton profil). Si tu t\'inscris avec Google, elle t\'est demandée à ta première action de rencontre. En utilisant PASSIO : tes passions, tes publications (textes, photos, vidéos, sons), tes messages privés et leurs pièces jointes, commentaires, j\'aime, abonnements, participation aux rencontres, les signalements que tu envoies, et tes préférences (thème, filtres) gardées sur ton appareil.</p>\
       <p style="margin:0 0 10px;"><strong style="color:var(--text);">2 bis. Ta position, seulement quand tu la donnes.</strong> Deux gestes, deux usages, jamais d\'autre : ① « Partager ma position » dans une conversation envoie ta <strong style="color:var(--text);">position exacte</strong> aux membres de cette conversation — elle reste dans l\'historique des messages, comme le reste ; ② l\'écran Rencontrer peut demander à ton navigateur où tu es, pour trier les rencontres par distance et afficher le nom de ta ville — <strong style="color:var(--text);">PASSIO ne l\'enregistre pas</strong>, mais tes coordonnées sont envoyées au service de géocodage cité au point 6 pour retrouver ce nom de commune. PASSIO ne suit jamais tes déplacements et ne demande la position ni au démarrage, ni en arrière-plan.</p>\
       <p style="margin:0 0 10px;"><strong style="color:var(--text);">2 ter. Ce qu\'un compte privé protège — et ce qu\'il ne protège pas.</strong> Un compte privé réserve tes <strong style="color:var(--text);">publications et stories</strong> aux abonnés que tu as acceptés, dans l\'application. Ton prénom et ton nom, ton avatar, ta photo de couverture et tes passions restent <strong style="color:var(--text);">visibles de tous</strong>, pour qu\'on puisse te trouver. Les fichiers image et vidéo de tes publications sont hébergés sur un espace public : quelqu\'un qui en connaît le lien direct peut les ouvrir, compte privé ou non — c\'est une limite connue, écrite ici pour ne pas être découverte autrement.</p>\

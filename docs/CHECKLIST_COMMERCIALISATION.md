@@ -44,7 +44,7 @@ Un défaut acceptable en A peut être rédhibitoire en B. L'inverse n'est jamais
       rétractation 14 jours (L221-18) ou renonciation expresse pour un contenu
       numérique fourni immédiatement (L221-28 13°), confirmation sur support durable
       (L221-13). **Aucun de ces éléments n'existe.**
-- [ ] **Le régime de l'éditeur est « particulier ».** `PASSIO_EDITEUR.regime =
+- [x] **FAIT le 2026-12-24 : régime « entrepreneur » (SIRET, RCS Annecy).** Ce qui suit est l'état d'avant. ~~Le régime de l'éditeur est « particulier ».~~ `PASSIO_EDITEUR.regime =
       "particulier"` : l'anonymat vis-à-vis du public est réservé au **non-professionnel**
       (LCEN art. 1-1, II). Commercialiser fait tomber cet abri. Il faut une structure,
       un SIRET, et basculer sur `"societe"`. ⚠️ **La branche `"societe"` exige en dur

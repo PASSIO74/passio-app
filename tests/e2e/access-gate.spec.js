@@ -130,7 +130,7 @@ test("un jeton d'APPAREIL falsifié ne déverrouille pas non plus", async ({ pag
 // l'application (source unique, mesurée à l'octet près).
 // ═══════════════════════════════════════════════════════════════════════════
 const LEGAUX = [
-  { bouton: "Mentions légales",         titre: "Mentions légales",                   attendu: ["Netlify, Inc.", "101 2nd Street", "passioadmin@gmail.com", "1-1, II"], modale: "openLegalNotice" },
+  { bouton: "Mentions légales",         titre: "Mentions légales",                   attendu: ["Netlify, Inc.", "101 2nd Street", "passioadmin@gmail.com", "791 951 718 RCS Annecy"], modale: "openLegalNotice" },
   { bouton: "Conditions d'utilisation", titre: "Conditions générales d'utilisation", attendu: ["18 ans", "risques et périls", "Droit français"],                        modale: "openTermsOfService" },
   { bouton: "Confidentialité",          titre: "Politique de confidentialité",       attendu: ["CNIL", "identifiant d'appareil", "13 mois"],                             modale: "openPrivacyPolicy" },
 ];
