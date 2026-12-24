@@ -402,6 +402,17 @@ test.describe('medias proteges client synthetique',()=>{
       const image=document.getElementById(id);await image.decode();return {src:image.src,width:image.naturalWidth};
     })));
     expect(images[0].width).toBe(1);expect(images[1]).toEqual(images[0]);
+    // Le réveil de l'onglet ne doit pas provoquer un calcul de mise en page
+    // pour chaque image déjà chargée.
+    expect(await page.evaluate(()=>{
+      let mesures=0;
+      const image=document.getElementById('image-fil');
+      const rect=image.getBoundingClientRect;
+      image.getBoundingClientRect=function(){mesures++;return rect.call(this);};
+      document.dispatchEvent(new Event('visibilitychange'));
+      delete image.getBoundingClientRect;
+      return mesures;
+    })).toBe(0);
     expect(srv.events.filter(e=>e.kind==='bytes').length).toBe(1);
     await page.evaluate(id=>login(id),srv.B);
     expect(await page.locator('#image-fil').getAttribute('src')).toBeNull();

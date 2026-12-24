@@ -581,7 +581,8 @@ function preparerReouverture() {
   }
   if (!reutilisable()) return null;
   // Un échec anticipé se rejoue au point habituel, sans rejet non observé.
-  return { courante, reutilisable, etatLu: false, profil: lireProfilOuverture().catch(() => null) };
+  return { courante, reutilisable, etatLu: false,
+    profil: lireProfilOuverture().catch(() => null), page: anticiperPremierePage() };
 }
 
 async function supaInit(ouverture) {
@@ -690,7 +691,7 @@ async function supaInit(ouverture) {
     // Les stories EN MÊME TEMPS (2026-12-20) : parties 2 s plus tard, elles remplaçaient
     // sous les yeux la rangée de démonstration. Un échec garde l'affichage courant.
     // Les publications partent en PREMIER (visiteur-sans-lectures-compte.spec.js).
-    const postsAuDepart = supaLoadPosts();
+    const postsAuDepart = supaLoadPosts(0, null, { ouverture });
     const storiesAuDepart = rafraichirBandeauStories().catch(() => console.warn("Actualisation du bandeau des stories indisponible"));
     const initPosts = await postsAuDepart;
     if (ouverture && !ouverture.courante()) return;
