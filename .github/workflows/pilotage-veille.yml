@@ -43,7 +43,7 @@ jobs:
             exit 1
           fi
           code=$(curl -s -o reponse.json -w "%{http_code}" --max-time 60 -X POST \
-            -H "Content-Type: application/json" -H "Authorization: Bearer $ANON" \
+            -H "Content-Type: application/json" -H "apikey: $ANON" -H "Authorization: Bearer $ANON" \
             -H "x-passio-veille: $VEILLE_SECRET" \
             -d '{"action":"veille"}' https://njkiyoklssvefstljemx.supabase.co/functions/v1/pilotage)
           echo "HTTP $code"

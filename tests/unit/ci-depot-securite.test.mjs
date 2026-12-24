@@ -167,3 +167,11 @@ test("sauvegarde privée : main seulement, schéma haché avant données, archiv
   assert.equal(steps[depot].with.path, "${{ env.nom }}");
   assert.equal(String(steps.find(s => /^actions\/checkout@/.test(String(s.uses))).with["persist-credentials"]), "false");
 });
+test("veille de production : la clé publique se lit dans l'app sous l'ancien format COMME sous le nouveau, jamais une clé secrète", () => {
+  // Supabase retire l'ancien format (docs/CLES_SUPABASE_NOUVEAU_FORMAT.md) : le jour du changement, la veille ne doit pas tomber.
+  const w = lire(".github/workflows/veille-production.yml"), i = w.indexOf("s.match(/") + 9;
+  const motif = new RegExp(w.slice(i, w.indexOf("/);", i)));
+  assert.equal(motif.exec('|| "eyJabc.def.ghi";')[1], "eyJabc.def.ghi");
+  assert.equal(motif.exec('|| "sb_publishable_Ab-9_x";')[1], "sb_publishable_Ab-9_x");
+  assert.equal(motif.exec('"sb_secret_Ab9"'), null);
+});
