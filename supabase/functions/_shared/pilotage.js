@@ -86,6 +86,68 @@ export const LABEL_COPIE_TEST = "copie-test";
 export const LABELS_SUIVIS = ["sentinelle", "veille", "humain", "moderation", "digest", "recidive", "reparation", LABEL_SENTINELLE_PARTIELLE, LABEL_COPIE_TEST];
 
 const borne = (s, n) => { const t = String(s == null ? "" : s).replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n) + "…" : t; };
+// Agent de modération : les raisons où il n'a PAS d'avis à donner sur le texte tel qu'il s'affiche — il ne l'a pas
+// lu, ou pas sûrement (trop long, morcelé, ordre d'affichage changé, réécrit pendant ou autour de la lecture).
+// La même liste que RAISONS_SANS_AVIS (moderation-agent.js) : `pilotage-chemins` ㊶ les compare.
+export const SANS_AVIS_MOD = Object.freeze(["non_juge", "refus_modele", "verdict_invalide", "incoherent", "tronque", "inverse", "modifie", "instable"]);
+/** Les libellés des morceaux d'un contenu montrés au pilote : écrits ICI, jamais par l'auteur du contenu. */
+export const LIBELLES_LECTURE = Object.freeze({
+  texte: "Le texte",
+  envers_texte: "Le texte, lu de droite à gauche (des marques invisibles en changent l'ordre d'affichage)",
+  joints: "Sur l'image, ou partagé",
+  envers_joints: "Sur l'image, lu de droite à gauche (des marques invisibles en changent l'ordre d'affichage)",
+  contexte: "En réponse à (écrit par quelqu'un d'autre)",
+});
+export const AVERT_PARTIEL = "Extrait partiel : le passage en cause peut être ailleurs. Lis en entier avant de décider.";
+/** Sous une lecture ENTIÈRE : ce qu'elle est, ou qu'il n'y a rien à lire. */
+export const NOTE_ENTIER = "Contenu entier, tel qu'il est en ce moment.";
+export const NOTE_SANS_TEXTE = "Aucun texte à lire dans ce contenu : les images et les vidéos ne se lisent pas d'ici.";
+/**
+ * Pour une page restée ouverte depuis AVANT ce lot : elle ne connaît pas `lecture`, n'affiche que `detail`, et
+ * montrerait « Masquer » / « La rétablir » sans aucun texte. La page à jour n'affiche pas ce repli (`detailRepli`).
+ */
+export const DETAIL_PAGE_ANCIENNE = "Recharge cette page pour lire le texte avant de décider.";
+const marqueLecture = (v) => (typeof v === "string" && /^[0-9a-f]{32}$/.test(v) ? { marque: v } : {});
+export const AVERT_TRONQUE = "L'agent lui-même n'a pas pu tout lire de ce contenu (trop long, incrustations trop profondes, ou texte morcelé sur l'image) : ce qui suit n'est pas forcément tout, ni dans l'ordre où il s'affiche.";
+const TYPES_LECTURE = ["post", "comment", "reply"];
+/** Le geste « lire en entier » d'une cible de l'agent, ou rien si elle n'est pas de celles qu'il lit. */
+const lireCible = (type, id) => (TYPES_LECTURE.includes(type) && typeof id === "string" && id && id.length <= 120 ? { action: "moderation_lire", type, id } : null);
+/**
+ * Ce que le pilote LIT d'un contenu avant de décider, en MORCEAUX (`lectureApercu`, moderation-agent.js) : le début
+ * et la fin du texte, les mots posés sur l'image (un masque peut ne tenir qu'à eux), l'autre sens de lecture
+ * quand des marques invisibles en changent l'ordre, ce à quoi il répond.
+ *   · Chaque morceau porte SON libellé, posé ici, et son texte, écrit par l'auteur : l'écran les rend à part.
+ *     Dans une seule chaîne, un contenu pouvait écrire « » — En réponse à : « … » et de fausses mentions.
+ *   · `avert` passe AVANT le texte, et `lire` donne le contenu entier d'un toucher : une carte aimable
+ *     au-dessus d'un bouton « La rétablir » ne doit pas faire rétablir une menace écrite plus loin. (L'ancienne
+ *     mention renvoyait à l'app — où un contenu masqué n'est plus visible que de son auteur.)
+ *   · Rien n'est recoupé ici : la carte porte ce que `lectureApercu` a mesuré, signe pour signe. L'écran ne le
+ *     coupe pas non plus (`.ligne-lecture`, sans borne de lignes : la borne de `.ligne-detail` en cachait les trois quarts).
+ * `null` : rien à montrer.
+ */
+export function lectureModeration(x) {
+  if (!x || typeof x !== "object") return null;
+  const l = x.lecture && typeof x.lecture === "object" ? x.lecture : null;
+  // L'ancien chemin (pré-tri seul, migration de l'agent pas encore appliquée) : un extrait nu, rien à lire de plus.
+  if (!l) return typeof x.extrait === "string" && x.extrait ? { avert: "", parties: [{ libelle: LIBELLES_LECTURE.texte, texte: x.extrait }], lire: null } : null;
+  const parties = (Array.isArray(l.parties) ? l.parties : [])
+    .filter((p) => p && Object.hasOwn(LIBELLES_LECTURE, p.role) && typeof p.texte === "string" && (p.texte || p.fin))
+    .slice(0, 8)
+    .map((p) => ({ libelle: LIBELLES_LECTURE[p.role], texte: p.texte, ...(typeof p.fin === "string" && p.fin ? { fin: p.fin } : {}), ...(p.coupe === true ? { coupe: true } : {}) }));
+  const partiel = l.partiel === true;
+  if (!parties.length && !partiel) return null;
+  // `marque` : l'écran garde une lecture entière affichée tant que le contenu porte la même (pilotage.js).
+  return { avert: partiel ? AVERT_PARTIEL : "", parties, lire: partiel ? lireCible(x.type, x.id) : null, ...marqueLecture(l.marque) };
+}
+/** La lecture ENTIÈRE d'un contenu (`lectureEntiere`), pour l'écran : les mêmes morceaux à libellé fermé, sans coupe. */
+export function lectureComplete(l) {
+  const parties = (l && Array.isArray(l.parties) ? l.parties : [])
+    .filter((p) => p && Object.hasOwn(LIBELLES_LECTURE, p.role) && typeof p.texte === "string" && p.texte)
+    .slice(0, 8).map((p) => ({ libelle: LIBELLES_LECTURE[p.role], texte: p.texte }));
+  const partiel = !!l && l.partiel === true;
+  return { avert: partiel ? AVERT_TRONQUE : "", parties, lire: null, entier: true,
+    note: !parties.length ? NOTE_SANS_TEXTE : partiel ? "" : NOTE_ENTIER };
+}
 
 /** Résume une issue GitHub : aucun corps, aucun auteur — titre borné, labels, lien. */
 export function resumerIssue(i) {
@@ -428,6 +490,20 @@ export function verdict(e) {
   if (veille) orange.push("la veille signale un problème");
   const signal = Number(e && e.signalements && e.signalements.ouverts) || 0;
   if (signal) orange.push(`${signal} signalement(s) à traiter`);
+  // L'agent de modération (2026-12-23) : ce qu'il n'a pas le droit de trancher seul t'attend.
+  const contestes = Number(e && e.signalements && e.signalements.contestes) || 0;
+  if (contestes) orange.push(`${contestes} masquage(s) contesté(s) à trancher`);
+  const aVoirAgent = Number(e && e.signalements && e.signalements.aVoirTotal) || 0;
+  if (aVoirAgent) orange.push(`${aVoirAgent} contenu(s) que l'agent de modération te demande de regarder`);
+  // Un contenu MASQUÉ dont l'auteur semble aller très mal : ce n'est pas « pour info ». Sans cette ligne le
+  // voyant restait vert au-dessus d'une personne en détresse, parce que son message avait AUSSI été masqué.
+  const detressesMasquees = Number(e && e.signalements && e.signalements.detressesMasquees) || 0;
+  if (detressesMasquees) orange.push(`${detressesMasquees} contenu(s) masqué(s) dont l'auteur semble aller très mal : à lire`);
+  // Il ne lit plus (modèle injoignable, plafond du jour, minuteur arrêté) : ce n'est pas un réglage, c'est une panne.
+  const etatAgent = e && e.signalements && e.signalements.agent && e.signalements.agent.etat;
+  // Une lecture du fil a perdu la garde du masque : les commentaires masqués sont de nouveau servis à tous.
+  if (etatAgent === "lectures") orange.push("un masque ne tient plus sur le fil (rejouer la migration de l'agent de modération)");
+  if (etatAgent === "injoignable" || etatAgent === "plafond" || etatAgent === "muet" || etatAgent === "illisible" || etatAgent === "base") orange.push("l'agent de modération ne lit plus (" + ({ injoignable: "le modèle ne répond pas", plafond: "plafond du jour atteint", muet: "aucun passage depuis deux heures", illisible: "état illisible", base: "la base refuse ses lectures" })[etatAgent] + ")");
   // L'argent qu'on doit depuis plus d'une heure (2026-12-23) : la veille l'essaie toutes les 5 min, Stripe refuse.
   if (Number(e && e.placesDues) > 0) orange.push(minuscule(titrePlacesDues(e.placesDues)));
   // Pas pendant la PAUSE du pilote (contre-revue de #1007) : `aFaire` taisait déjà la ligne, et le
@@ -1033,11 +1109,36 @@ export function aFaire(d, maintenant = Date.now()) {
         gestes: gestesGh ? [...(i.externe || !fusionner ? [] : [{ libelle: "Fusionner", ...fusionner }]), ...refuser] : [] });
     }
   }
-  // Les signalements : une décision humaine, en deux gestes d'un toucher.
+  // Les signalements : une décision humaine, en deux gestes d'un toucher. Si l'agent de modération
+  // (2026-12-23) a lu la cible sans la masquer, son avis est dit à côté : il aide, il ne tranche pas.
+  // ⚠️ Sa remontée, quand il en a une, a SA carte (« À regarder » : le texte, « Masquer »). Les deux cartes
+  // restent : une version n'en montrait qu'une — celle du signalement, sans le texte ni « Masquer » — et lui
+  // faisait dire « rien à signaler pour lui » d'un contenu qu'il voulait masquer deux minutes plus tôt.
+  const remontes = new Set();
+  for (const r of (sg && Array.isArray(sg.aVoir) ? sg.aVoir : [])) {
+    if (Number.isInteger(r && r.examen)) for (const s of (Array.isArray(r.signalements) ? r.signalements : [])) remontes.add(String(s));
+  }
   for (const x of signalements) {
+    const av = x.avis && typeof x.avis === "object" ? x.avis : null;
+    // Une détresse d'abord : « rien à signaler » sous le message de quelqu'un qui va mal serait un contresens.
+    const avis = !av ? "" : av.detresse === true ? "L'agent de modération l'a lu : son auteur semble aller très mal. Sa ligne « À lire » est en haut de la liste."
+      // Sa remontée est une carte de cette liste : c'est elle qui porte le texte et « Masquer ».
+      : remontes.has(String(x.id)) ? "L'agent de modération l'a remonté : sa ligne « À regarder » est dans cette liste, avec le texte."
+      // Il voulait le masquer, le texte a changé pendant sa lecture : ni « rien à signaler », ni « pas pu en juger ».
+      : av.raison === "modifie" && av.gravite === "grave" ? "L'agent de modération voulait le masquer" + (av.categorieLibelle ? " (" + borne(av.categorieLibelle, 60) + ")" : "") + ", mais le texte a changé pendant sa lecture. Lis-le toi-même."
+      // Il ne l'a pas lu comme il s'affiche : « rien à signaler pour lui » pousserait vers « Sans suite ».
+      : SANS_AVIS_MOD.includes(av.raison) ? "L'agent de modération n'a pas pu en juger" + (av.raisonLibelle ? " : " + borne(av.raisonLibelle, 140) : "") + ". Lis-le toi-même."
+      : av.gravite === "aucune" ? "L'agent de modération l'a lu : rien à signaler pour lui" + (Number.isInteger(av.confiance) ? " (sûr à " + av.confiance + " %)" : "") + "."
+      : av.gravite ? "L'agent de modération l'a lu : " + av.gravite + (av.categorieLibelle ? " (" + borne(av.categorieLibelle, 60) + ")" : "") + (av.raisonLibelle ? ", " + borne(av.raisonLibelle, 80) : "") + "."
+      : av.raisonLibelle ? "L'agent de modération : " + borne(av.raisonLibelle, 80) + "." : "";
+    // La cible, quand l'agent la connaît : le pilote la LIT d'ici, en entier (un contenu masqué ou un commentaire
+    // ne se retrouve pas dans l'app). Le MOTIF du membre (`detail`) reste affiché au-dessus : cette carte n'a
+    // pas de `detailRepli` — une version le faisait disparaître dès que l'agent avait lu la cible.
+    const lire = av ? lireCible(av.type, av.id) : null;
     ajoute({ id: "signalement:" + x.id, prio: 1, etiquette: "Signalement", depuis: x.le || null,
       titre: "Quelqu'un a signalé " + (Object.hasOwn(NATURES_SIGNALEMENT, x.type) ? NATURES_SIGNALEMENT[x.type] : "un contenu"),
-      quoi: "À toi de trancher.", detail: x.motif ? "« " + x.motif + " »" : "",
+      quoi: "À toi de trancher.", detail: x.motif ? "« " + x.motif + " »" : "", reference: avis,
+      ...(lire ? { lecture: { avert: "", parties: [], lire, ...marqueLecture(av.marque) } } : {}),
       gestes: [{ libelle: "C'est traité", corps: { action: "signalement", id: x.id, statut: "handled" } },
         { libelle: "Sans suite", corps: { action: "signalement", id: x.id, statut: "dismissed" } }] });
   }
@@ -1166,11 +1267,92 @@ export function aFaire(d, maintenant = Date.now()) {
       quoi: ralentir ? "Ralentit l'app d'un cran." : gestes.length ? "Ouvre la page du forfait." : "",
       reference: (j.couleur === "rouge" ? "L'app peut ralentir ou refuser des inscriptions." : "C'est le moment d'agir, avant le mur.") + (j.geste ? " Le geste : " + j.geste + prix : ""), gestes });
   }
-  // Les contenus masqués par le pré-tri (2026-11-01) : ils attendent une décision.
+  // Les contenus masqués : par le pré-tri (2026-11-01, trois signalements), par l'agent de modération
+  // (2026-12-23) ou par toi. Contesté par son auteur, ou masqué par les signalements : une décision
+  // t'attend. Masqué par l'agent ou par toi sans contestation : pour info — rien ne presse, tout se
+  // rétablit d'un toucher. Une personne qui va mal se LIT, même quand son message est masqué.
+  const NOMS_MOD = { post: ["une publication", "sa publication", "La"], comment: ["un commentaire", "son commentaire", "Le"], reply: ["une réponse", "sa réponse", "La"] };
+  const nomMod = (t) => (Object.hasOwn(NOMS_MOD, t) ? NOMS_MOD[t] : NOMS_MOD.post);
+  const URGENCE_MOD = "Lis son message et écris-lui. Danger immédiat : le 112. Le 3114 (prévention du suicide) répond jour et nuit.";
   for (const x of (sg && Array.isArray(sg.masques) ? sg.masques : [])) {
-    ajoute({ id: "masque:" + x.id, prio: 1, etiquette: "Masqué", depuis: x.le || null, titre: "Une publication a été masquée après " + (Number(x.signaleurs) || 0) + " signalements",
-      quoi: "La laisse masquée. Rien n'est supprimé.", detail: x.extrait ? "« " + borne(x.extrait, 160) + " »" : "",
-      gestes: [regler({ action: "masquage", id: x.id, decision: "garder" }, false), { libelle: "La rétablir", corps: { action: "masquage", id: x.id, decision: "retablir" } }] });
+    const [un, son, la] = nomMod(x.type), fem = la === "La";
+    const agent = x.source === "agent", pilote = x.source === "pilote", conteste = x.conteste === true, detresse = x.detresse === true;
+    const motif = x.motifLibelle ? borne(x.motifLibelle, 60) : "";
+    const corps = (decision) => ({ action: "masquage", id: x.id, decision, ...(x.type === "comment" || x.type === "reply" ? { type: x.type } : {}) });
+    const lecture = lectureModeration(x);
+    // Une personne qui va mal passe devant TOUT (prio 0, en tête de l'écran) : ni un masque contesté ni une panne n'attend moins.
+    ajoute({ id: "masque:" + (x.type === "comment" || x.type === "reply" ? x.type + ":" : "") + x.id, prio: detresse ? 0 : (agent || pilote) && !conteste ? 2 : 1,
+      etiquette: conteste ? "Contesté" : detresse ? "À lire" : "Masqué", depuis: x.le || null,
+      titre: conteste ? "L'auteur conteste le masquage de " + son
+        : agent ? "L'agent de modération a masqué " + un + (motif ? " : " + motif : "")
+        : pilote ? "Tu as masqué " + un + (motif ? " : " + motif : "")
+        : "Une publication a été masquée après " + (Number(x.signaleurs) || 0) + " signalements",
+      quoi: (detresse ? "Son auteur semble aller très mal. " + URGENCE_MOD + " « J'ai lu » " + (fem ? "la" : "le") : la) + " laisse masqué" + (fem ? "e" : "") + ". Rien n'est supprimé.",
+      // `detail` n'est ici qu'un REPLI pour une page pas encore rechargée, qui ne connaît pas `lecture` : l'extrait de
+      // l'ancien chemin (le pré-tri seul, migration de l'agent pas encore appliquée), sinon l'invitation à
+      // recharger. La page à jour ne l'affiche pas (`detailRepli`).
+      detail: !x.lecture && typeof x.extrait === "string" && x.extrait ? "« " + borne(x.extrait, 300) + " »" : lecture ? DETAIL_PAGE_ANCIENNE : "",
+      detailRepli: true, lecture,
+      reference: conteste ? (agent ? "Masqué" + (fem ? "e" : "") + " par l'agent" + (motif ? " (" + motif + ")" : "") + ". " : pilote ? "Masqué" + (fem ? "e" : "") + " par toi. " : "") + "Relis, puis tranche : ta décision est définitive."
+        : agent ? "Il l'a fait seul. L'auteur est prévenu et a 30 jours pour contester ; passé ce délai, le masquage est acquis."
+        : pilote ? "L'auteur est prévenu et a 30 jours pour contester. Un doigt qui a glissé ? « " + la + " rétablir » l'annule." : "",
+      // Une personne qui va mal ne se « règle » pas : le geste dit ce qu'il atteste (lu), pas ce qu'il range.
+      gestes: [detresse ? { libelle: "J'ai lu", principal: true, corps: corps("garder") } : regler(corps("garder"), false), { libelle: la + " rétablir", corps: corps("retablir") }] });
+  }
+  // Ce que l'agent a lu sans avoir le droit, ou la certitude, de masquer : à toi de regarder.
+  // Une personne qui va mal ne se masque jamais pour cela : elle se lit, et vite. Une remontée a
+  // TOUJOURS sa carte, que le contenu soit signalé ou non : c'est elle qui porte le texte et « Masquer ».
+  // Les raisons où l'agent n'a PAS de verdict à donner : il n'hésite pas, il n'a pas lu.
+  const PAS_LU_MOD = ["non_juge", "refus_modele", "verdict_invalide", "incoherent"];
+  for (const x of (sg && Array.isArray(sg.aVoir) ? sg.aVoir : [])) {
+    if (!Number.isInteger(x.examen)) continue;
+    // Le DRAPEAU, pas la raison : une détresse lue sur un contenu que la base a rétrogradé (plafond de
+    // masquages, observation, étalonnage) garde la raison de la rétrogradation — et reste une détresse.
+    const detresse = x.detresse === true || x.raison === "detresse", plafond = x.raison === "plafond";
+    const signale = Array.isArray(x.signalements) && x.signalements.length > 0;
+    const [un] = nomMod(x.type);
+    const cat = x.categorieLibelle ? borne(x.categorieLibelle, 60) : "";
+    const pourquoi = x.raison !== "detresse" && x.raisonLibelle ? borne(x.raisonLibelle, 140) : "";
+    const avis = (a) => ({ action: "moderation_avis", examen: x.examen, avis: a });
+    const lecture = lectureModeration(x);
+    ajoute({ id: "avoir:" + x.examen, prio: detresse ? 0 : 1, etiquette: detresse ? "À lire" : "À regarder", depuis: x.le || null,
+      titre: detresse ? "Quelqu'un semble aller très mal"
+        : plafond || (x.raison === "modifie" && x.gravite === "grave") ? "L'agent voulait masquer " + un + (cat ? " : " + cat : "")
+        : x.raison === "inverse" ? "Un texte à l'ordre d'affichage changé dans " + un
+        : x.raison === "instable" ? "Un texte réécrit sans cesse : " + un
+        : PAS_LU_MOD.includes(x.raison) ? "L'agent n'a pas pu lire " + un
+        : x.raison === "tronque" ? "L'agent n'a pas lu " + un + " en entier"
+        : x.gravite === "grave" ? "L'agent trouve " + un + " grave" + (cat ? " : " + cat : "")
+        : "L'agent hésite sur " + un + (cat ? " : " + cat : ""),
+      quoi: detresse ? URGENCE_MOD : "À toi de regarder.",
+      detail: lecture ? DETAIL_PAGE_ANCIENNE : "", detailRepli: true, lecture,
+      reference: ((detresse ? "Rien n'a été masqué." + (x.gravite === "grave" && cat ? " L'agent y voit aussi : " + cat + (pourquoi ? " — pas masqué, " + pourquoi : "") + "." : "")
+        : pourquoi ? "Il ne l'a pas masqué : " + pourquoi + "." : "") + (signale ? " Un membre l'a aussi signalé." : "")).trim(),
+      gestes: detresse ? [{ libelle: "J'ai lu", corps: avis("rien") }, { libelle: "Masquer", corps: avis("masquer") }]
+        : [{ libelle: "Masquer", corps: avis("masquer") }, { libelle: "Rien à signaler", corps: avis("rien") }] });
+  }
+  if (sg && Number(sg.masquesTotal) > (Array.isArray(sg.masques) ? sg.masques.length : 0)) {
+    ajoute({ id: "masque:suite", prio: 2, etiquette: "Masqué", titre: "Encore " + (Number(sg.masquesTotal) - sg.masques.length) + " contenu(s) masqué(s) en attente de ta décision", quoi: "Ils s'affichent à mesure que tu traites les premiers." });
+  }
+  if (sg && Number(sg.aVoirTotal) > (Array.isArray(sg.aVoir) ? sg.aVoir.length : 0)) {
+    ajoute({ id: "avoir:suite", prio: 2, etiquette: "À regarder", titre: "Encore " + (Number(sg.aVoirTotal) - sg.aVoir.length) + " contenu(s) remonté(s) par l'agent de modération", quoi: "Ils s'affichent à mesure que tu traites les premiers." });
+  }
+  // L'agent lui-même, quand il ne fait pas son travail : dit, avec ce qui lui manque — et le geste,
+  // quand il y en a un d'ici (le reste se règle hors de l'écran : une clé, un crédit).
+  const ag = sg && sg.agent && typeof sg.agent === "object" ? sg.agent : null;
+  if (ag && ag.etat && ag.etat !== "ok" && ag.etat !== "attente") {
+    const reglerAgent = (libelle, corps) => ({ libelle, corps: { action: "moderation_agent", ...corps } });
+    const gestesAgent = ag.etat === "arret" ? [reglerAgent("Le rallumer", { actif: true })]
+      : ag.etat === "observation" ? [reglerAgent("Le laisser masquer", { mode: "applique" })]
+      : ag.etat === "injoignable" || ag.etat === "non_etalonne" ? [reglerAgent("Réessayer", { reetalonner: true })] : [];
+    // Il ne LIT plus (les quatre états qui colorent le voyant, `verdict`) : un problème, pas une information —
+    // sans quoi le filet du voyant ajoutait sa ligne « À vérifier » et son bouton « Relancer l'analyse », qui
+    // n'y peut rien. Ce qui lui manque ne passe pas par GitHub (`horsGithub`) : la ligne garde son texte.
+    // « lectures » : ses masques ne tiennent plus sur le fil — un problème aussi, que le voyant colore de même.
+    const neLitPlus = ["injoignable", "plafond", "muet", "illisible", "lectures", "base"].includes(ag.etat);
+    ajoute({ id: "agent-moderation", prio: neLitPlus ? 1 : 2, horsGithub: true, etiquette: "Modération", titre: "Agent de modération : " + borne(ag.titre, 60).charAt(0).toLowerCase() + borne(ag.titre, 60).slice(1), quoi: borne(ag.texte, 320),
+      reference: ag.etat === "lectures" ? "Les publications masquées, elles, le restent : seuls les commentaires et les réponses sont touchés. Le geste : node scripts/appliquer-migration.mjs migrations/migration_moderation_agent_2026-12-23.sql --projet njkiyoklssvefstljemx"
+        : "Les signalements des membres et le masquage après 3 signalements continuent sans lui. Réglages › Modération automatique.", gestes: gestesAgent });
   }
   // Le palier de croissance (2026-11-01) : une bonne nouvelle, pas un problème. Pas de bouton à
   // presser ; l'accueil le montre dans la croissance la semaine où il est franchi (`franchi`).
@@ -1253,7 +1435,7 @@ export function aFaire(d, maintenant = Date.now()) {
       url, gestes: url ? [{ libelle: "Ouvrir", principal: true, ouvrir: url }] : [] });
   }
   // Sans jeton, ce que le bouton ferait ne peut pas se faire : la ligne le dit, au lieu de promettre.
-  if (d && (d.gestesGithub === false || jetonExpire)) for (const x of out) if (x.prio <= 1 && !x.enCours && !x.gestes.length) x.quoi = "Il faut d'abord le jeton GitHub.";
+  if (d && (d.gestesGithub === false || jetonExpire)) for (const x of out) if (x.prio <= 1 && !x.enCours && !x.gestes.length && x.horsGithub !== true) x.quoi = "Il faut d'abord le jeton GitHub.";
   // À urgence égale, l'ordre d'ajout : le site, le retour arrière, les échecs,
   // puis chaque famille dans l'ordre de sa source (la plus récente d'abord).
   return out.map((x, i) => ({ x, i })).sort((a, b) => a.x.prio - b.x.prio || a.i - b.i).map((o) => o.x);

@@ -120,6 +120,26 @@ a { color: var(--accent); }
 .ligne-quoi { color: var(--discret); font-size: 14px; margin-top: 2px; }
 .ligne-detail { color: var(--texte); font-size: 14px; margin-top: 4px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .ligne-reference { color: var(--discret); font-size: 13px; margin-top: 6px; }
+/* Ce que le pilote LIT d'un contenu avant de décider (cartes de modération). JAMAIS de borne de lignes ici :
+   celle de .ligne-detail (trois lignes) cachait la fin du texte, les mots posés sur l'image et « Extrait partiel ».
+   Le libellé est de l'écran, le texte est de l'auteur : deux blocs, qu'on ne confond pas. */
+.ligne-lecture { margin-top: 8px; min-width: 0; }
+.ligne-lecture.large { grid-column: 1 / -1; margin-top: 0; }
+/* Une lecture ENTIÈRE n'a PAS de boîte défilante : c'est la page qui défile. (Bornée à 70 % de l'écran, elle cachait
+   la fin du texte — souvent le passage en cause — sous une barre que le téléphone ne montre pas, et chaque
+   relecture de l'écran la ramenait en haut : « Lire en entier » montrait MOINS que l'extrait.) */
+.ligne-apres { grid-column: 1 / -1; }
+.lecture-note { margin: 0 0 8px; font-size: 13px; color: var(--discret); }
+.lecture-avert { margin: 0 0 8px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--orange);
+  background: color-mix(in srgb, var(--orange) 12%, var(--carte)); font-size: 14px; font-weight: 600; color: var(--texte); }
+.lecture-partie { margin-top: 8px; min-width: 0; }
+.lecture-partie:first-child { margin-top: 0; }
+.lecture-libelle { display: block; font-size: 12px; font-weight: 600; color: var(--discret); }
+.lecture-texte { display: block; margin: 2px 0 0; padding: 6px 10px; border-left: 3px solid var(--discret); border-radius: 0 8px 8px 0;
+  background: color-mix(in srgb, var(--texte) 6%, transparent); font-size: 14px; line-height: 1.4; color: var(--texte);
+  white-space: pre-wrap; overflow-wrap: anywhere; }
+.lecture-coupe { display: block; margin: 2px 0 0 13px; color: var(--discret); font-size: 13px; }
+.lecture-lire { margin-top: 8px; min-height: 40px; font-size: 14px; padding: 0 12px; }
 .apercu { font-size: 13px; margin-top: 6px; color: var(--texte); }
 .ligne-decisions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
 .ligne-decisions .btn { min-height: 40px; font-size: 14px; padding: 0 12px; }

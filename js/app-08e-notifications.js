@@ -458,6 +458,69 @@ async function repondreDemandeParticipation(eventId, uid, notifId, accepter) {
 }
 window.repondreDemandeParticipation = repondreDemandeParticipation;
 
+// ─── Décision de modération (2026-12-23) ─────────────────────────────────────
+// Une notification `moderation` est écrite par le SERVEUR (genre réservé) : elle dit
+// quoi, pourquoi et par quel moyen. La toucher l'OUVRE — avant, un toast annonçait
+// « retirée » pour tout, même pour un simple masquage. Un MASQUAGE se conteste d'ici,
+// d'un toucher : `contester_masquage` vérifie côté serveur que l'appelant est bien
+// l'auteur, et une personne relit. L'identifiant dit la nature : `n_m_a_…` (masquage
+// posé par l'agent de modération) et l'ancien `n_m_<empreinte>` du masquage après
+// signalements se contestent ; le reste (signalant, rétablissement, suspension) se lit.
+function _moderationContestable(n) {
+  var id = String((n && n.id) || "");
+  return !!(n && n.refId) && /^n_m_(a_)?[0-9a-f]{20}$/.test(id);
+}
+function ouvrirDecisionModeration(n) {
+  if (!n || typeof openModal !== "function") return;
+  // Le texte vient du serveur, et passe quand même par la neutralisation des balises.
+  openModal(
+    '<div class="modal-handle"></div>'
+    + '<div class="modal-title">Modération</div>'
+    + '<p id="moderationTexte" style="font-size:14px;line-height:1.5;margin:0 0 14px;">' + _notifTexteHtml(n) + '</p>'
+    + (_moderationContestable(n) ? '<button type="button" class="btn primary block" id="moderationContester" style="margin-bottom:8px;">Contester cette décision</button>' : '')
+    + '<p style="font-size:12px;color:var(--muted);margin:0 0 12px;">Une question sur une décision ? Écris à l’équipe depuis « Aide et retour » : une personne te répondra.</p>'
+    + '<button type="button" class="btn ghost block" id="moderationFermer">Fermer</button>');
+  var b = document.getElementById("moderationContester");
+  if (b) b.addEventListener("click", function () { contesterMasquage(n.refId, b); });
+  var f = document.getElementById("moderationFermer");
+  if (f) f.addEventListener("click", function () { closeModal(); });
+}
+// Rend true seulement si la contestation est RÉELLEMENT en base (verdict lu).
+// `false` du serveur : déjà contestée, déjà tranchée, ou ce n'est pas mon contenu.
+async function contesterMasquage(cibleId, bouton) {
+  if (!window._supaReal || typeof supa === "undefined" || !supa) { toast("Connexion requise"); return false; }
+  if (bouton) bouton.disabled = true;
+  try {
+    var r = await supa.rpc("contester_masquage", { p_id: String(cibleId || "") });
+    if (r && r.error) {
+      try { diagLog("modération : contester_masquage — " + (r.error.code || "") + " " + r.error.message); } catch (_) {}
+      // La fonction n'existe pas encore côté serveur (le client est servi avant la migration) :
+      // « réessaie » serait un mensonge, elle ne répondra pas mieux dans une minute.
+      if (r.error.code === "PGRST202" || r.error.code === "42883") {
+        toast("La contestation n'est pas encore ouverte ici : écris à l'équipe depuis « Aide et retour »");
+        try { closeModal(); } catch (e) {}
+        return false;
+      }
+      toast("Contestation non envoyée — réessaie");
+      if (bouton) bouton.disabled = false;
+      return false;
+    }
+    if (!r || r.data !== true) {
+      toast("Cette décision ne se conteste plus ici : écris à l'équipe depuis « Aide et retour »");
+      try { closeModal(); } catch (e) {}
+      return false;
+    }
+    toast("Contestation envoyée : une personne va relire");
+    try { closeModal(); } catch (e) {}
+    return true;
+  } catch (e) {
+    try { diagLog("modération : contester_masquage — " + (e && e.message)); } catch (_) {}
+    toast("Contestation non envoyée — réessaie");
+    if (bouton) bouton.disabled = false;
+    return false;
+  }
+}
+
 // Fusionne des notifications Supabase dans l'état local (priorité Supabase,
 // dédup par id, tri par date), met à jour le badge cloche et rafraîchit le
 // panneau s'il est ouvert. Utilisé au boot, à l'ouverture du panneau et en
@@ -769,6 +832,8 @@ function openNotifTarget(n) {
   // dont la cible a disparu fermait le panneau et laissait sur le fil, sans un
   // mot (`openPost` et consorts sortent en silence). On vérifie AVANT de fermer ;
   // une cible absente le dit, et le panneau reste ouvert.
+  // Une décision de modération se lit, et un masquage se conteste (2026-12-23) : sa propre fenêtre.
+  if (n.kind === "moderation") { ouvrirDecisionModeration(n); return; }
   const manque = _cibleNotifAbsente(n);
   if (manque) { toast(manque); return; }
   // « Annulée » et « participation confirmée » disent, comme « modifiée », que
@@ -868,8 +933,7 @@ function _cibleNotifAbsente(n) {
       }
       // `message` n'est pas jugé : une conversation NEUVE arrive souvent avant
       // la relecture de la liste, et `openConversation` sait l'aller chercher.
-      case "moderation":
-        return "Décision de modération : la publication concernée a été retirée. Pour la contester, écris à l'équipe depuis « Aide et retour ».";
+      // `moderation` non plus : elle a sa fenêtre (`ouvrirDecisionModeration`).
       default:
         return "";
     }

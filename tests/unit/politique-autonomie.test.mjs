@@ -139,3 +139,37 @@ test("⑩ cadence de la Sentinelle : intervalle et plafond déclarés = ceux que
   assert.match(r.escalade, new RegExp("plus de " + SENTINELLE_MUETTE_MS / 3600e3 + " h"));
   assert.ok(SENTINELLE_MUETTE_MS >= 2 * CADENCE.intervalleMs + 30 * 60e3, "une cadence manquée (GitHub lent) ne rend pas le voyant orange");
 });
+
+// L'agent de modération (2026-12-23) : MASQUER est un geste autonome borné (circuit A) ; la DÉCISION
+// (supprimer, suspendre, rejeter) reste en circuit C. Les bornes déclarées SONT celles du module de l'agent.
+// Mutations éprouvées : `confianceMin: 85` → 80 dans la politique → ⑪ rougit ; `decision_moderation` passée
+// à autonome:true → ① rougit (la politique n'est plus valide) ; `autoriser(POLITIQUE, RUNBOOK_MODERATION)` retiré de la fonction → ⑪ rougit.
+test("⑪ agent de modération : masquer est autonome et borné, décider reste humain ; les bornes déclarées = celles que le code applique", async () => {
+  const { RUNBOOK, SEUILS, PLAFONDS, ETALONNAGE } = await import("../../supabase/functions/_shared/moderation-agent.js");
+  const r = POLITIQUE.runbooks[RUNBOOK];
+  assert.ok(r, "au catalogue, sous le nom que le module consulte");
+  assert.deepEqual([r.circuit, r.autonome, r.suspenduParPause], ["A", true, false]);
+  assert.deepEqual(r.limites, {
+    confianceMin: SEUILS.confianceMasquage, confianceMineurMin: SEUILS.confianceMineur,
+    parHeure: PLAFONDS.masquagesParHeure, parJour: PLAFONDS.masquagesParJour, parHeureDur: 20, parJourDur: 100,
+    examensParJour: PLAFONDS.examensParJour, examensParAuteurJour: PLAFONDS.examensParAuteurJour,
+    etalonnageReussiteMin: ETALONNAGE.reussiteMin, etalonnageFauxPositifsMax: ETALONNAGE.fauxPositifsMax, etalonnageDetressesRateesMax: ETALONNAGE.detressesRateesMax,
+  });
+  // La base revérifie elle-même ce que la politique pose en préalable : la pause prend effet sur le passage EN COURS.
+  const sql = fs.readFileSync("migrations/migration_moderation_agent_2026-12-23.sql", "utf8");
+  for (const garde of ["rg.actif is distinct from true", "rg.mode is distinct from 'applique'", "(rg.etalonnage ->> 'ok') is distinct from 'true'", "f.entre_le is distinct from p_entre_le"]) assert.ok(sql.includes(garde), garde);
+  assert.ok(r.limites.parHeure <= r.limites.parHeureDur && r.limites.parJour <= r.limites.parJourDur, "le plafond demandé tient sous le plafond dur de la base");
+  assert.match(r.appliquePar, /moderation-agent\.js \(decider\).*moderation_conclure/);
+  assert.deepEqual(autoriser(POLITIQUE, RUNBOOK), { ok: true, raison: "autorise", circuit: "A" });
+  assert.equal(autoriser(avec({ mode: "observation" }), RUNBOOK).raison, "observation");
+  assert.equal(autoriser(POLITIQUE, RUNBOOK, { pause: true }).ok, true, "une protection n'est pas une réparation : la pause de la Sentinelle ne l'arrête pas");
+  // Décider reste humain, et la politique le dit.
+  const d = POLITIQUE.runbooks.decision_moderation;
+  assert.deepEqual([d.circuit, d.autonome], ["C", false]);
+  assert.match(d.libelle, /Supprimer.*suspendre.*sans suite/);
+  assert.equal(autoriser(POLITIQUE, "decision_moderation").raison, "sensible");
+  // La fonction consulte la politique AVANT le passage, et plafonne ses propres appels.
+  const idx = fs.readFileSync("supabase/functions/pilotage/index.ts", "utf8");
+  assert.match(idx, /autorise: autoriser\(POLITIQUE, RUNBOOK_MODERATION\)/);
+  assert.match(idx, /"systeme:moderation", "moderation", \{ parMinute: 2, parHeure: 70 \}/);
+});

@@ -19,7 +19,8 @@
 //   B — correctif logiciel à risque faible : reproduit, testé, borné en
 //       périmètre et en taille, fusionné par la CI — jamais un patch opaque.
 //   C — sensible : JAMAIS autonome (droits, RLS, migrations, restauration,
-//       modération, retour arrière automatique, secrets, cette politique même).
+//       décision de modération — supprimer, suspendre, rejeter —, retour arrière
+//       automatique, secrets, cette politique même).
 //       Le système PROTÈGE (délestage, alerte, proposition) et PRÉPARE ; un
 //       humain décide.
 //
@@ -151,6 +152,20 @@ export const POLITIQUE = Object.freeze({
       verification: "le dernier battement reste lisible", retour: "aucun nécessaire : ce sont des marques techniques", escalade: "aucune",
       appliquePar: "supabase/functions/pilotage/index.ts (battre)",
     }),
+    // L'agent de modération (2026-12-23, décision de Benjamin : « je veux que cela soit automatisé »).
+    // MASQUER est une protection réversible, comme le délestage : l'auteur voit encore son contenu,
+    // tout se rétablit d'un toucher. La DÉCISION (supprimer, suspendre, rejeter) reste en circuit C.
+    masquage_moderation: rb({
+      libelle: "Masquer un contenu grave en attendant ta décision", circuit: "A", autonome: true,
+      symptome: "une publication, un commentaire ou une réponse que l'agent de modération juge gravement contraire aux règles (catégorie d'une liste fermée, confiance au seuil)",
+      action: "masquage pour tous sauf l'auteur (contenus_masques, source « agent »), auteur prévenu avec le motif, signalements de la cible pris en charge",
+      preconditions: ["interrupteur allumé, mode appliqué (relus en base au moment de masquer)", "clé du modèle posée", "banc d'étalonnage réussi pour ce modèle et cette consigne", "contenu jamais tranché par un humain", "contenu publié après l'arrivée de l'agent, ou signalé ou modifié depuis", "texte inchangé pendant l'examen", "plafonds non atteints"],
+      limites: { confianceMin: 85, confianceMineurMin: 60, parHeure: 10, parJour: 40, parHeureDur: 20, parJourDur: 100, examensParJour: 2000, examensParAuteurJour: 200, etalonnageReussiteMin: 90, etalonnageFauxPositifsMax: 0, etalonnageDetressesRateesMax: 0 },
+      verification: "la ligne contenus_masques existe et le pilotage la montre ; le pilote est prévenu par une sonnerie",
+      retour: "« Rétablir » d'un toucher dans le pilotage ; l'auteur conteste d'un toucher ; interrupteur dans Réglages",
+      escalade: "doute, détresse (toujours, masqué ou non), contestation, plafond, étalonnage raté, texte trop long ou illisible : ligne « À faire » du pilotage ; modèle injoignable : rien n'est pris dans la file, les contenus attendent",
+      appliquePar: "supabase/functions/_shared/moderation-agent.js (decider) et migrations/migration_moderation_agent_2026-12-23.sql (moderation_conclure)",
+    }),
     // ── Circuit B : correctif logiciel borné ─────────────────────────────────
     correctif_sentinelle: rb({
       libelle: "Corriger un défaut détecté, tester, fusionner si tout est vert", circuit: "B", autonome: true, suspenduParPause: true,
@@ -175,8 +190,9 @@ export const POLITIQUE = Object.freeze({
       raison: "aucun filet automatique : canal ③ d'ADR-012 et contre-revue du mainteneur", appliquePar: "scripts/appliquer-migration.mjs (refuse la CI)" }),
     restauration_production: rb({ libelle: "Restaurer la production depuis une sauvegarde", circuit: "C", autonome: false,
       raison: "écraserait des écritures légitimes et réintroduirait des données effacées", appliquePar: "scripts/restaurer-donnees.js (geste humain)" }),
-    decision_moderation: rb({ libelle: "Trancher un signalement", circuit: "C", autonome: false,
-      raison: "le pré-tri MASQUE, il ne supprime jamais ; la décision reste humaine", appliquePar: "migrations/migration_moderation_pretri_2026-11-01.sql" }),
+    decision_moderation: rb({ libelle: "Supprimer un contenu, suspendre un compte, classer un signalement sans suite", circuit: "C", autonome: false,
+      raison: "le pré-tri et l'agent MASQUENT, ils ne suppriment jamais ; retirer, suspendre et rejeter restent humains",
+      appliquePar: "migrations/migration_moderation_agent_2026-12-23.sql (aucune fonction de l'agent ne supprime, ne suspend ni ne rejette)" }),
     modification_droits: rb({ libelle: "Modifier RLS, authentification, règle d'âge, secrets ou permissions", circuit: "C", autonome: false,
       raison: "frontière de sécurité : jamais élargie pour réparer", appliquePar: ".github/workflows/deploy.yml (périmètre critique : contre-revue obligatoire)" }),
     modification_politique: rb({ libelle: "Modifier cette politique ou ses garde-fous", circuit: "C", autonome: false,

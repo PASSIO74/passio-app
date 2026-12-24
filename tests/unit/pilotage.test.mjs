@@ -1333,6 +1333,16 @@ test("㉿③ sans jeton GitHub, la ligne du parcours dit ce qui manque au lieu d
   assert.equal(x.quoi, "Il faut d'abord le jeton GitHub.");
 });
 
+test("㉿③ bis sans jeton GitHub, la ligne de l'agent de modération qui ne lit plus garde SON texte : ce qui lui manque ne passe pas par GitHub", () => {
+  const agent = { etat: "plafond", couleur: "orange", titre: "Plafond du jour atteint", texte: "Il a lu son maximum de textes." };
+  const l = aFaire({ gestesGithub: false, github: { issues: [], runs: {} }, signalements: { ouverts: 0, liste: [], masques: [], aVoir: [], agent } }, T6);
+  const x = l.find((y) => y.id === "agent-moderation");
+  assert.deepEqual([x.prio, x.gestes, x.quoi], [1, [], "Il a lu son maximum de textes."]);
+  // Un réglage choisi (pause, observation) n'est pas une panne : pour info.
+  const pause = aFaire({ gestesGithub: true, github: { issues: [], runs: {} }, signalements: { ouverts: 0, liste: [], masques: [], aVoir: [], agent: { etat: "arret", titre: "En pause", texte: "x" } } }, T6).find((y) => y.id === "agent-moderation");
+  assert.deepEqual([pause.prio, pause.gestes.map((g) => g.libelle)], [2, ["Le rallumer"]]);
+});
+
 test("㉿④ la fonction : chaque geste automatique passe par la politique, le battement part en dernier", () => {
   const fn = fs.readFileSync("supabase/functions/pilotage/index.ts", "utf8");
   for (const [f, id] of [["delestageAuto", "delestage_auto"], ["reveillerSentinelle", "reveil_sentinelle"], ["cadencerSentinelle", "cadence_sentinelle"], ["proposerRetour", "proposition_retour"]]) {

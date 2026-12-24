@@ -458,7 +458,8 @@ test.describe("⑧ la politique dit ce que la base fait", () => {
     // 2026-11-26 : §6 nomme la musique des stories (Openverse et les hébergeurs des morceaux). La version suit.
     // 2026-12-01 : §3 dit la ville approximative de la connexion (Netlify, /geo), sans l'adresse IP. La version suit.
     // 2026-12-16 : §2 et §2 ter, vrai prénom et vrai nom (fin de l'anonymat). La version suit.
-    expect(r.version).toBe("2026-12-16");
+    // 2026-12-23 : §5 bis, la modération automatique (le texte des publications et commentaires classé par Claude, Anthropic). La version suit.
+    expect(r.version).toBe("2026-12-23");
     // Les textes légaux vivent dans js/legal-textes.js depuis #334 (lisibles sans code).
     const legal = lire("js/legal-textes.js");
     expect(legal).toMatch(/13 mois au maximum<\/strong> — en pratique la mesure d\\'usage détaillée est effacée après <strong[^>]*>7 jours<\/strong> et les rapports d\\'erreur après <strong[^>]*>30 jours/);

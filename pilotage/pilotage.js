@@ -498,6 +498,63 @@
     return id.startsWith("pr:") ? "Voir le détail" : id.startsWith("run:") ? "Voir l'exécution" : "Ouvrir sur GitHub";
   }
   const lignesOuvertes = new Set();
+  // ─── Ce que le pilote LIT d'un contenu (cartes de modération, 2026-12-24) ───
+  // Des MORCEAUX : chacun a son libellé (posé par le serveur, d'une liste fermée) et son texte (écrit par
+  // l'auteur du contenu, rendu en TEXTE dans un bloc À PART) — un contenu ne peut pas écrire de faux libellés.
+  // ⚠️ RIEN n'est coupé à l'écran : c'est sur ce texte que « La rétablir » et « Rien à signaler » se décident.
+  // (Il vivait dans `.ligne-detail`, bornée à trois lignes : sur un téléphone, les trois quarts de la carte —
+  // la fin du texte, les mots posés sur l'image, « Extrait partiel » — n'étaient pas à l'écran.)
+  // « Lire en entier » va chercher le contenu complet (`moderation_lire`) ; il reste affiché d'une relecture
+  // de l'écran à l'autre, tant que l'extrait de la carte n'a pas changé.
+  const lecturesEntieres = new Map();
+  function blocLecture(id, lecture) {
+    if (!lecture || typeof lecture !== "object") return null;
+    const parties = (l) => (Array.isArray(l.parties) ? l.parties : []).filter((p) => p && typeof p.texte === "string" && typeof p.libelle === "string");
+    if (!lecture.avert && !parties(lecture).length && !lecture.lire) return null;
+    // Une lecture entière reste affichée d'une relecture à l'autre TANT QUE le contenu est le même : c'est sa
+    // MARQUE (une empreinte du contenu, posée par la base) qui le dit — pas l'extrait, qu'une réécriture au
+    // milieu d'un long texte ne change pas, et que la carte d'un signalement n'a pas. Sans marque, rien n'est gardé.
+    const marque = typeof lecture.marque === "string" && lecture.marque ? lecture.marque : "";
+    const source = JSON.stringify(lecture);
+    const z = el("div", "ligne-lecture");
+    const peindre = (l) => {
+      while (z.firstChild) z.removeChild(z.firstChild);
+      z.classList.toggle("entiere", l.entier === true);
+      if (l.avert) z.append(el("p", "lecture-avert", l.avert));
+      if (typeof l.note === "string" && l.note) z.append(el("p", "lecture-note", l.note));
+      parties(l).forEach((p) => {
+        const m = el("div", "lecture-partie");
+        m.append(el("span", "lecture-libelle", p.libelle), el("blockquote", "lecture-texte", p.texte));
+        if (p.fin || p.coupe) m.append(el("span", "lecture-coupe", "[…]"));
+        if (typeof p.fin === "string" && p.fin) m.append(el("blockquote", "lecture-texte", p.fin));
+        z.append(m);
+      });
+      const lire = l.lire && typeof l.lire === "object" && l.lire.action === "moderation_lire" ? l.lire : null;
+      if (!lire) return;
+      const b = el("button", "btn lecture-lire", parties(l).length ? "Lire en entier" : "Lire le contenu"); b.type = "button";
+      b.addEventListener("click", async (e) => {
+        // Dans un résumé dépliable, un toucher sur ce bouton ne doit pas replier la carte.
+        e.preventDefault(); e.stopPropagation();
+        if (b.disabled) return;
+        b.disabled = true; b.textContent = "…";
+        try {
+          const r = await appeler({ action: "moderation_lire", type: String(lire.type || ""), id: String(lire.id || "") });
+          if (!r || !r.lecture || !Array.isArray(r.lecture.parties)) throw new Error("réponse illisible");
+          const entiere = { ...r.lecture, entier: true, lire: null };
+          if (id && marque) {
+            lecturesEntieres.set(id, { source, lecture: entiere });
+            if (lecturesEntieres.size > 30) lecturesEntieres.delete(lecturesEntieres.keys().next().value);
+          }
+          peindre(entiere);
+        } catch (err) { erreur("Lecture refusée : " + err.message); b.disabled = false; b.textContent = "Réessayer la lecture"; }
+      });
+      z.append(b);
+    };
+    const gardee = id && marque ? lecturesEntieres.get(id) : null;
+    if (id && gardee && gardee.source !== source) lecturesEntieres.delete(id);
+    peindre(gardee && gardee.source === source ? gardee.lecture : lecture);
+    return z;
+  }
   function ligne(x) {
     const c = el("article", "ligne" + (x.couleur ? " " + x.couleur : ""));
     const gestes = (Array.isArray(x.gestes) ? x.gestes : []).filter((g) => g && (g.corps || g.special || g.ouvrir));
@@ -507,7 +564,11 @@
     const titre = el("span", "ligne-titre", x.titre);
     const vus = [titre];
     if (x.quoi) vus.push(el("span", "ligne-quoi", x.quoi));
-    if (x.detail) vus.push(el("span", "ligne-detail", x.detail));
+    const lecture = blocLecture(x.id, x.lecture);
+    // Ce qu'un contenu donne à lire passe par `lecture` (jamais borné). Sur une carte de l'agent, `detail` n'en est
+    // que le repli pour une page ancienne (`detailRepli`) ; sur celle d'un signalement, c'est le MOTIF du membre :
+    // il reste affiché, avec « Lire le contenu » dessous.
+    if (x.detail && !(lecture && x.detailRepli === true)) vus.push(el("span", "ligne-detail", x.detail));
     const suite = [];
     if (x.reference) suite.push(el("span", "ligne-reference", x.reference));
     if (autres.length || url) {
@@ -518,8 +579,10 @@
     }
     // Replié quand un bouton suffit, ou qu'une machine s'en occupe. Une décision qu'aucune
     // machine ne prend (un signalement) et un geste « pour info » gardent tout sous les yeux.
+    // ⚠️ Une carte qui donne un contenu à LIRE ne se replie jamais, et ses décisions viennent APRÈS le texte : dans
+    // un repli, « La rétablir » se trouvait au-dessus du texte — on rétablissait sans avoir fait défiler.
     let visible;
-    if ((principal || x.enCours) && suite.length) {
+    if ((principal || x.enCours) && suite.length && !lecture) {
       const repli = el("details", "ligne-texte");
       visible = el("summary");
       visible.append(...vus);
@@ -529,13 +592,23 @@
       repli.open = lignesOuvertes.has(x.id);
       repli.addEventListener("toggle", () => { if (repli.open) lignesOuvertes.add(x.id); else lignesOuvertes.delete(x.id); });
       c.append(repli);
+    } else if (lecture && principal) {
+      // Un bouton principal à droite du titre : le texte prend toute la largeur DESSOUS, et les autres décisions après lui.
+      visible = el("div", "ligne-texte");
+      visible.append(...vus);
+      c.append(visible);
     } else {
       visible = el("div", "ligne-texte");
-      visible.append(...vus, ...suite);
+      // Le texte AVANT les boutons : on lit, puis on décide.
+      visible.append(...vus, ...(lecture ? [lecture] : []), ...suite);
       c.append(visible);
     }
     const b = principal ? boutonPrincipal(principal, visible) : null;
     if (b) c.append(b);
+    if (lecture && !lecture.parentNode) {
+      lecture.classList.add("large"); c.append(lecture);
+      if (suite.length) { const apres = el("div", "ligne-texte ligne-apres"); apres.append(...suite); c.append(apres); }
+    }
     return c;
   }
 
@@ -1460,6 +1533,26 @@
     if (!d.reglages) nonLu("protection", "Protection", "reglages");
     else if (d.reglages.absente) prot.append(carte("Pas encore allumée", "Migration", "Appliquer " + (d.reglages.migration || "la migration des réglages distants") + " (npm run migration:appliquer) : la veille pourra alors ralentir l'app d'elle-même.", "gris"));
     else rendreProtection(prot, d.reglages);
+    // L'agent de modération (2026-12-23) : son état, ce qu'il a fait, son interrupteur. Il vit dans la
+    // lecture des signalements (`signalements.agent`) ; `null` = sa migration n'est pas appliquée.
+    const mo = vider("moderation");
+    const ag = d.signalements && d.signalements.agent;
+    if (!d.signalements) nonLu("moderation", "Modération", "signalements");
+    else if (!ag) mo.append(carte("Pas encore installé", "Migration", "L'agent de modération arrive avec sa migration (migration_moderation_agent). En attendant : les signalements des membres, et le masquage après 3 signalements.", "gris"));
+    else {
+      const cpt = ag.compteurs || {};
+      const cm = carte("Agent de modération", String(ag.titre || ""), [String(ag.texte || ""),
+        "7 derniers jours : " + (Number(cpt.examines7j) || 0) + " contenu(s) lu(s), " + (Number(cpt.masques7j) || 0) + " masqué(s)" + (Number(ag.enFile) > 0 ? ", " + Number(ag.enFile) + " en attente de lecture" : ""),
+        "Il lit le texte des publications, des commentaires et des réponses. Il ne voit ni les images, ni les vidéos, ni les messages privés, ni les activités. Il ne supprime rien et ne suspend personne."].filter(Boolean).join(" · "),
+        ["vert", "orange", "gris"].includes(ag.couleur) ? ag.couleur : "gris");
+      // Un état illisible (la base ne répond pas) ne porte ni interrupteur ni mode : aucun bouton ne saurait quoi écrire.
+      if (typeof ag.actif === "boolean") {
+        bouton(cm, ag.actif ? "Mettre l'agent en pause" : "Remettre l'agent en service", { action: "moderation_agent", actif: !ag.actif });
+        if (ag.actif) bouton(cm, ag.mode === "observation" ? "Le laisser masquer seul" : "Le passer en observation (il lit, sans masquer)", { action: "moderation_agent", mode: ag.mode === "observation" ? "applique" : "observation" });
+        if (ag.actif && (ag.etat === "injoignable" || ag.etat === "non_etalonne")) bouton(cm, "Lui faire repasser son banc d'essai", { action: "moderation_agent", reetalonner: true });
+      }
+      mo.append(cm);
+    }
     // Ce qui agit seul (2026-10-12) : réveil de la Sentinelle ; le retour arrière,
     // lui, n'est JAMAIS automatique — la veille le propose (sur l'accueil), le
     // pilote le fait.
