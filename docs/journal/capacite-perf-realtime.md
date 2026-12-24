@@ -72,7 +72,7 @@ Verrou : `tests/e2e/reprise-lectures-boot.spec.js` (13), dont ②, ⑨ et ⑪ é
 
 Question de Benjamin : « 200 personnes seulement peuvent l'utiliser, comment monter sans payer ? ».
 Le chiffre venait de `docs/SCALE_RUNBOOK.md:154`, **mesuré le 2026-06-15 sur la compute Nano** : c'est
-la limite du pooler Supavisor, pas de l'application. Depuis, le projet tourne sur **Micro** (mesuré :
+la limite du pooler Supavisor, pas de l'application. Depuis, le projet tourne sur **Micro** *(note du 24/12 : les compteurs de l'instance lus le 23/12 disent 408 Mo de mémoire, donc une Nano ; en Small depuis le 23/12)* (mesuré :
 `shared_buffers` 224 Mo, `effective_cache_size` 384 Mo, `max_connections` 60) et la charge du 14/09
 donne **~400 req/s, p95 sous la seconde à 200 simultanés sans pause**, soit **2 000 à 4 000 connectés**.
 ⚠️ **Côté LECTURE il n'y a rien à acheter** — et ne pas rouvrir ce point sur le chiffre de 200, qui est
@@ -3843,3 +3843,9 @@ comme facteur : chercher pourquoi la connexion se coupe toutes les dix à vingt 
 - **Ce qui reste à établir** : que c'était bien LA cause. Un relevé de mémoire isolé ne le démontre
   pas ; ce qui le dira est l'« après » — à relire le 24/12 avec la même requête, et désormais à
   chaque passage de la veille (signal `lenteur`, fiche 🐢 de `telemetrie-pilotage-sentinelle.md`).
+
+**L'« après », mesuré le 24/12 — zéro minute lente.** Même requête, du 23/12 15:40 au 24/12 08:41 UTC
+(17 h, 36 537 requêtes) : aucune réponse de 3 s ou plus, la plus lente à 1,3 s. La veille, sur 24 h :
+dix minutes lentes, 186 réponses, jusqu'à 14,3 s. Production toujours en Small, sans redémarrage depuis
+le 23/12 15:33:37 UTC. **Ce que ça ne dit pas encore** : 17 h, dont une nuit, c'est court — un calme de
+six heures et demie avait déjà été vu avant le changement. Le signal `lenteur` continue de compter.
