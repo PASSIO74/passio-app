@@ -35,8 +35,8 @@ D'où `PASSIO_EDITEUR.regime`, **seul interrupteur** :
 
 | `regime` | Ce que la loi exige, et donc ce que l'écran affiche |
 |---|---|
-| `"particulier"` (actuel) | L'éditeur conserve l'anonymat **vis-à-vis du public**. L'écran publie l'identité complète de **l'hébergeur du site**, et rien d'autre. Aucun `[à compléter]`. |
-| `"entrepreneur"` (prêt le 2026-12-24, ÉTEINT) | Entrepreneur individuel : nom, nom commercial, adresse, téléphone, SIRET, RCS (« immatriculation en cours » tant que le greffe n'a pas validé). L'allumer rend l'adresse et le téléphone publics : décision de Benjamin. À faire en même temps : versions des CGU et de la politique, déclaration « commerçant » des stores. |
+| `"particulier"` (jusqu'au 2026-12-24) | L'éditeur conserve l'anonymat **vis-à-vis du public**. L'écran publie l'identité complète de **l'hébergeur du site**, et rien d'autre. Aucun `[à compléter]`. |
+| `"entrepreneur"` (**actuel**, 2026-12-24) | Entrepreneur individuel : nom, nom commercial, adresse, téléphone, SIRET, RCS (vide : « en cours au RCS »). Adresse et téléphone publics par décision de Benjamin (2026-12-24). Reste à faire : déclaration « commerçant » des stores. |
 | `"societe"` | Les huit champs (raison sociale, forme, capital, siège, RCS, SIRET, TVA, directeur de la publication) sont exigés, et tout champ vide s'affiche `[à compléter]` en clair. |
 
 ### La base légale, et l'article qu'il ne faut plus citer

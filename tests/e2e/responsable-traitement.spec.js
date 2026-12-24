@@ -80,7 +80,8 @@ test.describe("ASTRA-09 — responsable du traitement à la collecte", () => {
     // 2026-11-26 : §6 nomme la musique des stories (Openverse).
     // 2026-12-01 : §3 nomme la ville approximative de la connexion (Netlify, /geo).
     // 2026-12-16 : §2 et §2 ter, vrai prénom et vrai nom (fin de l'anonymat).
-    expect(r.version).toBe("2026-12-16");
+    // 2026-12-24 : §1, éditeur à titre professionnel (entrepreneur individuel).
+    expect(r.version).toBe("2026-12-24");
     expect(r.texte).toContain(r.version);
   });
 });

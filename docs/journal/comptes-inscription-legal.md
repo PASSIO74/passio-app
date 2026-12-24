@@ -11,6 +11,7 @@
 
 ## Sommaire
 
+- 🏢 L'ÉDITEUR EST UN ENTREPRENEUR INDIVIDUEL — fin de l'anonymat des mentions légales (2026-12-24)
 - 🏪 LES TEXTES LÉGAUX ONT UNE ADRESSE — pages publiques exigées par les stores (2026-12-19)
 - 📲 INSTALLER MARCHE DEPUIS CHAQUE NAVIGATEUR D'IPHONE (2026-12-20)
 - 🪪 VRAIS NOMS — FIN DE L'ANONYMAT (2026-12-16)
@@ -1129,3 +1130,16 @@ ne rapproche que des adresses identiques, un second compte vide est né, et l'é
 - **Prérequis hors dépôt** : Supabase › Authentication › « Allow manual linking ». Sans lui, le bouton
   répond « Impossible de relier Apple pour l'instant » et le compte ne change pas.
 - Verrou : `tests/unit/connexion-apple.test.mjs` ⑮ à ⑳.
+
+## 🏢 L'ÉDITEUR EST UN ENTREPRENEUR INDIVIDUEL — fin de l'anonymat des mentions légales (2026-12-24)
+
+Micro-entreprise immatriculée le 2026-12-24 (791 951 718 RCS Annecy, début d'activité le 21/12). Les textes
+disaient encore « à titre non professionnel » : faux depuis l'immatriculation.
+
+- `PASSIO_EDITEUR.regime = "entrepreneur"`, troisième régime entre « particulier » et « societe » : ni capital
+  ni raison sociale, mais nom, adresse, téléphone, SIRET et RCS. Un champ vide s'affiche « [à compléter] ».
+- Adresse et portable publics : choix explicite de Benjamin, une domiciliation lui ayant été proposée.
+- CGU et politique passent en version 2026-12-24 (identité de l'éditeur). Le service reste gratuit et sans
+  encaissement : les articles 2, 7 et 10 ne changent pas, et devront changer AVANT le premier paiement réel.
+- Le jour d'une vraie société : `"societe"` et ses huit champs.
+- Verrous : `cgu-consentement.spec.js` ⑧ ter (champs vides visibles, échappement) et ⑧ quater (identité en ligne).

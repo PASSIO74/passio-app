@@ -32,7 +32,8 @@
 // ⚠️ MAIS UN TROU N'EST PAS TOUJOURS UN TROU : LE RÉGIME DÉCIDE DE CE QUI DOIT
 // ÊTRE PUBLIÉ. La première version affichait huit « [à compléter] » parce
 // qu'elle supposait un éditeur professionnel. Il n'y a pas de société : PASSIO
-// est aujourd'hui édité par une personne physique, à titre non professionnel.
+// a été édité par une personne physique, à titre non professionnel, jusqu'au
+// 2026-12-24 ; il l'est depuis par un entrepreneur individuel.
 // Ce régime-là ne demande PAS ces huit champs — annoncer huit manques là où la
 // loi n'en voit aucun est une deuxième façon de dire faux.
 const PASSIO_EDITEUR = {
@@ -63,7 +64,9 @@ const PASSIO_EDITEUR = {
   //   champ vide s'affiche « [à compléter] » à l'écran.
   // "societe" — éditeur professionnel : les huit champs sont EXIGÉS et tout
   //   champ vide s'affiche « [à compléter] » EN CLAIR, à l'écran.
-  regime: "particulier",
+  // 2026-12-24 : "entrepreneur". Benjamin a choisi de publier son adresse de
+  // Sevrier et son portable plutôt qu'une domiciliation.
+  regime: "entrepreneur",
 
   // ── RESPONSABLE DU TRAITEMENT (RGPD art. 13) — donné À LA COLLECTE ──────
   // L'anonymat de l'éditeur non professionnel (LCEN art. 1-1, II) vaut pour
@@ -77,15 +80,15 @@ const PASSIO_EDITEUR = {
   responsable: { nom: "Benjamin Ladame", contact: "passioadmin@gmail.com" },
 
   // Lus par le régime "entrepreneur" UNIQUEMENT. SIRET donné par Benjamin le
-  // 2026-12-24 (synthèse INPI du 22/12). `rcs` reste vide tant que le greffe
-  // d'Annecy n'a pas validé : la ligne dit alors « immatriculation en cours ».
+  // 2026-12-24 (synthèse INPI du 22/12). `rcs` : extrait Kbis du 2026-12-24.
+  // Vide, la ligne dit « en cours au RCS ».
   entrepreneur: {
     nom: "Benjamin Ladame",
     nomCommercial: "PASSIO",
     siret: "791 951 718 00026",
-    adresse: "",
-    telephone: "",
-    rcs: "",
+    adresse: "1279 route d’Albertville, 74320 Sevrier, France",
+    telephone: "06 79 24 19 50",
+    rcs: "791 951 718 RCS Annecy",
   },
 
   // Exigés par le régime "societe" UNIQUEMENT. Les laisser vides tant qu'il
@@ -119,7 +122,8 @@ const PASSIO_EDITEUR = {
 // « petit groupe » ne vaut pas pour celles-ci.
 // 2026-12-16 : art. 3, vrais noms obligatoires (fin de l'anonymat).
 // 2026-12-19 : art. 3, un compte sans vrai nom n'est plus masqué.
-const PASSIO_CGU_VERSION = "2026-12-19";
+// 2026-12-24 : art. 1, l'éditeur est un entrepreneur individuel nommé.
+const PASSIO_CGU_VERSION = "2026-12-24";
 
 // Version de la politique de confidentialité, affichée en tête du texte. Elle
 // SUIT le texte, comme celle des CGU : une politique qui annonce « juin 2026 »
@@ -136,7 +140,8 @@ const PASSIO_CGU_VERSION = "2026-12-19";
 // approximatifs de la connexion, déduite par Netlify de l'adresse IP (netlify/edge-functions/geo.js) ;
 // l'adresse IP elle-même n'est pas enregistrée.
 // 2026-12-16 : §2, le vrai prénom et le vrai nom remplacent le nom d'utilisateur ; §2 ter, ils sont publics.
-const PASSIO_CONFIDENTIALITE_VERSION = "2026-12-16";
+// 2026-12-24 : §1, l'éditeur agit à titre professionnel.
+const PASSIO_CONFIDENTIALITE_VERSION = "2026-12-24";
 
 // Même table que `escapeHtml` (app-02). Dupliquée ici parce que ce fichier
 // s'exécute AVANT l'application ; ne jamais y ajouter un cas sans l'ajouter
@@ -198,7 +203,7 @@ function passioTexteMentionsLegales() {
         + '.<br>Adresse : ' + _champEditeur("adresse", ei)
         + '.<br>Téléphone : ' + _champEditeur("telephone", ei)
         + '.<br>SIRET : ' + _champEditeur("siret", ei)
-        + ' — RCS : ' + (PASSIO_EDITEUR.entrepreneur.rcs ? _champEditeur("rcs", ei) : 'immatriculation en cours')
+        + ' — Immatriculation : ' + (PASSIO_EDITEUR.entrepreneur.rcs ? _champEditeur("rcs", ei) : 'en cours au RCS')
         + '.')
       + p("Directeur de la publication.", _champEditeur("nom", ei) + '.')
     : _editeurParticulier()

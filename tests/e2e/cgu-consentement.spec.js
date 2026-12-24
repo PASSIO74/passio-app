@@ -241,8 +241,9 @@ test("⑦ les CGU couvrent les engagements que le produit prend vraiment", async
   expect(texte).not.toContain("contact@passio.app");
   // Ni l'ancienne adresse d'une autre activité, remplacée le 2026-09-11.
   expect(texte).not.toContain("ladamemetallerie");
-  // §1 nomme l'éditeur selon le RÉGIME : sans société, il dit ce qu'il est.
-  expect(texte).toMatch(/personne physique éditant à titre non professionnel/i);
+  // §1 nomme l'éditeur selon le RÉGIME : entrepreneur individuel depuis le 2026-12-24.
+  expect(texte).toContain("Benjamin Ladame, entrepreneur individuel");
+  expect(texte).not.toMatch(/à titre non professionnel/i);
   expect(texte).not.toContain("[à compléter]");
 });
 
@@ -251,7 +252,7 @@ test("⑦ les CGU couvrent les engagements que le produit prend vraiment", async
 // ──────────────────────────────────────────────────────────────────────────
 test("⑧ mentions légales, régime « particulier » : aucun trou, et l'hébergeur nommé", async ({ page }) => {
   await ouvrirAuth(page);
-  await page.evaluate(() => openLegalNotice());
+  await page.evaluate(() => { PASSIO_EDITEUR.regime = "particulier"; openLegalNotice(); });
   const texte = await page.locator(".modal-backdrop.active .modal").innerText();
 
   expect(texte).toMatch(/Éditeur du service/i);
@@ -318,14 +319,14 @@ test("⑧ ter régime « entrepreneur » : nom, SIRET, et un champ vide se voit"
     PASSIO_EDITEUR.regime = "entrepreneur";
     Object.assign(PASSIO_EDITEUR.entrepreneur, { adresse: "", telephone: "", rcs: "" });
     const vide = lire();
-    Object.assign(PASSIO_EDITEUR.entrepreneur, { adresse: "1 rue <b>Test</b>", telephone: "01 00 00 00 00", rcs: "Annecy 791 951 718" });
+    Object.assign(PASSIO_EDITEUR.entrepreneur, { adresse: "1 rue <b>Test</b>", telephone: "01 00 00 00 00", rcs: "000 000 000 RCS Test" });
     const plein = lire();
     openAbout();
     return { vide, plein, apropos: document.querySelector(".modal-backdrop.active .modal").innerText };
   });
   expect(r.vide).toContain("Benjamin Ladame, entrepreneur individuel");
   expect(r.vide).toContain("791 951 718 00026");
-  expect(r.vide).toContain("immatriculation en cours");
+  expect(r.vide).toContain("en cours au RCS");
   expect((r.vide.match(/\[à compléter\]/g) || []).length).toBe(2);   // adresse, téléphone
   // Rien d'une société, et plus rien du non-professionnel, dans les TROIS textes.
   for (const t of [r.vide, r.plein]) {
@@ -333,8 +334,21 @@ test("⑧ ter régime « entrepreneur » : nom, SIRET, et un champ vide se voit"
   }
   expect(r.plein).not.toContain("[à compléter]");
   expect(r.plein).toContain("1 rue <b>Test</b>");                       // échappé
-  expect(r.plein).toContain("Annecy 791 951 718");
+  expect(r.plein).toContain("000 000 000 RCS Test");
   expect(r.apropos).toContain("Benjamin Ladame, entrepreneur individuel");
+});
+
+test("⑧ quater l'identité PUBLIÉE est complète : aucun champ vide en ligne", async ({ page }) => {
+  await ouvrirAuth(page);
+  await page.evaluate(() => openLegalNotice());
+  const texte = await page.locator(".modal-backdrop.active .modal").innerText();
+  expect(texte).toContain("Benjamin Ladame, entrepreneur individuel");
+  expect(texte).toContain("791 951 718 00026");
+  expect(texte).toContain("791 951 718 RCS Annecy");
+  expect(texte).toContain("74320 Sevrier");
+  expect(texte).toMatch(/Téléphone : 0\d( \d\d){4}/);
+  expect(texte).not.toContain("[à compléter]");
+  expect(texte).not.toMatch(/à titre non professionnel/i);
 });
 
 test("⑨ « À propos » lit la même source, il ne redit pas une identité à lui", async ({ page }) => {
