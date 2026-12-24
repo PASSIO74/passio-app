@@ -1096,7 +1096,7 @@
       </div>
 
       <div class="field" id="fieldMood">
-        <span id="studioMoodQuestion">Que veux-tu partager ?</span>
+        <span id="studioMoodQuestion">Quel échange aimerais-tu lancer ?</span>
         <div class="pill-row" id="postMoodRow" role="group" aria-labelledby="studioMoodQuestion">
           <!-- ⚠️ Le VOCABULAIRE suit le rail d'intentions du Fil (Explorer ·
                Expériences · Conseils · À faire ensemble) : on publie avec le mot qu'on lit.
@@ -1107,12 +1107,15 @@
                Pas de pastille « Explorer » : cette intention se calcule côté
                lecteur (auteur non suivi, passion inconnue) et ne regarde JAMAIS
                le mood — une pastille y serait purement décorative. -->
-          <!-- LOT-15 (CRE-C06) : l'ORDRE du rail du Fil (Expériences · Conseils · À faire ensemble). -->
-          <button type="button" class="pill active" data-postmood="creation" data-exemple="Ex. « Hier, j’ai réussi mon premier essai. Le déclic, ça a été… »" aria-pressed="true">Expériences</button>
-          <button type="button" class="pill" data-postmood="learn" data-exemple="Ex. « Mon astuce pour débuter ? Dix minutes de pratique par jour. »" aria-pressed="false">Conseils</button>
-          <button type="button" class="pill" data-postmood="irl" data-exemple="Ex. « Qui veut se retrouver samedi pour une séance entre débutants ? »" aria-pressed="false">À faire ensemble</button>
-          <button type="button" class="pill" data-postmood="all" aria-pressed="false">Sans étiquette</button>
+          <!-- LOT-15 (CRE-C06) : l'ORDRE du rail du Fil (Expériences · Conseils · À faire ensemble).
+               2026-12-24 : libellés « intention d'échange » ; valeurs inchangées. -->
+          <button type="button" class="pill active" data-postmood="creation" data-exemple="Ex. « Hier, j’ai réussi mon premier essai. Le déclic, ça a été… »" aria-pressed="true">Échanger</button>
+          <button type="button" class="pill" data-postmood="learn" data-exemple="Ex. « Je débute : par quoi commencer, selon vous ? »" aria-pressed="false">Demander conseil</button>
+          <button type="button" class="pill" data-postmood="irl" data-exemple="Ex. « Qui veut se retrouver samedi pour une séance entre débutants ? »" aria-pressed="false">Se retrouver</button>
+          <button type="button" class="pill" data-postmood="all" aria-pressed="false">Partage libre</button>
         </div>
+        <!-- Question facultative : ajoutée seulement au toucher, en fin de message, modifiable. -->
+        <button type="button" class="studio-question-btn" id="studioQuestionBtn" hidden onclick="ajouterQuestionStudio()"></button>
       </div>
 
       <!-- Text area always visible -->

@@ -16073,3 +16073,16 @@ label.field > span.ev-champ-erreur {
   :root.passio-ui-v2 #postDetailContent > .post > .post-citee:not(.post-citee--activite) { margin-left: -16px; margin-right: -16px; border-width: 1px 0; border-radius: 0; }
 }
 /* ══════ CONTENU-SANS-BORDURE : FIN ══════ */
+
+/* ══════ STUDIO · QUESTION FACULTATIVE (2026-12-24) ══════ */
+.studio-question-btn {
+  display: block; width: 100%; margin-top: 8px; min-height: 44px; padding: 10px 12px;
+  border: 1px dashed var(--border); border-radius: 12px; background: transparent;
+  color: var(--accent); font: inherit; font-size: 14px; text-align: left; cursor: pointer;
+}
+.studio-question-btn[hidden] { display: none; }
+.studio-question-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* ══════ STUDIO · QUESTION FACULTATIVE : FIN ══════ */
+/* Libellés d'intention (2026-12-24) : seul « Échanger » reste d'un mot ; les trois
+   intitulés composés se partagent la largeur et passent sur deux lignes à 320 px. */
+:root.passio-ui-6 #postMoodRow { grid-template-columns: minmax(max-content, .9fr) repeat(3, minmax(0, 1fr)); }
