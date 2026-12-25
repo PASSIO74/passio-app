@@ -693,15 +693,27 @@ async function medias(ctx) {
   const repSeaux = await fetch(`${ctx.url}/storage/v1/bucket`, { headers: entetes(ctx.cle) });
   if (!repSeaux.ok) throw new Error("Inventaire des seaux indisponible");
   const seaux = await repSeaux.json();
-  const existants = new Set(seaux.map(b => b.name));
+  // Vérifier toutes les destinations avant de modifier les plafonds ou d'envoyer
+  // le premier objet. La création privée par défaut ne protège pas un seau
+  // déjà présent sur la cible (pièces jointes, historique ou autre espace privé).
+  const dossiers = fs.readdirSync(base);
+  const destinations = new Set(dossiers);
+  if (proteges?.size) destinations.add(MP.BUCKET);
+  const existants = new Set();
+  for (const b of seaux) {
+    if (!destinations.has(b.id) && !destinations.has(b.name)) continue;
+    // L'API d'envoi utilise l'identifiant, l'inventaire les noms. Une seule
+    // et même entrée doit désigner le seau par les deux champs.
+    if (b.id !== b.name || existants.has(b.id)) throw new Error("reprise_seau_identite_incoherente");
+    if (!SEAUX_PUBLICS.has(b.id) && b.public !== false) {
+      throw new Error(b.id === MP.BUCKET ? "reprise_medias_proteges_seau_non_prive" : "reprise_seau_non_prive");
+    }
+    existants.add(b.id);
+  }
   // Le DDL est parfois sauté quand la cible a déjà toutes ses tables. Si un
   // schéma était demandé, ne pas recréer un seau sans ses restrictions.
-  const dossiers = fs.readdirSync(base);
   if (arg("--schema") && dossiers.some(nom => !existants.has(nom))) {
     throw new Error("reprise_seau_absent_apres_schema");
-  }
-  if (proteges?.size && seaux.some(b => (b.id === MP.BUCKET || b.name === MP.BUCKET) && b.public !== false)) {
-    throw new Error("reprise_medias_proteges_seau_non_prive");
   }
   // Contrôler tout le lot avant le premier envoi. Un objet historique devenu
   // incompatible exige une décision de reprise. Garder les restrictions actives.
