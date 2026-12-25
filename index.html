@@ -256,7 +256,7 @@
       <div class="me-placeholder hidden" id="mePlaceholder">
         <div class="me-ph-icon">🖼️</div>
         <div class="me-ph-title" id="mePhTitle">Ajoute une photo ou une vidéo</div>
-        <button class="btn primary" style="margin-top:14px;" onclick="mePickMedia()">Choisir un média</button>
+        <button class="btn primary" style="margin-top:14px;" id="meImporterAccueilBtn">Choisir un média</button>
         <button class="btn ghost" id="meGradientBtn" style="margin-top:8px;">…ou un fond coloré</button>
       </div>
       <!-- Minuteur (3 s / 10 s) et flash d'écran (caméra avant, ou sans torche). -->
@@ -270,29 +270,29 @@
       <button type="button" class="me-rail-btn" id="meBgBtn" data-modes="story" aria-label="Créer : écrire sur un fond coloré" title="Créer">
         <span class="me-rail-ico me-rail-ico-texte" aria-hidden="true">Aa</span><span class="me-rail-lib">Créer</span>
       </button>
-      <button type="button" class="me-rail-btn" id="meBoomBtn" data-modes="story" data-camera="1" onclick="meBasculerBoomerang()" aria-pressed="false" aria-label="Boomerang : une courte vidéo en aller-retour" title="Boomerang">
+      <button type="button" class="me-rail-btn" id="meBoomBtn" data-modes="story" data-camera="1" aria-pressed="false" aria-label="Boomerang : une courte vidéo en aller-retour" title="Boomerang">
         <span class="me-rail-ico" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.2 8.3c-2.6 0-4.3 2.2-6.2 3.7-1.9 1.5-3.6 3.7-6.2 3.7a3.7 3.7 0 0 1 0-7.4c2.6 0 4.3 2.2 6.2 3.7 1.9 1.5 3.6 3.7 6.2 3.7a3.7 3.7 0 0 0 0-7.4z"/></svg></span><span class="me-rail-lib">Boomerang</span>
       </button>
-      <button type="button" class="me-rail-btn" id="meDureeBtn" data-modes="bobine" data-camera="1" onclick="meChangerDuree()" aria-label="Durée maximale de la bobine : 60 secondes" title="Durée">
+      <button type="button" class="me-rail-btn" id="meDureeBtn" data-modes="bobine" data-camera="1" aria-label="Durée maximale de la bobine : 60 secondes" title="Durée">
         <span class="me-rail-ico me-rail-ico-texte" id="meDureeIco" aria-hidden="true">60</span><span class="me-rail-lib">Durée</span>
       </button>
-      <button type="button" class="me-rail-btn" id="mePrisesBtn" data-modes="bobine" data-camera="1" onclick="meBasculerPrises()" aria-pressed="false" aria-label="Plusieurs prises : filmer, mettre en pause, reprendre" title="Plusieurs prises">
+      <button type="button" class="me-rail-btn" id="mePrisesBtn" data-modes="bobine" data-camera="1" aria-pressed="false" aria-label="Plusieurs prises : filmer, mettre en pause, reprendre" title="Plusieurs prises">
         <span class="me-rail-ico" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="5" height="10" rx="1.5"/><rect x="9.500" y="7" width="5" height="10" rx="1.5"/><rect x="16" y="7" width="5" height="10" rx="1.5"/></svg></span><span class="me-rail-lib">Plusieurs prises</span>
       </button>
-      <button type="button" class="me-rail-btn" id="meEffetsBtn" data-modes="story bobine" data-camera="1" onclick="meBasculerEffets()" aria-pressed="false" aria-label="Effets : filtres de couleur" title="Effets">
+      <button type="button" class="me-rail-btn" id="meEffetsBtn" data-modes="story bobine" data-camera="1" aria-pressed="false" aria-label="Effets : filtres de couleur" title="Effets">
         <span class="me-rail-ico" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 4.9L18.7 9.7l-4.9 1.8L12 16.4l-1.8-4.9L5.3 9.7l4.9-1.8L12 3z"/><path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2z"/></svg></span><span class="me-rail-lib">Effets</span>
       </button>
-      <button type="button" class="me-rail-btn" id="meMainsBtn" data-modes="story" data-camera="1" onclick="meBasculerMainsLibres()" aria-pressed="false" aria-label="Mains libres : filmer sans maintenir le bouton" title="Mains libres">
+      <button type="button" class="me-rail-btn" id="meMainsBtn" data-modes="story" data-camera="1" aria-pressed="false" aria-label="Mains libres : filmer sans maintenir le bouton" title="Mains libres">
         <span class="me-rail-ico" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.2" fill="currentColor" stroke="none"/></svg></span><span class="me-rail-lib">Mains libres</span>
       </button>
-      <button type="button" class="me-rail-btn" id="meMinuteurBtn" data-modes="story bobine" data-camera="1" onclick="meChangerMinuteur()" aria-label="Minuteur désactivé" title="Minuteur">
+      <button type="button" class="me-rail-btn" id="meMinuteurBtn" data-modes="story bobine" data-camera="1" aria-label="Minuteur désactivé" title="Minuteur">
         <span class="me-rail-ico" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4l2.5 1.5"/><path d="M9.5 2.5h5"/></svg><span class="me-rail-pastille" id="meMinuteurPastille"></span></span><span class="me-rail-lib" id="meMinuteurLib">Minuteur</span>
       </button>
       <!-- Brouillons enregistrés sur cet appareil : montré seulement s'il y en a. -->
-      <button type="button" class="me-rail-btn" id="meBrouillonsBtn" data-modes="story bobine" onclick="meOuvrirBrouillons()" aria-label="Mes brouillons" title="Brouillons" hidden>
+      <button type="button" class="me-rail-btn" id="meBrouillonsBtn" data-modes="story bobine" aria-label="Mes brouillons" title="Brouillons" hidden>
         <span class="me-rail-ico" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 13h6M9 17h4"/></svg><span class="me-rail-pastille" id="meBrouillonsPastille"></span></span><span class="me-rail-lib">Brouillons</span>
       </button>
-      <button type="button" class="me-rail-btn me-rail-plier" id="meRailPlier" onclick="meBasculerRail()" aria-expanded="true" aria-label="Masquer les noms des outils" title="Masquer les noms">
+      <button type="button" class="me-rail-btn me-rail-plier" id="meRailPlier" aria-expanded="true" aria-label="Masquer les noms des outils" title="Masquer les noms">
         <span class="me-rail-ico" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></span>
       </button>
     </div>
@@ -303,27 +303,27 @@
     <div class="me-capture-area">
       <div class="me-capture-hint" id="meCaptureHint">Appuie pour une photo · maintiens pour une vidéo</div>
       <div class="me-capture-bar">
-        <button type="button" class="me-gallery-thumb" id="meGalleryThumb" onclick="mePickMedia()" aria-label="Choisir dans la galerie" title="Galerie">
+        <button type="button" class="me-gallery-thumb" id="meGalleryThumb" aria-label="Choisir dans la galerie" title="Galerie">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M21 15.5l-4.6-4.6a1.5 1.5 0 0 0-2.1 0L6 19.5"/></svg>
         </button>
         <!-- Plusieurs prises, en pause : « Refaire » à gauche, « Terminer » à droite
              (ils prennent la place de la galerie et du changement de caméra). -->
-        <button type="button" class="me-cap-side me-prises-cote" id="mePrisesRecommencerBtn" onclick="mePrisesRecommencer()" aria-label="Refaire la bobine">
+        <button type="button" class="me-cap-side me-prises-cote" id="mePrisesRecommencerBtn" aria-label="Refaire la bobine">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.500-5.800"/><path d="M4 4.500v4.200h4.200"/></svg><span class="me-prises-lib">Refaire</span>
         </button>
         <button class="me-shutter" id="meShutter" aria-label="Capturer"><span class="me-shutter-progress"></span><span class="me-shutter-ring"></span><span class="me-shutter-inner"></span></button>
-        <button type="button" class="me-cap-side me-prises-cote me-prises-terminer" id="mePrisesTerminerBtn" onclick="mePrisesTerminer()" aria-label="Terminer et voir l'aperçu">
+        <button type="button" class="me-cap-side me-prises-cote me-prises-terminer" id="mePrisesTerminerBtn" aria-label="Terminer et voir l'aperçu">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.500l4.500 4.500L19 7.500"/></svg><span class="me-prises-lib">Terminer</span>
         </button>
-        <button type="button" class="me-cap-side" id="meFlipBtn" onclick="meFlipCamera()" aria-label="Changer de caméra" title="Changer de caméra">
+        <button type="button" class="me-cap-side" id="meFlipBtn" aria-label="Changer de caméra" title="Changer de caméra">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.3-4.5"/><path d="M5 3.5v3.3h3.3"/><path d="M4 13a8 8 0 0 0 14.3 4.5"/><path d="M19 20.5v-3.3h-3.3"/></svg>
         </button>
       </div>
       <div class="me-modes" id="meModes" role="tablist" aria-label="Que veux-tu créer ?">
-        <button type="button" role="tab" class="me-mode" data-mode="post" aria-selected="false" onclick="meChoisirMode('post')">Publier</button>
-        <button type="button" role="tab" class="me-mode actif" data-mode="story" aria-selected="true" onclick="meChoisirMode('story')">Story</button>
-        <button type="button" role="tab" class="me-mode" data-mode="bobine" aria-selected="false" onclick="meChoisirMode('bobine')">Bobine</button>
-        <button type="button" role="tab" class="me-mode" data-mode="live" aria-selected="false" onclick="meChoisirMode('live')">Live</button>
+        <button type="button" role="tab" class="me-mode" data-mode="post" aria-selected="false" id="meChoixPostBtn">Publier</button>
+        <button type="button" role="tab" class="me-mode actif" data-mode="story" aria-selected="true" id="meChoixStoryBtn">Story</button>
+        <button type="button" role="tab" class="me-mode" data-mode="bobine" aria-selected="false" id="meChoixBobineBtn">Bobine</button>
+        <button type="button" role="tab" class="me-mode" data-mode="live" aria-selected="false" id="meChoixLiveBtn">Live</button>
       </div>
     </div>
 
@@ -334,29 +334,29 @@
          Emoji et GIF vivent dans le tiroir « Stickers », comme sur Instagram. -->
     <div class="me-toolbar" role="toolbar" aria-label="Outils d'édition" aria-orientation="vertical">
       <div class="me-tool-group">
-        <button type="button" class="me-tool me-tool-fond" id="meFondBtn" onclick="meChangerFond()" title="Changer le fond" aria-label="Changer la couleur du fond"><span class="me-tool-ico" aria-hidden="true"></span><span class="me-tool-lib">Fond</span></button>
-        <button type="button" class="me-tool" onclick="meAddText()" title="Texte" aria-label="Ajouter un texte"><span class="me-tool-ico me-tool-ico-texte" aria-hidden="true">Aa</span><span class="me-tool-lib">Texte</span></button>
-        <button type="button" class="me-tool" onclick="meOuvrirStickers()" title="Stickers" aria-label="Ajouter un sticker"><span class="me-tool-ico" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12.5V7a3 3 0 0 0-3-3H7a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h5.5L20 12.5z"/><path d="M12.5 20v-4.5a3 3 0 0 1 3-3H20"/><path d="M8.5 9.5h.01M13 9.5h.01"/><path d="M8.3 13.2c.8 1 1.9 1.5 3 1.4"/></svg></span><span class="me-tool-lib">Stickers</span></button>
-        <button type="button" class="me-tool me-tool-filtres" onclick="meBasculerFiltres()" title="Filtres" aria-label="Filtres"><span class="me-tool-ico" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 4.9L18.7 9.7l-4.9 1.8L12 16.4l-1.8-4.9L5.3 9.7l4.9-1.8L12 3z"/><path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2z"/></svg></span><span class="me-tool-lib">Effets</span></button>
-        <button type="button" class="me-tool" onclick="meOuvrirDessin()" title="Dessiner" aria-label="Dessiner"><span class="me-tool-ico" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20c2.5-1 3-4 5.500-4s2 3 4.500 3 3.500-2 6-2"/><path d="M14.500 4.500l3 3L10 15l-3.500.500L7 12l7.500-7.500z"/></svg></span><span class="me-tool-lib">Dessin</span></button>
-        <button type="button" class="me-tool me-tool-montage" id="meMontageBtn" onclick="meOuvrirMontage()" title="Couper la vidéo" aria-label="Couper la vidéo"><span class="me-tool-ico" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6.5" r="2.6"/><circle cx="6" cy="17.5" r="2.6"/><path d="M8.2 8l11.8 9.5M8.2 16L20 6.500M12.800 12h.01"/></svg></span><span class="me-tool-lib">Couper</span></button>
-        <button type="button" class="me-tool" onclick="mePickMedia()" title="Changer de média" aria-label="Changer de média"><span class="me-tool-ico" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M21 15.5l-4.6-4.6a1.5 1.5 0 0 0-2.1 0L6 19.5"/></svg></span><span class="me-tool-lib">Galerie</span></button>
+        <button type="button" class="me-tool me-tool-fond" id="meFondBtn" title="Changer le fond" aria-label="Changer la couleur du fond"><span class="me-tool-ico" aria-hidden="true"></span><span class="me-tool-lib">Fond</span></button>
+        <button type="button" class="me-tool" id="meAjouterTexteBtn" title="Texte" aria-label="Ajouter un texte"><span class="me-tool-ico me-tool-ico-texte" aria-hidden="true">Aa</span><span class="me-tool-lib">Texte</span></button>
+        <button type="button" class="me-tool" id="meChoixStickersBtn" title="Stickers" aria-label="Ajouter un sticker"><span class="me-tool-ico" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12.5V7a3 3 0 0 0-3-3H7a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h5.5L20 12.5z"/><path d="M12.5 20v-4.5a3 3 0 0 1 3-3H20"/><path d="M8.5 9.5h.01M13 9.5h.01"/><path d="M8.3 13.2c.8 1 1.9 1.5 3 1.4"/></svg></span><span class="me-tool-lib">Stickers</span></button>
+        <button type="button" class="me-tool me-tool-filtres" id="meChoixFiltresBtn" title="Filtres" aria-label="Filtres"><span class="me-tool-ico" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 4.9L18.7 9.7l-4.9 1.8L12 16.4l-1.8-4.9L5.3 9.7l4.9-1.8L12 3z"/><path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2z"/></svg></span><span class="me-tool-lib">Effets</span></button>
+        <button type="button" class="me-tool" id="meOutilDessinBtn" title="Dessiner" aria-label="Dessiner"><span class="me-tool-ico" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20c2.5-1 3-4 5.500-4s2 3 4.500 3 3.500-2 6-2"/><path d="M14.500 4.500l3 3L10 15l-3.500.500L7 12l7.500-7.500z"/></svg></span><span class="me-tool-lib">Dessin</span></button>
+        <button type="button" class="me-tool me-tool-montage" id="meMontageBtn" title="Couper la vidéo" aria-label="Couper la vidéo"><span class="me-tool-ico" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6.5" r="2.6"/><circle cx="6" cy="17.5" r="2.6"/><path d="M8.2 8l11.8 9.5M8.2 16L20 6.500M12.800 12h.01"/></svg></span><span class="me-tool-lib">Couper</span></button>
+        <button type="button" class="me-tool" id="meImporterOutilBtn" title="Changer de média" aria-label="Changer de média"><span class="me-tool-ico" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M21 15.5l-4.6-4.6a1.5 1.5 0 0 0-2.1 0L6 19.5"/></svg></span><span class="me-tool-lib">Galerie</span></button>
       </div>
     </div>
     <div class="me-bottom">
-      <button class="btn primary block" id="mePublishBtn" onclick="mePublish()">Publier</button>
+      <button class="btn primary block" id="mePublishBtn">Publier</button>
     </div>
-    <input type="file" id="meMediaInput" accept="image/*,video/*" style="display:none;" onchange="meOnMedia(event)"/>
+    <input type="file" id="meMediaInput" accept="image/*,video/*" style="display:none;"/>
 
     <!-- Éditeur de texte EN PLACE, façon Instagram (2026-11-26) : le clavier
          s'ouvre directement sur la story, couleurs, fond du texte, alignement.
          Un toucher hors du champ ou « OK » valide ; un texte vidé est retiré. -->
     <div class="me-texte-editeur" id="meTexteEditeur" aria-hidden="true">
       <div class="me-te-haut">
-        <button type="button" class="me-te-btn me-te-fond" id="meTeFond" onclick="meChangerFond()" aria-label="Changer la couleur du fond"></button>
-        <button type="button" class="me-te-btn" id="meTeStyle" onclick="meTeBasculerStyle()" aria-label="Fond derrière le texte" aria-pressed="false">A</button>
-        <button type="button" class="me-te-btn" id="meTeAlign" onclick="meTeBasculerAlign()" aria-label="Alignement du texte"></button>
-        <button type="button" class="me-te-ok" id="meTeOk" onclick="meFermerEditeurTexte(true)">OK</button>
+        <button type="button" class="me-te-btn me-te-fond" id="meTeFond" aria-label="Changer la couleur du fond"></button>
+        <button type="button" class="me-te-btn" id="meTeStyle" aria-label="Fond derrière le texte" aria-pressed="false">A</button>
+        <button type="button" class="me-te-btn" id="meTeAlign" aria-label="Alignement du texte"></button>
+        <button type="button" class="me-te-ok" id="meTeOk">OK</button>
       </div>
       <div class="me-te-couleurs" id="meTeCouleurs" role="group" aria-label="Couleur du texte"></div>
       <div class="me-te-polices" id="meTePolices" role="group" aria-label="Police du texte"></div>
@@ -371,11 +371,11 @@
          VECTEURS dans `overlays` ({type:"dessin"}), jamais en image base64. -->
     <div class="me-dessin-barre" id="meDessinBarre" aria-hidden="true">
       <div class="me-te-haut">
-        <button type="button" class="me-te-btn" id="meDsAnnulerBtn" onclick="meDessinAnnuler()" aria-label="Annuler le dernier trait">↶</button>
-        <button type="button" class="me-te-btn" id="meDsEpaisseurBtn" onclick="meDessinEpaisseur()" aria-label="Épaisseur du trait"><span class="me-dessin-point"></span></button>
-        <button type="button" class="me-te-btn" id="meDsGommeBtn" onclick="meDessinGomme()" aria-label="Gomme" aria-pressed="false">🧽</button>
-        <button type="button" class="me-te-btn" id="meDsEffacerBtn" onclick="meDessinToutEffacer()" aria-label="Tout effacer">🗑️</button>
-        <button type="button" class="me-te-ok" id="meDessinOk" onclick="meFermerDessin()">OK</button>
+        <button type="button" class="me-te-btn" id="meDsAnnulerBtn" aria-label="Annuler le dernier trait">↶</button>
+        <button type="button" class="me-te-btn" id="meDsEpaisseurBtn" aria-label="Épaisseur du trait"><span class="me-dessin-point"></span></button>
+        <button type="button" class="me-te-btn" id="meDsGommeBtn" aria-label="Gomme" aria-pressed="false">🧽</button>
+        <button type="button" class="me-te-btn" id="meDsEffacerBtn" aria-label="Tout effacer">🗑️</button>
+        <button type="button" class="me-te-ok" id="meDessinOk">OK</button>
       </div>
       <div class="me-te-couleurs" id="meDessinCouleurs" role="group" aria-label="Couleur du crayon"></div>
     </div>
@@ -385,10 +385,10 @@
          réellement encodé à « OK » (passioVideoPourEnvoi). -->
     <div class="me-montage-barre" id="meMontage" role="group" aria-label="Couper la vidéo" aria-hidden="true">
       <div class="me-te-haut">
-        <button type="button" class="me-te-btn" id="meMtAnnuler" onclick="meFermerMontage(false)" aria-label="Annuler le montage">✕</button>
+        <button type="button" class="me-te-btn" id="meMtAnnuler" aria-label="Annuler le montage">✕</button>
         <div class="me-mt-titre">✂️ Couper la vidéo</div>
-        <button type="button" class="me-te-btn" id="meMtSon" onclick="meMontageBasculerSon()" aria-pressed="false" aria-label="Son gardé — toucher pour le couper">🔊</button>
-        <button type="button" class="me-te-ok" id="meMtOk" onclick="meFermerMontage(true)">OK</button>
+        <button type="button" class="me-te-btn" id="meMtSon" aria-pressed="false" aria-label="Son gardé — toucher pour le couper">🔊</button>
+        <button type="button" class="me-te-ok" id="meMtOk">OK</button>
       </div>
       <div class="me-mt-bas">
       <div class="me-mt-piste" id="meMtPiste">
@@ -691,12 +691,12 @@
   <div id="devPanel" class="dev-panel" role="dialog" aria-label="Paramètres">
     <div class="dev-panel-tete">
       <span class="dev-panel-titre">Paramètres</span>
-      <button type="button" class="dev-panel-fermer" onclick="fermerParametres()" aria-label="Fermer les paramètres">×</button>
+      <button type="button" class="dev-panel-fermer" id="settingsFermerBtn" aria-label="Fermer les paramètres">×</button>
     </div>
 
     <!-- Installer l'app : montré par majBoutonInstaller() (app-02), sur téléphone
          tant que l'app n'est pas installée, avec ou sans compte (2026-12-20). -->
-    <button class="btn primary block" id="settingsInstaller" style="display:none;min-height:44px" onclick="event.stopPropagation();toggleDevPanel();PassioInstaller.installer()">📲 Installer l'app</button>
+    <button class="btn primary block" id="settingsInstaller" style="display:none;min-height:44px">📲 Installer l'app</button>
 
     <!-- COMPTE -->
     <div class="settings-section" onclick="toggleSettingsSection(this)">
@@ -705,20 +705,20 @@
         <span class="settings-arrow">›</span>
       </div>
       <div class="settings-section-body">
-        <button class="btn ghost" onclick="event.stopPropagation();toggleDevPanel();goTo('profiles')">Mon profil</button>
-        <button class="btn ghost" onclick="event.stopPropagation();toggleDevPanel();openEditMainProfile()">Modifier le profil</button>
-        <button class="btn ghost" id="settingsChangePassword" onclick="event.stopPropagation();toggleDevPanel();openChangePassword()">Changer mon mot de passe</button>
+        <button class="btn ghost" id="settingsProfilsBtn">Mon profil</button>
+        <button class="btn ghost" id="settingsModifierProfilBtn">Modifier le profil</button>
+        <button class="btn ghost" id="settingsChangePassword">Changer mon mot de passe</button>
         <!-- Application iPhone seulement, compte pas encore relié : majSectionCompte() (app-02). -->
-        <button class="btn ghost" id="settingsLierApple" style="display:none" onclick="event.stopPropagation();toggleDevPanel();lierCompteApple()">Relier mon compte Apple</button>
+        <button class="btn ghost" id="settingsLierApple" style="display:none">Relier mon compte Apple</button>
         <!-- Le libellé de ce bouton est réécrit à CHAQUE ouverture du panneau
              par majSectionCompte() (app-02) : « J'ai déjà un compte — me
              connecter » pour un visiteur sans compte, « Se connecter avec un
              autre compte » pour un compte connecté. Sans lui, le parcours de
              première visite n'offrait AUCUN chemin vers un compte existant. -->
-        <button class="btn ghost" id="settingsAuthSwitch" onclick="event.stopPropagation();toggleDevPanel();openAccountSwitch()">Se connecter avec un autre compte</button>
+        <button class="btn ghost" id="settingsAuthSwitch">Se connecter avec un autre compte</button>
         <!-- ENT-C06 : la destruction du compte vit dans « Compte », loin de la déconnexion.
              🛡 RGPD 2026-06-10 : vraie suppression (données serveur + locales). -->
-        <button class="btn ghost dev-panel-danger" id="settingsDeleteAccount" onclick="event.stopPropagation();toggleDevPanel();openDeleteAccountConfirm()">Supprimer mon compte</button>
+        <button class="btn ghost dev-panel-danger" id="settingsDeleteAccount">Supprimer mon compte</button>
       </div>
     </div>
 
@@ -731,19 +731,19 @@
       <div class="settings-section-body">
         <!-- 🌐 Langue (2026-12-03) : le libellé reste lisible dans toutes les
              langues (« 🌐 Language · Langue — English »), peint par js/i18n.js. -->
-        <button class="btn ghost" id="settingsLangue" data-no-i18n onclick="event.stopPropagation();toggleDevPanel();ouvrirChoixLangue()">🌐 <span data-langue-mot>Langue</span> — <span data-langue-courante>Français</span></button>
-        <button class="btn ghost" onclick="event.stopPropagation();toggleDevPanel();openConfigurator()">Affichage</button>
-        <button class="btn ghost" onclick="event.stopPropagation();toggleDevPanel();openNotifSettings()">Notifications</button>
-        <button class="btn ghost" onclick="event.stopPropagation();toggleDevPanel();openPrivacySettings()">Confidentialité</button>
-        <button class="btn ghost" onclick="event.stopPropagation();toggleDevPanel();openBlockedList()">Comptes bloqués</button>
-        <button class="btn ghost" onclick="event.stopPropagation();toggleDevPanel();openContentSettings()">Vidéos et données</button>
+        <button class="btn ghost" id="settingsLangue" data-no-i18n>🌐 <span data-langue-mot>Langue</span> — <span data-langue-courante>Français</span></button>
+        <button class="btn ghost" id="settingsApparenceBtn">Affichage</button>
+        <button class="btn ghost" id="settingsNotificationsBtn">Notifications</button>
+        <button class="btn ghost" id="settingsPriveBtn">Confidentialité</button>
+        <button class="btn ghost" id="settingsBlocagesBtn">Comptes bloqués</button>
+        <button class="btn ghost" id="settingsContenusBtn">Vidéos et données</button>
         <!-- Première visite : le panneau de passions et les trois repères
              contextuels restent atteignables depuis les options (exigence
              « relançable depuis l'aide ou les options »). `.fr-only` les masque
              tant que `html.passio-first-run` n'est pas posée — donc pour tout
              compte existant, et dès que le drapeau est coupé. -->
-        <button class="btn ghost fr-only" onclick="event.stopPropagation();toggleDevPanel();PassioFirstRun.ouvrirPersonnalisation('options')">Mes passions</button>
-        <button class="btn ghost" id="frReperesBtn" style="display:none" onclick="event.stopPropagation();toggleDevPanel();PassioFirstRun.relancerTour()">Revoir les repères</button>
+        <button class="btn ghost fr-only" id="settingsPersonnalisationBtn">Mes passions</button>
+        <button class="btn ghost" id="frReperesBtn" style="display:none">Revoir les repères</button>
       </div>
     </div>
 
@@ -754,13 +754,13 @@
         <span class="settings-arrow">›</span>
       </div>
       <div class="settings-section-body">
-        <button class="btn ghost" onclick="event.stopPropagation();toggleDevPanel();feedbackModal()">Aide et retour</button>
-        <button class="btn ghost" onclick="event.stopPropagation();toggleDevPanel();openLimitesPilote()">Limites de cette version pilote</button>
-        <button class="btn ghost" onclick="event.stopPropagation();toggleDevPanel();openPrivacyPolicy()">Politique de confidentialité</button>
-        <button class="btn ghost" onclick="event.stopPropagation();toggleDevPanel();openTermsOfService()">Conditions générales d'utilisation</button>
-        <button class="btn ghost" onclick="event.stopPropagation();toggleDevPanel();openLegalNotice()">Mentions légales</button>
-        <button class="btn ghost" onclick="event.stopPropagation();toggleDevPanel();openAbout()">À propos de PASSIO</button>
-        <button class="btn ghost" onclick="event.stopPropagation();toggleDevPanel();shareBeta()">Inviter des amis</button>
+        <button class="btn ghost" id="settingsAideBtn">Aide et retour</button>
+        <button class="btn ghost" id="settingsLimitesBtn">Limites de cette version pilote</button>
+        <button class="btn ghost" id="settingsConfidentialiteBtn">Politique de confidentialité</button>
+        <button class="btn ghost" id="settingsConditionsBtn">Conditions générales d'utilisation</button>
+        <button class="btn ghost" id="settingsMentionsBtn">Mentions légales</button>
+        <button class="btn ghost" id="settingsAProposBtn">À propos de PASSIO</button>
+        <button class="btn ghost" id="settingsPartagerBtn">Inviter des amis</button>
       </div>
     </div>
 
@@ -771,8 +771,8 @@
         <span class="settings-arrow">›</span>
       </div>
       <div class="settings-section-body">
-        <button class="btn ghost" onclick="event.stopPropagation();showPitchLanding()">Afficher le pitch</button>
-        <button class="btn ghost" onclick="event.stopPropagation();startTour()">Tour démo</button>
+        <button class="btn ghost" id="settingsPresentationBtn">Afficher le pitch</button>
+        <button class="btn ghost" id="settingsVisiteBtn">Tour démo</button>
         <!-- ── PASSIONS ILLIMITÉES (2026-09-04) ─────────────────────────────
              La seule porte, sans console, vers le drapeau
              `passio_passions_illimitees_v1` : elle lève le plafond de trois
@@ -794,13 +794,13 @@
              d'affichage n'a jamais été une garde. -->
         <button class="btn ghost" id="settingsPassionsIllimitees" aria-pressed="false"
                 data-passions-illimitees="0" data-passions-reserve="1" style="display:none"
-                onclick="event.stopPropagation();basculerPassionsIllimitees()">Passions illimitées (test)</button>
+                >Passions illimitées (test)</button>
       </div>
     </div>
 
     <!-- DANGER ZONE -->
     <div style="margin-top:10px;display:flex;flex-direction:column;gap:6px;">
-      <button class="btn ghost dev-panel-danger" id="settingsLogout" onclick="toggleDevPanel();openLogoutConfirm()">Se déconnecter</button>
+      <button class="btn ghost dev-panel-danger" id="settingsLogout">Se déconnecter</button>
     </div>
   </div>
 
@@ -1262,11 +1262,11 @@
            central de la barre du bas sert déjà ce geste. Le nœud reste ici pour
            que le kill switch passio_ui_4a0="0" le restitue. -->
       <div class="irl-actionbar">
-        <button class="irl-chip irl-chip-create" onclick="openCreateEvent()">
+        <button class="irl-chip irl-chip-create" id="irlProposerBtn">
           <span class="irl-chip-label">Créer une activité</span>
         </button>
         <button type="button" class="ctx-trigger" id="irlToolsBtn"
-          onclick="ContextualTools.open('irl', this)" aria-haspopup="dialog"
+          aria-haspopup="dialog"
           aria-label="Filtre : quand, où, quelles passions, horaire" title="Filtre">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
             <path d="M4 7h11"/><path d="M19 7h1"/><circle cx="17" cy="7" r="2"/>
@@ -1274,7 +1274,7 @@
           </svg><span>Filtre</span>
           <span id="irlToolsBadge" class="ctx-trigger-badge"></span>
         </button>
-        <button type="button" class="irl-chip" id="irlCollerInvitation" onclick="collerInvitation()" hidden>Coller une invitation</button>
+        <button type="button" class="irl-chip" id="irlCollerInvitation" hidden>Coller une invitation</button>
         <b id="irlUserCityName" hidden aria-hidden="true">…</b>
       </div>
 
@@ -1283,10 +1283,10 @@
            L'état est mémorisé (localStorage passio_irl_map_peek). -->
       <div class="irl-map-wrap peek" id="irlMapWrap">
         <div id="irlMap" class="irl-map"></div>
-        <button class="irl-map-collapse" id="irlMapCollapseBtn" onclick="toggleIrlMapPeek()" aria-label="Déplier la carte" aria-expanded="false" title="Déplier / replier la carte">
+        <button class="irl-map-collapse" id="irlMapCollapseBtn" aria-label="Déplier la carte" aria-expanded="false" title="Déplier / replier la carte">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
         </button>
-        <button class="irl-map-expand" id="irlMapExpandBtn" onclick="toggleIrlMapFullscreen()" aria-label="Carte en plein écran">
+        <button class="irl-map-expand" id="irlMapExpandBtn" aria-label="Carte en plein écran">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M4 9 V4 H9"/>
             <path d="M20 9 V4 H15"/>
@@ -1312,20 +1312,20 @@
                la fois — les trois réglages empilés (bouton + select + bouton)
                noyaient l'essentiel. La pastille sur l'onglet dit lequel filtre. -->
           <div class="irl-ftabs" role="tablist" aria-label="Filtres">
-            <button class="irl-ftab" id="irlFtabDate" role="tab" aria-selected="true" aria-controls="irlPaneDate" onclick="setIrlFilterTab('date')">
+            <button class="irl-ftab" id="irlFtabDate" role="tab" aria-selected="true" aria-controls="irlPaneDate">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <rect x="3" y="5" width="18" height="16" rx="3.5"/><path d="M8 2.8v4M16 2.8v4M3 10h18"/>
                 <rect x="6.6" y="13" width="3.2" height="3.2" rx="1" fill="currentColor" stroke="none"/>
               </svg>
               <span>Date</span><i class="irl-ftab-dot" aria-hidden="true"></i>
             </button>
-            <button class="irl-ftab" id="irlFtabDist" role="tab" aria-selected="false" aria-controls="irlPaneDist" onclick="setIrlFilterTab('distance')">
+            <button class="irl-ftab" id="irlFtabDist" role="tab" aria-selected="false" aria-controls="irlPaneDist">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11z"/><circle cx="12" cy="10" r="2.6"/>
               </svg>
               <span>Distance</span><i class="irl-ftab-dot" aria-hidden="true"></i>
             </button>
-            <button class="irl-ftab" id="irlFtabTime" role="tab" aria-selected="false" aria-controls="irlPaneTime" onclick="setIrlFilterTab('time')">
+            <button class="irl-ftab" id="irlFtabTime" role="tab" aria-selected="false" aria-controls="irlPaneTime">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <circle cx="12" cy="12" r="8.6"/><path d="M12 7.2V12l3.2 2"/>
               </svg>
@@ -1339,16 +1339,16 @@
           <div class="irl-fpane on" id="irlPaneDate" role="tabpanel" aria-labelledby="irlFtabDate">
             <div class="irl-cal">
               <div class="irl-cal-head">
-                <button type="button" class="irl-cal-nav" id="irlCalPrev" onclick="irlCalNavMonth(-1)" aria-label="Mois précédent">‹</button>
+                <button type="button" class="irl-cal-nav" id="irlCalPrev" aria-label="Mois précédent">‹</button>
                 <b id="irlCalMonthLbl">—</b>
-                <button type="button" class="irl-cal-nav" onclick="irlCalNavMonth(1)" aria-label="Mois suivant">›</button>
+                <button type="button" class="irl-cal-nav" id="irlCalSuivantBtn" aria-label="Mois suivant">›</button>
               </div>
               <div class="irl-cal-dow" aria-hidden="true"><span>L</span><span>M</span><span>M</span><span>J</span><span>V</span><span>S</span><span>D</span></div>
               <div class="irl-cal-grid" id="irlCalGrid"></div>
             </div>
             <div class="irl-fsum">
               <span id="irlDateBtnLabel">Toutes les dates</span>
-              <button id="irlDateClearBtn" class="irl-fsum-clear" onclick="clearIrlDateFilter()" style="display:none;" aria-label="Effacer les dates" title="Effacer les dates">✕</button>
+              <button id="irlDateClearBtn" class="irl-fsum-clear" style="display:none;" aria-label="Effacer les dates" title="Effacer les dates">✕</button>
             </div>
           </div>
 
@@ -1357,11 +1357,11 @@
           <div class="irl-fpane" id="irlPaneDist" role="tabpanel" aria-labelledby="irlFtabDist">
             <div class="irl-dist-val" id="irlDistLabel">Toutes distances</div>
             <input type="range" class="irl-range" id="irlDistanceRange" min="0" max="9" step="1" value="0"
-              oninput="setIrlDistanceFromRange(this.value)" aria-label="Distance maximale" />
+              aria-label="Distance maximale" />
             <div class="irl-dist-scale"><span>Partout</span><span>5000 km</span></div>
             <div class="irl-fsum">
               <span id="irlDistSum">Aucune limite de distance</span>
-              <button id="irlDistClearBtn" class="irl-fsum-clear" onclick="clearIrlDistanceFilter()" style="display:none;" aria-label="Retirer le filtre de distance">✕</button>
+              <button id="irlDistClearBtn" class="irl-fsum-clear" style="display:none;" aria-label="Retirer le filtre de distance">✕</button>
             </div>
           </div>
 
@@ -1375,18 +1375,18 @@
               <span id="irlDisplayEnd">23:00</span>
             </div>
             <div class="irl-time-quick">
-              <button type="button" class="pill" data-irltime="6-12" onclick="irlSetQuick(6,12)">06h → 12h</button>
-              <button type="button" class="pill" data-irltime="12-18" onclick="irlSetQuick(12,18)">12h → 18h</button>
-              <button type="button" class="pill" data-irltime="18-23" onclick="irlSetQuick(18,23)">18h → 23h</button>
-              <button type="button" class="pill" data-irltime="" onclick="clearIrlTimeFilter()">Toute la journée</button>
+              <button type="button" class="pill" data-irltime="6-12" id="irlMatinBtn">06h → 12h</button>
+              <button type="button" class="pill" data-irltime="12-18" id="irlApresMidiBtn">12h → 18h</button>
+              <button type="button" class="pill" data-irltime="18-23" id="irlSoirBtn">18h → 23h</button>
+              <button type="button" class="pill" data-irltime="" id="irlHeureLibreBtn">Toute la journée</button>
             </div>
             <div class="irl-time-selects">
-              <label><span>Début</span><select id="irlStartHour" class="input" onchange="irlUpdateTime()"></select></label>
-              <label><span>Fin</span><select id="irlEndHour" class="input" onchange="irlUpdateTime()"></select></label>
+              <label><span>Début</span><select id="irlStartHour" class="input"></select></label>
+              <label><span>Fin</span><select id="irlEndHour" class="input"></select></label>
             </div>
             <div class="irl-fsum">
               <span id="irlTimeSum">Aucune contrainte d'horaire</span>
-              <button id="irlTimeClearBtn" class="irl-fsum-clear" onclick="clearIrlTimeFilter()" style="display:none;" aria-label="Retirer le filtre horaire">✕</button>
+              <button id="irlTimeClearBtn" class="irl-fsum-clear" style="display:none;" aria-label="Retirer le filtre horaire">✕</button>
             </div>
             <!-- Conservé (masqué) : plusieurs fonctions historiques y écrivent le
                  libellé du filtre horaire ; le retirer ferait des no-op muets. -->
@@ -1404,8 +1404,8 @@
                laissait croire qu'il fallait valider, et rien ne disait combien
                d'événements restaient avant de refermer la feuille. -->
           <div style="display:flex;gap:8px;">
-            <button class="btn secondary block" id="irlFiltersResetBtn" onclick="clearAllIrlFilters()">✕ Réinitialiser</button>
-            <button class="btn primary block" id="irlFiltersDoneBtn" onclick="closeIrlFiltersPanel()">Voir les activités</button>
+            <button class="btn secondary block" id="irlFiltersResetBtn">✕ Réinitialiser</button>
+            <button class="btn primary block" id="irlFiltersDoneBtn">Voir les activités</button>
           </div>
         </div>
       </div>
@@ -1416,7 +1416,7 @@
       <div id="irlSearchRow" style="display:flex;align-items:center;gap:8px;padding:4px 0 8px;">
   <div style="display:flex;align-items:center;gap:6px;flex:1;background:var(--bg-card);border:1px solid var(--border);border-radius:12px;padding:8px 12px;">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" style="width:14px;height:14px;color:var(--muted);flex-shrink:0;"><circle cx="11" cy="11" r="7"/><path d="M20 20 L16.4 16.4"/></svg>
-    <input id="irlCitySearch" type="text" placeholder="Rechercher une ville, une activité…" oninput="filterIrlByCity()" style="border:none;background:transparent;font-size:16px;color:var(--text);outline:none;flex:1;"/>
+    <input id="irlCitySearch" type="text" placeholder="Rechercher une ville, une activité…" style="border:none;background:transparent;font-size:16px;color:var(--text);outline:none;flex:1;"/>
   </div>
 </div>
 <div id="irlSearchEmpty" style="display:none;text-align:center;padding:24px;color:var(--muted);font-size:13px;">Aucune activité trouvée pour cette recherche.</div>
@@ -1531,7 +1531,7 @@
       <div class="reels-header-title">Bobines</div>
       <div style="display:flex;align-items:center;gap:10px;">
         <span class="reels-counter" id="reelsCounter">1 / 0</span>
-        <button class="reels-close" onclick="closeReels()" aria-label="Fermer">
+        <button class="reels-close" id="reelsFermerBtn" aria-label="Fermer">
           <svg viewBox="0 0 24 24"><path d="M5 5 L19 19"/><path d="M19 5 L5 19"/></svg>
         </button>
       </div>
@@ -1543,21 +1543,21 @@
       <div class="reel-comments-header">
         <div class="reel-comments-title">Commentaires</div>
         <!-- LOT-14 (BOB-C13) : « Fermer » en toutes lettres, 44 px. -->
-        <button type="button" class="reel-comments-close" onclick="closeReelComments()">Fermer</button>
+        <button type="button" class="reel-comments-close" id="reelFermerCommentairesBtn">Fermer</button>
       </div>
       <div class="reel-comments-list" id="reelCommentsList"></div>
       <div class="reel-comments-input-section">
         <div class="reel-comments-input-wrapper">
-          <textarea class="reel-comments-input" id="reelCommentInput" placeholder="Écris un commentaire…" aria-label="Écris un commentaire" rows="1" oninput="autoResizeReelCommentInput()"></textarea>
-          <button type="button" class="reel-comments-send" onclick="submitReelComment()" aria-label="Envoyer le commentaire">↑</button>
+          <textarea class="reel-comments-input" id="reelCommentInput" placeholder="Écris un commentaire…" aria-label="Écris un commentaire" rows="1"></textarea>
+          <button type="button" class="reel-comments-send" id="reelEnvoyerCommentaireBtn" aria-label="Envoyer le commentaire">↑</button>
         </div>
       </div>
     </div>
 
-    <button class="reels-nav prev" id="reelsPrevBtn" onclick="prevReel()" aria-label="Bobine précédente">
+    <button class="reels-nav prev" id="reelsPrevBtn" aria-label="Bobine précédente">
       <svg viewBox="0 0 24 24"><path d="M6 14 L12 8 L18 14"/></svg>
     </button>
-    <button class="reels-nav next" id="reelsNextBtn" onclick="nextReel()" aria-label="Bobine suivante">
+    <button class="reels-nav next" id="reelsNextBtn" aria-label="Bobine suivante">
       <svg viewBox="0 0 24 24"><path d="M6 10 L12 16 L18 10"/></svg>
     </button>
 
@@ -1569,8 +1569,8 @@
         <div class="reels-pause-title">Tu as vu 15 bobines</div>
         <div class="reels-pause-text">PASSIO te propose une petite respiration. Tu peux continuer si tu veux, mais c'est aussi un bon moment pour aller pratiquer ce que tu viens de voir.</div>
         <div class="reels-pause-actions">
-          <button class="reels-pause-btn primary" onclick="closeReels()">Je sors, merci</button>
-          <button class="reels-pause-btn ghost" onclick="resumeReels()">Encore quelques-unes</button>
+          <button class="reels-pause-btn primary" id="reelsQuitterPauseBtn">Je sors, merci</button>
+          <button class="reels-pause-btn ghost" id="reelsReprendreBtn">Encore quelques-unes</button>
         </div>
       </div>
     </div>

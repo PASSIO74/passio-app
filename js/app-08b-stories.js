@@ -2389,20 +2389,131 @@ function _meSetupVideoPreviewControls(video) {
   syncPlay(); syncSound();
 }
 
-// Politique de scripts : les quatre boutons fixes de l'éditeur n'ont plus d'onclick
-// dans index.html. Écouteurs posés UNE fois au chargement (les nœuds ne sont jamais
-// recréés) ; le nom global est résolu au clic, comme le faisait l'attribut.
+// Les commandes natives fixes sont déjà présentes quand le lot se charge.
+// Lier chaque nœud une seule fois, même si le panneau le déplace ensuite.
+// Les appels restent synchrones et résolvent les fonctions au moment du geste.
 (function () {
-  var liens = {
-    meBackBtn: function () { meTopBack(); },
-    meFlashBtn: function () { meBasculerFlash(); },
-    meGradientBtn: function () { meCycleBg(); },
-    meBgBtn: function () { meCycleBg(); }
-  };
-  Object.keys(liens).forEach(function (id) {
-    var b = document.getElementById(id);
-    if (!b || b.dataset.meClic === "1") return;
-    b.dataset.meClic = "1";
-    b.addEventListener("click", liens[id]);
-  });
+  function lier(id, action, type) {
+    var bouton = document.getElementById(id);
+    if (!bouton || bouton.dataset.commandeFixe === "1") return;
+    bouton.dataset.commandeFixe = "1";
+    bouton.addEventListener(type || "click", action);
+  }
+
+  // Les options imbriquées ferment les réglages sans basculer leur section.
+  function option(id, ouvrir) {
+    lier(id, function (e) {
+      e.stopPropagation();
+      toggleDevPanel();
+      ouvrir();
+    });
+  }
+
+  // Éditeur de média
+  lier("meBackBtn", function () { meTopBack(); });
+  lier("meFlashBtn", function () { meBasculerFlash(); });
+  lier("meGradientBtn", function () { meCycleBg(); });
+  lier("meBgBtn", function () { meCycleBg(); });
+  lier("meImporterAccueilBtn", function () { mePickMedia(); });
+  lier("meBoomBtn", function () { meBasculerBoomerang(); });
+  lier("meDureeBtn", function () { meChangerDuree(); });
+  lier("mePrisesBtn", function () { meBasculerPrises(); });
+  lier("meEffetsBtn", function () { meBasculerEffets(); });
+  lier("meMainsBtn", function () { meBasculerMainsLibres(); });
+  lier("meMinuteurBtn", function () { meChangerMinuteur(); });
+  lier("meBrouillonsBtn", function () { meOuvrirBrouillons(); });
+  lier("meRailPlier", function () { meBasculerRail(); });
+  lier("meGalleryThumb", function () { mePickMedia(); });
+  lier("mePrisesRecommencerBtn", function () { mePrisesRecommencer(); });
+  lier("mePrisesTerminerBtn", function () { mePrisesTerminer(); });
+  lier("meFlipBtn", function () { meFlipCamera(); });
+  lier("meChoixPostBtn", function () { meChoisirMode('post'); });
+  lier("meChoixStoryBtn", function () { meChoisirMode('story'); });
+  lier("meChoixBobineBtn", function () { meChoisirMode('bobine'); });
+  lier("meChoixLiveBtn", function () { meChoisirMode('live'); });
+  lier("meFondBtn", function () { meChangerFond(); });
+  lier("meAjouterTexteBtn", function () { meAddText(); });
+  lier("meChoixStickersBtn", function () { meOuvrirStickers(); });
+  lier("meChoixFiltresBtn", function () { meBasculerFiltres(); });
+  lier("meOutilDessinBtn", function () { meOuvrirDessin(); });
+  lier("meMontageBtn", function () { meOuvrirMontage(); });
+  lier("meImporterOutilBtn", function () { mePickMedia(); });
+  lier("mePublishBtn", function () { mePublish(); });
+  lier("meMediaInput", function (e) { meOnMedia(e); }, "change");
+  lier("meTeFond", function () { meChangerFond(); });
+  lier("meTeStyle", function () { meTeBasculerStyle(); });
+  lier("meTeAlign", function () { meTeBasculerAlign(); });
+  lier("meTeOk", function () { meFermerEditeurTexte(true); });
+  lier("meDsAnnulerBtn", function () { meDessinAnnuler(); });
+  lier("meDsEpaisseurBtn", function () { meDessinEpaisseur(); });
+  lier("meDsGommeBtn", function () { meDessinGomme(); });
+  lier("meDsEffacerBtn", function () { meDessinToutEffacer(); });
+  lier("meDessinOk", function () { meFermerDessin(); });
+  lier("meMtAnnuler", function () { meFermerMontage(false); });
+  lier("meMtSon", function () { meMontageBasculerSon(); });
+  lier("meMtOk", function () { meFermerMontage(true); });
+
+  // Réglages
+  lier("settingsFermerBtn", function () { fermerParametres(); });
+  option("settingsInstaller", function () { PassioInstaller.installer(); });
+  option("settingsProfilsBtn", function () { goTo('profiles'); });
+  option("settingsModifierProfilBtn", function () { openEditMainProfile(); });
+  option("settingsChangePassword", function () { openChangePassword(); });
+  option("settingsLierApple", function () { lierCompteApple(); });
+  option("settingsAuthSwitch", function () { openAccountSwitch(); });
+  option("settingsDeleteAccount", function () { openDeleteAccountConfirm(); });
+  option("settingsLangue", function () { ouvrirChoixLangue(); });
+  option("settingsApparenceBtn", function () { openConfigurator(); });
+  option("settingsNotificationsBtn", function () { openNotifSettings(); });
+  option("settingsPriveBtn", function () { openPrivacySettings(); });
+  option("settingsBlocagesBtn", function () { openBlockedList(); });
+  option("settingsContenusBtn", function () { openContentSettings(); });
+  option("settingsPersonnalisationBtn", function () { PassioFirstRun.ouvrirPersonnalisation('options'); });
+  option("frReperesBtn", function () { PassioFirstRun.relancerTour(); });
+  option("settingsAideBtn", function () { feedbackModal(); });
+  option("settingsLimitesBtn", function () { openLimitesPilote(); });
+  option("settingsConfidentialiteBtn", function () { openPrivacyPolicy(); });
+  option("settingsConditionsBtn", function () { openTermsOfService(); });
+  option("settingsMentionsBtn", function () { openLegalNotice(); });
+  option("settingsAProposBtn", function () { openAbout(); });
+  option("settingsPartagerBtn", function () { shareBeta(); });
+  lier("settingsPresentationBtn", function (e) { e.stopPropagation(); showPitchLanding(); });
+  lier("settingsVisiteBtn", function (e) { e.stopPropagation(); startTour(); });
+  lier("settingsPassionsIllimitees", function (e) { e.stopPropagation(); basculerPassionsIllimitees(); });
+  lier("settingsLogout", function () { toggleDevPanel(); openLogoutConfirm(); });
+
+  // Rencontres
+  lier("irlProposerBtn", function () { openCreateEvent(); });
+  lier("irlToolsBtn", function (e) { ContextualTools.open('irl', e.currentTarget); });
+  lier("irlCollerInvitation", function () { collerInvitation(); });
+  lier("irlMapCollapseBtn", function () { toggleIrlMapPeek(); });
+  lier("irlMapExpandBtn", function () { toggleIrlMapFullscreen(); });
+  lier("irlFtabDate", function () { setIrlFilterTab('date'); });
+  lier("irlFtabDist", function () { setIrlFilterTab('distance'); });
+  lier("irlFtabTime", function () { setIrlFilterTab('time'); });
+  lier("irlCalPrev", function () { irlCalNavMonth(-1); });
+  lier("irlCalSuivantBtn", function () { irlCalNavMonth(1); });
+  lier("irlDateClearBtn", function () { clearIrlDateFilter(); });
+  lier("irlDistanceRange", function (e) { setIrlDistanceFromRange(e.currentTarget.value); }, "input");
+  lier("irlDistClearBtn", function () { clearIrlDistanceFilter(); });
+  lier("irlMatinBtn", function () { irlSetQuick(6, 12); });
+  lier("irlApresMidiBtn", function () { irlSetQuick(12, 18); });
+  lier("irlSoirBtn", function () { irlSetQuick(18, 23); });
+  lier("irlHeureLibreBtn", function () { clearIrlTimeFilter(); });
+  lier("irlStartHour", function () { irlUpdateTime(); }, "change");
+  lier("irlEndHour", function () { irlUpdateTime(); }, "change");
+  lier("irlTimeClearBtn", function () { clearIrlTimeFilter(); });
+  lier("irlFiltersResetBtn", function () { clearAllIrlFilters(); });
+  lier("irlFiltersDoneBtn", function () { closeIrlFiltersPanel(); });
+  lier("irlCitySearch", function () { filterIrlByCity(); }, "input");
+
+  // Bobines
+  lier("reelsFermerBtn", function () { closeReels(); });
+  lier("reelFermerCommentairesBtn", function () { closeReelComments(); });
+  lier("reelCommentInput", function () { autoResizeReelCommentInput(); }, "input");
+  lier("reelEnvoyerCommentaireBtn", function () { submitReelComment(); });
+  lier("reelsPrevBtn", function () { prevReel(); });
+  lier("reelsNextBtn", function () { nextReel(); });
+  lier("reelsQuitterPauseBtn", function () { closeReels(); });
+  lier("reelsReprendreBtn", function () { resumeReels(); });
 })();
