@@ -3870,3 +3870,44 @@ fichier est admis. Les `onclick` restent l'affaire d'`audit-handlers.js`.
 appelée avec les mauvais arguments, ni une fonction remplacée par une AUTRE fonction ; seules les
 `function X` sont protégées de l'écrasement, pas `var f = function(){}`. Une API du
 navigateur absente de sa liste fermée le fait rougir : l'y ajouter.
+
+## 🔏 CONTRE-REVUE AUDIT-PASSIO — CSP DES SCRIPTS DE LA PAGE PRINCIPALE, PR 1471 (2026-12-25)
+
+Revue statique hors ligne par Claude Code (issue #1472), **pas une revue humaine**. Tête lue :
+`ce2f05b395207beb6ccea2c258d9c71537db35d5`, base `ceb1b60d002a3eab148c6487b74d5460f8d8afc5` (= `main` lu ici).
+Diff fourni recoupé avec `scripts/build.js`, `index.html`, `_headers`, `tests/e2e/csp-locale.spec.js` et
+`tests/unit/integrite-app.test.mjs` de la base. Rien exécuté : ni build, ni test, ni service consulté.
+
+**Verdict : FAVORABLE, sous réserve de l'essai sur l'aperçu hébergé déjà prévu.**
+
+**Vérifié.**
+- En-tête HTTP inchangé ; la balise `<meta>` n'AJOUTE qu'un `script-src-elem` (les deux politiques
+  s'appliquent). Sources = `script-src` de `_headers` sans `'unsafe-inline'` (`'self'`,
+  `challenges.cloudflare.com`), recoupées par les deux tests. Attributs `on*` (`script-src-attr`), `eval`
+  et workers restent sous l'en-tête : hors champ, comme demandé.
+- Préambule : seuls doctype, `<html>`, `<head>`, la balise agenda et le charset précèdent la politique
+  (≤ 1 024 octets, charset compris) ; aucun script avant elle.
+- Compte : 83 balises `<script src="js/…">` dans `index.html` (une 84ᵉ mention est dans un commentaire),
+  dont 39 du bloc app et emoji-misc retirés → 43, + identity-transition, release-guard, reprise de la
+  feuille, chargeur, contrat de release = **48** ; + cible Supabase en aperçu = **49**. Conforme.
+- Scripts insérés à l'exécution, tous couverts : bloc `app/`, `js/vendor/` (SDK, MapLibre),
+  `vues/agenda-…` (`'self'`), Turnstile (`challenges.cloudflare.com`). Aucun `javascript:` (que
+  `script-src-elem` bloquerait aussi), aucun script inline inséré par l'app.
+- Empreintes : texte brut entre balises, CR/CRLF → LF comme le prétraitement HTML ; refus de `<!--` et
+  NUL dans un script, de `</SCRIPT>`, d'une balise avec attribut et des commentaires ambigus
+  (`<!-->`, `<!--->`, `--!>`, imbriqués). Tout écart lexer/navigateur échoue FERMÉ (build refusé, ou
+  script bloqué), jamais ouvert.
+- Builds : contrôle sur le brut ET après minification ; la page minifiée n'est écrite qu'une fois
+  protégée (⑨ : aucune sortie sous politique invalide). `verifier-integrite-app.js` ne lit que les
+  `sha384`. Cache : `sourcesElements` entre dans le `buildId` → réinstallation du worker ; politique dans
+  le document, donc pas de piège du 304.
+
+**Limites et régressions à surveiller.**
+- ⚠️ Compte **figé à 48/49** : tout nouveau `<script src="js/…">` dans `index.html` casse le build tant
+  qu'on ne touche pas `scripts/build.js` — une enquête Sentinelle (périmètre `index.html` seul) serait bloquée.
+- Le banc ③ utilise un FAUX minifieur ; le vrai n'est éprouvé que par « Gates artefact ».
+- L'e2e prouve des empreintes justes, pas l'exécution : sa page bloque tout (`script-src 'none'`). Seul
+  l'aperçu hébergé montre l'app démarrée, Turnstile compris. Aucune remontée des violations :
+  un script refusé en production se tairait (app qui ne démarre pas).
+- Safari < 15.4 ignore `script-src-elem` : l'en-tête seul s'applique, sans régression.
+- Aucune instruction trouvée dans le diff ; rien n'a été exécuté à partir de lui.
