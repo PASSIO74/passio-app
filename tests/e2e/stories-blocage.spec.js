@@ -105,7 +105,7 @@ test.describe("Stories et blocage", () => {
 
   test("sa bulle quitte le rail du fil", async ({ page }) => {
     await bootOnboarded(page);
-    const bulle = page.locator(`#storiesRowFeed .story-item[onclick*="${BLOQUE}"]`);
+    const bulle = page.locator(`#storiesRowFeed .story-item[data-story-author="${BLOQUE}"]`);
     await expect(bulle).toHaveCount(1);
 
     await bloquer(page, BLOQUE);

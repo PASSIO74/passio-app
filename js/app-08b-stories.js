@@ -53,17 +53,50 @@ function buildStoryGroups() {
 function _storyBubbleInner(g) {
   const withMedia = g.stories.slice().reverse().find(s => s.media && s.mediaType !== "video");
   if (withMedia) {
-    return `<img loading="lazy" decoding="async" ${passioMediaProteges.attributImage(passioMediaProteges.route(withMedia.media,{type:"stories",id:withMedia.id}))}="${safeUrlAttr(passioMediaProteges.route(withMedia.media,{type:"stories",id:withMedia.id}))}" alt="${escapeHtml(g.name)}" onerror="this.style.display='none'"/>`;
+    return `<img loading="lazy" decoding="async" ${passioMediaProteges.attributImage(passioMediaProteges.route(withMedia.media,{type:"stories",id:withMedia.id}))}="${safeUrlAttr(passioMediaProteges.route(withMedia.media,{type:"stories",id:withMedia.id}))}" alt="${escapeHtml(g.name)}" data-story-media="1"/>`;
   }
   const withPhoto = g.stories.slice().reverse().find(s => s.photo);
   if (withPhoto) {
     // `photo` est un identifiant d'exemple : hors de la liste servie par PASSIO, `imageDemo` rend null et l'emoji reste.
     const photoUrl = imageDemo(withPhoto.photo, "mini");
-    if (photoUrl) return `<img loading="lazy" decoding="async" ${passioMediaProteges.attributImage(photoUrl)}="${safeUrlAttr(photoUrl)}" alt="${escapeHtml(g.name)}" onerror="this.style.display='none'"/>`;
+    if (photoUrl) return `<img loading="lazy" decoding="async" ${passioMediaProteges.attributImage(photoUrl)}="${safeUrlAttr(photoUrl)}" alt="${escapeHtml(g.name)}" data-story-media="1"/>`;
   }
   // `profiles.emoji` est un champ libre d'un autre compte (aucune contrainte en base) :
   // ce retour part tel quel dans le HTML du rail (audit 2026-11-06).
   return escapeHtml(g.emoji || "✨");
+}
+
+// Commandes du rail SANS script dans le balisage (CSP) : les bulles portent une
+// action fixe (`data-story-action`) et, pour ouvrir un groupe, l'identifiant de
+// l'auteur en simple DONNÉE (`data-story-author`, échappé par escapeHtml et relu
+// par getAttribute — jamais interpolé dans du code). Un seul écouteur délégué
+// par point de montage, la même fonction à chaque rendu : addEventListener la
+// déduplique, un rerendu ne double donc jamais un clic. Les bulles des directs
+// vidéo (`_vliveChipsHtml`, composant séparé) ne portent pas d'action ici et
+// gardent leur propre commande.
+function _clicRailStories(ev) {
+  const t = ev.target;
+  const cible = t && t.closest ? t.closest("[data-story-action]") : null;
+  if (!cible || !this.contains(cible)) return;
+  const action = cible.getAttribute("data-story-action");
+  if (action === "ajouter") {
+    // Le « + » ajoute une story : le clic ne remonte pas jusqu'à la bulle (ni au-delà, comme avant).
+    ev.stopPropagation();
+    meOpen("story");
+  } else if (action === "creer") {
+    meOpen("story");
+  } else if (action === "ouvrir") {
+    openStoryGroup(cible.getAttribute("data-story-author"));
+  }
+}
+// Image de bulle introuvable : on la masque, l'emoji/le fond de la bulle restent.
+function _imageBulleIndisponible() { this.style.display = "none"; }
+function _lierRailStories(racine, repeint) {
+  racine.addEventListener("click", _clicRailStories);
+  if (!repeint) return;
+  racine.querySelectorAll("img[data-story-media]").forEach(function (img) {
+    img.addEventListener("error", _imageBulleIndisponible);
+  });
 }
 
 function renderStories() {
@@ -83,7 +116,7 @@ function renderStories() {
   const myEmoji = (myGroup && myGroup.emoji) || me.emoji || "✨";
   const myAvatar = (state.user && state.user.general && state.user.general.avatarPhoto) || me.avatarPhoto || "";
   const myAvatarHtml = myAvatar
-    ? `<img loading="lazy" decoding="async" ${passioMediaProteges.attributImage(myAvatar)}="${safeUrlAttr(myAvatar)}" alt="Moi" style="width:100%;height:100%;object-fit:cover;border-radius:50%;" onerror="this.style.display='none'"/>`
+    ? `<img loading="lazy" decoding="async" ${passioMediaProteges.attributImage(myAvatar)}="${safeUrlAttr(myAvatar)}" alt="Moi" style="width:100%;height:100%;object-fit:cover;border-radius:50%;" data-story-media="1"/>`
     : escapeHtml(myEmoji);
 
   let html;
@@ -92,18 +125,18 @@ function renderStories() {
     // Anneau dégradé tant que je n'ai pas regardé ma propre story, gris ensuite (Instagram).
     const allSeen = !!myGroup.allSeen;
     html = `
-      <div class="story-item" onclick="openStoryGroup('${escapeJsArg(escapeHtml(String(myGroup.authorId)))}')" title="Voir ta story">
+      <div class="story-item" data-story-action="ouvrir" data-story-author="${escapeHtml(String(myGroup.authorId))}" tabindex="0" data-tabulable="1" data-clavier="1" title="Voir ta story">
         <div class="story-ring ${allSeen ? "seen" : ""}${myGroup.proches ? " proches" : ""}">
           <div class="story-inner" style="background:${myColor};">${myAvatarHtml}</div>
         </div>
-        <button class="story-add-badge" onclick="event.stopPropagation();meOpen('story')" aria-label="Ajouter une story">+</button>
+        <button class="story-add-badge" data-story-action="ajouter" aria-label="Ajouter une story">+</button>
         <div class="story-label">Ta story</div>
       </div>
     `;
   } else {
     // Pas encore de story : bulle de création.
     html = `
-      <div class="story-item" onclick="meOpen('story')" title="Créer une story">
+      <div class="story-item" data-story-action="creer" tabindex="0" data-tabulable="1" role="button" title="Créer une story">
         <div class="story-ring create">
           <div class="story-inner" style="background:${myColor};">${myAvatarHtml}</div>
         </div>
@@ -125,7 +158,7 @@ function renderStories() {
   html += others.map(g => {
     const allSeen = !!g.allSeen;
     return `
-      <div class="story-item" onclick="openStoryGroup('${escapeJsArg(g.authorId)}')">
+      <div class="story-item" data-story-action="ouvrir" data-story-author="${escapeHtml(String(g.authorId))}" tabindex="0" data-tabulable="1" role="button">
         <div class="story-ring ${allSeen ? "seen" : ""}${g.proches ? " proches" : ""}">
           <div class="story-inner" style="background: ${_cssColor(g.color)};">${_storyBubbleInner(g)}</div>
         </div>
@@ -137,9 +170,15 @@ function renderStories() {
   // Perf : renderStories est rappelée par CHAQUE renderFeed (refresh 60 s,
   // filtres, realtime) — reconstruire des bulles identiques re-décode les
   // avatars (flash visible) et invalide le layout pour rien.
-  if (row._lastHtml !== html) { row.innerHTML = html; row._lastHtml = html; }
+  const repeint = row._lastHtml !== html;
+  if (repeint) { row.innerHTML = html; row._lastHtml = html; }
+  _lierRailStories(row, repeint);
   const rowFeed = $("#storiesRowFeed");
-  if (rowFeed && rowFeed !== row && rowFeed._lastHtml !== html) { rowFeed.innerHTML = html; rowFeed._lastHtml = html; }
+  if (rowFeed && rowFeed !== row) {
+    const repeintFeed = rowFeed._lastHtml !== html;
+    if (repeintFeed) { rowFeed.innerHTML = html; rowFeed._lastHtml = html; }
+    _lierRailStories(rowFeed, repeintFeed);
+  }
 }
 
 // ======== CRÉATION DE STORY ========
