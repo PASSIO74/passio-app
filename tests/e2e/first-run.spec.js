@@ -321,6 +321,96 @@ test.describe("Carte de bienvenue", () => {
     await page.clock.runFor(1000);
     await expect(page.locator('.fr-tip[data-fr-tip="decouvrir"]')).toBeVisible();
   });
+
+  // ⚠️ COMPATIBILITÉ CSP (2026-12-25). Sous une politique qui interdit les
+  // gestionnaires intégrés au HTML, les clics de la carte étaient bloqués au
+  // démarrage. Les actions passent désormais par `addEventListener`, posé UNE
+  // fois sur la carte créée, avant son insertion. On mesure : aucun attribut
+  // `on*` sur la carte montée, chaque VRAI clic appelle la bonne fonction de
+  // `PassioFirstRun` avec ses arguments exacts, une seule fois — après un
+  // changement de vue comme après un remontage.
+  const attributsActifs = () => {
+    const carte = document.getElementById("frWelcome");
+    if (!carte) return ["(carte absente)"];
+    const trouves = [];
+    for (const el of [carte, ...carte.querySelectorAll("*")]) {
+      for (const a of el.attributes) if (/^on/i.test(a.name)) trouves.push(a.name);
+    }
+    return trouves;
+  };
+  // Remplace les quatre actions par des enregistreurs (sans effet de bord) :
+  // l'écouteur lit `window.PassioFirstRun` au moment du clic, comme l'attribut.
+  const espionner = () => {
+    window.__frAppels = [];
+    for (const nom of ["fermerBienvenue", "allerInscription", "ouvrirPersonnalisation", "allerConnexion"]) {
+      window.PassioFirstRun[nom] = function () {
+        window.__frAppels.push([nom].concat(Array.prototype.slice.call(arguments)));
+      };
+    }
+  };
+  const appels = () => window.__frAppels;
+
+  test("CSP : carte sans passions — aucun onclick, quatre vrais clics, sans double action après vue et remontage", async ({ page }) => {
+    test.setTimeout(90000);
+    await bootVisiteur(page);
+    const carte = page.locator("#frWelcome");
+    await expect(carte).toBeVisible({ timeout: 15000 });
+    expect(await page.evaluate(attributsActifs)).toEqual([]);
+
+    await page.evaluate(espionner);
+    await carte.locator(".fr-welcome-cta").click();
+    await carte.locator(".fr-welcome-signup").click();
+    await carte.locator(".fr-welcome-signin").click();
+    await carte.locator(".fr-welcome-parcourir").click();
+    expect(await page.evaluate(appels)).toEqual([
+      ["ouvrirPersonnalisation", "bienvenue"],
+      ["allerInscription", "bienvenue"],
+      ["allerConnexion", "deja_compte"],
+      ["fermerBienvenue", "lecture"],
+    ]);
+
+    // Changement de vue, puis retour : la même carte, une seule action par clic.
+    await page.evaluate(() => { window.__frAppels = []; goTo("explore"); });
+    await page.evaluate(() => goTo("feed"));
+    await expect(carte).toBeVisible();
+    await carte.locator(".fr-welcome-cta").click();
+    expect(await page.evaluate(appels)).toEqual([["ouvrirPersonnalisation", "bienvenue"]]);
+
+    // Remontage (nouvelle session) : une carte neuve, branchée une seule fois.
+    await page.evaluate(() => sessionStorage.removeItem("passio_first_run_bienvenue_fermee"));
+    await page.reload();
+    await expect(carte).toBeVisible({ timeout: 15000 });
+    expect(await page.evaluate(attributsActifs)).toEqual([]);
+    expect(await page.locator("#frWelcome").count()).toBe(1);
+    await page.evaluate(espionner);
+    await carte.locator(".fr-welcome-cta").click();
+    await carte.locator(".fr-welcome-parcourir").click();
+    expect(await page.evaluate(appels)).toEqual([
+      ["ouvrirPersonnalisation", "bienvenue"],
+      ["fermerBienvenue", "lecture"],
+    ]);
+  });
+
+  test("CSP : carte avec passions — aucun onclick, quatre vrais clics aux arguments exacts", async ({ page }) => {
+    await bootVisiteur(page, { prefs: { v: 1, passions: ["moto"], specialites: [], intents: [], tour: {}, bienvenue: "vue", retour: null, migre: false, debut: 1 } });
+    const carte = page.locator("#frWelcome");
+    await expect(carte).toBeVisible({ timeout: 15000 });
+    expect(await page.evaluate(attributsActifs)).toEqual([]);
+
+    await page.evaluate(espionner);
+    await carte.locator(".fr-welcome-cta").click();
+    await carte.locator(".fr-welcome-passions").click();
+    await carte.locator(".fr-welcome-signin").click();
+    // La croix appelle `fermerBienvenue()` SANS argument (jamais l'événement) :
+    // un argument la ferait passer pour « lecture » ou autre chose.
+    await carte.getByRole("button", { name: "Fermer la carte de bienvenue" }).click();
+    expect(await page.evaluate(appels)).toEqual([
+      ["allerInscription", "bienvenue"],
+      ["ouvrirPersonnalisation", "bienvenue"],
+      ["allerConnexion", "deja_compte"],
+      ["fermerBienvenue"],
+    ]);
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────
