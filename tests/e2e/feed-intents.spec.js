@@ -192,9 +192,121 @@ test.describe("Fil — Envie du moment (UI-2 active par défaut)", () => {
     await expect(page.locator("#moodSelector")).toBeVisible();
     await expect(page.locator("#feedIntentSelector")).toBeHidden();
     expect(await renderedIds(page)).toEqual(["intent_create"]);
-    const legacyHandler = await page.locator("#feedList .post .post-body").getAttribute("onclick");
-    expect(legacyHandler).toContain("openPost(");
-    expect(legacyHandler).not.toContain("openFeedPost(");
+    const ouvertures = await page.evaluate(() => {
+      const appels = [];
+      const corps = document.querySelector("#feedList .post .post-body");
+      const normal = window.openPost, intention = window.openFeedPost;
+      try {
+        window.openPost = id => appels.push(["normal", id]);
+        window.openFeedPost = id => appels.push(["intention", id]);
+        corps.click();
+        return { appels, attribut: corps.getAttribute("onclick") };
+      } finally { window.openPost = normal; window.openFeedPost = intention; }
+    });
+    expect(ouvertures).toEqual({ appels: [["normal", "intent_create"]], attribut: null });
+  });
+
+  test("hors du fil, les cartes rendues par map conservent leurs commandes à chaque index", async ({ page }) => {
+    await boot(page);
+    await seedFeed(page, true);
+    const cartes = await page.evaluate(() => {
+      const posts = ["premiere", "seconde", "troisieme"].map(id => ({ ...state.userPosts[0], id }));
+      return posts.map(renderPostHTML).map((html, i) => {
+        const boite = document.createElement("section");
+        boite.innerHTML = html;
+        return html === renderPostHTML(posts[i]) && !!boite.querySelector(".post-body[onclick]")
+          && !boite.querySelector("[data-carte-clic]");
+      });
+    });
+    expect(cartes).toEqual([true, true, true]);
+  });
+
+  test("Cartes du fil sans attribut de code, clavier et propagation après réhydratation", async ({ page }) => {
+    await boot(page);
+    await seedFeed(page, true);
+    const nom = 'Célia "><img src=x onerror=alert(1)> & D\'Arc';
+    const id = 'p\'"\\<&>';
+    const r = await page.evaluate(({ nom, id }) => {
+      const post = { ...state.userPosts[0], id, authorId: "a1", authorName: "Auteur", text: "Texte ".repeat(50),
+        comments: [{ id: "c'1", authorId: "a'2", authorName: nom, text: "Bonjour", createdAt: 1 }] };
+      state.userPosts = [post];
+      window._feedDomSig = null;
+      renderFeed();
+      const carte = document.querySelector("#feedList .post");
+      const appels = [], originaux = {};
+      for (const fn of ["openPost", "openFeedPost", "openUserProfile", "openComments", "sharePost", "_contexteDepuisPublication", "openPassionExplorer", "replyToComment", "ouvrirMediaFilPleinEcran"]) {
+        originaux[fn] = window[fn];
+        window[fn] = (...args) => {
+          if (fn === "replyToComment") { args.pop().stopPropagation(); appels.push([fn, ...args]); return false; }
+          if (fn === "ouvrirMediaFilPleinEcran") args[0] = args[0].currentTarget.className;
+          if (fn === "openPassionExplorer") args.length = 1;
+          appels.push([fn, ...args]);
+        };
+      }
+      try {
+        const activer = (selecteur, touche) => {
+          const el = carte.querySelector(selecteur);
+          return touche ? el.dispatchEvent(new KeyboardEvent("keydown", { key: touche, bubbles: true, cancelable: true }))
+            : el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+        };
+        const attributs = carte.querySelectorAll("[data-carte-clic][onclick], [data-carte-media][onload], [data-carte-media][onerror], [onerror*=alert]").length;
+        activer(".post-passion-tag", "Enter");
+        activer(".post-author-name");
+        const reponse = activer(".comment-action");
+        activer(".comment-author", " ");
+        activer(".comment-text");
+        activer(".post-media-porte");
+        activer(".post-body", "Enter");
+        activer(".post-lire-suite");
+        const deploiement = !carte.querySelector(".post-lire-suite") && document.activeElement === carte.querySelector(".post-body");
+        // Une carte focalisée reste montée. Simuler ensuite le départ du clavier.
+        document.activeElement.blur();
+        const horsEcran = feedWindowDehydrate(carte) && feedWindowHydrate(carte);
+        _lierCartesFil(carte);
+        activer("button[data-cmtcount]");
+        let remonte = 0;
+        carte.addEventListener("click", () => { remonte++; });
+        activer("button[aria-label='Partager'] svg");
+        return { attributs, appels, reponse, deploiement, horsEcran, remonte };
+      } finally { Object.assign(window, originaux); }
+    }, { nom, id });
+    expect(r).toEqual({ attributs: 0, reponse: false, deploiement: true, horsEcran: true, remonte: 0, appels: [
+      ["openPassionExplorer", "musique"], ["_contexteDepuisPublication", id], ["openUserProfile", "a1", "me"],
+      ["replyToComment", id, "c'1", nom], ["openUserProfile", "a'2", "seed"], ["openPost", id],
+      ["ouvrirMediaFilPleinEcran", "post-media-porte", id, "openFeedPost"], ["openFeedPost", id],
+      ["openComments", id], ["sharePost", id],
+    ] });
+  });
+
+  test("Lire la suite reste actif après la résolution d’une mention dans le fil", async ({ page }) => {
+    await boot(page);
+    await seedFeed(page, true);
+    const r = await page.evaluate(async () => {
+      const texte = "Bravo @Inès Martin ! " + "Texte ".repeat(50) + "Fin";
+      const compte = { id: "33333333-3333-4333-8333-333333333333", username: "Inès Martin" };
+      state.userPosts = [{ ...state.userPosts[0], text: texte }];
+      window._feedDomSig = null;
+      renderFeed();
+      const corps = document.querySelector("#feedList .post .post-body");
+      const suite = corps.querySelector(".post-lire-suite");
+      const avant = corps.querySelector(".post-mention") === null;
+      suite.focus();
+      const client = supa, actif = window._supaReal;
+      try {
+        window._supaReal = true;
+        supa = { from: table => ({
+          select() { return this; }, or() { return this; },
+          limit() { return Promise.resolve({ data: table === "profiles" ? [compte] : [], error: null }); },
+        }) };
+        await PassioMentions._resoudre();
+      } finally { supa = client; window._supaReal = actif; }
+      const apres = corps.querySelector(".post-mention")?.dataset.mention;
+      const bouton = corps.querySelector(".post-lire-suite");
+      const focus = document.activeElement === bouton;
+      bouton.click();
+      return { avant, apres, focus, deplié: corps.textContent === texte && document.activeElement === corps };
+    });
+    expect(r).toEqual({ avant: true, apres: "33333333-3333-4333-8333-333333333333", focus: true, deplié: true });
   });
 
   test("ON : quatre intentions accessibles, aucune cochée, aucun hard filter", async ({ page }) => {

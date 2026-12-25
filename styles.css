@@ -9031,7 +9031,7 @@ body.ctx-locked #appMain { overflow: hidden; }
 }
 :root.passio-ui-4a2 .event-card[data-v4a2] > .post-actions > .post-action[onclick*="showEmojiPickerForEvent"],
 :root.passio-ui-4a2 .event-card[data-v4a2] > .post-actions > .event-react-chip-holder { display: none !important; }
-:root.passio-ui-4a2 .event-card[data-v4a2] > .post-actions > .post-action[onclick*="shareEvent"] { margin-left: auto; }
+:root.passio-ui-4a2 .event-card[data-v4a2] > .post-actions > .post-action[data-irl-action="partager"] { margin-left: auto; }
 
 /* Le barré historique de l'activité annulée vit sur `.event-title`, que le lot
    ne montre plus : il est reporté sur le titre du bloc. */
@@ -11116,7 +11116,7 @@ html:not(.passio-first-run) .fr-only { display: none !important; }
    même exigence que pour le <meta viewport>, qui garde `user-scalable`.
    ═══════════════════════════════════════════════════════════════════════════ */
 button, a, label, select, summary,
-[role="button"], [onclick] {
+[role="button"], [onclick], [data-carte-clic], [data-irl-action] {
   touch-action: manipulation;
 }
 

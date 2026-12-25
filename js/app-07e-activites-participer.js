@@ -817,9 +817,10 @@ function _patchEventCardJoin(id) {
   if (!footer) { renderIRL(); return; }
   footer.innerHTML = `<div class="attendees">${atts.slice(0, 4).map(aid => {
       const u = userById(aid) || { avatar: "#64748b", profileEmoji: "?" };
-      return `<div class="avatar sm" style="background:${avatarBg(u)};cursor:pointer;" onclick="event.stopPropagation();openUserProfile('${escapeJsArg(aid)}')">${avatarInner(u)}</div>`;
+      return `<div class="avatar sm" style="background:${avatarBg(u)};cursor:pointer;" role="button" tabindex="0" data-irl-action="profil" data-irl-profil="${escapeHtml(aid)}">${avatarInner(u)}</div>`;
     }).join("")}<span class="pill" style="margin-left:6px;padding:3px 8px;">${nbVenants} inscrit${nbVenants > 1 ? "s" : ""}${maybeCount ? " · " + maybeCount + " peut-être" : ""}</span></div>
-    <button class="btn small ${myState ? "ghost" : "primary"}" onclick="event.stopPropagation();openEventRsvpSheet('${escapeJsArg(id)}')">${myState ? RSVP_LABELS[myState].short : full ? "Liste d'attente" : "+ Rejoindre"}</button>`;
+    <button class="btn small ${myState ? "ghost" : "primary"}" data-irl-action="participer">${myState ? RSVP_LABELS[myState].short : full ? "Liste d'attente" : "+ Rejoindre"}</button>`;
+  _lierActionsListeIrl(footer);
 }
 
 // Le <select> à 10 options a été remplacé par le curseur `#irlDistanceRange`

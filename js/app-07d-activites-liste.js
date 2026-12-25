@@ -907,6 +907,43 @@ function setIrlPastMode(past) {
   renderIRL();
 }
 
+// Chaque écouteur reste sur son nœud. Un clic sur la barre sociale, le pied
+// ou un aperçu s'arrête au même endroit qu'avant, même après un rendu partiel.
+// Le délégué clavier commun (app-08e) active les commandes non natives portant
+// role="button" et tabindex="0". Un second keydown ouvrirait la fiche deux fois.
+function _lierActionsListeIrl(racine) {
+  racine.querySelectorAll("[data-irl-action]").forEach(function (el) {
+    el.addEventListener("click", _clicActionListeIrl);
+  });
+}
+
+function _clicActionListeIrl(event) {
+  const el = event.currentTarget;
+  const action = el.dataset.irlAction;
+  switch (action) {
+    case "avenir": setIrlPastMode(false); return;
+    case "effacer": clearAllIrlFilters(); return;
+    case "creer": openCreateEvent(); return;
+    case "creer-passion": openCreateEvent(null, el.dataset.passion); return;
+    case "suite": _showMoreIrlEvents(); return;
+  }
+  const carte = el.closest(".event-card[data-evid]");
+  if (!carte) return;
+  const id = carte.dataset.evid;
+  if (action !== "fiche") event.stopPropagation();
+  switch (action) {
+    case "fiche":
+    case "revoir": openEventDetails(id); break;
+    case "profil": openUserProfile(el.dataset.irlProfil); break;
+    case "participer": openEventRsvpSheet(id); break;
+    case "commenter": openCommentSheet(id, el.dataset.irlTitre); break;
+    case "partager": shareEvent(id); break;
+    case "apercu": event.preventDefault(); toggleEventComments(id); break;
+    case "developper": event.preventDefault(); toggleEventCommentsExpand(id); break;
+    case "zone": break; // Un clic entre les commandes ne doit pas ouvrir la fiche.
+  }
+}
+
 // État vide : le message dépend de la RAISON du vide (filtres vs. vraiment aucun
 // événement), sinon on invite à « créer le premier » alors qu'il y en a 35.
 function _irlEmptyStateHtml() {
@@ -914,14 +951,14 @@ function _irlEmptyStateHtml() {
   if (irlShowPast) {
     return '<div class="empty"><div class="empty-icon">🕰</div><div class="empty-title">Aucune activité passée</div>'
       + '<div class="empty-text">Tes souvenirs IRL apparaîtront ici après ta première activité.</div>'
-      + '<button class="btn primary" style="margin-top:10px;" onclick="setIrlPastMode(false)">Voir les activités à venir</button></div>';
+      + '<button class="btn primary" style="margin-top:10px;" data-irl-action="avenir">Voir les activités à venir</button></div>';
   }
   // LOT-19 (IRL-C12) : une RECHERCHE sans résultat n'accuse pas des filtres
   // qu'on n'a pas posés.
   if (irlSearchQuery && _irlActiveFilterCount() === 0) {
     return '<div class="empty"><div class="empty-icon">🔍</div><div class="empty-title">Aucune activité pour « ' + escapeHtml(String(irlSearchQuery)) + ' »</div>'
       + '<div class="empty-text">Essaie un autre mot, ou une passion voisine.</div>'
-      + '<button class="btn primary" style="margin-top:10px;" onclick="clearAllIrlFilters()">Effacer la recherche</button></div>';
+      + '<button class="btn primary" style="margin-top:10px;" data-irl-action="effacer">Effacer la recherche</button></div>';
   }
   if (filtered) {
     const pid = irlPassionFilters.size === 1 && [...irlPassionFilters][0];
@@ -931,17 +968,17 @@ function _irlEmptyStateHtml() {
       return `<div class="empty"><div class="empty-icon">🗓</div>
         <div class="empty-title">Aucune sortie${nom ? " " + nom : ""} avec ces filtres</div>
         <div class="irl-empty-actions">
-          <button type="button" class="btn primary" data-passion="${escapeHtml(pid)}" onclick="openCreateEvent(null,this.dataset.passion)">Proposer une sortie${nom ? " " + nom : ""}</button>
-          <button type="button" class="btn ghost" onclick="clearAllIrlFilters()">Tout afficher</button>
+          <button type="button" class="btn primary" data-passion="${escapeHtml(pid)}" data-irl-action="creer-passion">Proposer une sortie${nom ? " " + nom : ""}</button>
+          <button type="button" class="btn ghost" data-irl-action="effacer">Tout afficher</button>
         </div></div>`;
     }
     return '<div class="empty"><div class="empty-icon">🔍</div><div class="empty-title">Rien avec ces filtres</div>'
       + '<div class="empty-text">Élargis la zone, la date ou la passion pour voir plus d\'activités.</div>'
-      + '<button class="btn primary" style="margin-top:10px;" onclick="clearAllIrlFilters()">✕ Tout afficher</button></div>';
+      + '<button class="btn primary" style="margin-top:10px;" data-irl-action="effacer">✕ Tout afficher</button></div>';
   }
   return '<div class="empty"><div class="empty-icon">🗓</div><div class="empty-title">Aucune activité</div>'
     + '<div class="empty-text">Crée le premier et donne rendez-vous.</div>'
-    + '<button class="btn primary" style="margin-top:10px;" onclick="openCreateEvent()">+ Créer</button></div>';
+    + '<button class="btn primary" style="margin-top:10px;" data-irl-action="creer">+ Créer</button></div>';
 }
 
 // Initialise/rafraîchit la carte HORS du chemin de rendu synchrone. Débouncé :
@@ -993,8 +1030,8 @@ function _irlAvisExemples(resultats, catalogue) {
   const now = Date.now();
   const autres = catalogue.some(e => !fr.evenementDemo(e) && !_eventIsCancelled(e) && _irlDansPeriode(e, now));
   const bouton = autres
-    ? '<button type="button" class="btn ghost" onclick="clearAllIrlFilters()">Voir les autres sorties</button>'
-    : '<button type="button" class="btn ghost" onclick="openCreateEvent()">Proposer une sortie</button>';
+    ? '<button type="button" class="btn ghost" data-irl-action="effacer">Voir les autres sorties</button>'
+    : '<button type="button" class="btn ghost" data-irl-action="creer">Proposer une sortie</button>';
   return '<div class="irl-avis-exemples" id="irlAvisExemples"><p>Les sorties affichées ici sont des exemples.</p>' + bouton + '</div>';
 }
 
@@ -1005,7 +1042,10 @@ function actualiserAvisSortiesExemples() {
   if (!liste || liste.querySelector("#irlAvisExemples") || !liste.querySelector(".event-card")) return;
   const catalogue = allEvents();
   const avis = _irlAvisExemples(_filterIrlEvents(catalogue), catalogue);
-  if (avis) liste.insertAdjacentHTML("afterbegin", avis);
+  if (avis) {
+    liste.insertAdjacentHTML("afterbegin", avis);
+    _lierActionsListeIrl(liste.querySelector("#irlAvisExemples"));
+  }
 }
 
 function renderIRL() {
@@ -1087,6 +1127,7 @@ function renderIRL() {
   const list = $("#eventList");
   if (filtered.length === 0) {
     list.innerHTML = _irlEmptyStateHtml();
+    _lierActionsListeIrl(list);
     if (typeof avisLectureSortiesEchec === "function") avisLectureSortiesEchec();
     return;
   }
@@ -1117,7 +1158,7 @@ function renderIRL() {
     const atts = (e.attendees || []).slice(0, 4);
     const attAvatars = atts.map(aid => {
       const u = userById(aid) || { avatar: "#64748b", profileEmoji: "?" };
-      return `<div class="avatar sm" style="background:${avatarBg(u)};cursor:pointer;" onclick="event.stopPropagation();openUserProfile('${escapeJsArg(aid)}')">${avatarInner(u)}</div>`;
+      return `<div class="avatar sm" style="background:${avatarBg(u)};cursor:pointer;" role="button" tabindex="0" data-irl-action="profil" data-irl-profil="${escapeHtml(aid)}">${avatarInner(u)}</div>`;
     }).join("");
     const timeStr = _eventTimeLabel(e);
     // ⚠️ Le « · » de séparation est ajouté ICI et NULLE PART AILLEURS (le bug
@@ -1141,15 +1182,13 @@ function renderIRL() {
     const cta = cancelled
       ? `<span class="pill" style="color:#ef4444;border-color:rgba(239,68,68,.4);">Annulé</span>`
       : over
-        ? `<button class="btn small ghost" onclick="event.stopPropagation();openEventDetails('${escapeJsArg(e.id)}')">Revoir</button>`
+        ? `<button class="btn small ghost" data-irl-action="revoir">Revoir</button>`
         : myState
-          ? `<button class="btn small ghost" onclick="event.stopPropagation();openEventRsvpSheet('${escapeJsArg(e.id)}')">${RSVP_LABELS[myState].short}</button>`
-          : `<button class="btn small primary" onclick="event.stopPropagation();openEventRsvpSheet('${escapeJsArg(e.id)}')">${isFull ? "Liste d'attente" : "+ Rejoindre"}</button>`;
+          ? `<button class="btn small ghost" data-irl-action="participer">${RSVP_LABELS[myState].short}</button>`
+          : `<button class="btn small primary" data-irl-action="participer">${isFull ? "Liste d'attente" : "+ Rejoindre"}</button>`;
     return `<div class="event-card${cancelled ? " is-cancelled" : ""}${over ? " is-past" : ""}" role="button" tabindex="0"
       data-evid="${escapeHtml(e.id)}"
-      data-city="${escapeHtml((e.city||'').toLowerCase())}" data-title="${escapeHtml((e.title||'').toLowerCase())}"
-      onclick="openEventDetails('${escapeJsArg(e.id)}')"
-      onkeydown="if(event.target===this&&(event.key==='Enter'||event.key===' ')){event.preventDefault();openEventDetails('${escapeJsArg(e.id)}');}">
+      data-city="${escapeHtml((e.city||'').toLowerCase())}" data-title="${escapeHtml((e.title||'').toLowerCase())}" data-irl-action="fiche">
       ${cancelled ? '<div class="event-card-banner cancelled">Activité annulée par l\'organisateur</div>' : live ? '<div class="event-card-banner live">C\'est maintenant</div>' : ""}
       <div style="display:flex;gap:10px;">
         <div class="event-date-block">
@@ -1170,15 +1209,16 @@ function renderIRL() {
         <div class="attendees">${attAvatars}<span class="pill" style="margin-left:6px;padding:3px 8px;">${attCount} inscrit${attCount > 1 ? "s" : ""}${maybeCount ? " · " + maybeCount + " peut-être" : ""}</span></div>
         ${cta}
       </div>
-      <div class="post-actions" onclick="event.stopPropagation()">
-        <span class="post-action" data-evc="${escapeHtml(e.id)}"${attrsCommentairesPost(_eventCmtBadge(e.id))} onclick="event.stopPropagation();openCommentSheet('${escapeJsArg(e.id)}','${escapeJsArg(String(e.title||'').slice(0,40))}')">${contenuCommentairesPost(_eventCmtBadge(e.id))}</span>
-        <span class="post-action" onclick="event.stopPropagation();shareEvent('${escapeJsArg(e.id)}')" title="Partager" aria-label="Partager">${shareIconSvg(18)}</span>
+      <div class="post-actions" data-irl-action="zone">
+        <span class="post-action" data-evc="${escapeHtml(e.id)}"${attrsCommentairesPost(_eventCmtBadge(e.id))} role="button" tabindex="0" data-irl-action="commenter" data-irl-titre="${escapeHtml(String(e.title||'').slice(0,40))}">${contenuCommentairesPost(_eventCmtBadge(e.id))}</span>
+        <span class="post-action" role="button" tabindex="0" data-irl-action="partager" title="Partager" aria-label="Partager">${shareIconSvg(18)}</span>
       </div>
-      <div class="event-comments-inline" data-evcomments="${escapeHtml(e.id)}" onclick="event.stopPropagation()">${_evCommentsInlineHtml(e.id)}</div>
+      <div class="event-comments-inline" data-evcomments="${escapeHtml(e.id)}" data-irl-action="zone">${_evCommentsInlineHtml(e.id)}</div>
     </div>`;
   }).join("") + (rest > 0
-    ? `<button class="btn ghost block" style="margin-top:10px;" onclick="_showMoreIrlEvents()">Afficher plus (${rest} restant${rest > 1 ? "s" : ""})</button>`
+    ? `<button class="btn ghost block" style="margin-top:10px;" data-irl-action="suite">Afficher plus (${rest} restant${rest > 1 ? "s" : ""})</button>`
     : "");
+  _lierActionsListeIrl(list);
 
   // Compteurs de commentaires + likes/réactions + aperçu commentaires (lots, patch
   // DOM). UNIQUEMENT pour les vrais événements Supabase — sinon les résultats vides
@@ -1278,7 +1318,7 @@ function _evCommentsInlineHtml(eventId) {
   if (!arr.length) return "";
   window._evCommentsHidden = window._evCommentsHidden || {};
   if (window._evCommentsHidden[eventId]) {
-    return '<span class="ev-cmt-toggle" onclick="event.stopPropagation();return toggleEventComments(\'' + escapeJsArg(eventId) + '\');">Afficher les ' + arr.length + ' commentaire' + (arr.length > 1 ? "s" : "") + '</span>';
+    return '<span class="ev-cmt-toggle" role="button" tabindex="0" data-irl-action="apercu">Afficher les ' + arr.length + ' commentaire' + (arr.length > 1 ? "s" : "") + '</span>';
   }
   var sorted = arr.slice().sort(function(a, b){ return (b.at || b.createdAt || 0) - (a.at || a.createdAt || 0); });
   window._evCommentsExpanded = window._evCommentsExpanded || {};
@@ -1291,15 +1331,18 @@ function _evCommentsInlineHtml(eventId) {
   }).join("");
   var links = "";
   if (arr.length > 2) {
-    links += '<span class="ev-cmt-toggle" onclick="event.stopPropagation();return toggleEventCommentsExpand(\'' + escapeJsArg(eventId) + '\');">'
+    links += '<span class="ev-cmt-toggle" role="button" tabindex="0" data-irl-action="developper">'
       + (expanded ? "▲ Réduire" : ("▼ Voir les " + arr.length + " commentaires")) + '</span>';
   }
-  links += '<span class="ev-cmt-toggle" style="margin-left:10px;" onclick="event.stopPropagation();return toggleEventComments(\'' + escapeJsArg(eventId) + '\');">Masquer</span>';
+  links += '<span class="ev-cmt-toggle" style="margin-left:10px;" role="button" tabindex="0" data-irl-action="apercu">Masquer</span>';
   return items + '<div style="margin-top:2px;">' + links + '</div>';
 }
 function _patchEventCommentsInline(eventId) {
-  var holder = document.querySelector('[data-evcomments="' + eventId + '"]');
-  if (holder) holder.innerHTML = _evCommentsInlineHtml(eventId);
+  var holder = document.querySelector('[data-evcomments="' + CSS.escape(String(eventId)) + '"]');
+  if (holder) {
+    holder.innerHTML = _evCommentsInlineHtml(eventId);
+    _lierActionsListeIrl(holder);
+  }
 }
 function toggleEventComments(eventId) {
   window._evCommentsHidden = window._evCommentsHidden || {};

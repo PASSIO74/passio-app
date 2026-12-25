@@ -148,7 +148,7 @@ test.describe("UI-4A2 — carte d'activité V2", () => {
 
     await expect(carte.locator(".post-actions [data-evlike], .post-actions [data-evchipholder]")).toHaveCount(0);
     const cmt = carte.locator(`.post-actions [data-evc="${id}"]`);
-    const partage = carte.locator('.post-actions .post-action[onclick*="shareEvent"]');
+    const partage = carte.locator('.post-actions .post-action[data-irl-action="partager"]');
     for (const b of [cmt, partage]) {
       await expect(b).toBeVisible();
       const boite = await b.boundingBox();
@@ -171,6 +171,63 @@ test.describe("UI-4A2 — carte d'activité V2", () => {
     // Partager : la feuille de partage s'ouvre.
     await partage.click();
     await expect(page.locator("#_shareEvOutBtn")).toBeVisible();
+  });
+
+  test("liste sans attributs de script, clavier et propagation après mises à jour", async ({ page }) => {
+    await boot(page, { killLocal: "passio_ui_4a2" });
+    await ouvrirIrl(page);
+    const resultat = await page.evaluate(() => {
+      const liste = document.getElementById("eventList");
+      const id = liste.querySelector(".event-card").dataset.evid;
+      const titre = "Sortie d'été & \"amis\" <ici> — un titre qui dépasse quarante caractères";
+      const profil = "membre d'essai & \"invité\"";
+      const activite = state.seed.events.find((e) => e.id === id);
+      activite.title = titre;
+      activite.attendees = [profil];
+      window._eventCommentsCache[id] = [1, 2, 3].map(at => ({ at, author: "Essai", text: "Texte <b>ordinaire</b>" }));
+      const actions = [];
+      window.openEventDetails = (ref) => actions.push(["fiche", ref]);
+      window.openEventRsvpSheet = (ref) => actions.push(["réponse", ref]);
+      window.openUserProfile = (ref) => actions.push(["profil", ref]);
+      window.openCommentSheet = (ref, nom) => actions.push(["commenter", ref, nom]);
+      window.shareEvent = (ref) => actions.push(["partager", ref]);
+      renderIRL();
+      const carte = liste.querySelector('.event-card[data-evid="' + CSS.escape(id) + '"]');
+      const clic = (sel) => carte.querySelector(sel).dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      const clavier = (el, touche) => {
+        el.focus();
+        if (document.activeElement !== el) throw new Error("Commande inaccessible au clavier");
+        el.dispatchEvent(new KeyboardEvent("keydown", { key: touche, bubbles: true, cancelable: true }));
+      };
+      const attributs = () => [...liste.querySelectorAll("*")].flatMap(el => el.getAttributeNames().filter(n => /^on/i.test(n)));
+      const avant = attributs();
+      clavier(carte, "Enter");
+      clavier(carte, " ");
+      clavier(carte.querySelector(".attendees .avatar"), "Enter");
+      clic(".post-actions");
+      clic(".post-actions [data-evc] svg");
+      clavier(carte.querySelector('[aria-label="Partager"]'), " ");
+      clic(".event-comments-inline .ev-cmt-preview");
+      const apercus = () => carte.querySelectorAll(".ev-cmt-preview").length;
+      const etapes = [apercus()];
+      clic('.ev-cmt-toggle[data-irl-action="developper"]');
+      etapes.push(apercus());
+      clic('.ev-cmt-toggle[data-irl-action="apercu"]');
+      etapes.push(apercus());
+      clavier(carte.querySelector(".ev-cmt-toggle"), "Enter");
+      etapes.push(apercus());
+      _patchEventCardJoin(id);
+      clic(".event-footer button");
+      return { id, titre, profil, avant, apres: attributs(), actions, etapes };
+    });
+    const { id, titre, profil } = resultat;
+    expect(resultat.avant).toEqual([]);
+    expect(resultat.apres).toEqual([]);
+    expect(resultat.etapes).toEqual([2, 3, 0, 3]);
+    expect(resultat.actions).toEqual([
+      ["fiche", id], ["fiche", id], ["profil", profil],
+      ["commenter", id, titre.slice(0, 40)], ["partager", id], ["réponse", id],
+    ]);
   });
 
   test("la carte porte les six informations de décision", async ({ page }) => {

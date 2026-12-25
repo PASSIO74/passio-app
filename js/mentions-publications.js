@@ -394,7 +394,15 @@
         temoin.innerHTML = html;
         if (suite) { temoin.appendChild(document.createTextNode(" ")); temoin.appendChild(suite.cloneNode(true)); }
         if (temoin.innerHTML === corps.innerHTML) return;
-        corps.innerHTML = temoin.innerHTML;
+        // Dans le fil, conserver le bouton en place : le clone perdrait son
+        // écouteur de clic et le clavier perdrait le focus pendant la réponse.
+        if (suite && suite === corps.lastChild && suite.hasAttribute("data-carte-clic")) {
+          temoin.lastChild.remove();
+          while (suite.previousSibling) suite.previousSibling.remove();
+          suite.before(...temoin.childNodes);
+        } else {
+          corps.innerHTML = temoin.innerHTML;
+        }
       });
       // Le lot UI-3B ré-enveloppe la ligne 📍 d'un souvenir (texte repeint sur place).
       if (window.PassioUIV3) { window.PassioUIV3.decorateFeed(); window.PassioUIV3.decorateOpenPost(); }
