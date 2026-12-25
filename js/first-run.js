@@ -899,26 +899,50 @@
     // le défaut même des essais du 2026-10-23 (« il manque sur la première page
     // la possibilité de créer un compte »). Un lien et non un bouton : la carte
     // reste à une seule action principale.
+    // ⚠️ AUCUN `onclick` DANS CE BALISAGE (2026-12-25, compatibilité CSP) : une
+    // politique qui interdit les gestionnaires intégrés bloquait les clics de la
+    // carte. Les actions sont branchées par `brancherBienvenue`, sur la carte
+    // créée, juste avant son insertion (cf. `poserBienvenue`).
     return ''
       + '<section class="fr-welcome" id="frWelcome" role="region" aria-labelledby="frWelcomeTitle">'
-      +   (dejaChoisi ? '<button type="button" class="fr-welcome-close" onclick="PassioFirstRun.fermerBienvenue()" aria-label="Fermer la carte de bienvenue">×</button>' : '')
+      +   (dejaChoisi ? '<button type="button" class="fr-welcome-close" aria-label="Fermer la carte de bienvenue">×</button>' : '')
       +   '<div class="fr-welcome-title" id="frWelcomeTitle">' + escapeHtml(titre) + '</div>'
       +   '<div class="fr-welcome-text">' + escapeHtml(texte) + '</div>'
       +   '<div class="fr-welcome-actions">'
       +     (dejaChoisi
-            ? '<button type="button" class="btn primary fr-welcome-cta" onclick="PassioFirstRun.allerInscription(\'bienvenue\')">Créer mon compte</button>'
-            : '<button type="button" class="btn primary fr-welcome-cta" onclick="PassioFirstRun.ouvrirPersonnalisation(\'bienvenue\')">Choisir mes passions</button>')
+            ? '<button type="button" class="btn primary fr-welcome-cta">Créer mon compte</button>'
+            : '<button type="button" class="btn primary fr-welcome-cta">Choisir mes passions</button>')
       +   '</div>'
       +   '<div class="fr-welcome-liens">'
-      +     (dejaChoisi ? '' : '<button type="button" class="fr-welcome-lien fr-welcome-parcourir" onclick="PassioFirstRun.fermerBienvenue(\'lecture\')">Parcourir le fil</button>')
+      +     (dejaChoisi ? '' : '<button type="button" class="fr-welcome-lien fr-welcome-parcourir">Parcourir le fil</button>')
       +     (dejaChoisi
-            ? '<button type="button" class="fr-welcome-lien fr-welcome-passions" onclick="PassioFirstRun.ouvrirPersonnalisation(\'bienvenue\')">Modifier mes passions</button>'
-            : '<button type="button" class="fr-welcome-lien fr-welcome-signup" onclick="PassioFirstRun.allerInscription(\'bienvenue\')">Créer un compte</button>')
-      +     '<button type="button" class="fr-welcome-lien fr-welcome-signin" onclick="PassioFirstRun.allerConnexion(\'deja_compte\')">'
+            ? '<button type="button" class="fr-welcome-lien fr-welcome-passions">Modifier mes passions</button>'
+            : '<button type="button" class="fr-welcome-lien fr-welcome-signup">Créer un compte</button>')
+      +     '<button type="button" class="fr-welcome-lien fr-welcome-signin">'
       +       (dejaChoisi ? 'Me connecter' : 'J\'ai déjà un compte')
       +     '</button>'
       +   '</div>'
       + '</section>';
+  }
+
+  // Branche les actions de la carte FRAÎCHEMENT créée, une seule fois, avant
+  // son insertion. Sélecteurs FIXES, gestes et arguments identiques à ceux des
+  // anciens `onclick` : l'appel passe par `window.PassioFirstRun` au moment du
+  // clic, comme le faisait l'attribut, et ne transmet jamais l'événement
+  // (`fermerBienvenue()` sans argument ≠ `fermerBienvenue(event)`).
+  function brancherBienvenue(carte, dejaChoisi) {
+    function sur(selecteur, action) {
+      var b = carte.querySelector(selecteur);
+      if (b) b.addEventListener("click", function () { action(window.PassioFirstRun); });
+    }
+    sur(".fr-welcome-close", function (fr) { fr.fermerBienvenue(); });
+    sur(".fr-welcome-cta", dejaChoisi
+      ? function (fr) { fr.allerInscription("bienvenue"); }
+      : function (fr) { fr.ouvrirPersonnalisation("bienvenue"); });
+    sur(".fr-welcome-parcourir", function (fr) { fr.fermerBienvenue("lecture"); });
+    sur(".fr-welcome-passions", function (fr) { fr.ouvrirPersonnalisation("bienvenue"); });
+    sur(".fr-welcome-signup", function (fr) { fr.allerInscription("bienvenue"); });
+    sur(".fr-welcome-signin", function (fr) { fr.allerConnexion("deja_compte"); });
   }
 
   function poserBienvenue() {
@@ -934,6 +958,8 @@
     var hote = document.createElement("div");
     hote.innerHTML = carteBienvenueHTML();
     var carte = hote.firstChild;
+    // Même source que `carteBienvenueHTML`, lue dans le même tour synchrone.
+    brancherBienvenue(carte, p.passions.length > 0);
     premierBloc.parentNode.insertBefore(carte, premierBloc);
     if (p.bienvenue !== "vue") { p.bienvenue = "vue"; sauverPrefs(); }
     // Entonnoir d'inscription (2026-12-01) : la carte est la première marche
