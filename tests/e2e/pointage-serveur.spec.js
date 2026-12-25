@@ -205,14 +205,16 @@ test.describe("IRL-12 — pointage tenu par le serveur", () => {
   });
 
   // ── L'accueil en direct (2026-12-25) ──
-  const VERTE = { user_id: "u1", nom: "Inès V", etat: "ok", motif: "arrivee", complet: false, le: "2026-12-25T10:00:00Z" };
-  const ROUGE = { user_id: "u2", nom: "<img src=x onerror=window.__xss=1>", etat: "refuse", motif: "non_inscrit", complet: true, le: "2026-12-25T10:00:05Z" };
+  // Heures relatives : un passage n'est annoncé que s'il suit l'ouverture (heure du serveur).
+  const heure = (s) => new Date(Date.now() + s * 1000).toISOString();
+  const VERTE = { user_id: "u1", nom: "Inès V", etat: "ok", motif: "arrivee", complet: false, le: heure(60) };
+  const ROUGE = { user_id: "u2", nom: "<img src=x onerror=window.__xss=1>", etat: "refuse", motif: "non_inscrit", complet: true, le: heure(65) };
   async function accueil(page, depart) {
     await banc(page);
     await page.evaluate((depart) => {
       const delai = delaiDeleste; delaiDeleste = (ms) => ms === ACCUEIL_DIRECT_MS ? 60 : delai(ms);
       window.__accueil = { sur_place: depart.length, passages: depart }; window.__lectures = 0;
-      supaAccueilDirect = async () => { window.__lectures++; return window.__accueil; };
+      supaAccueilDirect = async () => { window.__lectures++; return window.__accueil && typeof window.__accueil === "object" ? { maintenant: new Date().toISOString(), ...window.__accueil } : window.__accueil; };
       openEventCheckinQr("ev_r");
     }, depart);
   }
@@ -232,7 +234,7 @@ test.describe("IRL-12 — pointage tenu par le serveur", () => {
     // Le nom vient d'un autre compte : du texte, jamais du balisage.
     expect(await page.evaluate(() => window.__xss)).toBeUndefined();
     await page.evaluate((l) => { window.__accueil = { sur_place: 2, passages: l }; },
-      [{ user_id: "u3", nom: "Hugo", etat: "a_valider", motif: "arrivee", complet: false, le: "2026-12-25T10:00:09Z" }, ROUGE, VERTE]);
+      [{ user_id: "u3", nom: "Hugo", etat: "a_valider", motif: "arrivee", complet: false, le: heure(69) }, ROUGE, VERTE]);
     await expect(page.locator(".accueil-verdict.a_valider")).toContainText("Demande pas encore validée");
     // Le verdict ne couvre jamais le QR : la personne suivante scanne pendant ce temps.
     const [v, q] = await Promise.all([page.locator("#accueilDirect").boundingBox(), page.locator(".checkin-qr-frame").boundingBox()]);
@@ -240,8 +242,12 @@ test.describe("IRL-12 — pointage tenu par le serveur", () => {
   });
 
   test("⑦ les passages d'avant l'ouverture sont listés sans être annoncés ; fermer arrête la lecture", async ({ page }) => {
-    await accueil(page, [VERTE]);
+    await accueil(page, [{ ...VERTE, le: heure(-600) }]);
     await expect(page.locator(".accueil-passage.ok")).toHaveCount(1);
+    await expect(page.locator(".accueil-verdict")).toHaveCount(0);
+    // Un vieux passage qui remonte dans la liste (un autre a disparu) ne sonne pas non plus.
+    await page.evaluate((p) => { window.__accueil = { sur_place: 1, passages: [p] }; }, { ...VERTE, user_id: "u9", nom: "Ancienne", le: heure(-900) });
+    await expect(page.locator(".accueil-passage")).toContainText("Ancienne");
     await expect(page.locator(".accueil-verdict")).toHaveCount(0);
     await page.evaluate(() => closeModal());
     await expect.poll(() => page.evaluate(() => _accueilDirect)).toBeNull();
@@ -253,8 +259,13 @@ test.describe("IRL-12 — pointage tenu par le serveur", () => {
   test("⑧ connexion perdue : l'écran le dit ; base sans la fonction : l'écran d'avant", async ({ page }) => {
     await accueil(page, []);
     await expect(page.locator("#accueilDirect")).toContainText("en attente");
-    await page.evaluate(() => { window.__accueil = null; });
-    await expect(page.locator("#accueilDirect")).toContainText("Connexion perdue");
+    // Une lecture qui PEND, pas seulement une lecture refusée.
+    await page.evaluate(() => {
+      ACCUEIL_LECTURE_MAX_MS = 100; ACCUEIL_COUPE_MS = 200;
+      window.__lire = supaAccueilDirect; supaAccueilDirect = () => new Promise(() => {});
+    });
+    await expect(page.locator("#accueilDirect")).toContainText("Connexion perdue", { timeout: 9000 });
+    await page.evaluate(() => { supaAccueilDirect = window.__lire; });
     await page.evaluate(() => { window.__accueil = { sur_place: 0, passages: [] }; });
     await expect(page.locator("#accueilDirect")).toContainText("en attente");
     await page.evaluate(() => { window.__accueil = "indisponible"; });
@@ -270,6 +281,52 @@ test.describe("IRL-12 — pointage tenu par le serveur", () => {
       location.hash = "#irl-checkin-ev_prive-K7PQ2M";
     });
     await expect.poll(() => page.evaluate(() => window.__rpc)).toEqual(["K7PQ2M"]);
+    await expect.poll(() => page.evaluate(() => window.__toasts.join())).toContain("pas inscrit");
+    expect(await page.evaluate(() => location.hash)).toBe("#irl");
+  });
+
+  test("⑩ un scan pendant que les premières lectures échouent est annoncé au retour", async ({ page }) => {
+    await banc(page);
+    await page.evaluate(() => {
+      const delai = delaiDeleste; delaiDeleste = (ms) => ms === ACCUEIL_DIRECT_MS ? 60 : delai(ms);
+      window.__accueil = null; supaAccueilDirect = async () => window.__accueil;
+      openEventCheckinQr("ev_r");
+    });
+    await page.waitForTimeout(500);
+    await page.evaluate((p) => {
+      const t = new Date().toISOString();
+      window.__accueil = { maintenant: t, sur_place: 0, passages: [{ ...p, le: t }] };
+    }, ROUGE);
+    await expect(page.locator(".accueil-verdict.refuse")).toContainText("Pas inscrit·e");
+  });
+
+  test("⑪ déjà pointé sur l'appareil : le serveur juge quand même, et un retrait est dit", async ({ page }) => {
+    await banc(page);
+    const scan = (v) => page.evaluate(async (v) => {
+      window.__verdict = v; window.__toasts = [];
+      await _pointerParCodeServeur(_findCanonicalEvent("ev_r"), "K7PQ2M");
+      return window.__toasts.join();
+    }, v);
+    await scan("ok");
+    expect(await scan("deja_pointe")).toContain("déjà pointé");
+    expect(await page.evaluate(() => window.__rpc.length)).toBe(2);
+    expect(await scan("erreur")).toContain("déjà pointé");
+    expect(await scan("non_inscrit")).toContain("Inscris-toi");
+    expect(await pointe(page, "ev_r")).toBe(false);
+  });
+
+  test("⑫ activité privée après le consentement : rien ne part sans un geste", async ({ page }) => {
+    await banc(page);
+    await page.evaluate(() => {
+      supaLoadEvents = async () => []; window.__verdict = "non_inscrit"; window.__toasts = [];
+      openModal('<input type="checkbox" id="caseEssai">');
+      _qrConsentement = { id: "ev_prive", code: "K7PQ2M", uid: MY_UID, etat: state };
+      reprendreQrApresConsentement(document.getElementById("caseEssai"));
+    });
+    const b = page.locator("#confirmerScanSansFiche");
+    await expect(b).toBeVisible();
+    expect(await page.evaluate(() => window.__rpc.length)).toBe(0);
+    await b.click();
     await expect.poll(() => page.evaluate(() => window.__toasts.join())).toContain("pas inscrit");
   });
 });

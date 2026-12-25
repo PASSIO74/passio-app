@@ -562,7 +562,7 @@ que « N sur place », relu toutes les 12 s ; un REFUS ne se voyait que sur le t
   attente, « plus de place », hors horaires ; orange ! entré·e par le code alors que sa demande n'est pas validée (la
   règle « le code remis sur place est la preuve » n'a pas changé : l'organisation le voit et tranche).
 - Lecture toutes les 2 s (`ACCUEIL_DIRECT_MS`, délestable), fenêtre ouverte et page visible seulement ; l'écran reste
-  allumé ; trois échecs de suite → « Connexion perdue » (un écran figé ne vaut pas « personne n'a scanné »).
+  allumé ; 8 s sans lecture réussie → « Connexion perdue » (un écran figé ne vaut pas « personne n'a scanné »).
 - Base : `migration_accueil_en_direct_2026-12-25.sql`. `accueil_direct` (organisation seule) lit les arrivées et le
   dernier refus par personne, noté dans `pointage_essais` APRÈS le bon code, effacé sous 24 h. Sans la migration :
   l'écran d'avant.
@@ -571,4 +571,7 @@ que « N sur place », relu toutes les 12 s ; un REFUS ne se voyait que sur le t
 - ⚠️ Limite : une personne SANS compte (ou déconnectée) ne laisse rien à l'accueil, son téléphone lui demande de se
   connecter. Ne pas ouvrir `pointer_par_code` à `anon` pour cela sans plafond ni revue.
 
-Verrous : ⑥ à ⑨ de `tests/e2e/pointage-serveur.spec.js`, `tests/sql/migration-accueil-en-direct.test.sh` (17).
+- Un passage n'est ANNONCÉ que s'il est nouveau ET récent à l'heure du serveur (`maintenant`) : ni l'historique à
+  l'ouverture, ni un vieux passage qui remonte dans les 30. Le 11e essai en 10 min et un code faux n'affichent rien.
+
+Verrous : ⑥ à ⑫ de `tests/e2e/pointage-serveur.spec.js`, `tests/sql/migration-accueil-en-direct.test.sh` (20).

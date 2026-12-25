@@ -157,6 +157,7 @@ begin
        order by x.le desc, x.user_id limit 30
     )
     select jsonb_build_object(
+      'maintenant', clock_timestamp(),
       'sur_place', (select count(*) from arrivees),
       'passages', coalesce((select jsonb_agg(jsonb_build_object(
           'user_id', d.user_id, 'nom', d.username, 'etat', d.etat, 'motif', d.motif, 'complet', d.complet, 'le', d.le)

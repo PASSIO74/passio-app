@@ -134,6 +134,14 @@ Q "update public.event_attendees set rsvp='going' where event_id='soir' and user
 Q "insert into rencontres_prive.accords values ('soir','$CHLOE')" >/dev/null
 verifier "refusée puis acceptée : le rouge laisse place au vert" "ok|Chloé A|ok|arrivee|false" "$(POINTE "$CHLOE" soir)|$(VU "$CHLOE" soir)"
 
+Q "insert into public.event_attendees values ('demain','$MARC','maybe')" >/dev/null
+Q "update public.events set date_at = now() at time zone 'UTC' where id='demain'" >/dev/null
+verifier "« peut-être » : pointé, devient inscrit" "ok|going" "$(POINTE "$MARC" demain)|$(Q "select rsvp from public.event_attendees where event_id='demain' and user_id='$MARC'")"
+Q "update public.events set status='cancelled' where id='demain'" >/dev/null
+verifier "annulée : rouge" "annulee|Tom I|refuse|annulee|false" "$(POINTE "$TOM" demain)|$(VU "$TOM" demain)"
+for _ in 1 2 3 4 5 6 7 8 9; do POINTE "$TOM" demain >/dev/null; done
+verifier "onzième essai : trop_d_essais" "trop_d_essais" "$(POINTE "$TOM" demain)"
+
 echo "④ qui lit"
 verifier "inscrite, inconnu : refusés" "refusé|refusé" "$(ACCUEIL_REFUSE "$INES")|$(ACCUEIL_REFUSE "$TOM")"
 verifier "table fermée au client, fonction fermée à anon" "f|f" "$(Q "select has_table_privilege('authenticated','public.pointage_essais','SELECT')")|$(Q "select has_function_privilege('anon','public.accueil_direct(text)','EXECUTE')")"
