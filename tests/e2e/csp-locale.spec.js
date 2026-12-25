@@ -101,7 +101,7 @@ test("site principal : mesurer localement les scripts et attributs intégrés du
 
   // La migration peut réduire ces deux plafonds jusqu'à zéro.
   expect(mesures.scriptsIntegres).toBeLessThanOrEqual(48);
-  expect(mesures.attributsEvenement).toBeLessThanOrEqual(192);
+  expect(mesures.attributsEvenement).toBeLessThanOrEqual(96);
   await expect.poll(() => page.evaluate(() =>
     window.scriptsIntegresBloques
   )).toBe(mesures.scriptsIntegres);
