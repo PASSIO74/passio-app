@@ -203,4 +203,73 @@ test.describe("IRL-12 — pointage tenu par le serveur", () => {
     expect(await pointe(page, "ev_demo")).toBe(true);
     expect(r.toasts.some((t) => /Arrivée confirmée/.test(t))).toBe(true);
   });
+
+  // ── L'accueil en direct (2026-12-25) ──
+  const VERTE = { user_id: "u1", nom: "Inès V", etat: "ok", motif: "arrivee", complet: false, le: "2026-12-25T10:00:00Z" };
+  const ROUGE = { user_id: "u2", nom: "<img src=x onerror=window.__xss=1>", etat: "refuse", motif: "non_inscrit", complet: true, le: "2026-12-25T10:00:05Z" };
+  async function accueil(page, depart) {
+    await banc(page);
+    await page.evaluate((depart) => {
+      const delai = delaiDeleste; delaiDeleste = (ms) => ms === ACCUEIL_DIRECT_MS ? 60 : delai(ms);
+      window.__accueil = { sur_place: depart.length, passages: depart }; window.__lectures = 0;
+      supaAccueilDirect = async () => { window.__lectures++; return window.__accueil; };
+      openEventCheckinQr("ev_r");
+    }, depart);
+  }
+
+  test("⑥ chaque scan s'affiche à l'accueil : vert validé, rouge non inscrit et complet, orange à valider", async ({ page }) => {
+    await accueil(page, []);
+    await expect(page.locator("#accueilDirect")).toContainText("en attente du prochain scan");
+    await page.evaluate((p) => { window.__accueil = { sur_place: 1, passages: [p] }; }, VERTE);
+    await expect(page.locator(".accueil-verdict.ok")).toContainText("Inès V");
+    await expect(page.locator(".accueil-verdict.ok .accueil-icone")).toHaveText("✓");
+    await expect(page.locator("[data-presence-total='ev_r']")).toHaveText("1 sur place");
+    await page.evaluate((l) => { window.__accueil = { sur_place: 1, passages: l }; }, [ROUGE, VERTE]);
+    await expect(page.locator(".accueil-verdict")).toHaveCount(1);
+    await expect(page.locator(".accueil-verdict.refuse")).toContainText("Pas inscrit·e · plus de place");
+    await expect(page.locator(".accueil-verdict.refuse .accueil-icone")).toHaveText("✕");
+    await expect(page.locator(".accueil-passage")).toHaveCount(2);
+    // Le nom vient d'un autre compte : du texte, jamais du balisage.
+    expect(await page.evaluate(() => window.__xss)).toBeUndefined();
+    await page.evaluate((l) => { window.__accueil = { sur_place: 2, passages: l }; },
+      [{ user_id: "u3", nom: "Hugo", etat: "a_valider", motif: "arrivee", complet: false, le: "2026-12-25T10:00:09Z" }, ROUGE, VERTE]);
+    await expect(page.locator(".accueil-verdict.a_valider")).toContainText("Demande pas encore validée");
+    // Le verdict ne couvre jamais le QR : la personne suivante scanne pendant ce temps.
+    const [v, q] = await Promise.all([page.locator("#accueilDirect").boundingBox(), page.locator(".checkin-qr-frame").boundingBox()]);
+    expect(v.y + v.height).toBeLessThanOrEqual(q.y);
+  });
+
+  test("⑦ les passages d'avant l'ouverture sont listés sans être annoncés ; fermer arrête la lecture", async ({ page }) => {
+    await accueil(page, [VERTE]);
+    await expect(page.locator(".accueil-passage.ok")).toHaveCount(1);
+    await expect(page.locator(".accueil-verdict")).toHaveCount(0);
+    await page.evaluate(() => closeModal());
+    await expect.poll(() => page.evaluate(() => _accueilDirect)).toBeNull();
+    const n = await page.evaluate(() => window.__lectures);
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => window.__lectures)).toBe(n);
+  });
+
+  test("⑧ connexion perdue : l'écran le dit ; base sans la fonction : l'écran d'avant", async ({ page }) => {
+    await accueil(page, []);
+    await expect(page.locator("#accueilDirect")).toContainText("en attente");
+    await page.evaluate(() => { window.__accueil = null; });
+    await expect(page.locator("#accueilDirect")).toContainText("Connexion perdue");
+    await page.evaluate(() => { window.__accueil = { sur_place: 0, passages: [] }; });
+    await expect(page.locator("#accueilDirect")).toContainText("en attente");
+    await page.evaluate(() => { window.__accueil = "indisponible"; });
+    await expect(page.locator("#accueilDirect")).toBeHidden();
+    await expect(page.locator(".checkin-qr-frame svg")).toBeVisible();
+  });
+
+  test("⑨ activité privée, personne non invitée : le scan atteint le serveur et le refus est dit", async ({ page }) => {
+    await banc(page);
+    await page.evaluate(() => {
+      supaLoadEvents = async () => [];
+      window.__verdict = "non_inscrit"; window.__toasts = [];
+      location.hash = "#irl-checkin-ev_prive-K7PQ2M";
+    });
+    await expect.poll(() => page.evaluate(() => window.__rpc)).toEqual(["K7PQ2M"]);
+    await expect.poll(() => page.evaluate(() => window.__toasts.join())).toContain("pas inscrit");
+  });
 });

@@ -24,6 +24,7 @@
 - 📲 BANDEAU « INSTALLER » — un lien partagé, puis UN bouton (2026-12-01)
 - 🧲 LA PAGE D'UNE PASSION SE PARTAGE — `/passion/<id>`, et on y publie (2026-12-12)
 - 📱 INVITER SES CONTACTS DU TÉLÉPHONE — SMS / WhatsApp, rien n'est stocké (2026-12-17)
+- 🚪 L'ACCUEIL PAR QR SE VOIT EN DIRECT — vert, rouge, sur le téléphone qui montre le QR (2026-12-25)
 
 ---
 
@@ -548,3 +549,26 @@ Demande de Benjamin : le lien d'une activité doit ouvrir SA page, même sans l'
 - ⚠️ Une session présente mais pas encore prête n'est pas un visiteur : on lui laisse ~8 s avant de montrer la page.
 
 Verrous : `tests/e2e/invitation-sans-compte.spec.js` (7), ⑨ de `tests/sql/migration-activites-privees.test.sh`.
+
+---
+
+## 🚪 L'ACCUEIL PAR QR SE VOIT EN DIRECT — vert, rouge, sur le téléphone qui montre le QR (2026-12-25)
+
+Demande de Benjamin après les essais du 24/12 (7 arrivées pointées sur 10 au réveillon) : l'organisation ne voyait
+que « N sur place », relu toutes les 12 s ; un REFUS ne se voyait que sur le téléphone qui scannait.
+
+- Fenêtre du QR (`_suivreAccueilDirect`, app-07l) : bandeau AU-DESSUS du QR (jamais dessus : la personne suivante
+  scanne pendant ce temps), puis la liste des passages. Vert ✓ validé·e ou déjà arrivé·e ; rouge ✕ pas inscrit·e, en
+  attente, « plus de place », hors horaires ; orange ! entré·e par le code alors que sa demande n'est pas validée (la
+  règle « le code remis sur place est la preuve » n'a pas changé : l'organisation le voit et tranche).
+- Lecture toutes les 2 s (`ACCUEIL_DIRECT_MS`, délestable), fenêtre ouverte et page visible seulement ; l'écran reste
+  allumé ; trois échecs de suite → « Connexion perdue » (un écran figé ne vaut pas « personne n'a scanné »).
+- Base : `migration_accueil_en_direct_2026-12-25.sql`. `accueil_direct` (organisation seule) lit les arrivées et le
+  dernier refus par personne, noté dans `pointage_essais` APRÈS le bon code, effacé sous 24 h. Sans la migration :
+  l'écran d'avant.
+- Activité PRIVÉE : `supaLoadEvents` ne rend rien à qui n'est pas invité, et son scan n'atteignait jamais la base. Il
+  part maintenant quand même (`_chargerSortieDuPointage`).
+- ⚠️ Limite : une personne SANS compte (ou déconnectée) ne laisse rien à l'accueil, son téléphone lui demande de se
+  connecter. Ne pas ouvrir `pointer_par_code` à `anon` pour cela sans plafond ni revue.
+
+Verrous : ⑥ à ⑨ de `tests/e2e/pointage-serveur.spec.js`, `tests/sql/migration-accueil-en-direct.test.sh` (17).

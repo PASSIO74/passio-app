@@ -15997,3 +15997,29 @@ label.field > span.ev-champ-erreur {
 /* Libellés d'intention (2026-12-24) : seul « Échanger » reste d'un mot ; les trois
    intitulés composés se partagent la largeur et passent sur deux lignes à 320 px. */
 :root.passio-ui-6 #postMoodRow { grid-template-columns: minmax(max-content, .9fr) repeat(3, minmax(0, 1fr)); }
+
+/* Accueil par QR : verdict de chaque scan, en direct (2026-12-25). Couleurs
+   fixes, texte blanc : contraste AA dans les deux thèmes. */
+.accueil-direct { display: grid; gap: 8px; margin-bottom: 12px; }
+.accueil-direct[hidden], .accueil-passages[hidden] { display: none; }
+.accueil-verdict { display: flex; align-items: center; gap: 14px; padding: 14px; border-radius: 14px; color: #fff; text-align: left; }
+.accueil-verdict.ok { background: #15803d; }
+.accueil-verdict.a_valider { background: #b45309; }
+.accueil-verdict.refuse { background: #b91c1c; }
+.accueil-icone { flex: none; display: grid; place-items: center; border-radius: 50%; font-weight: 900; line-height: 1; }
+.accueil-verdict .accueil-icone { width: 56px; height: 56px; font-size: 34px; background: #fff; }
+.accueil-verdict.ok .accueil-icone { color: #15803d; }
+.accueil-verdict.a_valider .accueil-icone { color: #b45309; }
+.accueil-verdict.refuse .accueil-icone { color: #b91c1c; }
+.accueil-textes { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.accueil-verdict strong { font-size: 19px; }
+.accueil-verdict .accueil-textes span { font-size: 15px; }
+.accueil-attente { padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border); font-size: 13px; color: var(--text-dim); text-align: center; }
+.accueil-attente.coupe { background: #b91c1c; border-color: #b91c1c; color: #fff; font-weight: 700; }
+.accueil-passages { margin-top: 14px; border-top: 1px solid var(--border); }
+.accueil-passage { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+.accueil-passage .accueil-icone { width: 26px; height: 26px; font-size: 15px; color: #fff; }
+.accueil-passage.ok .accueil-icone { background: #15803d; }
+.accueil-passage.a_valider .accueil-icone { background: #b45309; }
+.accueil-passage.refuse .accueil-icone { background: #b91c1c; }
+.accueil-passage .accueil-textes span, .accueil-passage time { color: var(--text-dim); font-size: 12px; }
