@@ -639,18 +639,28 @@ const MIME = {
   doc: "application/msword", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   xls: "application/vnd.ms-excel", xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 };
-const TYPES_REPRISE = new Set([...Object.values(MIME), "image/jpg", "video/webm", "audio/webm", "audio/x-m4a", "audio/x-wav", "audio/mp3"]);
+const TYPES_REPRISE = new Set([...Object.values(MIME), "image/jpg", "video/webm", "audio/webm", "audio/x-m4a", "audio/x-wav", "audio/mp3", "application/x-zip-compressed"]);
+// _televerserPieceJointeVers réduit le sous-type à huit caractères. Certains
+// suffixes correspondent à plusieurs types. Une copie préfixe une date de plus.
+const TYPES_TRANSFERES = new Map();
+for (const mime of TYPES_REPRISE) {
+  const suffixe = mime.split("/")[1].replace(/[^a-z0-9]/g, "").slice(0, 8);
+  TYPES_TRANSFERES.set(suffixe, TYPES_TRANSFERES.has(suffixe) ? null : mime);
+}
 function mimeHorsRegistre(cle, entree) {
   // Ne jamais recopier directement une chaîne libre de l'archive dans un en-tête.
   if (entree && Object.hasOwn(entree, "mime_type")) {
     return TYPES_REPRISE.has(entree.mime_type) ? entree.mime_type : null;
   }
   const ext = path.posix.extname(cle).slice(1).toLowerCase();
+  if (/^attachments\/attachments\/[^/]+\/(?:\d+_)+[a-z0-9]+_transfert\.[a-z0-9]+$/i.test(cle)) {
+    return TYPES_TRANSFERES.get(ext) || null;
+  }
   // Les anciennes publications distinguent audios/ et videos/. Les vocaux
-  // utilisent le nom produit par _pjCheminNeuf. Un transfert WebM reste ambigu.
+  // utilisent le nom produit par _pjCheminNeuf.
   if (ext === "webm" || ext === "mp4") {
     if (/^(?:content|content-heritage-prive)\/audios\//.test(cle) ||
-        /^attachments\/attachments\/[^/]+\/\d+_[a-z0-9]+_voice\.(webm|mp4)$/i.test(cle)) return "audio/" + ext;
+        /^attachments\/attachments\/[^/]+\/(?:\d+_)+(?:[a-z0-9]+_)?voice\.(webm|mp4)$/i.test(cle)) return "audio/" + ext;
     if (ext === "webm") return /^(?:content|content-heritage-prive)\/videos\//.test(cle) ? "video/webm" : null;
   }
   return Object.hasOwn(MIME, ext) ? MIME[ext] : null;
@@ -692,6 +702,19 @@ async function medias(ctx) {
   }
   if (proteges?.size && seaux.some(b => (b.id === MP.BUCKET || b.name === MP.BUCKET) && b.public !== false)) {
     throw new Error("reprise_medias_proteges_seau_non_prive");
+  }
+  // Contrôler tout le lot avant le premier envoi. Un objet historique devenu
+  // incompatible exige une décision de reprise. Garder les restrictions actives.
+  const listes = new Map(seaux.map(b => [b.name, b.allowed_mime_types]));
+  const typeObjet = (cle, entree) => cle.startsWith(MP.BUCKET + "/")
+    ? proteges?.get(cle)?.mime_type : mimeHorsRegistre(cle, entree);
+  for (const [cle, entree] of Object.entries(idxMedias.objets || {})) {
+    const liste = listes.get(cle.split("/", 1)[0]);
+    if (liste == null) continue;
+    const mime = typeObjet(cle, entree);
+    if (!Array.isArray(liste) || !mime || !liste.some(t => t === mime || t === mime.split("/")[0] + "/*")) {
+      throw new Error("reprise_media_hors_liste_du_seau");
+    }
   }
   let envoyes = 0, refus = [];
   // ⚠️ LA LIMITE DE TAILLE D'UN SEAU N'EST PAS CELLE DE SON CONTENU (mesuré
@@ -740,7 +763,7 @@ async function medias(ctx) {
         refus.push(`${seau}/${rel} : diffère de l'index (taille ${buf.length} vs ${attendu.taille}, md5 ${md5.slice(0, 8)}… vs ${String(attendu.md5).slice(0, 8)}…) — NON déposé, la cible n'est pas écrasée`);
         continue;
       }
-      const mime = seau === MP.BUCKET ? proteges?.get(seau + "/" + rel)?.mime_type : mimeHorsRegistre(seau + "/" + rel, attendu);
+      const mime = typeObjet(seau + "/" + rel, attendu);
       if (!mime) { refus.push("reprise_medias_proteges_mime_inconnu"); continue; }
       const r = await fetch(`${ctx.url}/storage/v1/object/${seau}/${rel.split("/").map(encodeURIComponent).join("/")}`, {
         method: "POST", headers: entetes(ctx.cle, { "Content-Type": mime, "x-upsert": "true" }), body: buf,

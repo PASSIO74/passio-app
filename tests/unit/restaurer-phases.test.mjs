@@ -80,11 +80,13 @@ function monde(opts = {}) {
     }
     // ── Storage ──
     if (u === URL_CIBLE + "/storage/v1/bucket") {
-      if (m === "GET") return json([...etat.buckets.values()].map((b) => ({ name: b.id })));
+      if (m === "GET") return json([...etat.buckets.values()].map((b) => ({ ...b, name: b.id })));
       if (m === "POST") { const b = JSON.parse(init.body); etat.buckets.set(b.id, { id: b.id, public: b.public, file_size_limit: null }); return json({ name: b.id }); }
     }
     if (u.startsWith(URL_CIBLE + "/storage/v1/object/") && m === "POST") {
       const cle = decodeURIComponent(u.slice((URL_CIBLE + "/storage/v1/object/").length));
+      const liste = etat.buckets.get(cle.split("/")[0])?.allowed_mime_types;
+      if (liste && !liste.includes(new Headers(init.headers).get("Content-Type"))) return texte("format interdit", 415);
       if (etat.refusUpload.has(cle)) return texte("Payload too large", 413);
       const buf = Buffer.from(init.body); etat.objets.set(cle, { buf, mime: new Headers(init.headers).get("Content-Type"), taille: buf.length, etag: md5(buf), owner: null, owner_id: null }); return json({ Key: cle });
     }
@@ -381,6 +383,14 @@ test("MIME à la reprise : images publiques, anciens médias et pièces jointes 
     "content/audios/u/a.WAV": "audio/wav", "content/audios/u/a.flac": "audio/flac",
     "content-heritage-prive/videos/u/a.webm": "video/webm",
     "attachments/attachments/d/1234567890123_abc456def_voice.webm": "audio/webm",
+    "attachments/attachments/d/1234567890123_abc456def_voice.mp4": "audio/mp4",
+    "attachments/attachments/d/171_170_abc_voice.webm": "audio/webm",
+    "attachments/attachments/d/171_170_abc_voice.mp4": "audio/mp4",
+    "attachments/attachments/d/1710000000000_voice.webm": "audio/webm",
+    "attachments/attachments/d/1710000000000_voice.mp4": "audio/mp4",
+    "attachments/attachments/d/171_170_abc_transfert.plain": "text/plain",
+    "attachments/attachments/d/170_abc_transfert.quicktim": "video/quicktime",
+    "attachments/attachments/d/170_abc_transfert.msword": "application/msword",
     "attachments/attachments/d/a.pdf": "application/pdf", "attachments/attachments/d/a.doc": "application/msword",
     "attachments/attachments/d/a.docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "attachments/attachments/d/a.xls": "application/vnd.ms-excel",
@@ -409,12 +419,41 @@ test("un seau absent après --schema ne peut pas être recréé sans restriction
   } finally { process.argv.splice(-2); }
 });
 
-test("le type archivé lève une ambiguïté WebM et un type inconnu bloque tout dépôt", async t => {
-  const cle = "attachments/attachments/d/partage.webm";
-  for (const mime of ["video/webm", "audio/webm", "text/html", "application/inconnu"]) {
+test("une ancienne vidéo dans un seau devenu réservé aux images bloque le lot avant tout envoi", async t => {
+  const a = archive({ fichiers: { "content/photos/u/a.jpg": "AAA", "content/videos/u/a.mp4": "BBB" } });
+  t.after(() => fs.rmSync(a.dossier, { recursive: true, force: true }));
+  const m = monde(), ctx = contexte(a);
+  const seau = m.buckets.get("content");
+  seau.allowed_mime_types = ["image/jpeg"];
+  await avec(m, async () => assert.rejects(medias(ctx), /reprise_media_hors_liste_du_seau/));
+  assert.deepEqual(m.journal, ["GET /storage/v1/bucket"]);
+  assert.equal(m.objets.size, 0);
+  assert.equal(seau.file_size_limit, 26000000);
+  assert.deepEqual(seau.allowed_mime_types, ["image/jpeg"]);
+});
+
+test("les 32 types déclarés par la migration des pièces jointes sont restitués à l’identique", async t => {
+  const migration = fs.readFileSync(new URL("../../migrations/migration_securite_lot3_2026-11-06.sql", import.meta.url), "utf8");
+  const liste = migration.match(/allowed_mime_types\s*=\s*array\[([^\]]+)\]\s*where id = 'attachments'/i);
+  assert.ok(liste);
+  const types = Object.fromEntries([...liste[1].matchAll(/'([a-z0-9.+-]+\/[a-z0-9.+-]+)'/gi)]
+    .map(([, mime], i) => ["attachments/attachments/d/partage_" + i, mime]));
+  assert.equal(new Set(Object.values(types)).size, 32);
+  const a = archive({ fichiers: Object.fromEntries(Object.keys(types).map(cle => [cle, "ABC"])), types });
+  t.after(() => fs.rmSync(a.dossier, { recursive: true, force: true }));
+  const m = monde(), ctx = contexte(a);
+  m.buckets.set("attachments", { id: "attachments", public: false, allowed_mime_types: Object.values(types), file_size_limit: null });
+  assert.equal(R._phases.validerArchive(ctx).ok, true);
+  await avec(m, async () => assert.equal(await medias(ctx), true));
+  assert.deepEqual(Object.fromEntries([...m.objets].map(([cle, o]) => [cle, o.mime])), types);
+});
+
+test("le type archivé distingue WebM et MP4 audio ou vidéo et un type inconnu bloque tout dépôt", async t => {
+  for (const mime of ["video/webm", "audio/webm", "video/mp4", "audio/mp4", "text/html", "application/inconnu"]) {
+    const cle = "attachments/attachments/d/123_abc_transfert." + (mime.endsWith("/mp4") ? "mp4" : "webm");
     const a = archive({ fichiers: { [cle]: "ABC" }, types: { [cle]: mime } });
     t.after(() => fs.rmSync(a.dossier, { recursive: true, force: true }));
-    const m = monde(), ctx = contexte(a), attendu = mime.endsWith("/webm");
+    const m = monde(), ctx = contexte(a), attendu = mime.endsWith("/webm") || mime.endsWith("/mp4");
     assert.equal(R._phases.validerArchive(ctx).ok, attendu);
     await avec(m, async () => assert.equal(await medias(ctx), attendu));
     if (attendu) assert.equal(m.objets.get(cle).mime, mime);
@@ -423,7 +462,8 @@ test("le type archivé lève une ambiguïté WebM et un type inconnu bloque tout
 });
 
 test("MIME à la reprise : refuser les cas indéterminés avant tout envoi", async t => {
-  for (const nom of ["fichier.webm", "123_abc_transfert.webm", "fichier.inconnu", "fichier.constructor"]) {
+  for (const nom of ["fichier.webm", "123_abc_transfert.webm", "123_abc_transfert.mp4", "171_170_abc_transfert.mp4",
+    "170_abc_transfert.vndopenx", "fichier.inconnu", "fichier.constructor"]) {
     const a = archive({ fichiers: { "content/images/u/image.png": "ABC", ["attachments/attachments/d/" + nom]: "DEF" } });
     t.after(() => fs.rmSync(a.dossier, { recursive: true, force: true }));
     const ctx = contexte(a), m = monde();
