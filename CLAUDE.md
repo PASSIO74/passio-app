@@ -56,7 +56,7 @@ Réseau social des passions. PWA vanilla JS (pas de framework, pas de bundler) +
 - Navigation : `goTo('feed'|'profiles'|'studio'|'explore'|'irl'|'messages')` — écrans = `#screen-<nom>`. `goTo('wallet')` et `goTo('shop')` sont REDIRIGÉS vers `profiles` (ADR-009), `goTo('cdv')` vers `feed` (ADR-011, retrait du Carnet de voyage) : un ancien deep link ne doit jamais laisser l'app sans écran actif.
 - Toasts via `toast()`, jamais `alert()`.
 - Les onclick inline doivent référencer des fonctions globales EXISTANTES (l'audit du 2026-06-10 a trouvé 7 fonctions fantômes — vérifier avant d'ajouter un handler).
-- **Une fiche de lot (récit, mesures, pièges) s'écrit dans `docs/journal/<domaine>.md`, JAMAIS ici** (2026-10-05). Ce fichier est rechargé à chaque session : passé de 18 Ko (2026-08-07) à 410 000 caractères en deux mois, une fiche par lot. Il ne reçoit plus qu'une règle durable d'UNE ligne, dans « 🧭 Journal par domaine ». `npm run verif` refuse un CLAUDE.md de plus de 40 000 caractères (`scripts/audit-claude-md.js`).
+- **Une fiche de lot (récit, mesures, pièges) s'écrit dans `docs/journal/<domaine>.md`, JAMAIS ici** (2026-10-05). Ce fichier est rechargé à chaque session : passé de 18 Ko à 410 000 caractères en deux mois, une fiche par lot. Il ne reçoit plus qu'une règle durable d'UNE ligne, dans « 🧭 Journal par domaine ». `npm run verif` refuse un CLAUDE.md de plus de 40 000 caractères (`scripts/audit-claude-md.js`).
 
 ## ⚡ Invariants critiques (référence rapide — détail dans docs/PIEGES_CONNUS.md)
 
@@ -177,7 +177,7 @@ Chaque fichier porte un sommaire daté. Une ligne ci-dessous = une règle qu'on 
 - Realtime n'applique pas la RLS aux DELETE : la charge est la clé primaire ∩ l'identité de réplication, et les filtres s'évaluent sur l'identité — une table publiée dont la clé dit qui ou quoi, et dont les lignes ne sont pas lisibles par tous, porte une identité opaque ALÉATOIRE (`rid`, R25) ; ne jamais supprimer un `*_rid_key` (gate `audit-identite-replication`), ni une colonne d'une table publiée sans drainer le slot (`apply_rls` lève sur tout changement pas encore décodé). Un DELETE se résout dans ce qu'on a LU (index `id`, R37), jamais en relisant.
 - Pousser une ligne à son seul destinataire : `user:<uid>`, sous un événement ≠ `INSERT` ; une liaison vers une table dépubliée fait taire tout son canal : client d'abord (`-- PREREQUIS-CLIENT`), migration ensuite.
 
-**Télémétrie, pilotage, Sentinelle, veille** → `docs/journal/telemetrie-pilotage-sentinelle.md` (`js/telemetry.js`, `dashboard/`, `pilotage/`, `scripts/veille-production.mjs`, workflows `sentinelle-*`)
+**Télémétrie, pilotage, Sentinelle, veille** → `docs/journal/telemetrie-pilotage-sentinelle.md` (`js/telemetry.js`, `dashboard/`, `pilotage/`, `scripts/veille-production.mjs`, `sentinelle-*`) · `docs/journal/controle-canal-claude-2026-12-25.md`
 - Tout comptage qui sert un ratio lit le poids `meta.ech` (`poidsEvenement`) ; on n'échantillonne que l'`api` en 200. `meta.trafic` sort un appareil de l'AUDIENCE, jamais des erreurs (trois lecteurs, un banc : `tests/unit/trafic-hors-public.test.mjs`).
 - Un événement produit par le `GITHUB_TOKEN` ne déclenche aucun workflow : `SENTINELLE_TOKEN` fait vivre la chaîne ; l'auto-fusion n'est armée que pour la Sentinelle.
 - `MY_UID` est un `let` de portée script, `window.MY_UID` n'en est pas le reflet ; `analytics_events` ne tolère pas `user_id NULL` (la garde est en amont).
