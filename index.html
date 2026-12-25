@@ -237,9 +237,9 @@
          Le titre reste dans le DOM (lecteurs d'écran, tests) : ce sont les
          onglets du bas qui disent le mode à l'écran. -->
     <div class="me-topbar">
-      <button class="me-icon-btn" id="meBackBtn" onclick="meTopBack()" aria-label="Fermer">✕</button>
+      <button class="me-icon-btn" id="meBackBtn" aria-label="Fermer">✕</button>
       <div class="me-title" id="meTitle">Story</div>
-      <button class="me-icon-btn me-flash-btn" id="meFlashBtn" onclick="meBasculerFlash()" aria-label="Flash" aria-pressed="false" title="Flash">
+      <button class="me-icon-btn me-flash-btn" id="meFlashBtn" aria-label="Flash" aria-pressed="false" title="Flash">
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/><path class="me-flash-barre" d="M3 3l18 18"/></svg>
       </button>
     </div>
@@ -257,7 +257,7 @@
         <div class="me-ph-icon">🖼️</div>
         <div class="me-ph-title" id="mePhTitle">Ajoute une photo ou une vidéo</div>
         <button class="btn primary" style="margin-top:14px;" onclick="mePickMedia()">Choisir un média</button>
-        <button class="btn ghost" id="meGradientBtn" style="margin-top:8px;" onclick="meCycleBg()">…ou un fond coloré</button>
+        <button class="btn ghost" id="meGradientBtn" style="margin-top:8px;">…ou un fond coloré</button>
       </div>
       <!-- Minuteur (3 s / 10 s) et flash d'écran (caméra avant, ou sans torche). -->
       <div class="me-compte" id="meCompte" role="status" aria-live="assertive"></div>
@@ -267,7 +267,7 @@
     <!-- Outils de capture, colonne de gauche avec libellés (façon Instagram).
          Chaque bouton ne se montre que dans le(s) mode(s) où il agit (`data-modes`). -->
     <div class="me-rail" id="meRail" role="toolbar" aria-label="Outils de capture" aria-orientation="vertical">
-      <button type="button" class="me-rail-btn" id="meBgBtn" data-modes="story" onclick="meCycleBg()" aria-label="Créer : écrire sur un fond coloré" title="Créer">
+      <button type="button" class="me-rail-btn" id="meBgBtn" data-modes="story" aria-label="Créer : écrire sur un fond coloré" title="Créer">
         <span class="me-rail-ico me-rail-ico-texte" aria-hidden="true">Aa</span><span class="me-rail-lib">Créer</span>
       </button>
       <button type="button" class="me-rail-btn" id="meBoomBtn" data-modes="story" data-camera="1" onclick="meBasculerBoomerang()" aria-pressed="false" aria-label="Boomerang : une courte vidéo en aller-retour" title="Boomerang">

@@ -2349,3 +2349,21 @@ function _meSetupVideoPreviewControls(video) {
   canvas.appendChild(bar);
   syncPlay(); syncSound();
 }
+
+// Politique de scripts : les quatre boutons fixes de l'éditeur n'ont plus d'onclick
+// dans index.html. Écouteurs posés UNE fois au chargement (les nœuds ne sont jamais
+// recréés) ; le nom global est résolu au clic, comme le faisait l'attribut.
+(function () {
+  var liens = {
+    meBackBtn: function () { meTopBack(); },
+    meFlashBtn: function () { meBasculerFlash(); },
+    meGradientBtn: function () { meCycleBg(); },
+    meBgBtn: function () { meCycleBg(); }
+  };
+  Object.keys(liens).forEach(function (id) {
+    var b = document.getElementById(id);
+    if (!b || b.dataset.meClic === "1") return;
+    b.dataset.meClic = "1";
+    b.addEventListener("click", liens[id]);
+  });
+})();
