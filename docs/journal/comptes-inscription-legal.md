@@ -1145,3 +1145,42 @@ disaient encore « à titre non professionnel » : faux depuis l'immatriculation
   maintenant (éditeur professionnel face à des consommateurs).
 - Le jour d'une vraie société : `"societe"` et ses huit champs.
 - Verrous : `cgu-consentement.spec.js` ⑧ ter (champs vides visibles, échappement) et ⑧ quater (identité en ligne).
+
+## 🔎 REVUE AUDIT-PASSIO — contrôle de session des médias protégés, PR #1466 (2026-12-25)
+
+Contre-revue technique indépendante audit-passio écrite par Claude Code (issue #1470). Ce n'est pas une revue humaine.
+SHA relu : `4c0a132a8f32e832d90613213e39d37aa2dec1bd` (base `ceb1b60d002a3eab148c6487b74d5460f8d8afc5`).
+Elle remplace la revue #1469, qui portait sur `a3872eb`. Revue statique et hors ligne du diff fourni
+(`js/app-02a-etat.js`, `tests/unit/medias-proteges-client.test.mjs`), recoupé avec la base et avec
+`js/vendor/supabase-js-2.116.0.js`. Aucun test lancé par l'agent, aucun service consulté.
+**Verdict : FAVORABLE**, non bloquant.
+
+Motifs vérifiés :
+- **Ordre des réponses** : chaque `session()` prend un numéro `revision = ++ordreSession`. Un refus ne retire les
+  médias que si `revision > validationSession`, c'est-à-dire si aucune validation n'a commencé après cette demande.
+  Une session fraîche relue rétablit l'ordre par `Math.max`. `SIGNED_IN`, `TOKEN_REFRESHED` et un
+  `INITIAL_SESSION` frais l'avancent au-delà de toute demande en vol. On ne garde que des compteurs, jamais le jeton.
+- **Fenêtre de 90 s** : confirmée dans le SDK (`Kn=3*j`, `j=30*1e3`). Dans cette marge, quand le renouvellement
+  échoue, `__loadSession` rend la même session si le jeton n'a pas expiré et si le stockage n'a pas changé.
+  C'est pourquoi `sessionFraiche` exige plus de 90 s et ne valide pas une lecture plus proche de l'échéance.
+- **Erreurs réseau** : `AuthRetryableFetchError`, un 401 sans code, `refresh_token_not_found` et le délai de 10 s
+  rejettent sans rien retirer. Le SDK change déjà `session_not_found` en `AuthSessionMissingError` : la branche
+  `AuthApiError`/`session_not_found` n'est qu'une défense.
+- **Révocation** : `invalider(auteur, true)` vaut lecture seule quand le compte, `attendu` et `bloque` concordent.
+  `epoch` avance, les blobs, caches et éléments `data-pmp-epoch` partent. `epochIdentite`, les écritures en vol
+  (`controlesEcriture`) et les rappels `invalidations` restent intacts. `courant()` reste donc vrai.
+- Un compte B entre-temps : `actuelle()` est contrôlée avant toute révocation, rien n'est retiré à B.
+  `refreshSession` n'est plus appelé sur la session d'un autre compte.
+- Invariants : variables locales à l'IIFE, aucun global ajouté. Aucun appel SDK dans `authChanged`, qui reste
+  synchrone dans `onAuthStateChange` (`app-08a`, `app-08f`). Aucune écriture Supabase, aucun rendu HTML.
+
+Limites et régressions à surveiller :
+- Un refus arrivé AVANT la relecture fraîche d'un autre onglet retire quand même les médias. Rien ne les
+  rétablit : la spécification ne le promet pas.
+- `refresh_token_not_found` / `AuthRefreshDiscardedError` ne retirent rien ici. On compte sur le `SIGNED_OUT`
+  émis par le SDK quand il efface la session, qui passe par `authChanged`.
+- Si un `bloque` d'un autre compte est resté (après un `invalider()` sans argument), la révocation devient une
+  invalidation d'identité complète : elle annule aussi les écritures en vol. Ce cas est rare et va dans le sens prudent.
+- Une session sans `expires_at` numérique ne valide jamais l'ordre : seuls les événements Auth peuvent alors
+  masquer un refus ancien.
+- Les quatre nouveaux tests dépendent du dispositif `vm` de la suite. Leur résultat vert reste à lire dans la CI de #1466.
