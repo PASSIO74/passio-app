@@ -466,6 +466,21 @@ async function supaPointerParCode(eventId, code) {
   } catch (e) { return "erreur"; }
 }
 
+// L'accueil en direct, pour l'organisation : { sur_place, passages[] }. `null` =
+// lecture ratée (on retente) ; "indisponible" = fonction absente ou accès refusé.
+async function supaAccueilDirect(eventId) {
+  if (_memoRpcAbsenteActif("_accueilDirectAbsent")) return "indisponible";
+  try {
+    const res = await supa.rpc("accueil_direct", { p_event_id: eventId });
+    if (res && res.error) {
+      const c = String(res.error.code || "");
+      if (c === "PGRST202") { _memoRpcAbsentePoser("_accueilDirectAbsent"); return "indisponible"; }
+      return c === "42501" ? "indisponible" : null;
+    }
+    return (res && res.data && typeof res.data === "object") ? res.data : null;
+  } catch (e) { return null; }
+}
+
 // Retour d'expérience : note 1-5 + mot libre sur MA ligne event_attendees
 // (colonnes ajoutées par migration_event_feedback.sql, appliquée en prod). La
 // policy UPDATE « owner » existante suffit — rien à assouplir.

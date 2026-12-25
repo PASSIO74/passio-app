@@ -645,6 +645,7 @@ function _rendreCheckinQr(ev, code) {
     + '<div class="modal-title">Accueil des participants</div>'
     + '<div style="font-size:12px;color:var(--muted);margin-bottom:14px;">'
     + escapeHtml(ev.title || "") + '</div>'
+    + '<div class="accueil-direct" id="accueilDirect" data-accueil="' + escapeHtml(eventId) + '" role="status" aria-live="polite" hidden></div>'
     + '<div class="checkin-qr-frame">' + svg + '</div>'
     + '<div style="text-align:center" data-presence-total="' + escapeHtml(eventId) + '">' + _nbInscrits(ev, "checked_in") + ' sur place</div>'
     + '<div style="text-align:center;margin-top:12px;">'
@@ -654,8 +655,128 @@ function _rendreCheckinQr(ev, code) {
     + '<div style="font-size:12px;color:var(--text-dim);line-height:1.6;margin-top:14px;text-align:center;">'
     + 'Montre cet écran à l\'entrée : chacun le scanne avec son appareil photo et '
     + 'son arrivée est pointée automatiquement.</div>'
+    + '<div class="accueil-passages" id="accueilPassages" hidden></div>'
     + '<button class="btn ghost block" style="margin-top:12px;" '
     + 'onclick="_copyCheckinLink(\'' + escapeJsArg(eventId) + '\')">Copier le lien de pointage</button>');
+  if (code) _suivreAccueilDirect(ev);
+}
+
+// ── CHAQUE SCAN, EN DIRECT, SUR LE TÉLÉPHONE QUI MONTRE LE QR (2026-12-25) ──
+// Vert : la personne est validée. Rouge : pas inscrite, en liste d'attente,
+// plus de place, hors horaires. Orange : entrée par le code alors que sa demande
+// attend encore l'organisation. La base juge et nomme (`accueil_direct`) ; cet
+// écran ne déduit rien. Le bandeau est AU-DESSUS du QR, jamais dessus : la
+// personne suivante doit pouvoir scanner pendant que le verdict s'affiche.
+var ACCUEIL_DIRECT_MS = 2000;
+var ACCUEIL_LECTURE_MAX_MS = 5000;   // une lecture qui pend compte comme ratée
+var ACCUEIL_COUPE_MS = 8000;         // sans lecture réussie depuis : l'écran le dit
+var _accueilDirect = null;
+function _texteAccueil(p) {
+  if (p.etat === "ok") return p.motif === "deja_pointe" ? "Déjà arrivé·e" : "Validé·e, bienvenue !";
+  if (p.etat === "a_valider") return "Demande pas encore validée";
+  var t = {
+    non_inscrit: "Pas inscrit·e", liste_attente: "En liste d'attente", ne_vient_pas: "Avait répondu « je ne viens pas »",
+    hors_fenetre: "Hors des horaires d'accueil", annulee: "Activité annulée",
+  }[p.motif] || "Refusé·e";
+  return p.complet && (p.motif === "non_inscrit" || p.motif === "liste_attente") ? t + " · plus de place" : t;
+}
+function _lignePassage(p, grande) {
+  var etat = p.etat === "ok" || p.etat === "a_valider" ? p.etat : "refuse";
+  var l = document.createElement("div");
+  l.className = (grande ? "accueil-verdict" : "accueil-passage") + " " + etat;
+  var icone = document.createElement("span");
+  icone.className = "accueil-icone"; icone.setAttribute("aria-hidden", "true");
+  icone.textContent = etat === "ok" ? "✓" : etat === "a_valider" ? "!" : "✕";
+  var textes = document.createElement("div");
+  textes.className = "accueil-textes";
+  var nom = document.createElement("strong"); nom.textContent = p.nom || "Un membre";
+  var dit = document.createElement("span"); dit.textContent = _texteAccueil(p);
+  textes.append(nom, dit); l.append(icone, textes);
+  if (!grande) {
+    var h = document.createElement("time"), d = new Date(p.le);
+    if (!isNaN(d)) h.textContent = d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+    l.append(h);
+  }
+  return l;
+}
+function _arreterAccueilDirect() {
+  var s = _accueilDirect; _accueilDirect = null;
+  if (!s) return;
+  clearTimeout(s.timer);
+  if (s.ecran) { try { s.ecran.release().catch(function () {}); } catch (e) {} }
+}
+function _suivreAccueilDirect(ev) {
+  _arreterAccueilDirect();
+  var zone = document.getElementById("accueilDirect");
+  if (!zone || !_pointageServeur(ev) || typeof supaAccueilDirect !== "function") return;
+  var suivi = { id: ev.id, uid: MY_UID, etat: state, vus: null, seuil: 0, ouvert: performance.now(), lu: performance.now(), coupe: false, timer: null, ecran: null };
+  _accueilDirect = suivi;
+  var actif = function () {
+    return _accueilDirect === suivi && MY_UID === suivi.uid && state === suivi.etat
+      && zone.isConnected && !!zone.closest("#modalBackdrop.active");
+  };
+  // Un écran qui s'éteint à l'entrée ne montre plus ni le QR ni les verdicts.
+  // Le système retire ce maintien quand la page est masquée : redemandé au retour.
+  function garderAllume() {
+    if (!navigator.wakeLock || (suivi.ecran && !suivi.ecran.released) || suivi.demande) return;
+    suivi.demande = true;
+    navigator.wakeLock.request("screen").then(function (v) {
+      suivi.demande = false;
+      if (actif()) suivi.ecran = v; else v.release().catch(function () {});
+    }, function () { suivi.demande = false; });
+  }
+  function dire(classe, texte) {
+    var m = document.createElement("div");
+    m.className = "accueil-attente " + classe; m.textContent = texte;
+    zone.replaceChildren(m); zone.hidden = false;
+  }
+  function peindre(lu) {
+    var passages = Array.isArray(lu.passages) ? lu.passages : [];
+    var cle = function (p) { return p.user_id + "|" + p.le; };
+    // Annoncé = jamais vu ET récent, à l'heure du SERVEUR (celle du téléphone peut
+    // être fausse) : depuis l'ouverture à la première lecture, puis depuis la
+    // précédente, à 10 s près. Un vieux passage qui remonte dans les 30 ne sonne pas.
+    var maintenant = Date.parse(lu.maintenant), premiere = !suivi.vus;
+    if (premiere) { suivi.vus = new Set(); suivi.seuil = maintenant - (performance.now() - suivi.ouvert); }
+    var neufs = passages.filter(function (p) { return !suivi.vus.has(cle(p)) && Date.parse(p.le) > suivi.seuil; });
+    var change = premiere || passages.length !== suivi.vus.size || passages.some(function (p) { return !suivi.vus.has(cle(p)); });
+    suivi.vus = new Set(passages.map(cle));
+    suivi.seuil = Math.max(suivi.seuil, maintenant - 10000);
+    if (neufs.length) {
+      // Plusieurs scans entre deux lectures : tous montrés, trois au plus en grand.
+      zone.replaceChildren.apply(zone, neufs.slice(0, 3).map(function (p) { return _lignePassage(p, true); }));
+      zone.hidden = false;
+      try { if (navigator.vibrate) navigator.vibrate(neufs.some(function (p) { return p.etat !== "ok"; }) ? [120, 80, 120] : 60); } catch (e) {}
+    } else if (premiere || suivi.coupe) dire("", "En direct · en attente du prochain scan");
+    if (change) {
+      var liste = document.getElementById("accueilPassages");
+      if (liste) {
+        liste.replaceChildren.apply(liste, passages.map(function (p) { return _lignePassage(p, false); }));
+        liste.hidden = !passages.length;
+      }
+    }
+    document.querySelectorAll("[data-presence-total]").forEach(function (el) {
+      if (el.dataset.presenceTotal === suivi.id && Number.isFinite(lu.sur_place)) el.textContent = lu.sur_place + " sur place";
+    });
+  }
+  async function relire() {
+    if (!actif()) { if (_accueilDirect === suivi) _arreterAccueilDirect(); return; }
+    if (!document.hidden) {
+      garderAllume();
+      var lu = await Promise.race([supaAccueilDirect(suivi.id), new Promise(function (ok) { setTimeout(ok, ACCUEIL_LECTURE_MAX_MS, null); })]);
+      if (!actif()) { if (_accueilDirect === suivi) _arreterAccueilDirect(); return; }
+      // Base pas encore migrée, ou compte qui n'organise plus : l'écran d'avant.
+      if (lu === "indisponible") { zone.hidden = true; _arreterAccueilDirect(); return; }
+      if (lu) { peindre(lu); suivi.lu = performance.now(); suivi.coupe = false; }
+      // Un écran figé ne doit pas passer pour « personne n'a scanné ».
+      else if (!suivi.coupe && performance.now() - suivi.lu > ACCUEIL_COUPE_MS) {
+        suivi.coupe = true;
+        dire("coupe", "Connexion perdue · les scans ne s'affichent plus, reprise en cours…");
+      }
+    } else suivi.lu = performance.now();
+    suivi.timer = setTimeout(relire, delaiDeleste(ACCUEIL_DIRECT_MS));
+  }
+  relire();
 }
 
 function _copyCheckinLink(eventId) {
@@ -705,10 +826,15 @@ function submitCheckinCode(eventId) {
 // Le SERVEUR compare le code, tient la fenêtre et exige l'inscription (IRL-12).
 // Le verdict est dit tel quel ; « ok » marque le pointage local.
 async function _pointerParCodeServeur(ev, code) {
-  if (_hasCheckedIn(ev)) { toast("Tu as déjà pointé ton arrivée"); return "deja_pointe"; }
   const etatAuScan = state, compteAuScan = MY_UID;
   var verdict = await supaPointerParCode(ev.id, code);
   if (state !== etatAuScan || MY_UID !== compteAuScan) return verdict;
+  // Déjà pointé sur cet appareil : le serveur est interrogé quand même (l'accueil
+  // montre ce nouveau scan, et une participation retirée depuis est refusée).
+  if (_hasCheckedIn(ev)) {
+    if (verdict === "non_inscrit" || verdict === "liste_attente") _annulerPointeLocal(ev);
+    else if (verdict !== "ok") verdict = "deja_pointe";
+  }
   if (verdict === "ok" || verdict === "deja_pointe") {
     closeModal();
     _marquerPointeLocal(ev);
@@ -717,6 +843,10 @@ async function _pointerParCodeServeur(ev, code) {
     if (verdict === "ok" && typeof _announceNewBadges === "function") _announceNewBadges();
     return verdict;
   }
+  _direRefusPointage(verdict, ev.id);
+  return verdict;
+}
+function _direRefusPointage(verdict, id) {
   var messages = {
     code_incorrect: "Code incorrect — vérifie avec l'organisateur",
     trop_d_essais: "Trop d'essais : attends une minute avant de réessayer",
@@ -728,8 +858,7 @@ async function _pointerParCodeServeur(ev, code) {
     introuvable: "Activité introuvable",
   };
   toast(messages[verdict] || "Impossible de confirmer ton arrivée. Scanne à nouveau le QR pour vérifier.", "warning");
-  try { if (typeof diagLog === "function") diagLog("pointage " + verdict + " " + ev.id); } catch (e) {}
-  return verdict;
+  try { if (typeof diagLog === "function") diagLog("pointage " + verdict + " " + id); } catch (e) {}
 }
 
 // Pointage validé par code/QR : on court-circuite la vérification GPS (être
@@ -787,6 +916,16 @@ function reprendreQrApresConsentement(caseAccord) {
     catch (e) { sorties = null; }
     if (!toujoursIci()) return;
     closeModal();
+    // Activité privée, personne non invitée : le scan part sur un geste explicite.
+    if (sorties && !sorties.length) {
+      openModal('<div class="modal-title">Confirmer mon arrivée</div>'
+        + '<button type="button" class="btn primary block" id="confirmerScanSansFiche">Confirmer mon arrivée</button>');
+      document.getElementById("confirmerScanSansFiche").onclick = function () {
+        closeModal();
+        if (state === scan.etat && MY_UID === scan.uid && !consentementRequis()) _scannerSansFiche(scan.id, scan.code);
+      };
+      return;
+    }
     if (!sorties || sorties.length !== 1 || sorties[0].id !== scan.id) {
       toast(sorties ? "Sortie indisponible." : "Impossible de charger la sortie. Scanne à nouveau le QR.");
       return;
@@ -818,8 +957,19 @@ function _terminerLienPointage() {
   _irlCkLinkId = ""; _irlCkLinkCode = ""; _irlCkLinkEssais = 0; _irlCkLinkAttentes = 0;
 }
 
+// L'activité n'est pas lisible par ce compte : seul le verdict du serveur compte.
+async function _scannerSansFiche(id, code) {
+  const etat = state, uid = MY_UID;
+  const verdict = await supaPointerParCode(id, code);
+  if (state !== etat || MY_UID !== uid) return;
+  if (verdict === "non_inscrit") toast("Tu n'es pas inscrit·e à cette activité", "warning");
+  else if (verdict === "ok" || verdict === "deja_pointe") toast("Arrivée confirmée — bon moment !", "success");
+  else if (verdict === "introuvable") toast("Activité introuvable ou supprimée");
+  else _direRefusPointage(verdict, id);
+}
+
 async function _chargerSortieDuPointage(id) {
-  const lecture = { hash: location.hash, etat: state, uid: MY_UID };
+  const lecture = { hash: location.hash, etat: state, uid: MY_UID }, code = _irlCkLinkCode;
   _irlCkLecture = lecture;
   let sorties;
   try { sorties = await supaLoadEvents(null, id); }
@@ -837,6 +987,14 @@ async function _chargerSortieDuPointage(id) {
     return;
   }
   _terminerLienPointage();
+  // Une activité PRIVÉE est invisible à qui n'y est pas invité : le scan part
+  // quand même, sinon l'accueil ne verrait jamais arriver cette personne.
+  if (sorties && !sorties.length && typeof _uidEstUnCompte === "function" && _uidEstUnCompte()) {
+    // Retiré de l'adresse d'abord : un rechargement ne rejoue pas le scan.
+    replaceHistorySafe(history.state, "#irl");
+    await _scannerSansFiche(id, code);
+    return;
+  }
   toast(sorties ? "Activité introuvable ou supprimée" : "Impossible de charger l’activité. Scanne à nouveau le QR.");
 }
 
