@@ -34,6 +34,12 @@ Les bancs utilisent des fichiers synthétiques et un PostgreSQL jetable. La preu
    fichier et la liste exacte des types MIME autorisés. Ne relever ces valeurs
    qu’en lecture. Les contrôles des étapes 4 à 6 comparent la cible autorisée
    et isolée à cette référence, jamais à la production.
+   Avant le premier changement de la phase médias, l’outil exige une entrée
+   unique dont le nom et l’identifiant concordent pour chaque destination
+   existante. Seul `content` peut être public. Une visibilité publique ou
+   indéterminée ailleurs, y compris pour les pièces jointes et l’historique,
+   bloque le lot entier. L’outil ne change pas la visibilité des espaces.
+   Ce refus ne revient pas sur les phases déjà exécutées.
 2. Définir avant toute copie le nettoyage de la cible et des fichiers locaux.
    Avec `rencontres_prive` ou `passio_realtime_budget` sur la cible, le script
    refuse `--purger`. Une archive portant ces schémas refuse aussi `--tables`.

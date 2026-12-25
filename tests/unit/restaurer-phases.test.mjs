@@ -80,7 +80,7 @@ function monde(opts = {}) {
     }
     // ── Storage ──
     if (u === URL_CIBLE + "/storage/v1/bucket") {
-      if (m === "GET") return json([...etat.buckets.values()].map((b) => ({ ...b, name: b.id })));
+      if (m === "GET") return json([...etat.buckets.values()].map((b) => ({ name: b.id, ...b })));
       if (m === "POST") { const b = JSON.parse(init.body); etat.buckets.set(b.id, { id: b.id, public: b.public, file_size_limit: null }); return json({ name: b.id }); }
     }
     if (u.startsWith(URL_CIBLE + "/storage/v1/object/") && m === "POST") {
@@ -103,7 +103,7 @@ function monde(opts = {}) {
         }
         if (/^select id, file_size_limit from storage\.buckets/.test(q)) return json([...etat.buckets.values()]);
         if (/^update storage\.buckets set file_size_limit = null$/.test(q)) { for (const b of etat.buckets.values()) b.file_size_limit = null; return json([]); }
-        if (/^update storage\.buckets set file_size_limit = /.test(q)) { if (etat.refusLimite) return texte("permission denied", 500); const mm = /file_size_limit = (\S+) where id = \$\w+\$(\w+)\$/.exec(q); etat.buckets.get(mm[2]).file_size_limit = mm[1] === "null" ? null : Number(mm[1]); return json([]); }
+        if (/^update storage\.buckets set file_size_limit = /.test(q)) { if (etat.refusLimite) return texte("permission denied", 500); const mm = /file_size_limit = (\S+) where id = \$\w+\$([\w-]+)\$/.exec(q); etat.buckets.get(mm[2]).file_size_limit = mm[1] === "null" ? null : Number(mm[1]); return json([]); }
         if (/^update storage\.objects o set owner = /.test(q)) {
           const owner = /set owner = \$\w+\$([^$]*)\$\w+\$::uuid/.exec(q); const ownerId = /owner_id = \$\w+\$([^$]*)\$\w+\$/.exec(q);
           for (const p of q.matchAll(/\(\$\w+\$([^$]+)\$\w+\$, \$\w+\$([^$]+)\$\w+\$\)/g)) { const o = etat.objets.get(p[1] + "/" + p[2]); if (o) { o.owner = owner ? owner[1] : null; o.owner_id = ownerId ? ownerId[1] : null; } }
@@ -407,6 +407,73 @@ test("MIME à la reprise : images publiques, anciens médias et pièces jointes 
   assert.equal(m.buckets.get("attachments").public, false);
   assert.equal(m.buckets.get("content-heritage-prive").public, false);
 });
+
+// Les trois destinations existent avant la reprise. Même un fichier public
+// admissible doit attendre que la confidentialité du reste du lot soit établie.
+function lotMixte(t) {
+  const fichiers = {
+    "content/avatars/u/temoin.png": "PNG",
+    "content-heritage-prive/videos/u/temoin.webm": "VIDEO",
+    "attachments/attachments/d/temoin.pdf": "PDF",
+  };
+  const a = archive({ fichiers }), m = monde(), ctx = contexte(a);
+  t.after(() => fs.rmSync(a.dossier, { recursive: true, force: true }));
+  m.buckets.get("content").public = true;
+  for (const id of ["attachments", "content-heritage-prive"]) {
+    m.buckets.set(id, { id, public: false, file_size_limit: 25165824 });
+  }
+  return { m, ctx, fichiers };
+}
+
+for (const schema of [false, true]) {
+  const mode = schema ? "avec --schema" : "sans --schema";
+  async function reprendre(m, ctx) {
+    if (schema) process.argv.push("--schema", path.join(ctx.archive, "schema.sql"));
+    try { return await avec(m, () => medias(ctx)); }
+    finally { if (schema) process.argv.splice(-2); }
+  }
+
+  test("lot mixte " + mode + " — content reste public et les deux seaux privés sont réutilisés", async t => {
+    const { m, ctx, fichiers } = lotMixte(t);
+    const avant = structuredClone(m.buckets);
+    assert.equal(await reprendre(m, ctx), true);
+    assert.deepEqual(m.buckets, avant);
+    assert.deepEqual([...m.objets.keys()].sort(), Object.keys(fichiers).sort());
+    assert.ok(!m.journal.includes("POST /storage/v1/bucket"));
+  });
+
+  for (const nom of ["content-heritage-prive", "attachments"]) {
+    test("lot mixte " + mode + " — refus d'une entrée en double pour " + nom, async t => {
+      const { m, ctx } = lotMixte(t);
+      m.buckets.set("doublon", { ...m.buckets.get(nom) });
+      await assert.rejects(reprendre(m, ctx), /reprise_seau_identite_incoherente/);
+      assert.deepEqual(m.journal, ["GET /storage/v1/bucket"]);
+      assert.equal(m.objets.size, 0);
+    });
+
+    for (const [cas, attributs, motif] of [
+      ["public", { public: true }, /seau_non_prive/],
+      ["visibilité absente", {}, /seau_non_prive/],
+      ["visibilité nulle", { public: null }, /seau_non_prive/],
+      ["visibilité numérique", { public: 0 }, /seau_non_prive/],
+      ["visibilité textuelle", { public: "false" }, /seau_non_prive/],
+      ["id différent", { id: "ailleurs", name: nom, public: false }, /seau_identite/],
+      ["name différent", { name: "ailleurs", public: false }, /seau_identite/],
+    ]) {
+      test("lot mixte " + mode + " — refus avant mutation de " + nom + " (" + cas + ")", async t => {
+        const { m, ctx } = lotMixte(t);
+        m.buckets.set(nom, { id: nom, file_size_limit: 25165824, ...attributs });
+        await assert.rejects(reprendre(m, ctx), erreur => {
+          assert.match(erreur.message, motif);
+          assert.doesNotMatch(erreur.message, /content|attachments|ailleurs|temoin/);
+          return true;
+        });
+        assert.deepEqual(m.journal, ["GET /storage/v1/bucket"]);
+        assert.equal(m.objets.size, 0);
+      });
+    }
+  }
+}
 
 test("un seau absent après --schema ne peut pas être recréé sans restrictions", async t => {
   const a = archive(), m = monde(), ctx = contexte(a);
