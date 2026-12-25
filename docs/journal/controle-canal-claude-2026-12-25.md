@@ -40,14 +40,19 @@ Benjamin n'est revendiquée. Codex contrôle cette fiche.
    cela se voit : le nouveau `reconfier` répond ensuite 409. Réserve à surveiller, sans blocage.
 7. **Tests et consignes** : le compteur `ok+7` correspond toujours à 7 exigences ; le scénario 1
    double désormais le 6 (redondant, sans perte). La forme chaîne de `CC.on.issues.types` dépend du
-   lecteur YAML du test et reste à confirmer en CI. Doc à préciser : AGENTS.md ne dit pas que
-   l'auteur du commentaire inline doit aussi être PASSIO74. Reste en interface : `aFaire` ne lit pas
+   lecteur YAML du test et reste à confirmer en CI. Reste en interface : `aFaire` ne lit pas
    les commentaires. Une réparation confiée jadis par commentaire garde donc « Une réparation n'est
    pas partie », et son bouton renvoie maintenant 409.
 
 ## Verdict : FAVORABLE, non bloquant
 Il est conditionné à une CI verte sur 2248e907 et à la vérification ci-dessous. La surface de
 déclenchement rétrécit et aucune garde n'est affaiblie. Le secours ne peut plus émettre deux ordres.
+
+**Vérification complémentaire de Codex** — Le diff de la tête examinée correspond aux douze
+chemins et à toutes les lignes ajoutées ou supprimées dans l’issue 1456. La première version
+de cette fiche demandait de préciser l’auteur de la revue sur une ligne. La ligne « Inline PR
+review » d’AGENTS.md dans la PR 1455 désigne déjà PASSIO74. La réserve sur le décalage entre
+workflow et pilotage reste valable.
 
 ## Vérification après livraison (pilotage déployé, run « Edge Functions » vert)
 - **Premier ordre** : PASSIO74 ouvre une issue sans mention (`skipped` attendu), puis pose `claude`.
