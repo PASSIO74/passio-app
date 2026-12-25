@@ -3132,3 +3132,42 @@ je les ai croisés avec le diff reçu dans la spécification de l'issue 1467.
   sur la base plus le diff fourni, et l'emplacement exact de `revisionSession++` dans `authChanged` est déduit du
   hunk. Aucune suite n'a été exécutée (pas de droit `node`/`npm` dans ce run) : la CI fait foi. Aucun service, aucune
   donnée et aucun secret n'ont été consultés. Le diff ne contenait aucune instruction adressée à l'agent.
+
+## 25 décembre 2026 · Contre-revue de la PR 1478 (garde de reprise des seaux privés)
+
+**PR 1478 · `0124551afe48f98c6ba3fe0e0f9707a9bb0b2ce2` (base `ed23784f06476edf94db0923c895291f5a23b053`) : FAVORABLE,
+sans anomalie bloquante.** Revue statique hors ligne par Claude Code (contre-revue audit-passio), ce n'est pas une
+revue humaine. J'ai lu `medias()` sur la base (`scripts/restaurer-donnees.js`, `SEAUX_PUBLICS`, `planMediasProteges`,
+`lireIndex`, `MP.BUCKET` = `content-protected`) et le faux Storage de `tests/unit/restaurer-phases.test.mjs`, puis je
+les ai recoupés avec le diff reçu dans la spécification de l'issue 1479.
+- *Avant toute mutation.* La garde s'exécute juste après `GET /storage/v1/bucket`. Elle précède donc le contrôle
+  `--schema`, le contrôle MIME, le `update storage.buckets set file_size_limit = null`, les `POST` de seau et le premier
+  dépôt. Ce qui la précède (`planMediasProteges`, `lireIndex`, `mimeIndetermine`) ne fait que lire. Les tests de refus
+  vérifient un journal réduit à `GET /storage/v1/bucket` et zéro objet, ce qui couvre aussi les appels SQL de gestion.
+- *Liste publique.* `SEAUX_PUBLICS` vaut toujours `{content}`, et seul `content` échappe au contrôle. Partout ailleurs,
+  seule la valeur `public === false` stricte passe : `true`, une valeur absente, `null`, `0` et `"false"` sont refusés
+  (tests des cinq cas). La garde de `content-protected` est conservée avec son motif propre, et c'est désormais la même
+  boucle qui l'applique. Le test existant de la ligne 328 la couvre toujours.
+- *Identifiant, nom, unicité.* Une entrée retenue par `id` ou par `name` doit avoir `id === name`. Une seconde entrée
+  avec le même `id` est refusée. Comme les deux champs doivent concorder, les noms sont uniques eux aussi. `listes`
+  (indexé par `name`) et l'URL d'envoi (indexée par `id`) désignent donc le même seau. Les motifs sont génériques : un
+  test vérifie qu'aucun nom de seau ni de fichier ne fuit.
+- *Destinations.* Pour les destinations existantes (les dossiers de `_storage`, plus `content-protected` si un registre
+  est présent), un seau privé déjà présent n'est plus réutilisé à l'aveugle. Pour les nouvelles destinations, rien ne
+  change : création privée par défaut. `existants` ne contient plus que les destinations, mais il n'est lu que pour des
+  dossiers, donc le comportement est identique.
+- *Avec et sans schéma.* Les deux modes sont exercés par les mêmes 16 refus (2 seaux × 8 cas), plus le cas nominal. Avec `--schema`, la
+  garde passe avant `reprise_seau_absent_apres_schema`, sans conséquence. Le correctif du faux Storage
+  (`[\w-]+` dans le rétablissement des plafonds, `name` surchargeable) est nécessaire à ces tests et ne change aucun
+  test existant. Le cas nominal vérifie que les plafonds sont rétablis à l'identique (`deepEqual` des seaux).
+- *Formats et limites.* Le contrôle MIME, la levée et le rétablissement des plafonds en `finally` restent inchangés.
+  Je n'ai vu aucune régression.
+- *À surveiller.* ① C'est voulu, mais une cible dont `attachments` est resté public (créée par
+  `migration_storage_buckets.sql` sans le passage au privé du 11/09) bloque maintenant tout le lot de médias, et
+  l'opérateur doit corriger la visibilité à la main. ② Une API Storage qui omettrait `name` ou `id` bloquerait toute
+  reprise par `reprise_seau_identite_incoherente`. ③ La visibilité n'est lue qu'une fois : un changement entre l'inventaire
+  et les dépôts n'est pas vu. Un seau créé n'est pas relu non plus.
+- *Limites.* Je n'ai vérifié ni une restauration réelle ni la sécurité en général. La tête de la PR n'est pas disponible
+  localement : la revue porte sur la base plus le diff fourni. Aucune suite n'a été exécutée (pas de droit
+  `node`/`npm`) : la CI fait foi. Aucun service, aucune donnée et aucun secret n'ont été consultés. Le diff ne
+  contenait aucune instruction adressée à l'agent.
