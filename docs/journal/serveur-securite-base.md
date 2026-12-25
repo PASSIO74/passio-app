@@ -3132,3 +3132,45 @@ je les ai croisés avec le diff reçu dans la spécification de l'issue 1467.
   sur la base plus le diff fourni, et l'emplacement exact de `revisionSession++` dans `authChanged` est déduit du
   hunk. Aucune suite n'a été exécutée (pas de droit `node`/`npm` dans ce run) : la CI fait foi. Aucun service, aucune
   donnée et aucun secret n'ont été consultés. Le diff ne contenait aucune instruction adressée à l'agent.
+
+## 25 décembre 2026 · Contre-revue de la PR 1481 (96 commandes natives sans attribut d'événement)
+
+**PR 1481 · `5daf38d066b178e41b76a4eb7defa853613a383a` (base `ed23784f06476edf94db0923c895291f5a23b053`) : FAVORABLE,
+avec des remarques non bloquantes.** Revue statique hors ligne par Claude Code (contre-revue audit-passio, issue 1482).
+Ce n'est pas une revue humaine. J'ai recoupé le diff reçu dans la spécification avec `index.html` et les lots
+`js/` de la base.
+- *Couples.* Il y a 96 identifiants distincts, soit 57 déjà présents (chacun une seule fois) et 39 ajoutés, et
+  chaque nœud portait un seul attribut. Les 39 nouveaux identifiants n'apparaissent nulle part dans le dépôt : pas de
+  collision. J'ai comparé chaque attribut retiré de la base (lignes 259 à 1573) avec son `lier`/`option`. La fonction
+  et les arguments sont identiques (`'post'`…`'live'`, `true`/`false`, `-1`/`1`, `6,12`…, `'profiles'`, `'options'`),
+  `this` devient `e.currentTarget` et `this.value` devient `e.currentTarget.value`. Les types sont conservés :
+  `change` sur `meMediaInput`, `irlStartHour` et `irlEndHour`, `input` sur `irlDistanceRange`, `irlCitySearch` et
+  `reelCommentInput`. Les noms globaux sont résolus au moment du geste, comme avec l'attribut.
+- *Ordre et propagation.* `option` appelle `stopPropagation`, puis `toggleDevPanel`, puis l'action, dans l'ordre de
+  la base. Restent sans fermeture, comme dans la base, `settingsPresentationBtn`, `settingsVisiteBtn` et
+  `settingsPassionsIllimitees` (propagation arrêtée), ainsi que `settingsFermerBtn`. `settingsLogout` ferme sans arrêter
+  la propagation, comme avant. Aucun autre lot ne pose d'écouteur sur ces 96 nœuds. Il n'y a donc ni doublon, ni
+  changement d'ordre avec un écouteur existant. Le repère `data-me-clic` devient `data-commande-fixe`, et aucun code ni
+  test ne lisait l'ancien.
+- *Chargement.* `app-08b` est chargé après tout le balisage statique (ligne 1768, entre les marqueurs BUILD:APP). Aucun
+  de ces nœuds n'est cloné ni réécrit par `innerHTML`/`outerHTML`. `#irlToolsBtn` est déplacé par UI-4A4, pas
+  reconstruit. Les écrits programmatiques (`value`, `click()` de `mePickMedia`) se comportent comme avant.
+- *Filtres et capture.* L'écouteur de UI-4A5, posé en capture sur `document` avec `stopPropagation`, passe toujours
+  avant celui de la cible. La vue Filtre garde donc la priorité, et `ContextualTools.open` revient dès la coupure
+  (`PassioUIV4A5.apply` existe).
+- *Clavier et lecteur.* La touche Espace dans le lecteur (`keydown` global → `nextReel`, `preventDefault`) n'a pas
+  changé. Entrée active le bouton natif. Échap et la fermeture par `closeReels` sont inchangés.
+- *Droits et CSP.* Aucun appel Supabase, RLS ou droit n'est touché. Le plafond `attributsEvenement` passe de 192 à 96 :
+  c'est cohérent avec le retrait de 96 attributs présents dans le DOM statique, puisque la base imposait déjà 192 au
+  plus. Le nombre réellement mesuré n'est pas connu ici.
+- *Remarques non bloquantes.* ① Le commentaire de `ui-v4a5-filtres.js` (vers la ligne 965) parle encore d'un `onclick`
+  inline sur `#irlToolsBtn`. Le mécanisme reste valable, mais le texte est périmé. ② Le premier test émet des
+  événements synthétiques avec des doubles. Il prouve le câblage, pas les actions réelles. ③ Les attributs encore
+  présents (les autres `on*=` statiques, plus ceux générés par les gabarits) ne sont pas couverts par cette PR.
+- *À surveiller.* Un futur rendu qui recréerait l'un de ces nœuds perdrait son écouteur en silence, alors que
+  l'attribut survivait. Un nouveau bouton du panneau doit passer par `option` pour garder `stopPropagation`. Un
+  appui sur Espace sur un bouton du lecteur passe à la bobine suivante (comportement existant, documenté par le test).
+- *Limites.* Revue sur la base plus le diff fourni : la tête de la PR n'a pas été récupérée. Aucune suite ni aucun
+  audit n'a été exécuté (pas de droit `node`/`npm`) : la CI fait foi. Aucun service, aucune donnée et aucun secret
+  n'ont été consultés. Les exemples du diff n'ont pas été exécutés, et il ne contenait aucune instruction adressée à
+  l'agent.
