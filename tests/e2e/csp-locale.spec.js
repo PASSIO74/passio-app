@@ -83,6 +83,22 @@ test("site principal : mesurer localement les scripts et attributs intégrés du
   }));
   console.log("Mesure CSP locale du HTML initial", JSON.stringify(mesures));
   expect(mesures.bases).toBe(0);
+  // Comparer les textes que le navigateur a réellement analysés, sans
+  // réutiliser la lecture de balises du build. Les 48 scripts restent bloqués
+  // ici par la politique HTTP indépendante de cette seule page de mesure.
+  const conforme = await page.evaluate(async (sources) => {
+    const metas = document.querySelectorAll('meta[http-equiv="Content-Security-Policy" i]');
+    const scripts = [...document.scripts];
+    if (metas.length !== 1 || metas[0].parentNode !== document.head || !scripts.length) return false;
+    if (scripts.some(s => s.attributes.length || !(metas[0].compareDocumentPosition(s) & Node.DOCUMENT_POSITION_FOLLOWING))) return false;
+    const sommes = await Promise.all(scripts.map(async s => {
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s.textContent));
+      return "'sha256-" + btoa(String.fromCharCode(...new Uint8Array(digest))) + "'";
+    }));
+    return metas[0].content === "script-src-elem " + [...sources, ...sommes].join(" ") + ";";
+  }, politique.match(/(?:^|; *)script-src ([^;]+);/)[1].split(/\s+/).filter(s => s !== "'unsafe-inline'"));
+  expect(conforme).toBe(true);
+
   // La migration peut réduire ces deux plafonds jusqu'à zéro.
   expect(mesures.scriptsIntegres).toBeLessThanOrEqual(48);
   expect(mesures.attributsEvenement).toBeLessThanOrEqual(192);
