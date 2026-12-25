@@ -29,11 +29,12 @@ const sha = (t) => createHash("sha256").update(t, "utf8").digest("hex");
 const heures = (n) => new Date(Date.now() + n * 3600000).toISOString();
 
 /** Une archive réelle sur disque : médias + index + inventaire + comptes, manifeste cohérent. */
-function archive({ fichiers = { "content/photos/u/a.jpg": "AAA" }, inventaire, inventaireTexte, index = true, comptes = [], sansFichierSurDisque = [] } = {}) {
+function archive({ fichiers = { "content/photos/u/a.jpg": "AAA" }, types = {}, inventaire, inventaireTexte, index = true, comptes = [], sansFichierSurDisque = [] } = {}) {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), "passio-reprise-"));
   const idx = {};
   for (const [k, contenu] of Object.entries(fichiers)) {
     idx[k] = { taille: Buffer.byteLength(contenu), md5: md5(contenu) };
+    if (Object.hasOwn(types, k)) idx[k].mime_type = types[k];
     if (!sansFichierSurDisque.includes(k)) { const p = path.join(d, "_storage", ...k.split("/")); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, contenu); }
   }
   const man = { genere_le: "2026-09-15T10:00:00Z", projet: "https://zzzzzzzzzzzzzzzzzzzz.supabase.co", tables: {}, ecarts: [], comptes: comptes.length, medias: { fichiers: Object.keys(fichiers).length, octets: 0, echecs: 0, proprietaires_lus: 0 } };
@@ -363,6 +364,76 @@ async function verdictAvecPreuve(ctx) {
   finally { const j = process.argv.indexOf("--preuve"); if (j !== -1) process.argv.splice(j, 2); }
 }
 const sansComptes = async (fn) => { process.argv.push("--sans-comptes"); try { return await fn(); } finally { process.argv.splice(process.argv.indexOf("--sans-comptes"), 1); } };
+
+test("MIME à la reprise : images publiques, anciens médias et pièces jointes privées", async t => {
+  // Types canoniques des listes content du 06/11, content images du 22/11 et attachments.
+  const attendus = {
+    "content/images/u/avatar.JPG": "image/jpeg", "content/images/u/b.jpeg": "image/jpeg",
+    "content/images/u/a.png": "image/png", "content/images/u/a.webp": "image/webp",
+    "content/images/u/a.gif": "image/gif", "content/images/u/a.AVIF": "image/avif",
+    "content/images/u/a.HEIC": "image/heic", "content/images/u/a.heif": "image/heif",
+    "content/images/u/a.bmp": "image/bmp",
+    "content/videos/u/a.mp4": "video/mp4", "content/videos/u/a.webm": "video/webm",
+    "content/videos/u/a.MOV": "video/quicktime", "content/videos/u/a.3gp": "video/3gpp",
+    "content/videos/u/a.m4v": "video/x-m4v", "content/audios/u/a.webm": "audio/webm",
+    "content/audios/u/a.mp3": "audio/mpeg", "content/audios/u/a.m4a": "audio/mp4",
+    "content/audios/u/a.aac": "audio/aac", "content/audios/u/a.ogg": "audio/ogg",
+    "content/audios/u/a.WAV": "audio/wav", "content/audios/u/a.flac": "audio/flac",
+    "content-heritage-prive/videos/u/a.webm": "video/webm",
+    "attachments/attachments/d/1234567890123_abc456def_voice.webm": "audio/webm",
+    "attachments/attachments/d/a.pdf": "application/pdf", "attachments/attachments/d/a.doc": "application/msword",
+    "attachments/attachments/d/a.docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "attachments/attachments/d/a.xls": "application/vnd.ms-excel",
+    "attachments/attachments/d/a.xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "attachments/attachments/d/a.txt": "text/plain", "attachments/attachments/d/a.zip": "application/zip",
+    "autre/a.json": "application/json",
+  };
+  const a = archive({ fichiers: Object.fromEntries(Object.keys(attendus).map(cle => [cle, "ABC"])) });
+  t.after(() => fs.rmSync(a.dossier, { recursive: true, force: true }));
+  const m = monde(), ctx = contexte(a);
+  assert.equal(R._phases.validerArchive(ctx).ok, true);
+  await avec(m, async () => assert.equal(await medias(ctx), true));
+  assert.deepEqual(Object.fromEntries([...m.objets].map(([cle, o]) => [cle, o.mime])), attendus);
+  assert.equal(m.buckets.get("attachments").public, false);
+  assert.equal(m.buckets.get("content-heritage-prive").public, false);
+});
+
+test("un seau absent après --schema ne peut pas être recréé sans restrictions", async t => {
+  const a = archive(), m = monde(), ctx = contexte(a);
+  t.after(() => fs.rmSync(a.dossier, { recursive: true, force: true }));
+  m.buckets.clear();
+  process.argv.push("--schema", path.join(a.dossier, "schema.sql"));
+  try {
+    await avec(m, async () => assert.rejects(medias(ctx), /reprise_seau_absent_apres_schema/));
+    assert.deepEqual(m.journal, ["GET /storage/v1/bucket"]);
+  } finally { process.argv.splice(-2); }
+});
+
+test("le type archivé lève une ambiguïté WebM et un type inconnu bloque tout dépôt", async t => {
+  const cle = "attachments/attachments/d/partage.webm";
+  for (const mime of ["video/webm", "audio/webm", "text/html", "application/inconnu"]) {
+    const a = archive({ fichiers: { [cle]: "ABC" }, types: { [cle]: mime } });
+    t.after(() => fs.rmSync(a.dossier, { recursive: true, force: true }));
+    const m = monde(), ctx = contexte(a), attendu = mime.endsWith("/webm");
+    assert.equal(R._phases.validerArchive(ctx).ok, attendu);
+    await avec(m, async () => assert.equal(await medias(ctx), attendu));
+    if (attendu) assert.equal(m.objets.get(cle).mime, mime);
+    else assert.deepEqual(m.journal, []);
+  }
+});
+
+test("MIME à la reprise : refuser les cas indéterminés avant tout envoi", async t => {
+  for (const nom of ["fichier.webm", "123_abc_transfert.webm", "fichier.inconnu", "fichier.constructor"]) {
+    const a = archive({ fichiers: { "content/images/u/image.png": "ABC", ["attachments/attachments/d/" + nom]: "DEF" } });
+    t.after(() => fs.rmSync(a.dossier, { recursive: true, force: true }));
+    const ctx = contexte(a), m = monde();
+    assert.ok(R._phases.validerArchive(ctx).bloquants.includes("reprise_medias_mime_indetermine"));
+    await avec(m, async () => assert.equal(await medias(ctx), false));
+    assert.equal(ctx.bilan.phases.medias.ok, false);
+    assert.equal(m.journal.length, 0);
+    assert.equal(m.objets.size, 0);
+  }
+});
 
 test("ASTRA-46 ① REPRODUCTION : un upload refusé → medias:false, mais preuve.prouvee:true et refus:[] (avant) ; désormais un seul résultat", async () => {
   const a = archive();

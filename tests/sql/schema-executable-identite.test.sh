@@ -590,14 +590,25 @@ verifier "…droits privés rétablis, y compris un grant de colonne parasite et
 contient "après réparation de dérive, le secret reste interdit à authenticated" "permission denied" \
   "$(SQL reprise "set role authenticated; select secret from rencontres_prive.journal;")"
 
-# Une liste plus restrictive sur un autre seau doit interrompre toute la transaction.
-SQL reprise "update storage.buckets set allowed_mime_types=null where id='content';
-             update storage.buckets set allowed_mime_types=array['image/jpeg'] where id='historique';" >/dev/null
-avant_seaux="$(SQL reprise "$SEAUX")"
-if refus="$(psql -h "$BASE" -p "$PORT" -U postgres -d reprise -X -q -v ON_ERROR_STOP=1 -f "$OUTILS/schema.sql" 2>&1)"; then rc=0; else rc=$?; fi
-verifier "la source sans liste ne peut pas retirer une restriction MIME sur la cible" "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)"
-contient "le refus concerne bien le seau" "seau cible plus restrictif" "$refus"
-verifier "le refus ne laisse aucun seau partiellement modifié" "$avant_seaux" "$(SQL reprise "$SEAUX")"
+# Chaque conflit doit interrompre toute la transaction, même après un premier seau corrigé.
+verifier_refus_seau() {
+  local titre="$1" ecart="$2" avant_seaux refus rc
+  SQL reprise "update storage.buckets set allowed_mime_types=null where id='content';
+               update storage.buckets set name='historique', file_size_limit=null, allowed_mime_types=null where id='historique';
+               update storage.buckets set public=true, file_size_limit=8388608 where id='content';
+               update storage.buckets set allowed_mime_types=array['image/jpeg','video/mp4','audio/webm'] where id='content-protected';
+               $ecart" >/dev/null
+  avant_seaux="$(SQL reprise "$SEAUX")"
+  if refus="$(psql -h "$BASE" -p "$PORT" -U postgres -d reprise -X -q -v ON_ERROR_STOP=1 -f "$OUTILS/schema.sql" 2>&1)"; then rc=0; else rc=$?; fi
+  verifier "$titre" "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)"
+  contient "le refus concerne bien le seau" "seau cible plus restrictif" "$refus"
+  verifier "le refus ne laisse aucun seau partiellement modifié" "$avant_seaux" "$(SQL reprise "$SEAUX")"
+}
+verifier_refus_seau "la source ne peut pas rendre le seau public" "update storage.buckets set public=false where id='content';"
+verifier_refus_seau "le plafond ne peut pas augmenter" "update storage.buckets set file_size_limit=1024 where id='content';"
+verifier_refus_seau "une liste MIME non vide ne peut pas être élargie" "update storage.buckets set allowed_mime_types=array['image/jpeg'] where id='content-protected';"
+verifier_refus_seau "un nom différent pour le même identifiant arrête la reprise" "update storage.buckets set name='autre' where id='historique';"
+verifier_refus_seau "la source sans liste ne peut pas retirer une restriction MIME sur la cible" "update storage.buckets set allowed_mime_types=array['image/jpeg'] where id='historique';"
 
 echo "── ⑧ STRUCTURE PRIVÉE NON PRISE EN CHARGE : REFUS EXPLICITE ──────"
 SQL source "create table rencontres_prive.partition_inconnue(id bigint) partition by range(id);" >/dev/null

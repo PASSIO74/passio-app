@@ -253,7 +253,15 @@ async function exporterMedias(cfg, dossier, journal) {
           fs.mkdirSync(path.dirname(dest), { recursive: true });
           fs.writeFileSync(dest, buf);
           fichiers++; octets += buf.length;
-          index[seau.name + "/" + chemin] = { taille: buf.length, md5: crypto.createHash("md5").update(buf).digest("hex") };
+          const entree = { taille: buf.length, md5: crypto.createHash("md5").update(buf).digest("hex") };
+          // Une pièce jointe WebM ou MP4 ne distingue pas toujours le son de la vidéo.
+          // N'archiver que le type, sans paramètres ni autres métadonnées Storage.
+          const type = o.metadata?.mimetype;
+          if (typeof type === "string" && type.length <= 255) {
+            const mime = type.split(";", 1)[0].trim().toLowerCase();
+            if (/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(mime) && mime !== "application/octet-stream") entree.mime_type = mime;
+          }
+          index[seau.name + "/" + chemin] = entree;
         }
         if (lot.length < 100) break;
         debut += 100;

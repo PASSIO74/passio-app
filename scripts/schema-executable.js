@@ -170,12 +170,13 @@ function rendreSeau(x) {
     values (${texteSeau(x.id)}, ${texteSeau(x.name)}, ${x.public}, ${limite}, ${mime})
   on conflict (id) do update set public=excluded.public, file_size_limit=excluded.file_size_limit,
     allowed_mime_types=excluded.allowed_mime_types
-  where (cible.public is true or excluded.public is not true)
+  where cible.name = excluded.name
+    and (cible.public is true or excluded.public is not true)
     and (cible.file_size_limit is null or excluded.file_size_limit <= cible.file_size_limit)
     and (cible.allowed_mime_types is null
       or excluded.allowed_mime_types = cible.allowed_mime_types
       or (cardinality(excluded.allowed_mime_types) > 0 and excluded.allowed_mime_types <@ cible.allowed_mime_types));
-  if not found then raise exception 'Reprise refusée pour un seau cible plus restrictif'; end if;
+  if not found then raise exception 'Reprise refusée pour un seau cible plus restrictif ou de nom différent'; end if;
 end;`;
   return `do ${texteSeau(bloc)};`;
 }

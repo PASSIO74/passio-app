@@ -284,6 +284,7 @@ function validerArchive(ctx) {
   if (ctx.man.medias && !sansMedias()) {
     const integ = integriteArchive(ctx);
     if (!integ.ok) (integ.indetermine ? nonVerifiables : bloquants).push("médias : " + integ.motif);
+    if (mimeIndetermine(lireIndex(ctx))) bloquants.push("reprise_medias_mime_indetermine");
     // ③ propriétaires
     if (ctx.man.medias.proprietaires_lus !== null && ctx.man.medias.proprietaires_lus !== undefined) {
       const inv = lireInventaire(ctx);
@@ -626,8 +627,37 @@ async function tables(ctx) {
 }
 
 // ───────────────────────────── ④ médias ─────────────────────────────
-const MIME = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp", webm: "audio/webm",
-  mp4: "video/mp4", mp3: "audio/mpeg", m4a: "audio/mp4", ogg: "audio/ogg", pdf: "application/pdf", txt: "text/plain", json: "application/json" };
+// L'index historique conserve la taille et l'empreinte, sans le type par objet.
+// Les listes du seau cible restent applicables, y compris si elles ont été resserrées.
+const MIME = {
+  jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp",
+  avif: "image/avif", heic: "image/heic", heif: "image/heif", bmp: "image/bmp",
+  mp4: "video/mp4", mov: "video/quicktime", "3gp": "video/3gpp", "3gpp": "video/3gpp", m4v: "video/x-m4v",
+  mp3: "audio/mpeg", mpeg: "audio/mpeg", m4a: "audio/mp4", aac: "audio/aac", wav: "audio/wav",
+  ogg: "audio/ogg", oga: "audio/ogg", flac: "audio/flac",
+  pdf: "application/pdf", txt: "text/plain", json: "application/json", zip: "application/zip",
+  doc: "application/msword", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xls: "application/vnd.ms-excel", xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+};
+const TYPES_REPRISE = new Set([...Object.values(MIME), "image/jpg", "video/webm", "audio/webm", "audio/x-m4a", "audio/x-wav", "audio/mp3"]);
+function mimeHorsRegistre(cle, entree) {
+  // Ne jamais recopier directement une chaîne libre de l'archive dans un en-tête.
+  if (entree && Object.hasOwn(entree, "mime_type")) {
+    return TYPES_REPRISE.has(entree.mime_type) ? entree.mime_type : null;
+  }
+  const ext = path.posix.extname(cle).slice(1).toLowerCase();
+  // Les anciennes publications distinguent audios/ et videos/. Les vocaux
+  // utilisent le nom produit par _pjCheminNeuf. Un transfert WebM reste ambigu.
+  if (ext === "webm" || ext === "mp4") {
+    if (/^(?:content|content-heritage-prive)\/audios\//.test(cle) ||
+        /^attachments\/attachments\/[^/]+\/\d+_[a-z0-9]+_voice\.(webm|mp4)$/i.test(cle)) return "audio/" + ext;
+    if (ext === "webm") return /^(?:content|content-heritage-prive)\/videos\//.test(cle) ? "video/webm" : null;
+  }
+  return Object.hasOwn(MIME, ext) ? MIME[ext] : null;
+}
+function mimeIndetermine(index) {
+  return Object.entries(index.objets || {}).some(([cle, entree]) => !cle.startsWith(MP.BUCKET + "/") && !mimeHorsRegistre(cle, entree));
+}
 // Visibilité des seaux : elle n'est pas dans l'archive (c'est de la
 // configuration). `attachments` est PRIVÉ depuis le 2026-09-11 ; tout seau
 // inconnu est créé privé — on n'ouvre rien par défaut.
@@ -643,10 +673,23 @@ async function medias(ctx) {
   const proteges = planMediasProteges(ctx);
   const base = path.join(ctx.archive, "_storage");
   if (sansMedias() || !fs.existsSync(base)) { console.log("④ médias : ignorés."); return true; }
+  const idxMedias = lireIndex(ctx);
+  if (mimeIndetermine(idxMedias)) {
+    const motif = "reprise_medias_mime_indetermine";
+    bilan(ctx).refus.push("médias : " + motif);
+    bilan(ctx).phases.medias = { ok: false, motif };
+    return false;
+  }
   const repSeaux = await fetch(`${ctx.url}/storage/v1/bucket`, { headers: entetes(ctx.cle) });
   if (!repSeaux.ok) throw new Error("Inventaire des seaux indisponible");
   const seaux = await repSeaux.json();
   const existants = new Set(seaux.map(b => b.name));
+  // Le DDL est parfois sauté quand la cible a déjà toutes ses tables. Si un
+  // schéma était demandé, ne pas recréer un seau sans ses restrictions.
+  const dossiers = fs.readdirSync(base);
+  if (arg("--schema") && dossiers.some(nom => !existants.has(nom))) {
+    throw new Error("reprise_seau_absent_apres_schema");
+  }
   if (proteges?.size && seaux.some(b => (b.id === MP.BUCKET || b.name === MP.BUCKET) && b.public !== false)) {
     throw new Error("reprise_medias_proteges_seau_non_prive");
   }
@@ -676,12 +719,11 @@ async function medias(ctx) {
   // taille et l'empreinte annoncées, N'EST PAS DÉPOSÉ — avec `x-upsert`, il
   // remplacerait un objet sain de la cible par un octet altéré. Sans index
   // lisible, aucun dépôt (indéterminé) : la phase est en refus, pas en silence.
-  const idxMedias = lireIndex(ctx);
   if (idxMedias.erreur) {
     refus.push(`index des médias : ${idxMedias.erreur} — aucun fichier n'est déposé (on ne remplace pas la cible par un contenu non vérifiable)`);
   }
   try {
-  for (const seau of fs.readdirSync(base)) {
+  for (const seau of dossiers) {
     if (idxMedias.erreur) break;
     if (!existants.has(seau)) {
       const r = await fetch(`${ctx.url}/storage/v1/bucket`, { method: "POST", headers: entetes(ctx.cle, { "Content-Type": "application/json" }),
@@ -698,8 +740,7 @@ async function medias(ctx) {
         refus.push(`${seau}/${rel} : diffère de l'index (taille ${buf.length} vs ${attendu.taille}, md5 ${md5.slice(0, 8)}… vs ${String(attendu.md5).slice(0, 8)}…) — NON déposé, la cible n'est pas écrasée`);
         continue;
       }
-      const ext = path.extname(rel).slice(1).toLowerCase();
-      const mime = seau === MP.BUCKET ? proteges?.get(seau + "/" + rel)?.mime_type : MIME[ext] || "application/octet-stream";
+      const mime = seau === MP.BUCKET ? proteges?.get(seau + "/" + rel)?.mime_type : mimeHorsRegistre(seau + "/" + rel, attendu);
       if (!mime) { refus.push("reprise_medias_proteges_mime_inconnu"); continue; }
       const r = await fetch(`${ctx.url}/storage/v1/object/${seau}/${rel.split("/").map(encodeURIComponent).join("/")}`, {
         method: "POST", headers: entetes(ctx.cle, { "Content-Type": mime, "x-upsert": "true" }), body: buf,
