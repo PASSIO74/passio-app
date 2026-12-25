@@ -82,7 +82,8 @@ const i = args.indexOf("-o");
 const sortie = args[i + 1];
 const entree = args[args.length - 1];
 if (process.env.FAUX_HTMLMIN_ECHEC) { console.error("refus du faux html-minifier-terser"); process.exit(1); }
-fs.writeFileSync(sortie, (${fauxPage.toString()})(fs.readFileSync(entree, "utf8")));
+const html = (${fauxPage.toString()})(fs.readFileSync(entree, "utf8"));
+fs.writeFileSync(sortie, process.env.FAUX_HTMLMIN_SCRIPT ? html.replace("<script>", "<script defer>") : html);
 `;
 
 let arbre;
@@ -120,6 +121,25 @@ function copie(source, nom) {
   const d = path.join(arbre, nom);
   fs.cpSync(source.dossier, d, { recursive: true });
   return d;
+}
+
+// Vérifier chaque empreinte AVANT de neutraliser sa valeur dans la comparaison
+// du brut et du minifié. Les fins de ligne suivent le parseur HTML de Chrome.
+function verifierElements(html, attendus) {
+  const sommes = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(([, texte]) =>
+    "'sha256-" + crypto.createHash("sha256").update(texte.replace(/\r\n?/g, "\n")).digest("base64") + "'");
+  assert.equal(sommes.length, attendus);
+  const csp = fs.readFileSync(path.join(RACINE, "_headers"), "utf8").match(/^ +Content-Security-Policy: (.+)$/m)[1];
+  const sources = csp.match(/(?:^|; *)script-src ([^;]+);/)[1].split(/\s+/).filter(s => s !== "'unsafe-inline'");
+  const base = '<meta http-equiv="Content-Security-Policy" content="script-src-elem ' + sources.join(" ");
+  const balise = base + " " + sommes.join(" ") + ';">';
+  assert.equal(html.split(balise).length, 2, "politique unique et empreintes des scripts servis");
+  const avant = html.slice(0, html.indexOf(balise));
+  assert.match(avant, /<meta charset="UTF-8" ?\/?>$/);
+  assert.ok(Buffer.byteLength(avant) <= 1024);
+  assert.doesNotMatch(avant, /<(?:script|link|base)\b/i);
+  assert.equal((html.match(/http-equiv="Content-Security-Policy"/gi) || []).length, 1);
+  return html.replace(balise, base + ' …;">');
 }
 
 let brut;
@@ -261,7 +281,7 @@ test("③ la minification du build : chaque empreinte devient celle des octets m
   }
   const sansEmpreintes = (h) => h.replace(/"sha384-[A-Za-z0-9+/]+={0,2}"/g, '"…"')
     .replace(/"vues\/agenda-[0-9a-f]{10}\.js"/g, '"vues/agenda-….js"');
-  assert.equal(sansEmpreintes(mini.html), sansEmpreintes(fauxPage(brut.html)));
+  assert.equal(sansEmpreintes(verifierElements(mini.html, 48)), sansEmpreintes(fauxPage(verifierElements(brut.html, 48))));
 });
 
 // STAB-10 (2026-11-12) : la PAGE est minifiée par le build, plus par le seul job de
@@ -287,4 +307,39 @@ test("④ un script refusé par le minifieur bloque le build public", () => {
 
 test("⑤ une feuille refusée par le minifieur bloque le build public", () => {
   assert.throws(() => construire("dist-echec-⑤", { PASSIO_MINIFIER_APP: "1", FAUX_CLEANCSS_ECHEC: "1" }), /Minification obligatoire échouée/);
+});
+
+test("⑧ la politique d'aperçu couvre aussi le script de configuration fictive", () => {
+  const dossier = path.join(arbre, "dist-apercu");
+  execFileSync(process.execPath, ["scripts/build.js", path.join(dossier, "index.html")], {
+    cwd: arbre, stdio: "pipe", timeout: 120000, env: {
+      ...process.env, PASSIO_MINIFIER_APP: "1",
+      PASSIO_SUPABASE_URL: "https://abcdefghijklmnopqrst.supabase.co", PASSIO_SUPABASE_ANON: "fictif",
+    },
+  });
+  const html = fs.readFileSync(path.join(dossier, "index.html"), "utf8");
+  assert.match(html, /window\.PASSIO_SUPABASE_CIBLE=/);
+  verifierElements(html, 49);
+});
+
+test("⑨ le build refuse les scripts inattendus, y compris au début du document ou après minification", () => {
+  const fichier = path.join(arbre, "index.html");
+  const texte = fs.readFileSync(fichier, "utf8");
+  try {
+    for (const [i, modifie] of [
+      "<script>0</script>" + texte,
+      texte.replace("<head>", '<head><script src="tiers.js"></script>'),
+      texte.replace("<head>", '<head><script src="js/telemetry.js" defer></script>'),
+      texte.replace("<head>", "<head><SCRIPT>0</SCRIPT>"),
+      texte.replace("<head>", '<head><link rel="preconnect" href="/">'),
+      texte.replace("<head>", "<head>\u00a0"),
+      texte.replace("</body>", '<script src="js/platform.js"></script>\n</body>'),
+    ].entries()) {
+      assert.notEqual(modifie, texte);
+      fs.writeFileSync(fichier, modifie);
+      assert.throws(() => construire("refus-" + i), /CSP accueil/);
+    }
+  } finally { fs.writeFileSync(fichier, texte); }
+  assert.throws(() => construire("refus-mini", { PASSIO_MINIFIER_APP: "1", FAUX_HTMLMIN_SCRIPT: "1" }), /CSP accueil/);
+  assert.ok(!fs.existsSync(path.join(arbre, "refus-mini", "index.html")), "aucune page de sortie sous une politique invalide");
 });

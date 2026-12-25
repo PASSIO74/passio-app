@@ -27,6 +27,44 @@ const hash10 = (texte) => crypto.createHash("sha1").update(texte).digest("hex").
 // L'empreinte `integrity` (Subresource Integrity) d'octets servis : sha384, base64.
 const sri = (octets) => "sha384-" + crypto.createHash("sha384").update(octets).digest("base64");
 
+// Ce format fermé est propre à l'accueil PASSIO. En source, seuls les fichiers
+// JS locaux sont autorisés. Une fois assemblés, seuls les blocs sans attribut
+// produits par ce build sont admis. Écarter les exemples dans les commentaires
+// HTML, sans interpréter un commentaire JavaScript comme une balise.
+const sourcesElements = "script-src-elem 'self' https://challenges.cloudflare.com";
+function scriptsAccueil(page, source = false) {
+  const textes = [];
+  const balise = /<!--|<\/?script(?=[\t\n\f\r />]|$)/ig;
+  const fermeture = /<\/script(?=[\t\n\f\r />]|$)/ig;
+  let m;
+  while ((m = balise.exec(page))) {
+    if (m[0] === "<!--") {
+      const fin = page.indexOf("-->", balise.lastIndex);
+      if (fin < 0 || /<!--|--!>|^-?>/.test(page.slice(balise.lastIndex, fin)))
+        throw new Error("CSP accueil : commentaire HTML ambigu");
+      balise.lastIndex = fin + 3;
+      continue;
+    }
+    if (source) {
+      const fichier = /^<script src="js\/[\w.-]+\.js"><\/script>/.exec(page.slice(m.index));
+      if (!fichier) throw new Error("CSP accueil : script source non géré");
+      balise.lastIndex = m.index + fichier[0].length;
+      continue;
+    }
+    if (!page.startsWith("<script>", m.index)) throw new Error("CSP accueil : balise de script non gérée");
+    const debut = m.index + "<script>".length;
+    fermeture.lastIndex = debut;
+    const fin = fermeture.exec(page);
+    if (!fin || !page.startsWith("</script>", fin.index)) throw new Error("CSP accueil : fin de script non gérée");
+    const texte = page.slice(debut, fin.index);
+    // Le parseur HTML normalise les fins de ligne. Refuser les états de
+    // lecture échappés et les caractères que le navigateur remplacerait.
+    if (!texte.trim() || /<!--|\0/.test(texte)) throw new Error("CSP accueil : texte de script non géré");
+    textes.push(texte.replace(/\r\n?/g, "\n"));
+    balise.lastIndex = fin.index + "</script>".length;
+  }
+  return textes;
+}
 // 1. Bloc app : les 9 fichiers entre les marqueurs sortent en 9 SCRIPTS, chacun
 //    sous l'empreinte de SON contenu : `app/app-04-comments-shop.js?v=<hash>`
 //    (cf. _headers : /app/* immutable).
@@ -110,6 +148,8 @@ const startMark = html.indexOf("<!-- BUILD:APP-START");
 const endMark = html.indexOf("<!-- BUILD:APP-END -->");
 if (startMark === -1 || endMark === -1) throw new Error("Marqueurs BUILD:APP introuvables");
 const lots = lotsApp(root, html);   // neuf, dans l'ordre, ou il lève
+// Garder le diagnostic précis d'un morceau manquant avant de vérifier les autres balises.
+scriptsAccueil(html, true);
 const EMOJI_TAG = '<script src="js/emoji-misc.js"></script>';
 if (!html.includes(EMOJI_TAG)) throw new Error("Tag emoji-misc.js introuvable (attendu après le bloc app)");
 const appScripts = lots.map(({ nom, fichiers }, i) => {
@@ -351,6 +391,7 @@ const sourceAgenda = read("js/ui-v4a6-agenda.js");
 //    Verrou : tests/unit/build-id.test.mjs.
 const commitRef = process.env.COMMIT_REF || process.env.GITHUB_SHA || null;
 const buildId = crypto.createHash("sha1")
+  .update(sourcesElements).update("\0") // Une nouvelle politique renouvelle aussi le cache du worker.
   .update(pageAvantContrat).update("\0").update(pageApresContrat)
   .update("\0").update(appJs).update("\0").update(css).update("\0").update(sourceAgenda)
   .digest("hex").slice(0, 12);
@@ -493,7 +534,20 @@ if (process.env.PASSIO_MINIFIER_APP === "1") {
     cssIntegrite = servie;
   }
 }
-fs.writeFileSync(outPath, html);
+// 6 quater. La politique de la page s'ajoute à la CSP HTTP, inchangée.
+// Avant la balise, n'accepter que le préambule exact du build et le charset.
+// Le contrôle porte aussi sur le brut, avant qu'un minifieur change sa forme.
+function protegerAccueil(page) {
+  const debut = /^<!DOCTYPE html>[\t\n\f\r ]*<html lang="fr">[\t\n\f\r ]*<head>[\t\n\f\r ]*<meta name="passio-agenda" content="vues\/agenda-[a-f0-9]{10}\.js" data-integrity="sha384-[A-Za-z0-9+/]{64}">[\t\n\f\r ]*<meta charset="UTF-8" ?\/?>/.exec(page);
+  if (!debut || Buffer.byteLength(debut[0]) > 1024) throw new Error("CSP accueil : préambule non géré");
+  const scripts = scriptsAccueil(page);
+  const attendus = cibleUrl ? 49 : 48;
+  if (scripts.length !== attendus) throw new Error("CSP accueil : " + scripts.length + " scripts, " + attendus + " attendus");
+  const sommes = scripts.map(texte => "'sha256-" + crypto.createHash("sha256").update(texte, "utf8").digest("base64") + "'");
+  const meta = '<meta http-equiv="Content-Security-Policy" content="' + sourcesElements + " " + sommes.join(" ") + ';">';
+  return debut[0] + meta + page.slice(debut[0].length);
+}
+
 // 6 ter. La PAGE elle-même, minifiée ICI depuis le 2026-11-12 (audit de stabilisation,
 //    STAB-10). Jusque-là le job « Déploiement production » la passait seul à
 //    `html-minifier-terser`, APRÈS tous les tests : la page qui part chez l'utilisateur
@@ -505,21 +559,27 @@ fs.writeFileSync(outPath, html);
 //    inline ; les empreintes `integrity` sont des chaînes, relues ensuite par
 //    scripts/verifier-integrite-app.js. Le buildId ne bouge pas (étape 5).
 //    Verrou : tests/unit/page-minifiee-testee.test.mjs.
-let taillePage = Buffer.byteLength(html);
+const pageBruteProtegee = protegerAccueil(html);
 if (process.env.PASSIO_MINIFIER_APP === "1") {
   try {
+    fs.writeFileSync(outPath + ".source", html);
     // `cli.js` n'est pas dans les `exports` du paquet : on part de son package.json.
     const minifieurPage = path.join(path.dirname(require.resolve("html-minifier-terser/package.json", { paths: [root] })), "cli.js");
     execFileSync(process.execPath, [minifieurPage,
       "--collapse-whitespace", "--remove-comments", "--minify-css", "true", "--minify-js", "true",
-      "-o", outPath + ".min", outPath], { stdio: "pipe", timeout: 120000 });
-    fs.renameSync(outPath + ".min", outPath);
+      "-o", outPath + ".min", outPath + ".source"], { stdio: "pipe", timeout: 120000 });
+    html = fs.readFileSync(outPath + ".min", "utf8");
   } catch (e) {
-    try { fs.unlinkSync(outPath + ".min"); } catch (_e) { /* rien à retirer */ }
     throw new Error("Minification obligatoire échouée : arrêt du build public.");
+  } finally {
+    for (const suffixe of [".source", ".min"]) if (fs.existsSync(outPath + suffixe)) fs.unlinkSync(outPath + suffixe);
   }
-  taillePage = fs.statSync(outPath).size;
+  html = protegerAccueil(html);
+} else {
+  html = pageBruteProtegee;
 }
+fs.writeFileSync(outPath, html);
+const taillePage = Buffer.byteLength(html);
 const ancienAppJs = path.join(path.dirname(outPath), "app.js");
 if (fs.existsSync(ancienAppJs)) fs.unlinkSync(ancienAppJs);
 fs.writeFileSync(path.join(path.dirname(outPath), "sw.js"), sw);
