@@ -3093,3 +3093,42 @@ FAVORABLE, avec trois remarques non bloquantes.**
 - *Limites.* Pas d'exécution des suites SQL et unitaires. Le catalogue de production n'a pas été lu, donc le
   nombre d'objets concernés reste inconnu. Sans `--schema`, un seau absent est toujours créé sans liste ni plafond :
   ce défaut existait déjà, la PR ne l'aggrave pas.
+
+## 25 décembre 2026 · Contre-revue de la PR 1466 (retrait des médias protégés sur expiration confirmée)
+
+**PR 1466 · `a3872eb8b754024f4d40fca2052721124454fffa` (base `ceb1b60d002a3eab148c6487b74d5460f8d8afc5`) : FAVORABLE,
+avec des remarques non bloquantes.** Revue statique hors ligne par Claude Code (contre-revue audit-passio), ce n'est
+pas une revue humaine. J'ai lu `passioMediaProteges` sur la base (`js/app-02a-etat.js`, `invalider`, `authChanged`,
+`session`, `avecSession`, `capture`/`courant`) et le fixture de `tests/unit/medias-proteges-client.test.mjs`, puis
+je les ai croisés avec le diff reçu dans la spécification de l'issue 1467.
+- *Lecture sans casser l'écriture.* `verifier` appelle `invalider(auteur, true)`. Comme `actuelle()` vient de
+  confirmer `auteur === compte() === attendu`, c'est le mode `lectureSeule` : `epoch` augmente, et les blobs, le
+  média courant, la file, les canaux du worker et le cache `/private-media/` sont purgés. `epochIdentite`,
+  `controlesEcriture` et `invalidations` restent intacts. Une écriture déjà en vol par `avecSession` continue donc.
+  Seule l'écriture qui fait elle-même le contrôle échoue, ce qui est attendu.
+- *Identité et réponses tardives.* `actuelle()` est testé avant toute décision : un changement de compte (SIGNED_IN B,
+  donc `invalider(B)`) ou une déconnexion périme la réponse avant qu'elle puisse retirer quoi que ce soit.
+  `revisionSession`, incrémenté de façon synchrone par les deux rappels `onAuthStateChange` (app-08a et app-08f), écarte
+  un refus arrivé après un TOKEN_REFRESHED ou un SIGNED_IN du même compte. Le renouvellement ne part plus que pour une
+  session de l'auteur (`s.user.id === auteur`) : on ne rafraîchit plus la session d'un autre compte.
+- *Pannes.* Les cas suivants ne retirent rien et ne déconnectent personne : l'erreur est examinée avant
+  `session === null`, donc `AuthRetryableFetchError` accompagné d'une session nulle ne déclenche aucun retrait ; même chose
+  pour un 401 nu, un `refresh_token_not_found` et le délai de 10 s (rejet avant `verifier`). Dans ces cas, `SIGNED_OUT`
+  reste le signal du SDK qui purge, puisque supabase-js retire la session sur un refus non rejouable. Après un retrait,
+  `bloque` n'est pas posé : la lecture reprend dès que `getSession` rend une session valide.
+- *Preuves des tests.* Les deux tests couvrent les six formes de résultat (retrait ou non, `src` de l'image et de la
+  vidéo, `courant(capture)` qui reste vrai, reprise en mode `user`) et les cinq suites tardives. Le test existant
+  « JWT absent/invalide » reste compatible.
+- *Remarques non bloquantes.* ① Si `bloque` est posé (`invalider()` sans argument) et que l'UID change sans SIGNED_IN,
+  le retrait n'est plus `lectureSeule` : il interrompt les écritures. C'est un choix prudent, mais il n'est pas testé.
+  ② `revision` est capturé avant `getSession`. Un TOKEN_REFRESHED pendant l'attente fait ignorer un refus réel de
+  `refreshSession`, et ce refus n'est rattrapé qu'au contrôle suivant : il n'y a pas de délai garanti, ce que la
+  spécification admet. ③ Aucun test ne couvre `session_not_found`, ni un `refreshSession` qui rend une session nulle
+  sans erreur, ni une écriture en vol pendant le retrait.
+- *À surveiller.* Des rafales de retraits si un rendu relance `charger` tant que la session reste absente (rien de
+  nouveau ne se monte, mais chaque contrôle purge de nouveau). Un SDK qui renommerait `AuthSessionMissingError` ou les
+  codes `session_expired`/`session_not_found` rendrait le retrait silencieusement inopérant.
+- *Limites.* La tête de la PR n'est pas disponible localement (objet absent, pas de fetch autorisé). La revue porte
+  sur la base plus le diff fourni, et l'emplacement exact de `revisionSession++` dans `authChanged` est déduit du
+  hunk. Aucune suite n'a été exécutée (pas de droit `node`/`npm` dans ce run) : la CI fait foi. Aucun service, aucune
+  donnée et aucun secret n'ont été consultés. Le diff ne contenait aucune instruction adressée à l'agent.
