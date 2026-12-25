@@ -47,6 +47,7 @@
 - 🌍 LE COURTIER DES MÉDIAS S'EXÉCUTE PRÈS DE LA BASE, PLUS PRÈS DU RELAIS — ET POURQUOI RIEN N'A ÉTÉ PARALLÉLISÉ (2026-12-11)
 - 🫨 LES À-COUPS DE LA BASE — DIX MINUTES LENTES EN 24 H : CE QUI EST MESURÉ, ET CE QUI NE L'EST PAS (2026-12-23)
 - 🔤 CHAQUE NOM UTILISÉ PAR L'APP EXISTE — L'AUDIT DES NOMS (2026-12-24)
+- 🛡️ REVUE AUDIT-PASSIO DE LA PR 1471 — CSP DES ÉLÉMENTS SCRIPT DE L'ACCUEIL, SECONDE LECTURE (2026-12-25)
 
 ---
 
@@ -3870,3 +3871,62 @@ fichier est admis. Les `onclick` restent l'affaire d'`audit-handlers.js`.
 appelée avec les mauvais arguments, ni une fonction remplacée par une AUTRE fonction ; seules les
 `function X` sont protégées de l'écrasement, pas `var f = function(){}`. Une API du
 navigateur absente de sa liste fermée le fait rougir : l'y ajouter.
+
+## 🛡️ REVUE AUDIT-PASSIO DE LA PR 1471 — CSP DES ÉLÉMENTS SCRIPT DE L'ACCUEIL, SECONDE LECTURE (2026-12-25)
+
+Contre-revue technique indépendante `audit-passio`, écrite par Claude Code (issue 1475). **Ce n'est pas
+une revue humaine.** Elle remplace le premier avis de l'issue 1472 (PR de journal 1474, non fusionnée).
+SHA relu : `2fe93fd5eb38b562e001aadae9b4344aec77541d`, base `ceb1b60d002a3eab148c6487b74d5460f8d8afc5`.
+
+**Verdict : favorable, non bloquant.** Revue statique hors ligne : aucune commande de build ni de test
+lancée, aucun service consulté.
+
+**Motifs vérifiés** (diff fourni, recoupé avec `scripts/build.js`, `index.html`, `_headers` et `js/` de `main`) :
+- **Ordre des diagnostics** : `scriptsAccueil(html, true)` vient juste après `lotsApp`. Un morceau de lot
+  absent garde donc son message précis. En mode source, chaque balise de script d'`index.html` a bien la
+  forme `<script src="js/<nom>.js"></script>`, sans sous-dossier.
+- **Préambule** : la forme attendue correspond aux lignes 1 à 5 d'`index.html` (doctype, `html lang="fr"`,
+  `head`, meta `passio-agenda` réécrite, charset). La meta CSP est posée juste après le charset, avant tout
+  script, et le préambule est plafonné à 1 024 octets. Le charset reste donc lu à temps et la politique
+  couvre tous les scripts du document.
+- **Empreintes** : sha256 en base64 du texte entre `<script>` et la première fin de balise reconnue sans
+  tenir compte de la casse, comme le parseur. Les CR et CRLF sont ramenés à LF, comme le fait le
+  prétraitement HTML. Les textes vides, ceux qui contiennent `<!--` (état échappé) ou un NUL (remplacé par
+  le navigateur) et toute balise avec attribut sont refusés. Les commentaires ambigus (`<!-->`, `--!>`,
+  imbriqués, non fermés) font échouer le build.
+- **Sources** : `sourcesElements` (`'self'` et `https://challenges.cloudflare.com`) est exactement la liste
+  `script-src` de `_headers` sans `'unsafe-inline'`. Les tests ③ et ⑧ la relisent dans `_headers`, si
+  bien qu'un écart serait détecté. Tous les scripts insérés à l'exécution restent couverts : les 9 lots
+  `app/`, `vues/agenda-…`, le SDK et MapLibre locaux, Turnstile.
+- **Attributs** : la meta ne déclare que `script-src-elem`, donc ni `script-src-attr` ni `script-src`. Les
+  `onclick` inline ne sont pas touchés, ce qui est conforme au périmètre.
+- **Brut, public, aperçu** : la page brute est contrôlée même quand on minifie. La page minifiée est
+  protégée APRÈS la minification, si bien que les empreintes portent sur les octets servis. 48 scripts sont
+  attendus, 49 avec la cible Supabase de l'aperçu (test ⑧). En cas d'échec, `index.html` n'est jamais
+  écrit, et les fichiers `.source` et `.min` sont retirés dans le `finally` (test ⑨). `taillePage` est
+  désormais mesurée sur la page finale.
+- **Cache** : `sourcesElements` entre dans le `buildId`. Un changement de politique réinstalle donc le
+  worker. Les empreintes, elles, découlent du texte déjà couvert.
+- **Tests** : aucun test neutralisé dans le diff. Le test e2e compare la meta aux textes que Chromium a
+  réellement analysés, sans réutiliser le lecteur du build.
+
+**Limites de cette revue** :
+- Le clone de l'agent est partiel : ni la base ni la tête n'y figurent. Le diff a été lu tel que la
+  spécification le fournit, et recoupé avec `main` en `d358a16`, postérieur à la base.
+- Les tests ③, ⑧ et ⑨ utilisent un faux minifieur. Seuls le job `dist` et l'aperçu montrent ce que produit
+  le vrai `html-minifier-terser` 7.2.0 face à l'expression du préambule (guillemets conservés,
+  `<!DOCTYPE html>` non raccourci). L'aperçu hébergé est vérifié séparément.
+- Les 37 tests locaux verts sont repris de la spécification. Ils n'ont pas été rejoués ici.
+
+**Régressions à surveiller** :
+- Les nombres 48 et 49 sont figés. Tout nouveau `<script src="js/…">` dans `index.html` casse le build
+  tant que ce nombre n'est pas mis à jour dans le même lot (voulu, mais c'est un piège pour le lot suivant).
+- Le lecteur du build est une approximation prudente du parseur : `<style>`, `<textarea>`, une valeur
+  d'attribut contenant `<!--` ou `<script`. Un écart échoue fermé (script refusé par le navigateur,
+  nombre faux, test e2e rouge). Il n'ouvre rien, mais peut bloquer un script en silence s'il échappe à ces
+  trois filets.
+- En CSP3, la navigation vers une URL `javascript:` est contrôlée par `script-src-elem`. Elle sera donc
+  bloquée. Aujourd'hui, `safeUrlAttr` refuse déjà ce schéma et le code n'en émet aucune, mais un futur
+  `href="javascript:…"` cesserait de fonctionner.
+- Un script inline inséré à l'exécution (`createElement("script")` avec du texte) serait refusé. Aucun
+  n'existe aujourd'hui dans `js/`, puisque les quatre insertions utilisent toutes `src`.
