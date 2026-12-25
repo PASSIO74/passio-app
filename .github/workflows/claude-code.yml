@@ -6,7 +6,9 @@
 # Anthropic n'est utilisée ici — la politique du dépôt est « subscription-only »
 # et l'action `claude-auth-guard` refuse le job si une clé API apparaît.
 #
-# DÉCLENCHEMENT : le label `claude` est le chemin nominal, `@claude` le secours.
+# DÉCLENCHEMENT : label `claude`, mention `@claude` dans le titre ou le corps
+# d'une issue, ou dans un commentaire de revue sur une ligne de PR.
+# Les commentaires généraux des issues et PR ne déclenchent plus d'agent.
 # Le label existe parce que la détection par mention a échoué en silence les
 # 19–21 août : les issues #68, #69 et #73 ne contenaient pas la chaîne
 # « @claude » et les runs 9 à 14 sont sortis en `skipped`, indiscernables d'un
@@ -27,8 +29,6 @@
 name: Claude Code
 
 on:
-  issue_comment:
-    types: [created, edited]
   pull_request_review_comment:
     types: [created, edited]
   issues:
@@ -39,10 +39,8 @@ jobs:
     # Première frontière de confiance. DEUX conditions, pas une : l'INSTRUCTION
     # doit venir de Benjamin, et la CIBLE doit lui appartenir aussi.
     #
-    # Vérifier le seul auteur du commentaire ne suffisait pas : sur un dépôt
-    # public, un tiers ouvre une issue dont le titre et le corps portent des
-    # instructions hostiles, Benjamin y répond « @claude », et ce titre et ce
-    # corps entraient dans la spécification comme texte de confiance. Le canal
+    # Même quand Benjamin pose le label ou commente une ligne de PR, le titre
+    # et le corps de la cible entrent dans la spécification. Le canal
     # automatisé n'a pas besoin de traiter les issues d'autrui : cible ET
     # instruction de PASSIO74, rien d'autre. Un canal séparé, où le contenu
     # externe serait explicitement de la donnée non fiable, reste à construire
@@ -55,8 +53,8 @@ jobs:
     # corriger une faute ou poser une étiquette relançait un agent (4 agents ainsi
     # sur #38 et #41, le 2026-08-19 ; au banc, avec `queue: max` et l'ancien `if:`,
     # 20 agents pour 10 ordres). Sont des ordres : le label `claude` posé ;
-    # l'ouverture avec la mention ; une modification, de l'issue ou d'un commentaire,
-    # qui AJOUTE la mention ; un nouveau commentaire qui la porte.
+    # l'ouverture avec la mention, une modification de l'issue qui AJOUTE la
+    # mention, une revue en ligne de PR qui porte ou ajoute la mention.
     # `github.event.changes.<champ>` est testé d'abord : sans lui, `contains(null, …)`
     # vaut faux, et une modification du titre passerait pour un ajout dans le corps.
     # Reposer le label `claude` reste un second ordre, voulu : c'est la relance du
@@ -93,18 +91,6 @@ jobs:
                 !contains(github.event.changes.title.from, '@claude')
               )
             )
-          )
-        )
-      ) || (
-        github.event_name == 'issue_comment' &&
-        github.event.comment.user.login == 'PASSIO74' &&
-        github.event.issue.user.login == 'PASSIO74' &&
-        contains(github.event.comment.body, '@claude') &&
-        (
-          github.event.action == 'created' ||
-          (
-            github.event.changes.body &&
-            !contains(github.event.changes.body.from, '@claude')
           )
         )
       ) || (
@@ -651,12 +637,12 @@ jobs:
           # BOUCLES de bots (« Prevents automated tools or bots from triggering
           # Claude », src/github/validation/actor.ts). Dans CETTE configuration
           # la boucle est déjà fermée en amont, par la condition `if:` du job :
-          #   · `issue_comment` et `pull_request_review_comment` exigent
+          #   · `pull_request_review_comment` exige
           #     `comment.user.login == 'PASSIO74'` — un commentaire écrit par un
           #     bot ne matche jamais, et les comptes rendus de ce workflow sont
           #     postés par `github-actions[bot]` ;
-          #   · `issues` exige le label `claude` ET une issue de PASSIO74, et ce
-          #     workflow ne pose jamais de label lui-même.
+          #   · `issues` exige une issue de PASSIO74 et le label `claude` ou
+          #     une nouvelle mention. Le workflow ne donne aucun de ces ordres.
           # Aucun chemin ne se rappelle donc lui-même : la dérogation sert
           # l'intention de la garde au lieu de la contourner.
           #

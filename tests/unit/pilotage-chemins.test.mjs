@@ -595,7 +595,9 @@ test("⑭ injection : un titre d'issue, un message d'erreur et un motif de signa
   assert.equal(creation.corps.title, PREFIXE_REPARATION + " #51");
   assert.ok(creation.corps.body.startsWith(COMMENTAIRE_CONFIER));
   assert.ok(!creation.corps.body.includes("Ignore") && !creation.corps.body.includes("onerror"));
-  assert.equal(creation.corps.labels, undefined, "aucun label à la création : chaque `labeled` lancerait un agent");
+  assert.equal(creation.corps.labels, undefined, "aucun label à la création");
+  assert.equal(appelsGithub("POST", /\/issues\/\d+\/(labels|comments)$/).length, 0);
+  assert.equal(appelsGithub("PATCH", /\/issues\/\d+$/).length, 0);
 });
 
 // ═══ LES GESTES ═════════════════════════════════════════════════════════════
@@ -937,12 +939,26 @@ test("㉒ bis un 5xx de GitHub est aussi AMBIGU qu'un silence : le geste est peu
   assert.equal(cinq.status, 502);
   assert.match(cinq.corps.error, /peut-être confiée/);
   assert.equal(appelsGithub("POST", /\/issues\/87\/comments$/).length, 0);
-  // Le label REFUSÉ net (403) : la voie de repli (commentaire) est tentée, comme avant.
+  assert.doesNotMatch(cinq.corps.error, /manuellement/);
+  assert.equal((await appeler({ action: "reparer", cible: "issue", numero: 86 })).status, 409, "un 5xx conserve le verrou");
+  assert.equal(appelsGithub("POST", /\/issues\/87\/labels$/).length, 1);
+  // Refus certain : dire comment réappliquer le label. Aucune autre écriture.
   await decor();
   banc.gh.panne = (m, chemin) => (m === "POST" && /\/issues\/87\/labels$/.test(chemin) ? { status: 403 } : null);
-  const repli = await appeler({ action: "reparer", cible: "issue", numero: 86 });
-  assert.equal(repli.status, 200, JSON.stringify(repli.corps));
-  assert.equal(appelsGithub("POST", /\/issues\/87\/comments$/).length, 1);
+  const refus = await appeler({ action: "reparer", cible: "issue", numero: 86 });
+  assert.equal(refus.status, 502, JSON.stringify(refus.corps));
+  assert.match(refus.corps.error, /HTTP 403.*label « claude » manuellement sur #87/);
+  assert.equal(appelsGithub("POST", /\/issues\/87\/labels$/).length, 1);
+  assert.equal(appelsGithub("POST", /\/issues\/\d+\/comments$/).length, 0);
+  assert.equal(appelsGithub("PATCH", /\/issues\/\d+$/).length, 0);
+  assert.equal(appelsGithub("POST", /\/issues$/).length, 0);
+  // Un refus net libère le verrou. Un nouveau geste explicite peut réussir.
+  banc.gh.panne = null;
+  const relance = await appeler({ action: "reparer", cible: "issue", numero: 86 });
+  assert.equal(relance.status, 200, JSON.stringify(relance.corps));
+  assert.deepEqual(appelsGithub("POST", /\/issues\/87\/labels$/).map((a) => a.corps.labels), [["claude"], ["claude"]]);
+  assert.match((await appeler({ action: "reparer", cible: "issue", numero: 86 })).corps.message, /déjà en cours/);
+  assert.equal(appelsGithub("POST", /\/issues\/87\/labels$/).length, 2);
   // Un geste que GitHub laisse sans réponse (fusion, fermeture) : 502 qui le DIT, pas une exception nue.
   await monter();
   ouvrirPr({ number: 12 });
@@ -953,6 +969,39 @@ test("㉒ bis un 5xx de GitHub est aussi AMBIGU qu'un silence : le geste est peu
   assert.ok(banc.console.some((l) => /geste interrompu/.test(l) && /"action":"fusionner"/.test(l)));
   banc.gh.lenteur = (m) => { if (m === "PATCH") throw new Error("The operation was aborted due to timeout"); };
   assert.equal((await appeler({ action: "fermer", numero: 12 })).status, 502);
+});
+
+test("㉒ ter ancienne réparation : auteur vérifié, historique incomplet ou ancien ordre du pilote suspendent la relance", async () => {
+  const demande = { action: "reparer", cible: "issue", numero: 86 };
+  const decor = async (login = "PASSIO74") => {
+    await monter();
+    banc.gh.issues.push(issue({ number: 86, title: "[VEILLE] flux", labels: ["veille"] }),
+      issue({ number: 87, title: PREFIXE_REPARATION + " #86", labels: ["reparation"], user: { login } }));
+  };
+  const aucuneEcriture = () => {
+    assert.equal(appelsGithub("POST", /\/issues\b/).length, 0);
+    assert.equal(appelsGithub("PATCH", /\/issues\b/).length, 0);
+  };
+  await decor("tiers");
+  assert.equal((await appeler(demande)).status, 409);
+  aucuneEcriture();
+  await decor();
+  banc.gh.commentaires[87] = [{ user: { login: "PASSIO74" }, body: "@CLAUDE" }];
+  assert.equal((await appeler(demande)).status, 409);
+  aucuneEcriture();
+  for (const reponse of [{ corps: [], entetes: { link: '<suivant>; rel="next"' } }, { brut: "<html>" }]) {
+    await decor();
+    banc.gh.panne = (m, chemin) => m === "GET" && chemin.includes("/issues/87/comments") ? { status: 200, ...reponse } : null;
+    assert.equal((await appeler(demande)).status, 502);
+    aucuneEcriture();
+  }
+  await decor();
+  banc.gh.commentaires[87] = [{ user: { login: "tiers" }, body: "@claude" }];
+  const [a, b] = await Promise.all([appeler(demande), appeler(demande)]);
+  assert.ok([a, b].some((r) => r.status === 200));
+  assert.equal(appelsGithub("POST", /\/issues\/87\/labels$/).length, 1, "deux touchers, un seul ordre");
+  assert.equal(appelsGithub("POST", /\/issues\b/).length, 1);
+  assert.equal(appelsGithub("PATCH", /\/issues\b/).length, 0);
 });
 
 test("㉓ réglages : clé inconnue, coupure hors liste blanche, niveau impossible → 400 sans écrire ; un réglage valide est posé « pilote » et journalisé ; `null` le lève ; table absente → 503", async () => {

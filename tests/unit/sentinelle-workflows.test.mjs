@@ -1291,11 +1291,15 @@ const TABLE_ORDRES = [
   ["le corps gagne la mention, issue d'un tiers", evIssue("edited", { corps: MENTION, auteur: TIERS, changes: { body: { from: "x" } } }), false],
   // Forme théorique : seule l'action dit qu'il s'agit d'une modification, jamais la présence de `changes`.
   ["une étiquette dont la charge porterait `changes`", evIssue("labeled", { etiquette: "reparation", corps: MENTION, changes: { body: { from: "x" } } }), false],
-  ...lignesCommentaire("commentaire d'issue", evCommentaire("issue_comment", "issue")),
+  // Aucun commentaire général, même signé par le pilote, ne lance un agent.
+  ...lignesCommentaire("commentaire d'issue", evCommentaire("issue_comment", "issue")).map(([nom, ctx]) => [nom, ctx, false]),
   ...lignesCommentaire("commentaire de revue", evCommentaire("pull_request_review_comment", "pull_request")),
 ];
 const ecartsOrdres = (expr) => TABLE_ORDRES.filter(([, ctx, attendu]) => decide(expr, ctx) !== attendu).map(([nom]) => nom);
 test("Claude : provenance et relance vérifiées pour chaque forme d’ordre", () => {
+  assert.deepEqual(Object.keys(CC.on).sort(), ["issues", "pull_request_review_comment"]);
+  assert.equal(CC.on.issues.types, "[opened, edited, labeled]");
+  assert.equal(CC.on.pull_request_review_comment.types, "[created, edited]");
   for (const [nom, { github }, accepte] of TABLE_ORDRES) {
     if (!accepte) continue;
     for (const champ of Object.keys(CANAL)) {
@@ -1420,9 +1424,9 @@ test("claude-code.yml : un événement n'est un ordre que s'il en donne un nouve
   muter(/github\.event\.changes\.body &&\s+(contains\(github\.event\.issue\.body)/, "$1", "titre changé, mention dans le corps");
   muter(/github\.event\.changes\.title &&\s+(contains\(github\.event\.issue\.title)/, "$1", "corps changé, mention dans le titre");
   muter(/github\.event\.action == 'edited' &&\s+/, "", "une étiquette dont la charge porterait `changes`");
-  // Les deux formes de commentaire, chacune pour elle-même.
-  const nomCommentaire = { issue_comment: "commentaire d'issue", pull_request_review_comment: "commentaire de revue" };
-  for (const [ev, nom] of Object.entries(nomCommentaire)) {
+  // Seul le commentaire de revue sur une ligne de PR reste un ordre possible.
+  {
+    const ev = "pull_request_review_comment", nom = "commentaire de revue";
     const bloc = new RegExp(`(github\\.event_name == '${ev}'[\\s\\S]*?contains\\(github\\.event\\.comment\\.body, '@claude'\\)) &&\\s+\\(\\s+github\\.event\\.action == 'created' \\|\\|\\s+\\(\\s+github\\.event\\.changes\\.body &&\\s+!contains\\(github\\.event\\.changes\\.body\\.from, '@claude'\\)\\s+\\)\\s+\\)`);
     muter(bloc, "$1", `${nom} : corrigé, la mention y était déjà`);
     const sansGarde = new RegExp(`(github\\.event_name == '${ev}'[\\s\\S]*?github\\.event\\.action == 'created' \\|\\|\\s+\\(\\s+)github\\.event\\.changes\\.body &&\\s+(!contains)`);
@@ -1431,9 +1435,8 @@ test("claude-code.yml : un événement n'est un ordre que s'il en donne un nouve
     muter(sansAjout, "$1", `${nom} : corrigé, la mention y était déjà`);
     muter(new RegExp(`(github\\.event_name == '${ev}' &&\\s+)github\\.event\\.comment\\.user\\.login == 'PASSIO74' &&\\s+`), "$1", `${nom} : nouveau, d'un tiers`);
   }
-  // La frontière de confiance sur la cible, sur chacune des trois portes.
+  // La frontière de confiance sur la cible, sur les deux portes restantes.
   muter(/(github\.event_name == 'issues' &&\s+)github\.event\.issue\.user\.login == 'PASSIO74' &&\s+/, "$1", "label claude sur l'issue d'un tiers");
-  muter(/(github\.event_name == 'issue_comment' &&\s+github\.event\.comment\.user\.login == 'PASSIO74' &&\s+)github\.event\.issue\.user\.login == 'PASSIO74' &&\s+/, "$1", "commentaire d'issue : nouveau, sur la cible d'un tiers");
   muter(/(github\.event_name == 'pull_request_review_comment' &&\s+github\.event\.comment\.user\.login == 'PASSIO74' &&\s+)github\.event\.pull_request\.user\.login == 'PASSIO74' &&\s+/, "$1", "commentaire de revue : nouveau, sur la cible d'un tiers");
 });
 

@@ -1,9 +1,7 @@
 # CANAL_GITHUB_CLAUDE_CODE
 
 > Extrait de `CLAUDE.md` le 2026-09-02 pour alléger le contexte rechargé à chaque
-> session. Cette page est la référence de DÉTAIL ; `CLAUDE.md` n'en garde que
-> l'invariant actionnable et un pointeur vers ici. Rien n'a été retiré : le contenu
-> ci-dessous est celui d'origine, à l'octet près.
+> session. Cette page décrit le canal en détail. `CLAUDE.md` en résume les règles.
 
 ## 🤝 Modèle multi-IA et contrat de déclenchement
 
@@ -13,31 +11,34 @@ handoff de PR), le routage dans `.passio/orchestrator.json`. Ce fichier-ci est l
 référence *technique*, `AGENTS.md` la référence *collaborative* : lire les deux
 quand la tâche vient d'une issue ou d'une PR.
 
-**ChatGPT ne peut pas parler directement à Claude Code.** Le seul transport est
-GitHub (`.github/workflows/claude-code.yml`, authentifié par l'abonnement via
-`CLAUDE_CODE_OAUTH_TOKEN`). Un ordre ne déclenche rien s'il ne porte pas un
-marqueur, et l'issue doit appartenir à PASSIO74 :
+ChatGPT passe par `.github/workflows/claude-code.yml` dans `PASSIO74/passio-app`.
+Le workflow utilise l'abonnement de Benjamin via `CLAUDE_CODE_OAUTH_TOKEN`.
+L'issue ou la PR doit avoir été ouverte par `PASSIO74`. Le compte à l'origine de
+l'événement et celui qui relance une exécution doivent aussi être `PASSIO74`.
 
 | Voie | Condition exacte |
 |---|---|
-| **label `claude`** (nominal) | événement `labeled` sur une issue de PASSIO74 |
-| `@claude` (secours) | dans le titre/corps d'une issue à son ouverture ou par une modification qui l'ajoute, ou dans un commentaire de PASSIO74 sur une issue de PASSIO74, nouveau ou modifié pour l'ajouter |
+| **Label `claude`** (voie habituelle) | Ouvrir l'issue sans mention, puis poser le label. L'événement `labeled` donne l'ordre. |
+| Mention dans une issue | Inscrire `@claude` dans le titre ou le corps à l'ouverture, ou modifier un de ces champs pour y ajouter la mention qui en était absente. |
+| Revue sur une ligne de PR | `PASSIO74` écrit un commentaire de revue avec `@claude` sur une ligne du diff, ou modifie ce commentaire pour y ajouter la mention. |
 
-Depuis le 2026-11-04, chaque événement accepté lance son agent, à son tour : la file
-n'en jette plus aucun. Modifier une issue ou poser un autre label ne lance rien, sauf
-si la modification ajoute la mention. Pour relancer : retirer puis reposer `claude`,
-ou poster un nouveau commentaire. Mesures : `docs/journal/telemetrie-pilotage-sentinelle.md`,
-« LE CANAL NE PERD PLUS UN ORDRE ».
+**Un seul geste par ordre.** Chaque événement accepté entre dans la file de
+l'issue ou de la PR. Si le titre ou le corps contient déjà la mention à
+l'ouverture, poser ensuite le label lance un second agent. Corriger le champ
+qui porte déjà la mention ou poser un autre label ne relance rien.
 
-⚠️ **Un run `skipped` à la création d'une issue est NORMAL.** La condition teste
-`github.event.label.name`, champ qui n'existe **que** sur l'événement `labeled` :
-l'ouverture de l'issue produit toujours un run `skipped`, puis la pose du label
-en produit un second qui, lui, exécute. Conséquences pratiques :
+Les commentaires généraux d'une issue ou d'une PR ne déclenchent aucune tâche,
+même avec `@claude`. Lors d'un ordre ultérieur, le workflow retient ceux de
+`PASSIO74` comme contexte. Il inclut aussi le commentaire de revue sur la ligne
+de code quand celui-ci a déclenché la tâche.
 
-- créer une issue avec le label **déjà posé** ne déclenche rien — il faut le
-  poser (ou le retirer/reposer) **après** création ;
-- dans Actions, un `skipped` ne distingue pas « jamais labellisé » de « labellisé
-  et exécuté » : c'est le run **suivant** qui fait foi.
+**Vérifier avant de relancer.** À l'ouverture sans mention, `skipped` est
+normal. Chercher dans Actions → Claude Code l'exécution liée au label, y compris
+dans la file, et vérifier si une PR existe. Si la tâche n'est pas partie,
+poser le label manuellement. S'il est déjà présent, le retirer puis le remettre
+une seule fois. Cette procédure sert aussi quand GitHub refuse au pilotage le
+label d'une ancienne réparation. Voir `docs/PILOTAGE_NUAGE.md` et les mesures
+dans `docs/journal/telemetrie-pilotage-sentinelle.md`, « LE CANAL NE PERD PLUS UN ORDRE ».
 
 C'est exactement ce qui a coûté six ordres perdus les 19–21 août (issues #68,
 #69, #73 — dont le chantier PERF-IOS) : runs 9 à 14 sortis en `skipped`,

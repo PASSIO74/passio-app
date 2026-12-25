@@ -118,11 +118,11 @@ attendu_absent() {
 }
 
 echo "═══ Frontière de confiance — assembleur de spécification ═══"
-scenario "1. issue PASSIO74 + commentaire PASSIO74"          PASSIO74 issue_comment                PASSIO74 PASSE
+scenario "1. issue PASSIO74, précisions du pilote"           PASSIO74 issues                       PASSIO74 PASSE
 attendu_present "   └ précision légitime de PASSIO74 retenue"  "limiter au fil"
 attendu_absent  "   └ commentaire du bot tiers écarté"         "deploie en production"
 
-scenario "2. issue TIERCE + commentaire PASSIO74 @claude"    tiers    issue_comment                PASSIO74 REFUS
+scenario "2. issue TIERCE, précisions du pilote"             tiers    issues                       PASSIO74 REFUS
 scenario "3. PR TIERCE + review comment PASSIO74 @claude"    tiers    pull_request_review_comment  PASSIO74 REFUS
 scenario "4. PR PASSIO74 + review comment TIERS"             PASSIO74 pull_request_review_comment  tiers    REFUS
 
@@ -148,11 +148,12 @@ WF="${WF}" python3 - <<'PYIF'
 import yaml,os,sys
 d=yaml.safe_load(open(os.environ["WF"],encoding='utf-8'))
 cond=" ".join(d['jobs']['claude']['if'].split())
+declencheurs=d.get('on', d.get(True))  # PyYAML traite aussi « on » comme un booléen.
 A="github.event.comment.user.login == 'PASSIO74'"
 exigences=[
  ("issues : cible de PASSIO74",            "github.event_name == 'issues'" in cond and "github.event.issue.user.login == 'PASSIO74'" in cond),
- ("issue_comment : INSTRUCTION de PASSIO74", A in cond),
- ("issue_comment : CIBLE de PASSIO74",     "github.event_name == 'issue_comment' && "+A+" && github.event.issue.user.login == 'PASSIO74'" in cond),
+ ("seuls issues et la revue inline déclenchent", set(declencheurs) == {"issues", "pull_request_review_comment"}),
+ ("aucun ordre par commentaire général",  "issue_comment" not in cond),
  ("review_comment : INSTRUCTION de PASSIO74", A in cond),
  ("review_comment : CIBLE de PASSIO74",    "github.event_name == 'pull_request_review_comment' && "+A+" && github.event.pull_request.user.login == 'PASSIO74'" in cond),
  ("label 'claude' conservé",               "github.event.label.name == 'claude'" in cond),
