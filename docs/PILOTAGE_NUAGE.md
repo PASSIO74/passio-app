@@ -56,15 +56,26 @@ avec Google ». Ajouter un compte : secret `PILOTAGE_EMAILS` de la fonction (vir
    from cron.job`), jamais le seul tableau.
 2. **Relances depuis le téléphone** (facultatif) : jeton GitHub fin (dépôt `passio-app`, droits
    *Actions: write* + *Issues: write* + *Pull requests: write* + *Contents: write*), posé en secret de fonction.
-   ⚠️ Avec *Issues: read* seul, GitHub laisse OUVRIR une issue, mais ignore les labels à la
-   création et refuse d'étiqueter (`POST …/labels` en **403**, #653 le 2026-10-24) **et de
-   commenter** (`POST …/comments` en **403**, #657 le 2026-10-25). C'est pourquoi « Réparer »
-   confie l'issue **par son ouverture** : son corps commence par l'ordre fixe `@claude …`, que
-   `claude-code.yml` accepte sur l'événement `opened` d'une issue de PASSIO74 — aucun droit
-   d'écriture sur les issues n'est nécessaire, et AUCUN label n'est posé à la création (chaque
-   `labeled` relancerait un agent). Une réparation se reconnaît à son titre `[RÉPARER]` et à son
-   auteur, jamais à son label (`estReparationDuPilote`). Sans *Issues: write* restent bloqués :
-   « Fermer », « Reprendre » la Sentinelle et « Relancer » une réparation d'avant le 2026-10-25.
+   Avec *Issues: read* seul, le jeton du pilotage a pu ouvrir une issue mais GitHub a refusé
+   le label (#653, 24 octobre) et le commentaire (#657, 25 octobre), tous deux en HTTP 403.
+   « Réparer » ouvre donc une issue de PASSIO74 dont le corps commence par `@claude …`.
+   L'événement `opened` donne l'ordre. Le pilotage ne pose aucun label à la création.
+   `estReparationDuPilote` vérifie le titre `[RÉPARER]` et l'auteur.
+
+   **Ancienne réparation sans mention ni label.** Le pilotage vérifie l'historique avant de
+   tenter de poser uniquement `claude`. Si l'historique est incomplet ou contient une
+   mention de Claude par PASSIO74, la relance automatique s'arrête pour éviter un doublon.
+   Les commentaires généraux de PASSIO74 servent toujours de contexte et ne lancent plus
+   d'agent. Le pilotage ne modifie pas la description et ne poste aucun commentaire de secours.
+
+   **Si GitHub refuse le label**, vérifier la file, les exécutions dans Actions → Claude Code
+   et les PR ouvertes. Si rien n'est parti, poser `claude` manuellement sur l'issue
+   `[RÉPARER]` indiquée. Si ce label est déjà présent, le retirer puis le remettre une seule
+   fois. En cas de silence, de HTTP 408 ou de 5xx, l'ordre a pu partir. Le verrou de dix
+   minutes reste en place. Vérifier l'état avant toute nouvelle tentative.
+
+   *Issues: write* reste nécessaire au pilotage pour fermer une issue, reprendre la
+   Sentinelle et poser un label sur une ancienne réparation.
    Le droit se donne sur le jeton existant (page du jeton → **Edit** → *Repository permissions*).
    `supabase secrets set PILOTAGE_GITHUB_TOKEN=… --project-ref njkiyoklssvefstljemx`.
    ⚠️ **Choisir une longue durée** : un jeton fin dure 30 jours par défaut. Expiré, GitHub répond 401 à tout, lectures comprises : plus aucun bouton ne répare et le voyant mémorisé se fige. L'écran le dit une semaine avant, puis en première ligne.

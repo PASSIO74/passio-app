@@ -936,9 +936,8 @@ export function aFaire(d, maintenant = Date.now()) {
       continue;
     }
     if (estReparation(i.titre)) {
-      // Ni mention `@claude` à l'ouverture (`confiee`, lue par lireGithub) ni label `claude` : rien
-      // ne prouve que Claude l'a reçue (refus 403 du 24/10, #653) — le bouton la confie, par
-      // commentaire si besoin ; le serveur ne la confie jamais deux fois.
+      // Une ancienne réparation sans mention ni label peut être confiée par label.
+      // Le serveur vérifie d'abord l'historique pour éviter un deuxième ordre.
       const confiee = labels.includes("claude") || !!i.confiee;
       const cible = reparables.find((r) => r.enCours === i.numero);
       const age = maintenant - dateUtc(i.depuis);
@@ -1691,14 +1690,12 @@ export const estReparationDuPilote = (i, pilote = PILOTE_GITHUB) =>
   !!i && estReparation(i.title) && String((i.user && i.user.login) || "") === pilote;
 
 /**
- * Réparation du pilote DÉJÀ confiée à Claude, lue sur l'issue BRUTE : la mention
- * `@claude` de son corps (voie nominale depuis le 2026-10-25 : claude-code.yml
- * démarre sur l'événement `opened`) ou le label `claude`. Le commentaire `@claude`
- * du pilote, lui, se vérifie sur les commentaires (dejaConfiee).
+ * La mention du titre ou du corps et le label déclenchent Claude.
+ * Les anciens commentaires du pilote sont vérifiés à part (dejaConfiee).
  */
 export const reparationConfiee = (i, pilote = PILOTE_GITHUB) =>
-  estReparationDuPilote(i, pilote) && (/@claude/i.test(String(i.body || "")) ||
-    (Array.isArray(i.labels) ? i.labels : []).some((l) => (typeof l === "string" ? l : l && l.name) === "claude"));
+  estReparationDuPilote(i, pilote) && (/@claude/i.test(i.title) || /@claude/i.test(String(i.body || "")) ||
+    (Array.isArray(i.labels) ? i.labels : []).some((l) => /^claude$/i.test(typeof l === "string" ? l : l && l.name)));
 
 /**
  * Les issues ouvertes que le pilotage suit, sur l'issue RÉSUMÉE que compose
@@ -1770,18 +1767,15 @@ export function corpsReparation(c, depot) {
 }
 
 /**
- * L'ordre FIXE qui confie une réparation à Claude : première ligne du corps à
- * l'ouverture (voie nominale depuis le 2026-10-25), et commentaire de repli de
- * « Relancer » pour une réparation qui ne le portait pas. claude-code.yml
- * l'accepte sur une issue de PASSIO74. Il entre dans la spécification donnée à
- * Claude : texte fixe, jamais composé.
+ * L'ordre fixe qui ouvre la réparation figure en première ligne du corps.
+ * Les commentaires généraux ne déclenchent plus Claude.
  */
 export const COMMENTAIRE_CONFIER = "@claude Exécute la réparation décrite dans cette issue.";
 
-/** Le pilote a-t-il déjà confié l'issue par commentaire ? (jamais deux agents pour une réparation) */
+/** Une mention du pilote peut avoir lancé un agent avant le retrait du déclencheur. */
 export function dejaConfiee(commentaires) {
   return (Array.isArray(commentaires) ? commentaires : []).some((c) =>
-    c && c.user && c.user.login === PILOTE_GITHUB && String(c.body || "").includes("@claude"));
+    c && c.user && c.user.login === PILOTE_GITHUB && /@claude/i.test(String(c.body || "")));
 }
 
 /**

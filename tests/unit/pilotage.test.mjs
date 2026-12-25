@@ -706,7 +706,7 @@ test("㉟ le total est compté dans la boucle de l'activation (toutes dates) ; l
   assert.doesNotMatch(et, /listerInscrits/, "jamais à chaque relecture de l'état");
 });
 
-test("㊱ réparation jamais confiée (label « claude » refusé, #653 le 24/10) : « Relancer », repli par commentaire @claude, jamais deux fois", () => {
+test("㊱ ancienne réparation jamais confiée : le pilotage tente uniquement le label « claude »", () => {
   // Sans label `claude` : le bouton existe et vise la CIBLE d'origine, re-vérifiée par le serveur.
   const etat = etatAF();
   etat.github.issues = etat.github.issues.map((i) => (i.numero === 601 ? { ...i, labels: ["reparation"] } : i));
@@ -715,21 +715,18 @@ test("㊱ réparation jamais confiée (label « claude » refusé, #653 le 24/10
   assert.equal(r.prio, 1);
   // Avec le label : rien à relancer.
   assert.deepEqual(aFaire(etatAF(), MAINTENANT_AF).find((x) => x.id === "issue:601").gestes, []);
-  // Le commentaire de secours remplit la condition de claude-code.yml (`@claude`) ; texte fixe.
-  assert.match(COMMENTAIRE_CONFIER, /@claude/);
-  const wf = fs.readFileSync(".github/workflows/claude-code.yml", "utf8");
-  assert.match(wf, /github\.event_name == 'issue_comment' &&\s+github\.event\.comment\.user\.login == 'PASSIO74'[\s\S]{0,200}contains\(github\.event\.comment\.body, '@claude'\)/);
-  // Idempotence : seul un commentaire `@claude` DU PILOTE compte.
+  // Un ancien ordre par commentaire du pilote peut déjà avoir lancé Claude.
   assert.equal(dejaConfiee([{ user: { login: "PASSIO74" }, body: COMMENTAIRE_CONFIER }]), true);
+  assert.equal(dejaConfiee([{ user: { login: "PASSIO74" }, body: "@CLAUDE" }]), true);
   assert.equal(dejaConfiee([{ user: { login: "inconnu" }, body: "@claude" }, { user: { login: "PASSIO74" }, body: "merci" }]), false);
   assert.equal(dejaConfiee(null), false);
-  // Le serveur : label d'abord, commentaire en repli, et une réparation ouverte passe par reconfier (jamais un second ordre aveugle).
+  // Le serveur consulte l'historique mais ne commente ni ne modifie la description.
   const src = fs.readFileSync("supabase/functions/pilotage/index.ts", "utf8");
-  const conf = src.slice(src.indexOf("async function confier"), src.indexOf("async function reconfier"));
-  assert.ok(conf.indexOf("/labels`") > 0 && conf.indexOf("/labels`") < conf.indexOf("/comments`"), "label puis commentaire");
-  assert.doesNotMatch(src, /pose-le à la main/, "plus jamais un geste renvoyé au téléphone sans tentative");
+  const conf = src.slice(src.indexOf("async function reconfier"), src.indexOf("\n}\n", src.indexOf("async function reconfier")));
+  assert.match(conf, /\/labels`, \{ method: "POST"/);
+  assert.doesNotMatch(conf, /\/comments`|method: "PATCH"/);
   assert.match(src, /if \(c\.enCours\) return reconfier\(admin, cleVerrou, c\.enCours, etatGh\.issues\);/);
-  assert.match(src.slice(src.indexOf("async function reconfier")), /dejaConfiee\(/);
+  assert.match(conf, /dejaConfiee\(/);
 });
 
 // ─── Réparation invisible faute de label, confiée dès l'ouverture (2026-10-25) ──
@@ -812,10 +809,12 @@ test("㊳ « Réparer » confie DÈS L'OUVERTURE (mention @claude du corps) : un
   assert.doesNotMatch(rep, /labels: \[|\/labels`/, "aucun label à la création, ni avant");
   assert.doesNotMatch(ouverture, /confier\(|\/comments`|attendre\(/, "aucun second ordre après l'ouverture");
 
-  // Confiée = la mention du corps OU le label `claude`, sur une réparation du PILOTE seulement.
+  // La mention dans le corps ou le titre et le label valent ordre sur une réparation du pilote.
   const corps = corpsReparation({ cible: "issue", numero: 627 }, "P/p");
   assert.equal(reparationConfiee(brute(660, "[RÉPARER] #627", PILOTE_GITHUB, [], corps)), true);
   assert.equal(reparationConfiee(brute(661, "[RÉPARER] #627", PILOTE_GITHUB, ["claude"], "Répare #627")), true);
+  assert.equal(reparationConfiee(brute(661, "[RÉPARER] #627", PILOTE_GITHUB, ["Claude"])), true);
+  assert.equal(reparationConfiee(brute(661, "[RÉPARER] #627 @CLAUDE", PILOTE_GITHUB)), true);
   assert.equal(reparationConfiee(brute(662, "[RÉPARER] #627", PILOTE_GITHUB, ["reparation"], "Répare #627")), false, "issue d'avant : à relancer");
   assert.equal(reparationConfiee(brute(663, "[RÉPARER] #627", "inconnu", [], corps)), false, "un tiers ne confie rien");
   assert.equal(reparationConfiee(brute(664, "[VEILLE] flux", PILOTE_GITHUB, [], corps)), false);
@@ -832,7 +831,7 @@ test("㊳ « Réparer » confie DÈS L'OUVERTURE (mention @claude du corps) : un
   assert.deepEqual(r.gestes, []);
   assert.match(r.titre, /Claude prépare un correctif/);
   // Et le serveur, sur « Relancer » forcé : la mention vaut confiée.
-  assert.match(src.slice(src.indexOf("async function reconfier")), /if \(i && \(i\.confiee \|\| \(i\.labels \|\| \[\]\)\.includes\("claude"\)\)\) return/);
+  assert.match(src.slice(src.indexOf("async function reconfier")), /if \(i\.confiee \|\| \(i\.labels \|\| \[\]\)\.includes\("claude"\)\) return/);
 });
 
 import { canariDu, ligneCanari, CANARI_ACTION } from "../../supabase/functions/_shared/pilotage.js";

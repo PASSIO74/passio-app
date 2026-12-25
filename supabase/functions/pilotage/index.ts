@@ -39,7 +39,7 @@ const fetchProjet = bornerFetch(fetch);
 import {
   autorise, RELANCES, TITRE_PAUSE, STATUTS_SIGNALEMENT, estPauseDuPilote, estReparationDuPilote, reparationConfiee, issueSuivie,
   detailsErreurs, jauges, resumerIssue, verdict, decideAlerte, memoireAlerte, resumeEchelle,
-  aReparer, titreReparation, corpsReparation, estReparation, REPARATIONS_MAX, COMMENTAIRE_CONFIER, dejaConfiee, compterAudience,
+  aReparer, titreReparation, corpsReparation, estReparation, REPARATIONS_MAX, dejaConfiee, compterAudience,
   activation, compteMesurable, dateUtc, GESTES_ACTIVATION, COHORTE_ACTIVATION_JOURS,
   PLAFONDS, bornesJours, estObjetAbsent, MAX_LIGNES_POSTGREST, COMPTE_PILOTE, estAveugle, mesureAveugle,
   tenirVerdict, verdictAffiche, tendance, fenetreMiseEnLigne, aFaire, compteCree, comptesRecents, COMPTES_RECENTS_MAX, NOM_MASQUE, nomDuCompte, demasquerProfils,
@@ -2286,10 +2286,8 @@ async function traiterSignalement(admin: Admin, id: string, statut: string) {
 // l'ordre fixe `@claude …` (corpsReparation), que claude-code.yml accepte sur
 // l'événement `opened` d'une issue de PASSIO74. Ouvrir est le seul geste que
 // GitHub accorde au jeton sans « Issues: write » (label et commentaire refusés,
-// #653 et #657). Et c'est UN SEUL événement : AUCUN label à la création — le
-// corps portant la mention, chaque `labeled` lancerait un agent de plus, et
-// plusieurs événements dans la même seconde rejouent la course du 10 au 12/09
-// (le run qui travaille évincé de la file de concurrence).
+// #653 et #657). Aucun label à la création : poser aussi le label `claude`
+// lancerait un second agent.
 const attendre = (ms: number) => new Promise((r) => setTimeout(r, ms)); // sert au retour arrière (version servie)
 // UN PROBLÈME, UNE RÉPARATION, UN AGENT (2026-11-12). La garde était « lire GitHub, puis ouvrir » :
 // deux touchers au même instant lisaient tous deux « aucune réparation en cours » et ouvraient
@@ -2312,7 +2310,7 @@ async function reparer(admin: Admin, corps: Record<string, unknown>) {
     : cible === "run" ? { cible, cle: String(corps.cle || "") } : null;
   if (!demande || !titreReparation(demande)) return json({ error: "Cible de réparation invalide." }, 400);
   cacheGh = null;
-  let etatGh: { aReparer: { cible: string; numero?: number; cle?: string; url: string | null; enCours: number | null }[]; issues: { numero: number; titre: string; pr: boolean; labels?: string[]; confiee?: boolean }[] };
+  let etatGh: { aReparer: { cible: string; numero?: number; cle?: string; url: string | null; enCours: number | null }[]; issues: { numero: number; titre: string; pr: boolean; reparation: boolean; labels?: string[]; confiee?: boolean }[] };
   try { etatGh = await lireGithub() as typeof etatGh; } catch { return json({ error: "GitHub illisible." }, 502); }
   const c = etatGh.aReparer.find((x) => x.cible === demande.cible && (x.cible === "issue" ? x.numero === (demande as { numero: number }).numero : x.cle === (demande as { cle: string }).cle));
   if (!c) return json({ error: "Rien à réparer ici : le problème est déjà réglé, ou il est déjà entre les mains de la Sentinelle." }, 409);
@@ -2335,48 +2333,29 @@ async function reparer(admin: Admin, corps: Record<string, unknown>) {
   return json({ ok: true, message: `Réparation lancée (#${Number(issue.number) || "?"}) : Claude prépare le correctif, il apparaîtra ici, prêt à mettre en ligne.` });
 }
 
-// Confier APRÈS COUP une réparation qui ne porte pas la mention d'ouverture (une
-// issue d'avant le 2026-10-25) : le label `claude`, puis en repli un commentaire
-// `@claude` du même compte (PASSIO74), voie que le workflow accepte déjà.
-// ⚠️ Les deux exigent « Issues: write » : #653 (24/10) a vu le label refusé (403),
-// #657 (25/10) le label ET le commentaire (403, 403) — ouvrir passe, commenter
-// non. D'où la mention à l'ouverture (reparer) ; ce chemin ne sert plus que
-// « Relancer », et la réparation reste visible (estReparationDuPilote).
-// Un 5xx est AMBIGU (l'ordre est peut-être passé) : on lève — reconfier garde le verrou, et la
-// seconde voie n'est pas tentée : passée après un label déjà posé, elle lancerait un second agent.
-const ambigu = (r: Response) => { if (r.status >= 500) throw new Error("GitHub HTTP " + r.status); return r; };
-async function confier(n: number, refusLabel = 0) {
-  if (!refusLabel) {
-    const l = ambigu(await gh(`/repos/${DEPOT}/issues/${n}/labels`, { method: "POST", body: JSON.stringify({ labels: ["claude"] }) }));
-    cacheGh = null;
-    if (l.ok) return json({ ok: true, message: `Réparation lancée (#${n}) : Claude prépare le correctif, il apparaîtra ici, prêt à mettre en ligne.` });
-    refusLabel = l.status;
-  }
-  const c = ambigu(await gh(`/repos/${DEPOT}/issues/${n}/comments`, { method: "POST", body: JSON.stringify({ body: COMMENTAIRE_CONFIER }) }));
-  cacheGh = null;
-  if (c.ok) return json({ ok: true, message: `Réparation lancée (#${n}, confiée par commentaire, label « claude » refusé : HTTP ${refusLabel}) : le correctif apparaîtra ici, prêt à mettre en ligne.` });
-  return json({ error: `#${n} ouverte, mais GitHub refuse de la confier à Claude (label HTTP ${refusLabel}, commentaire HTTP ${c.status}). Donne au jeton PILOTAGE_GITHUB_TOKEN le droit « Issues: Read and write », puis touche « Régler ».` }, 502);
-}
-
-// Une réparation déjà ouverte : si elle n'a jamais été confiée (ni mention
-// `@claude` à l'ouverture, ni label `claude`, ni commentaire `@claude` du
-// pilote), on la confie maintenant — jamais deux fois, un second ordre
-// lancerait un second agent.
-async function reconfier(admin: Admin, cleVerrou: string, n: number, issues: { numero: number; labels?: string[]; confiee?: boolean }[]) {
+// Pour une ancienne réparation sans mention, un seul ordre possible depuis le
+// pilotage : poser le label. Un commentaire général a pu lancer un agent avant
+// le retrait de ce déclencheur. On conserve cette lecture par prudence.
+async function reconfier(admin: Admin, cleVerrou: string, n: number, issues: { numero: number; reparation: boolean; pr: boolean; labels?: string[]; confiee?: boolean }[]) {
   const i = issues.find((x) => x.numero === n);
-  if (i && (i.confiee || (i.labels || []).includes("claude"))) return json({ ok: true, message: "Réparation déjà en cours (#" + n + ")." });
+  if (!i?.reparation || i.pr) return json({ error: "Réparation du pilote introuvable." }, 409);
+  if (i.confiee || (i.labels || []).includes("claude")) return json({ ok: true, message: "Réparation déjà en cours (#" + n + ")." });
   const r = await gh(`/repos/${DEPOT}/issues/${n}/comments?per_page=100`).catch(() => null);
-  if (!r || !r.ok) return json({ error: "GitHub illisible." }, 502);
-  if (dejaConfiee(await r.json())) return json({ ok: true, message: "Réparation déjà confiée à Claude (#" + n + ")." });
+  const commentaires = r?.ok ? await r.json().catch(() => null) : null;
+  if (!Array.isArray(commentaires) || /rel="next"/.test(r?.headers.get("link") || "")) return json({ error: "Historique GitHub incomplet. Aucune relance." }, 502);
+  if (dejaConfiee(commentaires)) return json({ error: `Une mention de Claude figure dans l'historique de #${n}. Vérifie les exécutions dans GitHub Actions avant de relancer.` }, 409);
   // Confier lance un agent : le même verrou que l'ouverture (deux touchers, un seul ordre).
   const verrou = await verrouReparation(admin, cleVerrou);
   if (verrou.refus) return verrou.refus;
-  // GitHub muet ou en 5xx pendant qu'on confie : l'ordre est peut-être parti — le verrou reste, l'écran ne promet rien.
-  let reponse: Response;
-  try { reponse = await confier(n); }
-  catch { return json({ error: "GitHub n'a pas répondu : la réparation #" + n + " est peut-être confiée. Relis l'écran ; si rien ne bouge, retouche dans dix minutes." }, 502); }
-  if (!reponse.ok) await rendreCreneau(admin, verrou.creneau);
-  return reponse;
+  const label = await gh(`/repos/${DEPOT}/issues/${n}/labels`, { method: "POST", body: JSON.stringify({ labels: ["claude"] }) }).catch(() => null);
+  cacheGh = null;
+  // Réponse ambiguë : le verrou reste et on ne conseille pas une deuxième commande.
+  if (!label || label.status === 408 || label.status >= 500) return json({ error: `La réparation #${n} est peut-être confiée. Vérifie les exécutions dans GitHub Actions avant de relancer.` }, 502);
+  if (!label.ok) {
+    await rendreCreneau(admin, verrou.creneau);
+    return json({ error: `GitHub a refusé le label sur #${n} (HTTP ${label.status}). Vérifie les exécutions dans Actions. Si aucune n'est partie, applique le label « claude » manuellement sur #${n}.` }, 502);
+  }
+  return json({ ok: true, message: `Label « claude » posé sur #${n}. Vérifie le lancement dans GitHub Actions.` });
 }
 
 function json(body: unknown, status = 200): Response {

@@ -26,8 +26,8 @@ Claude workflow. They are left in place, unused, rather than deleted.
 ## Flow
 
 1. Benjamin sends a PASSIO task in ChatGPT on mobile.
-2. ChatGPT turns the task into a scoped GitHub issue and **applies the `claude` label**.
-3. `.github/workflows/claude-code.yml` runs `anthropics/claude-code-action@v1` on a hosted runner, authenticated with the subscription token.
+2. ChatGPT opens a scoped GitHub issue as PASSIO74 without a mention, then **applies the `claude` label**.
+3. `.github/workflows/claude-code.yml` runs the pinned version of `anthropics/claude-code-action` on a hosted runner, authenticated with the subscription token.
 4. Claude Code reads `AGENTS.md` and `CLAUDE.md`, checks it is on the latest `main`, implements the change on a `claude/*` branch.
 5. Claude Code opens or updates a pull request and comments the issue with the PR link, the files touched and the checks actually run.
 6. ChatGPT and/or Codex review the diff and CI.
@@ -39,12 +39,24 @@ that requires a machine to be awake; it is not the primary channel.
 
 ## Triggering
 
-| Path | How | Why |
-|---|---|---|
-| **Label `claude`** (nominal) | Apply the `claude` label to an issue authored by PASSIO74 | A label cannot be misspelled. Issues #68, #69 and #73 were never executed because their text lacked the exact string `@claude`, and runs 9–14 exited `skipped` — a status visually indistinguishable from success. |
-| `@claude` (fallback) | Put `@claude` in the issue title/body when opening it, add it by an edit, or post it in a comment | Kept for continuity with existing issues. An edit that does not add the mention starts nothing. |
+Use one path per order in `PASSIO74/passio-app`. The issue or PR author, the
+actor and the triggering actor must all be `PASSIO74`.
 
-Every path additionally requires the author to be `PASSIO74`.
+| Path | How to start a task |
+|---|---|
+| **Label `claude`** (default) | Open the issue without a mention, then add the label. Expect `skipped` at opening and look for the separate `labeled` run. |
+| Issue mention | Include `@claude` in the title or body at opening, or edit either field to add a mention it did not contain. |
+| Inline PR review | As `PASSIO74`, add a review comment containing `@claude` on a line of the diff, or edit that comment to add the mention. |
+
+General comments on issues and PRs do not start a task, even with `@claude`.
+The workflow keeps general comments by `PASSIO74` as context for a later order.
+Editing a field that already contains the mention does not start another task.
+Adding the `claude` label after a mention queues a second agent.
+
+Check **Actions → Claude Code** for queued or active work and look for a PR.
+If an older repair needs a manual retry after GitHub refused the label, apply
+`claude` on the repair issue. Remove it first if already present. If the
+request timed out, check what happened before issuing another order.
 
 ## One-time setup (needs an interactive machine, once)
 
@@ -88,9 +100,9 @@ Anyone with a GitHub account can comment on a PASSIO issue, so a comment is not
 a trustworthy instruction. The workflow therefore ASSEMBLES the specification
 server-side, before Claude runs, from the only trusted sources:
 
-- the title and body of the issue, which the `if:` guard already restricts to PASSIO74;
-- comments written by PASSIO74, filtered by `jq` in the workflow, not by the model —
-  a model asked to ignore a text has already read it;
+- the title and body of the issue or PR opened by PASSIO74
+- general comments by PASSIO74, filtered by `jq` before Claude runs
+- the triggering inline review comment, after checking its author again
 - the instructions versioned in this repository (`AGENTS.md`, `CLAUDE.md`, the prompt).
 
 The result is written to a file and handed to Claude as its only order. Every
@@ -104,8 +116,9 @@ mode "bypasses the standard @claude mention checking and comment tracking used
 by tag mode"). It is kept as defence in depth: if the explicit prompt were ever
 removed, tag mode would take over and the filter would become load-bearing.
 
-`allowed_non_write_users` and `allowed_bots` are pinned to empty. They must
-never be set to `*`.
+The action sets `allowed_non_write_users` to `PASSIO74` and `allowed_bots` to
+`claude`. The workflow still checks the actor and target before the job runs.
+Never set either option to `*`.
 
 ## Proof that a run actually did the work
 

@@ -17,31 +17,27 @@ The canonical collaboration model is documented in `docs/PASSIO_AI_OPERATING_SYS
 
 ## Reaching Claude Code
 
-ChatGPT has no direct channel to Claude Code. GitHub is the transport
-(`.github/workflows/claude-code.yml`, authenticated by Benjamin's subscription
-through `CLAUDE_CODE_OAUTH_TOKEN`). An order triggers nothing unless it carries a
-marker, and the issue must belong to `PASSIO74`:
+ChatGPT reaches Claude Code through `.github/workflows/claude-code.yml` in
+`PASSIO74/passio-app`, using Benjamin's subscription through `CLAUDE_CODE_OAUTH_TOKEN`.
+The issue or PR author, the actor and the triggering actor must all be `PASSIO74`.
 
 | Path | Exact condition |
 |---|---|
-| **`claude` label** (nominal) | a `labeled` event on an issue opened by PASSIO74 |
-| `@claude` (fallback) | in an issue title/body when it is opened or when an edit adds it, or in a PASSIO74 comment on a PASSIO74 issue, new or edited to add it |
+| **`claude` label** (default) | Apply it after opening the issue. The `labeled` event carries the order. |
+| Issue mention | Include `@claude` in the title or body at opening, or edit either field to add a mention it previously lacked. |
+| Inline PR review | `PASSIO74` posts a comment on a line of the diff containing `@claude`, or edits that comment to add it. |
 
-Since 2026-11-04 every accepted event starts its own agent, in turn: the queue no
-longer drops any. Editing an issue or applying another label starts nothing unless
-the edit adds the mention. To relaunch, remove and re-apply `claude`, or post a new
-comment. Measures: `docs/journal/telemetrie-pilotage-sentinelle.md`, « LE CANAL NE
-PERD PLUS UN ORDRE ».
+**Choose one path per order.** General issue and PR comments never start an
+agent, even with `@claude`. The workflow still includes those written by
+`PASSIO74` as context for a later order. Editing text that already contains
+the mention or adding an unrelated label does not launch a new task.
 
-**A `skipped` run when an issue is created is expected.** The condition reads
-`github.event.label.name`, a field that exists **only** on the `labeled` event.
-Opening the issue always produces a `skipped` run; applying the label produces a
-second run, and that one executes. Two practical consequences:
-
-- creating an issue with the label **already applied** triggers nothing — apply
-  it (or remove and re-apply it) **after** creation;
-- in Actions, `skipped` does not distinguish "never labeled" from "labeled and
-  executed": the **next** run is the one that counts.
+An issue opened without a mention normally shows `skipped`. Check the separate
+`labeled` run in Actions → Claude Code. An issue opened with a mention already
+requests a run. Adding the label would queue a second one. Before relaunching,
+check for a queued or running task and an existing PR. If a new run is needed,
+apply `claude` manually, removing it first if present. See
+`docs/journal/telemetrie-pilotage-sentinelle.md`, « LE CANAL NE PERD PLUS UN ORDRE ».
 
 This is what cost six orders on 19–21 August (issues #68, #69, #73 — including
 the PERF-IOS project): runs 9 through 14 came out `skipped`, indistinguishable
