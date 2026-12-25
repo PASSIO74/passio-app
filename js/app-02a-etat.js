@@ -2586,10 +2586,14 @@ var passioMediaProteges = (function () {
     if (typeof navigator !== "undefined" && navigator.serviceWorker && navigator.serviceWorker.controller) navigator.serviceWorker.controller.postMessage({ type: "PASSIO_PRIVATE_MEDIA_INVALIDATE", epoch: epoch });
   }
   // Un renouvellement ou une reconnexion au même compte rend caduc un ancien refus.
-  var revisionSession = 0;
+  // Le SDK embarqué (2.116.0) peut encore rendre le même jeton pendant ses
+  // 90 s de renouvellement anticipé. Cette lecture ne dément pas un refus.
+  var ordreSession = 0, validationSession = 0;
+  function sessionFraiche(s) { return s && Number.isFinite(s.expires_at) && s.expires_at * 1000 > Date.now() + 90000; }
   function authChanged(session, event) {
     var nouveau = session && session.user && session.user.id || null;
-    if (nouveau && (event === "SIGNED_IN" || event === "TOKEN_REFRESHED")) revisionSession++;
+    if (nouveau && (event === "SIGNED_IN" || event === "TOKEN_REFRESHED"
+        || (event === "INITIAL_SESSION" && sessionFraiche(session)))) validationSession = ++ordreSession;
     if (event === "SIGNED_OUT") invalider(null);
     else if (event === "SIGNED_IN") {
       if (nouveau !== compte() || (attendu !== undefined && nouveau !== attendu)) invalider(nouveau);
@@ -2607,7 +2611,7 @@ var passioMediaProteges = (function () {
     if(!actuelle())throw erreur();
     if (!auteur) return { mode: "anon", epoch: capture };
     if (typeof supa === "undefined" || !window._supaReal || !supa.auth || !supa.auth.getSession) throw erreur();
-    var revision = revisionSession;
+    var revision = ++ordreSession;
     function verifier(r) {
       if (!actuelle() || !r) throw erreur();
       var e = r.error;
@@ -2616,7 +2620,7 @@ var passioMediaProteges = (function () {
       var absente = e ? e.name === "AuthSessionMissingError"
         || (e.name === "AuthApiError" && (e.code === "session_expired" || e.code === "session_not_found"))
         : r.data && r.data.session === null;
-      if (absente && revision === revisionSession) invalider(auteur, true);
+      if (absente && revision > validationSession) invalider(auteur, true);
       if (e || absente) throw erreur();
       return r.data && r.data.session;
     }
@@ -2627,6 +2631,9 @@ var passioMediaProteges = (function () {
     if (!s || !s.user || s.user.id !== auteur || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(s.access_token || "")) throw erreur();
     await cacheGate;
     if(!actuelle())throw erreur();
+    // Une session revenue dans le stockage partagé peut précéder le signal
+    // de l'autre onglet. Seul l'ordre de départ est mémorisé, jamais le jeton.
+    if (sessionFraiche(s)) validationSession = Math.max(validationSession, revision);
     return { mode: "user", token: s.access_token, epoch: capture };
   }
   function cible(entry, element, attribut) {
