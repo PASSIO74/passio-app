@@ -56,6 +56,8 @@ test("« où toucher ? » : un point n'est bon que si le toucher atteint la cibl
   expect((await lire()).publication.id).toBe("suivante");
   await fil([post("sans-geste", '<div class="post-body" style="height:60px">texte</div>')]);
   expect((await lire()).publication).toBe(null);
+  await fil([post("avec-ecouteur", '<div class="post-body" data-carte-clic="publication" data-clavier="1" style="height:60px">texte</div>')]);
+  expect((await lire()).publication.id).toBe("avec-ecouteur");
 
   // ④bis Un REPARTAGE : la carte n'a pas de texte à elle, seulement la carte de l'original (`.post-citee`), dont
   // le toucher ouvre l'original — une bobine s'ouvre dans son lecteur, jamais dans la fiche. Le texte CITÉ n'est
