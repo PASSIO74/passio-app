@@ -16,6 +16,36 @@ Le générateur de `schema.sql` vérifie dans le catalogue source les trois tabl
 
 Les bancs utilisent des fichiers synthétiques et un PostgreSQL jetable. La preuve de restauration commerciale exige encore une restauration autorisée et une lecture fonctionnelle des médias sur la cible isolée. Le changement ne crée aucune ressource ni activation.
 
+## Qualifier une reprise sur cible isolée
+
+1. [Vérifier l’archive avec fichiers](SAUVEGARDE_INTEGRALE_MANUELLE.md#préparer-une-reprise-avec-les-fichiers).
+   Prévoir un poste hors CI avec Node 21 ou plus récent et `JSON.rawJSON`.
+   Obtenir l’autorisation d’utiliser une cible Supabase vide, isolée et
+   `ACTIVE_HEALTHY`, distincte de la production et du projet source. Écarter
+   les écritures concurrentes et désactiver les envois aux utilisateurs.
+2. Définir avant toute copie le nettoyage de la cible et des fichiers locaux.
+   Avec `rencontres_prive` ou `passio_realtime_budget` sur la cible, le script
+   refuse `--purger`. Une archive portant ces schémas refuse aussi `--tables`.
+   Prévoir un nettoyage dédié autorisé et vérifier ensuite son résultat.
+3. Pour `scripts/restaurer-donnees.js`, vérifier que le poste dispose d’un accès
+   de gestion au projet cible permettant de récupérer sa clé de service. Même
+   `--verifier` interroge la cible. Garder les accès hors des commandes et des
+   journaux. Pour le chargement autorisé, fournir `--archive` avec le dossier
+   vérifié, `--projet` avec la référence de la cible et `--schema` avec le
+   `schema.sql` de cette même archive. Inclure les comptes et les médias.
+4. Après le chargement, refaire le contrôle sur la même cible avec `--archive`,
+   `--projet` et `--verifier`. Ajouter `--hash-medias` dès le chargement et
+   à la relecture si les empreintes des objets exigent de relire leurs octets.
+   Conserver les deux sorties `--preuve` séparément dans l’espace privé.
+   Exiger `prouvee: true` aux deux étapes. Les preuves brutes peuvent contenir
+   des identifiants et des chemins.
+5. Rétablir les fonctions et la configuration propres à la cible. Les mots de
+   passe et les identités OAuth ne sont pas dans l’archive. Avec un compte
+   d’exercice, vérifier la reconnexion, la lecture autorisée d’un média
+   protégé et le refus d’un accès sans droit. Consigner uniquement les durées,
+   les décomptes et les verdicts, puis appliquer le nettoyage prévu, y compris
+   si une étape échoue.
+
 ## Rejouer le cycle de lecture hors ligne
 
 `node --test --test-name-pattern "cycle synthétique" tests/unit/restaurer-phases.test.mjs` lance le véritable exporteur avec un compte fictif, une publication, ses trois registres et une image PNG. Le test vérifie l’archive sur disque puis appelle les phases de restauration sur une cible simulée dont le schéma existe déjà. Il contrôle le propriétaire, le changement d’identifiant physique et le caractère privé du stockage.

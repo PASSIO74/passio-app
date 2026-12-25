@@ -5,10 +5,10 @@ Le workflow **Sauvegarde production** propose l'option manuelle booléenne
 l'export habituel des données et des comptes. La sauvegarde reste chiffrée et
 déposée dans les artefacts du run. Une exécution sur une autre branche est refusée.
 
-Sans option, les passages manuels et planifiés gardent leur rythme actuel :
-données et comptes chaque jour, fichiers Storage le dimanche. Une demande
-manuelle ne modifie pas la planification. Un déclenchement planifié GitHub
-n'est pas une garantie d'exécution ; vérifier les runs et leurs résultats.
+Les données et les comptes sont exportés chaque jour. Le dimanche UTC, les
+fichiers Storage sont inclus même sur demande manuelle sans option. Le mercredi
+facultatif concerne uniquement le passage planifié. Une demande manuelle ne
+modifie pas la planification. Vérifier les exécutions et leurs résultats dans Actions.
 
 Cette possibilité sert à préparer une vérification complète de récupération.
 Un run vert atteste les contrôles de sauvegarde ; il ne prouve pas à lui seul
@@ -22,6 +22,25 @@ Vérifier le volume et les quotas restants avant de la lancer. L'ajout de cette
 option ne lance aucune sauvegarde, n'autorise aucune nouvelle dépense et ne
 crée aucune ressource cloud. Les accords de tests précédents restent limités
 à leur périmètre ; ils ne valent pas autorisation de nouvelle campagne.
+
+## Préparer une reprise avec les fichiers
+
+1. Chercher d'abord sur `main` un dépôt récent avec fichiers. Le préfixe
+   `medias-` signale la présence de l'index. La conservation prévue est de
+   30 jours. Vérifier la date, la réussite de l'exécution et la disponibilité
+   de l'artefact avant de demander une nouvelle sauvegarde.
+2. Sur un poste autorisé, hors CI et hors du dépôt, déchiffrer le fichier
+   `.tar.gz.age` avec la clé privée correspondante et extraire l'archive dans
+   un espace privé. Les nouvelles archives utilisent uniquement `age`.
+   Les consignes historiques de déchiffrement par phrase de passe ne
+   s'appliquent pas à ces fichiers.
+3. Depuis la racine du dépôt, contrôler localement le dossier extrait avec
+   `node scripts/sauvegarde-donnees.js --verifier <dossier-sauvegarde>`.
+   Utiliser le dossier contenant `manifeste.json`. Confirmer la présence de
+   `schema.sql`, des comptes, des index et des fichiers attendus. Arrêter en
+   cas d'écart ou de périmètre incomplet.
+4. Suivre la [procédure de reprise sur cible isolée](REPRISE_IDENTITES_MEDIAS_PROTEGES.md#qualifier-une-reprise-sur-cible-isolée).
+   Le contrôle local ne contacte aucune cible.
 
 ## En cas de refus du chiffrement
 

@@ -1,31 +1,25 @@
 # PASSIO — Récupération
 
-> État au 2026-09-14. Ce document distingue trois choses qu'on confond d'habitude : ce qui est **sauvegardé**, ce qui est **vérifié**, et ce qui est **restauré**. Depuis le 2026-09-14 au soir, les trois sont acquises — et la troisième l'est parce qu'elle a été FAITE, pas décrite.
+## Procédure actuelle
 
-## Verdict
+1. [Choisir et vérifier une sauvegarde avec fichiers](SAUVEGARDE_INTEGRALE_MANUELLE.md#préparer-une-reprise-avec-les-fichiers).
+   Le passage quotidien ne contient pas systématiquement les médias. Les nouvelles archives sont chiffrées avec `age`.
+2. [Qualifier la reprise sur une cible isolée](REPRISE_IDENTITES_MEDIAS_PROTEGES.md#qualifier-une-reprise-sur-cible-isolée).
+   Prévoir le nettoyage avant toute copie. La présence des schémas privés empêche la purge automatique.
+3. Avant de rouvrir le service, [contrôler la structure et les droits](#après-reconstruction-contrôler-la-structure-et-les-droits).
+   Le verdict sur les données ne suffit pas à valider les règles RLS, les publications et les identités de réplication.
 
-**Une archive complète est produite chaque nuit, vérifiée, et elle a été RESTAURÉE de bout en bout dans un second projet : 40 tables, 8 comptes, 67 médias, 0 écart. La base reconstruite est structurellement identique à la production (16 compteurs d'objets égaux, mêmes avertissements `get_advisors`) et se comporte comme elle à la frontière anonyme.**
+Les exercices ci-dessous décrivent les versions et les cibles de l’époque. Le 21 octobre 2026, le cycle
+RES-14 a retrouvé 45 tables, 11 comptes et 43 médias sans écart. Cette preuve précède l’ajout des
+schémas privés de novembre. La reprise du périmètre actuel reste à qualifier sur une archive récente.
 
-Ce qui manquait n'était pas un fichier, c'était l'exercice (EXP-01, contre-revue Astra : « personne n'a jamais reconstruit la base de bout en bout »). Il est fait, et les six défauts qu'il a révélés sont écrits plus bas — **aucun n'aurait été trouvé en relisant**.
-
-## Les trois outils, dans l'ordre d'une reprise
-
-```bash
-npm run sauvegarde -- --complete                              # ① l'archive (données + comptes + médias)
-npm run schema:executable                                     # ② le DDL de la prod (structure seule)
-npm run restaurer -- --archive <dossier> --projet <ref> --schema <ddl.sql>   # ③ tout reverser, puis compter
-npm run migration:appliquer -- migrations/<sécurité>.sql --projet <ref>     # ④ rejouer les migrations de sécurité, lire leur verdict
-```
-
-Le geste ④ n'est pas facultatif : un verdict de données ne voit pas une structure qui fuit (voir « ④ Après toute reconstruction », plus bas).
+## Rôle des trois outils
 
 | Outil | Ce qu'il fait | Ce qu'il rend |
 |---|---|---|
-| `scripts/sauvegarde-donnees.js` | export NDJSON par table (PostgREST, `service_role`), comptes par l'API d'administration, médias par l'API Storage ; `--verifier` relit l'archive | manifeste avec décompte serveur par table |
-| `scripts/schema-executable.js` | lit le **catalogue** Postgres de la production par l'API de gestion (canal ③ d'ADR-012, jamais la CLI) et rend un DDL en une transaction, rejouable : extensions, séquences (hors identité ; celles des `serial` rattachées à leur colonne), tables, contraintes, index, **identité de réplication**, fonctions, vues, déclencheurs, RLS, policies, privilèges de table/colonne/**séquence**/fonction, publication realtime, seaux, cron | `.passio/sauvegardes/schema-<date>.sql` (hors git : une photographie) |
-| `scripts/restaurer-donnees.js` | ① schéma (applique `--schema` si des tables manquent) · ② comptes **avec leur identifiant d'origine** · ③ tables par lots SQL, triggers utilisateur coupés, parents d'abord · ④ médias, chemins préservés · ⑤ verdict : chaque table recomptée sur la cible contre le manifeste, comptes, objets Storage | `✅ restauration prouvée` ou la liste des écarts, exit 1 |
-
-**Garde :** `restaurer` refuse la production (`njkiyoklssvefstljemx`, en dur) ET le projet écrit dans le manifeste de l'archive. On ne restaure jamais par-dessus la source. `--purger` vide la cible (même garde) : c'est ce qui rend l'exercice rejouable.
+| `scripts/schema-executable.js` | Lit le catalogue Postgres par l’API de gestion et prépare le DDL en une transaction, avec les droits, règles RLS, identités de réplication et publications. | `schema.sql` dans le dossier préparé par le workflow. |
+| `scripts/sauvegarde-donnees.js` | Exporte les tables, les comptes et, selon la sélection, les médias. Son option `--verifier` relit uniquement le dossier local. | Manifeste avec décomptes et empreintes, dont celle du schéma. |
+| `scripts/restaurer-donnees.js` | Charge le schéma si nécessaire, les comptes, les données puis les médias. Son option `--verifier` compare l’archive à la cible distante sans la modifier. | Verdict des contrôles et, avec `--preuve`, rapport JSON à conserver en privé. |
 
 ## L'exercice du 2026-09-14, mesuré
 
@@ -33,14 +27,14 @@ Cible : projet « PASSIO staging » (`fcksxofaelcdmmifnwjo`, `eu-west-1`, PG 17.
 
 | Étape | Résultat |
 |---|---|
-| Artefact de la nuit (`sauvegarde.yml`, run du 14/09 08:05) téléchargé, **déchiffré avec la phrase de repli** (SHA-256 de `service_role`, aucun secret `SAUVEGARDE_PASSPHRASE` posé), relu : 38 tables + 8 comptes conformes | ✅ la chaîne CI → poste fonctionne |
+| Artefact du 14/09 à 08:05 téléchargé, déchiffré avec l’ancien mécanisme de repli et relu | ✅ 38 tables et 8 comptes conformes |
 | DDL de la prod appliqué sur la base vide : 697 instructions, 16 sections | ✅ 43 tables, 317 colonnes, 123 policies, 38 triggers, 50 fonctions, 117 index, 92 contraintes, 3 vues, 3 cron, 25 tables realtime, 2 seaux, 286 grants anon, 1 127 privilèges de colonne anon, EXECUTE anon 9 / authenticated 27 — **tous égaux à la production** |
 | DDL **rejoué** sur la base déjà semée | ✅ 201, rien ne casse, rien ne se duplique |
 | Archive du 14/09 20:19 (fraîche, `--complete`) reversée | ✅ 40 tables, 8 comptes, 67 médias (79,7 Mo), **0 écart** |
 | Sonde anonyme sur staging (clé anon) : `profiles` 200, `conv_messages` 200 vide, `events.address` **401**, `event_attendees` **401**, `user_state` 200 vide | ✅ identique à la production |
 | `get_advisors` sécurité, staging vs prod | ✅ identiques — sauf `auth_leaked_password_protection`, réglage d'authentification que ni l'archive ni le DDL ne portent (voir « ce qu'une restauration ne rend pas ») |
 
-Puis la cible a été **purgée** (`--purger`) : une copie des données réelles n'a rien à faire dans un second projet une fois la preuve écrite. Le schéma reste ; l'exercice se rejoue en quatre minutes.
+La cible a ensuite été purgée avec `--purger`. À cette date, le schéma restait en place et un nouvel exercice prenait quatre minutes.
 
 ## Les six défauts que l'exercice a révélés — et pourquoi la relecture ne les voyait pas
 
@@ -100,7 +94,7 @@ Astra (fiche 21, point 4) : « restaurer sur cible vide et prouver des parcours 
 **Trois défauts de l'outil, trouvés par l'exercice et corrigés le jour même** — aucun n'était visible à la relecture :
 
 1. **Une colonne d'identité `generated always` refuse toute valeur explicite.** `migrations_appliquees.id` (journal du 15/09) : les quatre lignes tombaient (« cannot insert a non-DEFAULT value »), nommées au terminal, mais la preuve JSON disait `4 | 0` avec un détail vide. `overriding system value` sur les deux chemins d'insertion, et le bilan (`refus`, `notes`) voyage désormais dans la preuve.
-2. **Un eTag `<hex>-<n>` n'est pas un MD5.** Deux vidéos de 20 et 25 Mo, identiques à l'octet et au même eTag des deux côtés, étaient dites « divergentes » : le Storage les envoie en multipart et leur eTag n'est pas l'empreinte du fichier. Pour ces objets, la taille est la seule comparaison honnête ; pour les autres, l'eTag reste le MD5 et se compare.
+2. **Un eTag `<hex>-<n>` n'est pas un MD5.** Deux vidéos de 20 et 25 Mo, identiques à l'octet et au même eTag des deux côtés, étaient dites « divergentes ». À l’époque, seule la taille était comparée pour les envois multipart. La procédure actuelle prévoit la relecture des octets avec `--hash-medias`.
 3. **Un compte ne dit pas quoi regarder.** « 2 divergents » sans leurs noms : la preuve porte désormais `medias.noms` (manquants, divergents, en trop — bornés à 50).
 
 Deux constats de plus : une archive prise **pendant un déploiement** porte les comptes transitoires de la barrière `authz-critical` (deux `@passio-e2e.test`, créés à 13:27, purgés par la fin du run) — ils se reconnaissent à leur domaine, et la fin de run de la CI les retire aussi de la cible restaurée ; et le journal `migrations_appliquees` du staging part avec la purge (il n'est durable que là où on n'exerce pas de restauration).
@@ -149,7 +143,7 @@ Ce qui n'est toujours pas rendu par une restauration reste ce qui est écrit plu
   **non-progression** (clé déjà vue, total qui change, plus de 20 000 pages) → erreur nommée, l'archive se
   dit **partielle**. Testé à 2 501 objets sous un plafond de 1 000, avec un faux PostgREST qui applique ses
   vraies règles de statut (`tests/unit/sauvegarde-medias.test.mjs`, ASTRA-57 ①–⑥ ; ① rejoue l'ancien
-  protocole et montre l'arrêt prématuré). **Le plafond réel de production reste non mesuré.**
+  protocole et montre l'arrêt prématuré). Le plafond réel a ensuite été mesuré le 21 octobre (RES-14).
 - **ASTRA-58 — le NUL explicite se restaure et se compare.** Une entrée `owner:null, owner_id:null` (les
   deux champs **présents**) est ce que la base portait : la restauration écrit NULL sur la cible, et le
   verdict exige NULL — une cible qui appartient à B est un **écart** (avant : sautée, et « prouvée »). Les
@@ -192,8 +186,7 @@ la sauvegarde pagine (RES-17).
 
 ⚠️ **Le staging n'est plus un projet calme** : depuis le lot SUP-04, `deploy.yml` y fait tourner les suites
 à comptes réels. Le passage ③ a croisé le déploiement de 18 h 46 : 13 comptes de banc et leurs lignes sont
-apparus « en trop » pendant la restauration. Rejouer l'exercice **hors d'un déploiement** (`gh run list`
-vide en cours) — ou sur un projet jetable dédié — et ressemer le staging après.
+apparus « en trop » pendant la restauration. Une pause des déploiements ne suffit pas à isoler une cible partagée.
 
 Preuves (hors git, contenu utilisateur réel) : `.passio/sauvegardes/2026-10-21-res14-preuves/`.
 
@@ -266,30 +259,24 @@ une dernière étape de `sauvegarde.yml`, APRÈS le dépôt, rend le run ROUGE �
 reconstruiraient pas une base vide (dernière passe de la contre-revue, `reprise-verdicts.test.mjs`). Aucune en production (canal ①, 2026-11-04). Verrou :
 `tests/unit/restaurer-donnees.test.mjs` ⑦.
 
-### ④ Après toute reconstruction : rejouer les migrations de sécurité, mesurer l'identité
+### Après reconstruction, contrôler la structure et les droits
 
-Une archive porte des lignes, et le DDL de la nuit où elle a été prise. Ce qu'une migration de sécurité pose
-**sans écrire de ligne** — identité de réplication, droits, policies, publication — n'est vu par aucun
-verdict de données. Donc, avant d'ouvrir un projet reconstruit :
+Comparer la cible au schéma attendu pour la version restaurée. Le journal `migrations_appliquees` décrit
+les migrations reçues par la source. Vérifier leurs effets sur la cible avant d’envisager une correction.
+Ne pas rejouer systématiquement les anciennes migrations de sécurité. Certaines remplaceraient des
+règles plus récentes. Tout écart doit être expliqué avant la réouverture.
 
-1. **Rejouer sur la cible** chaque migration de sécurité dont l'effet n'est pas une ligne — au minimum
-   `migration_realtime_identite_opaque_2026-11-03.sql` puis `migration_realtime_diffusion_privee_2026-11-03.sql`,
-   toutes deux appliquées en production le 2026-11-04. Elles sont
-   idempotentes et impriment leur tableau de verdict :
-   `npm run migration:appliquer -- migrations/<fichier>.sql --projet <ref de la cible>` — tout OK, ou le
-   projet ne s'ouvre pas. Le journal `migrations_appliquees`, restauré avec l'archive, dit lesquelles la
-   source avait reçues. ⚠️ Une seule exception, attendue : la ligne 10 de `migration_realtime_identite_opaque`
-   exige « les 11 mêmes tables » publiées. Elle dit ECHEC dès que la publication de la cible ne porte plus
-   `conv_members` ni `notifications` : après `migration_realtime_diffusion_privee`, ET sur toute base
-   reconstruite d'une archive prise après le 2026-11-04 à 14:25 UTC, dont le DDL publie déjà neuf tables —
-   l'ordre des rejeux n'y change rien (reproduit, vérification finale de R25). L'attendu est alors : R25,
-   lignes 1 à 9 OK et ligne 10 ECHEC ; `diffusion_privee`, tout OK ; et la publication de la cible égale à
-   celle de la production (canal ①). `appliquer-migration.mjs` sort en code 1 sur cette ligne, transaction
-   validée : c'est le tableau qui fait foi, pas le code de sortie. Rejouer l'identité opaque d'abord reste
-   l'ordre sûr pour une archive d'AVANT cette heure.
+1. **Publications Realtime, cas historique du 4 novembre 2026.** Les contrôles de
+   `migration_realtime_identite_opaque_2026-11-03.sql` puis de `migration_realtime_diffusion_privee_2026-11-03.sql`
+   visaient deux états successifs. La ligne 10 de `migration_realtime_identite_opaque`
+   attendait onze tables publiées. Après le retrait de `conv_members` et de `notifications` le 4 novembre
+   à 14:25 UTC, le DDL en publiait neuf. La revue R25 a confirmé que les neuf premiers contrôles
+   réussissaient et que le dixième échouait. Les contrôles de `diffusion_privee` réussissaient et la
+   publication correspondait à celle de la production de l’époque. `appliquer-migration.mjs` sortait en code 1 sur cette
+   ligne malgré la validation de la transaction. Cette observation concerne les deux versions citées.
 2. **Mesurer l'identité de réplication** par le canal de lecture seule (canal ① d'ADR-012 ; sur un projet que
    le connecteur ne vise pas, la même requête — un SELECT seul — par l'API de gestion), puis la comparer à la
-   même lecture sur la production :
+   référence de la version restaurée.
 
    ```sql
    select c.relname, c.relreplident,
@@ -302,7 +289,7 @@ verdict de données. Donc, avant d'ouvrir un projet reconstruit :
 
    Attendu une fois R25 appliquée : `conv_members`, `conv_reads`, `notifications`, `post_likes` en `i` sur
    `<table>_rid_key`, et aucune autre ligne.
-3. **Mesurer les séquences** de la même façon : aucune `*_seq1`, et les mêmes droits que la production
+3. **Mesurer les séquences** de la même façon : aucune `*_seq1`, et les droits de la version restaurée
    (`has_sequence_privilege(<rôle>, c.oid, 'USAGE, SELECT, UPDATE')` est vrai dès qu'UN droit reste) :
 
    ```sql
@@ -383,25 +370,24 @@ colonnes `bigint` de `public` étaient les deux compteurs d'identité, aucune n'
   selon l'état du moteur (mesuré par la contre-revue) — préexistant :
   une ligne plus profonde fait échouer le verdict (il ne dit pas « conforme ») ; l'export et le chargement, eux,
   n'ont plus de plafond propre ;
-- la sauvegarde de la nuit n'inscrit jamais `schema_sha256` au manifeste — préexistant : l'étape « Exporter » de
-  `sauvegarde.yml` tourne AVANT « Archiver le schéma », et ne hache `schema.sql` que s'il existe déjà. Le contrôle
-  « ce DDL est celui de cette archive » (ASTRA-32) ne sert donc pas encore ; inverser les étapes ferait dépendre
-  l'export des données de l'étape du schéma. Risque résiduel R34 de l'audit du 2026-11-02.
+- **R34, corrigé le 16 novembre.** Au moment de l’audit du 2 novembre, l’export précédait la génération
+  de `schema.sql` et le manifeste nocturne ne contenait donc pas `schema_sha256`. Le workflow a depuis
+  inversé ces étapes pour lier le schéma à l’archive.
 
 ## Ce qu'une restauration NE REND PAS — écrit, pas tu
 
 - **Les mots de passe** : l'export ne porte pas `encrypted_password`. Chaque compte restauré reçoit un mot de passe aléatoire (jamais journalisé) et repasse par « mot de passe oublié ». Les **identités OAuth** (Google) ne sont pas dans l'export non plus. `created_at` des comptes est celui de la restauration (l'API d'administration l'impose).
 - **La configuration du projet** : réglages d'authentification (confirmation d'e-mail, longueur de mot de passe, protection contre les mots de passe compromis, captcha), SMTP, secrets des Edge Functions, les Edge Functions elles-mêmes (`supabase functions deploy`), « Allow public access » du Realtime. Ils vivent dans le tableau de bord, pas dans la base. `docs/OUVERTURE_PUBLIQUE_2026-09-11.md` et `docs/SETUP_SMTP_AUTH.md` en sont la liste.
 - **Les tables d'observabilité** (`telemetry_events`, `analytics_events`, `client_errors`) : exclues de l'archive par choix, régénérables.
-- **Le comportement bout en bout par l'application** : le client porte l'URL de la production en dur (`SUPABASE_URL`, app-08), donc `authz-critical.spec.js` ne sait pas viser le staging. C'est le cœur de SUP-04 (un seul environnement), lot suivant ; en attendant, la frontière a été sondée en REST direct.
+- **Le comportement de l’application** doit être testé séparément. Vérifier que le client et ses services visent la cible isolée avant tout essai. Les premières vérifications de septembre utilisaient directement l’API REST.
 
-## Ce qui reste vrai d'avant
+## Périmètre et confidentialité
 
-**Le contenu de l'archive est du contenu utilisateur réel.** `.passio/sauvegardes/` est exclu de git ; ne jamais l'y forcer. L'artefact CI est chiffré (`SAUVEGARDE_PASSPHRASE`, sinon SHA-256 de `service_role`), conservé 30 jours ; les médias n'y sont que le dimanche.
+**Les archives et les preuves brutes peuvent contenir des données personnelles.** Les garder hors de Git et des journaux de supervision. Le dossier `.passio/sauvegardes/` est exclu de Git.
 
-**`supabase db dump` est inutilisable ici** (pas de Docker : fichier de 0 octet, code 1). **`supabase db query` est retiré** (ADR-012). Le seul canal vers la structure est l'API de gestion, et c'est celui des trois outils.
+**Outillage observé en septembre.** Faute de Docker, `supabase db dump` produisait un fichier vide avec un code de sortie 1. Le projet utilise l’API de gestion pour la structure (ADR-012).
 
-**Le plan est Pro** : huit sauvegardes physiques quotidiennes côté Supabase, lisibles par l'API de gestion, restaurables **dans le même projet** uniquement. L'exercice ci-dessus est l'autre voie — celle qui reconstruit ailleurs, avec nos propres fichiers, et qui a été faite.
+**Sauvegardes du fournisseur.** En septembre, le projet Pro disposait de huit sauvegardes physiques quotidiennes Supabase, restaurables dans le même projet. Les exercices décrits ici ont reconstruit un projet distinct à partir des fichiers PASSIO.
 
 ## 16 novembre 2026 — récupération des schémas privés de Rencontres
 
