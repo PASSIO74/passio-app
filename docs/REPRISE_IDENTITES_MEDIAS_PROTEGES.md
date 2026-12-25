@@ -23,10 +23,10 @@ Les bancs utilisent des fichiers synthétiques et un PostgreSQL jetable. La preu
    Obtenir l’autorisation d’utiliser une cible Supabase vide, isolée et
    `ACTIVE_HEALTHY`, distincte de la production et du projet source. Écarter
    les écritures concurrentes et désactiver les envois aux utilisateurs.
-   L’outil refuse de lui-même la CI, la référence de production inscrite dans
-   son code (`PROD_REF`) et le projet source du manifeste. Ce refus ne couvre
-   aucun autre projet. L’autorisation et l’isolement de la cible restent à
-   établir avant le lancement.
+   L’outil refuse de s’exécuter dans GitHub Actions (`GITHUB_ACTIONS`). Il
+   refuse aussi la référence de production inscrite dans son code (`PROD_REF`)
+   et le projet source reconnu dans le manifeste. Vérifier séparément
+   l’autorisation et l’isolement de la cible avant le lancement.
    Avant l’exercice, conserver dans l’espace privé une référence de structure et
    de droits : le `schema.sql` de l’archive avec son empreinte au manifeste,
    les règles d’accès et les droits des tables et du stockage, et, pour chaque
@@ -55,14 +55,16 @@ Les bancs utilisent des fichiers synthétiques et un PostgreSQL jetable. La preu
    Une archive qui omet `allowed_mime_types` ne permet pas de restituer ces
    restrictions à elle seule. En cas d’écart ou de référence manquante,
    garder la cible isolée et suspendre la remise en service.
-   Avec le correctif MIME de la PR 1449, une fois fusionné, une archive récente garde le type
-   Storage de chaque objet, sans paramètre. Une archive ancienne n’a que la
-   taille et l’empreinte. Le type est alors déduit du chemin et de l’extension.
+   Avec le correctif MIME de la PR 1449, l’index garde le type de fichier sans
+   paramètre si Storage fournit un type précis et exploitable. Pour les médias
+   protégés, le registre reste prioritaire. Pour les autres, si le type manque
+   dans l’index, notamment dans les anciennes archives, le chemin et l’extension
+   servent à le déduire.
    Cette déduction peut changer l’étiquette sans être refusée, par exemple une
    pièce jointe audio `.mp4` restituée en `video/mp4`. Un nom ambigu bloque
    toute la phase avant le premier envoi : `.webm` hors vocal ou dossier
-   connu, suffixe de transfert partagé ou extension inconnue. Dans tous les
-   cas, un type hors de la liste du seau cible arrête le lot entier avant
+   connu, suffixe de transfert partagé ou extension inconnue. Quand la cible
+   indique une liste, un type hors de cette liste arrête le lot entier avant
    tout dépôt (`reprise_media_hors_liste_du_seau`). Cela vaut aussi pour une
    ancienne vidéo de `content`, seau réservé aux images depuis le 22/11. Ne
    jamais élargir la liste d’un seau pour faire passer la reprise. Consigner
