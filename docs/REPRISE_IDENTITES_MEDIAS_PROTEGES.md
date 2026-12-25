@@ -23,6 +23,17 @@ Les bancs utilisent des fichiers synthétiques et un PostgreSQL jetable. La preu
    Obtenir l’autorisation d’utiliser une cible Supabase vide, isolée et
    `ACTIVE_HEALTHY`, distincte de la production et du projet source. Écarter
    les écritures concurrentes et désactiver les envois aux utilisateurs.
+   L’outil refuse de s’exécuter dans GitHub Actions (`GITHUB_ACTIONS`). Il
+   refuse aussi la référence de production inscrite dans son code (`PROD_REF`)
+   et le projet source reconnu dans le manifeste. Vérifier séparément
+   l’autorisation et l’isolement de la cible avant le lancement.
+   Avant l’exercice, conserver dans l’espace privé une référence de structure et
+   de droits : le `schema.sql` de l’archive avec son empreinte au manifeste,
+   les règles d’accès et les droits des tables et du stockage, et, pour chaque
+   espace de stockage, l’identifiant, le nom, la visibilité, le plafond par
+   fichier et la liste exacte des types MIME autorisés. Ne relever ces valeurs
+   qu’en lecture. Les contrôles des étapes 4 à 6 comparent la cible autorisée
+   et isolée à cette référence, jamais à la production.
 2. Définir avant toute copie le nettoyage de la cible et des fichiers locaux.
    Avec `rencontres_prive` ou `passio_realtime_budget` sur la cible, le script
    refuse `--purger`. Une archive portant ces schémas refuse aussi `--tables`.
@@ -44,6 +55,20 @@ Les bancs utilisent des fichiers synthétiques et un PostgreSQL jetable. La preu
    Une archive qui omet `allowed_mime_types` ne permet pas de restituer ces
    restrictions à elle seule. En cas d’écart ou de référence manquante,
    garder la cible isolée et suspendre la remise en service.
+   Avec le correctif MIME de la PR 1449, l’index garde le type de fichier sans
+   paramètre si Storage fournit un type précis et exploitable. Pour les médias
+   protégés, le registre reste prioritaire. Pour les autres, si le type manque
+   dans l’index, notamment dans les anciennes archives, le chemin et l’extension
+   servent à le déduire.
+   Cette déduction peut changer l’étiquette sans être refusée, par exemple une
+   pièce jointe audio `.mp4` restituée en `video/mp4`. Un nom ambigu bloque
+   toute la phase avant le premier envoi : `.webm` hors vocal ou dossier
+   connu, suffixe de transfert partagé ou extension inconnue. Quand la cible
+   indique une liste, un type hors de cette liste arrête le lot entier avant
+   tout dépôt (`reprise_media_hors_liste_du_seau`). Cela vaut aussi pour une
+   ancienne vidéo de `content`, seau réservé aux images depuis le 22/11. Ne
+   jamais élargir la liste d’un seau pour faire passer la reprise. Consigner
+   le refus et demander une décision de reprise distincte.
 6. Rétablir les fonctions et la configuration propres à la cible. Les mots de
    passe et les identités OAuth ne sont pas dans l’archive. Avec un compte
    d’exercice, vérifier la reconnexion, la lecture autorisée d’un média
@@ -58,3 +83,20 @@ Les bancs utilisent des fichiers synthétiques et un PostgreSQL jetable. La preu
 Le courtier HTTP et son adaptateur servent ensuite les octets restaurés au propriétaire simulé. Le test vérifie que le visiteur anonyme ne reçoit aucun fichier, puis modifie un octet à taille constante et exige le rejet de la reprise. La durée affichée va de la validation de l’archive à la première lecture autorisée. Elle mesure seulement le banc local.
 
 Les services Auth, SQL, RPC et Storage sont simulés. Pour qualifier une reprise réelle, chronométrer séparément sur une cible isolée la reconstruction du schéma, la remise en service des fonctions, la reconnexion, puis les lectures autorisées et refusées sous les règles d’accès réelles. Consigner uniquement les durées, décomptes et résultats. Le banc n’appelle aucun service distant et ne demande aucun secret.
+
+## Note de contre-revue du 25/12/2026 — PR 1449
+
+Contre-revue technique indépendante audit-passio, produite par Claude Code et non humaine, de la version révisée de la PR 1449. SHA relu : `3376ebb71d47495d6be11a0214afd6a8e4d0c502`.
+
+**Verdict : favorable, non bloquant pour le code.** Cet avis ne vaut pas validation d’une reprise réelle.
+
+Motifs :
+- Les 32 types de la liste `attachments` du 06/11 sont reconnus, y compris `application/x-zip-compressed`, `audio/x-m4a`, `audio/x-wav` et `image/jpg`.
+- Un type archivé n’est envoyé que s’il appartient au registre fermé. Une chaîne libre de l’archive n’atteint jamais l’en-tête. Le repli `application/octet-stream` disparaît, et aucun type HTML ou SVG ne peut être posé.
+- Les suffixes de transfert réduits à huit caractères (`webm`, `mp4`, `vndopenx`) ne donnent aucun type quand ils sont partagés. Les vocaux suivent les noms de `_pjCheminNeuf`.
+- Le contrôle porte sur tout le lot avant le premier envoi et avant la levée des plafonds. Un type historique devenu interdit arrête la phase sans modifier ni seau ni objet. Les motifs de refus sont des catégories fixes, sans chemin ni nom de fichier.
+- Le DDL des seaux accepte le rejeu ou une restriction plus stricte. Toute ouverture annule la transaction. Une liste vide reste distincte de NULL.
+
+Réserves, sans blocage : une archive ancienne peut changer l’étiquette d’un objet audio `.mp4` ou nommé `voice.*`. Un fichier joint nommé `transfert.<extension>` peut bloquer la phase. Sans `--schema`, un seau absent est encore créé sans liste ni plafond. L’étape 5 le détecte.
+
+Portée : lecture statique hors ligne du diff intégral fourni, confrontée sur `main` aux fonctions `_televerserPieceJointeVers` et `_pjCheminNeuf`, aux listes MIME des migrations du 06/11 et du 22/11, et à `medias()` et `validerArchive()`. Aucun test, banc, service, secret ni archive n’a été exécuté ou consulté. Le comportement réel de Storage avec une liste vide et le droit d’écrire `storage.buckets` en SQL sur un projet Supabase restent à vérifier sur la cible autorisée et isolée.
