@@ -39,7 +39,12 @@ Les bancs utilisent des fichiers synthétiques et un PostgreSQL jetable. La preu
    Conserver les deux sorties `--preuve` séparément dans l’espace privé.
    Exiger `prouvee: true` aux deux étapes. Les preuves brutes peuvent contenir
    des identifiants et des chemins.
-5. Rétablir les fonctions et la configuration propres à la cible. Les mots de
+5. Pour chaque espace de stockage, comparer la visibilité, le plafond par
+   fichier et la liste des types MIME autorisés à la configuration de référence.
+   Une archive qui omet `allowed_mime_types` ne permet pas de restituer ces
+   restrictions à elle seule. En cas d’écart ou de référence manquante,
+   garder la cible isolée et suspendre la remise en service.
+6. Rétablir les fonctions et la configuration propres à la cible. Les mots de
    passe et les identités OAuth ne sont pas dans l’archive. Avec un compte
    d’exercice, vérifier la reconnexion, la lecture autorisée d’un média
    protégé et le refus d’un accès sans droit. Consigner uniquement les durées,
