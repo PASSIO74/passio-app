@@ -65,8 +65,6 @@ function scriptsAccueil(page, source = false) {
   }
   return textes;
 }
-scriptsAccueil(html, true);
-
 // 1. Bloc app : les 9 fichiers entre les marqueurs sortent en 9 SCRIPTS, chacun
 //    sous l'empreinte de SON contenu : `app/app-04-comments-shop.js?v=<hash>`
 //    (cf. _headers : /app/* immutable).
@@ -150,6 +148,8 @@ const startMark = html.indexOf("<!-- BUILD:APP-START");
 const endMark = html.indexOf("<!-- BUILD:APP-END -->");
 if (startMark === -1 || endMark === -1) throw new Error("Marqueurs BUILD:APP introuvables");
 const lots = lotsApp(root, html);   // neuf, dans l'ordre, ou il lève
+// Garder le diagnostic précis d'un morceau manquant avant de vérifier les autres balises.
+scriptsAccueil(html, true);
 const EMOJI_TAG = '<script src="js/emoji-misc.js"></script>';
 if (!html.includes(EMOJI_TAG)) throw new Error("Tag emoji-misc.js introuvable (attendu après le bloc app)");
 const appScripts = lots.map(({ nom, fichiers }, i) => {
