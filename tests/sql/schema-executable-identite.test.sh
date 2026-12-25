@@ -119,7 +119,7 @@ alter default privileges in schema public grant all on tables to anon, authentic
 alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
 alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
 create schema storage;
-create table storage.buckets (id text primary key, name text not null, public boolean default false, file_size_limit bigint);
+create table storage.buckets (id text primary key, name text not null, public boolean default false, file_size_limit bigint, allowed_mime_types text[]);
 create schema cron;
 create table cron.job (jobid bigint primary key, jobname text, schedule text, command text);
 create publication supabase_realtime;
@@ -269,6 +269,12 @@ create schema hors_perimetre;
 create table hors_perimetre.ne_pas_exporter (id integer);
 
 -- Les lignes de « production ».
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types) values
+  ('content', 'content', true, 8388608, array['image/jpeg','image/webp']),
+  ('content-protected', 'content-protected', false, 27262976, array['image/jpeg','video/mp4','audio/webm']),
+  ('historique', 'historique', false, null, null),
+  ('vide', 'vide', false, null, array[]::text[]),
+  ('fixture', 'l''image', false, 4096, array['application/x-test; note="a,b"', E'application/x-l''image\\test', 'application/x-$$']);
 insert into public.membres (conv_id, user_id) values ('c1', 'u1'), ('c1', 'u2'), ('c2', 'u1');
 delete from public.membres where conv_id = 'c1' and user_id = 'u2';
 insert into public.aimes (post_id, user_id) values ('p1', 'u1'), ('p1', 'u2'), ('p2', 'u1');
@@ -445,6 +451,10 @@ verifier "les deux schémas privés n'existent pas encore sur la cible vierge" "
 if applique="$(psql -h "$BASE" -p "$PORT" -U postgres -d reprise -X -q -v ON_ERROR_STOP=1 -f "$OUTILS/schema.sql" 2>&1)"; then rc=0; else rc=$?; fi
 verifier "le DDL (une transaction) s'applique sans erreur" "0" "$rc"
 [ "$rc" -eq 0 ] || printf '%s\n' "$applique" | grep -iE "error|erreur" | head -3
+SEAUX="select jsonb_agg(to_jsonb(b) order by b.id)::text from storage.buckets b;"
+verifier "source : cinq seaux dont une liste MIME vide et une absente" "5|1|1" \
+  "$(SQL source "select count(*), count(*) filter (where cardinality(allowed_mime_types)=0), count(*) filter (where allowed_mime_types is null) from storage.buckets;")"
+verifier "seaux identiques, y compris les types MIME, les caractères spéciaux, NULL et la liste vide" "$(SQL source "$SEAUX")" "$(SQL reprise "$SEAUX")"
 verifier "DDL privé : tables, colonnes, identités, FK, fonctions, trigger et RLS identiques" "$(SQL source "$OBJETS_PRIVES")" "$(SQL reprise "$OBJETS_PRIVES")"
 verifier "DDL privé : ACL PUBLIC/anon/authenticated/service_role identiques, délégation comprise" "$(SQL source "$ACL_PRIVES")" "$(SQL reprise "$ACL_PRIVES")"
 verifier "structure seule : ni lignes privées ni budget éphémère recopiés" "0|0" \
@@ -545,6 +555,7 @@ echo "── ⑦ REJOUÉ SUR LA BASE SEMÉE, ET SUR UNE CIBLE QUI A DÉRIVÉ ─
 avant="$(CONTENU reprise)"
 if rejeu="$(psql -h "$BASE" -p "$PORT" -U postgres -d reprise -X -q -v ON_ERROR_STOP=1 -f "$OUTILS/schema.sql" 2>&1)"; then rc=0; else rc=$?; fi
 verifier "rejoué sur la base semée : sans erreur" "0" "$rc"
+verifier "seaux identiques après rejeu" "$(SQL source "$SEAUX")" "$(SQL reprise "$SEAUX")"
 [ "$rc" -eq 0 ] || printf '%s\n' "$rejeu" | grep -iE "error|erreur" | head -3
 verifier "…lignes intactes" "$avant" "$(CONTENU reprise)"
 verifier "…séquences inchangées, aucune ne se double" "$(SQL source "$SEQUENCES")|0" "$(SQL reprise "$SEQUENCES")|$(SQL reprise "$NB_SEQ1")"
@@ -566,16 +577,38 @@ SQL reprise "alter table public.journal replica identity full;
              grant select(secret) on rencontres_prive.journal to authenticated;
              grant execute on function rencontres_prive.trace() to service_role;
              revoke execute on function rencontres_prive.publique() from public;" >/dev/null
+SQL reprise "update storage.buckets set allowed_mime_types=null where id='content-protected';" >/dev/null
 verifier "dérive posée : journal et aimes FULL, membres et interactions DEFAULT" "journal=f membres=d aimes=f interactions=d" \
   "$(SQL reprise "select string_agg(relname || '=' || relreplident::text, ' ' order by array_position(array['journal', 'membres', 'aimes', 'interactions'], relname::text)) from pg_class where oid in ('public.journal'::regclass, 'public.membres'::regclass, 'public.aimes'::regclass, 'public.interactions'::regclass);")"
 if rejeu="$(psql -h "$BASE" -p "$PORT" -U postgres -d reprise -X -q -v ON_ERROR_STOP=1 -f "$OUTILS/schema.sql" 2>&1)"; then rc=0; else rc=$?; fi
 verifier "rejoué sur la cible qui a dérivé : sans erreur" "0" "$rc"
+verifier "les restrictions MIME manquantes ont été rétablies" "$(SQL source "$SEAUX")" "$(SQL reprise "$SEAUX")"
 verifier "…chaque identité revient à celle de la source (DEFAULT compris : journal)" "$(SQL source "$IDENTITES")" "$(SQL reprise "$IDENTITES")"
 verifier "…chaque droit de séquence aussi (rid repris à anon, SELECT rendu à authenticated)" "$(SQL source "$DROITS")" "$(SQL reprise "$DROITS")"
 verifier "…RLS/FORCE privées rétablies, avec les mêmes fonctions et dépendances" "$(SQL source "$OBJETS_PRIVES")" "$(SQL reprise "$OBJETS_PRIVES")"
 verifier "…droits privés rétablis, y compris un grant de colonne parasite et PUBLIC EXECUTE" "$(SQL source "$ACL_PRIVES")" "$(SQL reprise "$ACL_PRIVES")"
 contient "après réparation de dérive, le secret reste interdit à authenticated" "permission denied" \
   "$(SQL reprise "set role authenticated; select secret from rencontres_prive.journal;")"
+
+# Chaque conflit doit interrompre toute la transaction, même après un premier seau corrigé.
+verifier_refus_seau() {
+  local titre="$1" ecart="$2" avant_seaux refus rc
+  SQL reprise "update storage.buckets set allowed_mime_types=null where id='content';
+               update storage.buckets set name='historique', file_size_limit=null, allowed_mime_types=null where id='historique';
+               update storage.buckets set public=true, file_size_limit=8388608 where id='content';
+               update storage.buckets set allowed_mime_types=array['image/jpeg','video/mp4','audio/webm'] where id='content-protected';
+               $ecart" >/dev/null
+  avant_seaux="$(SQL reprise "$SEAUX")"
+  if refus="$(psql -h "$BASE" -p "$PORT" -U postgres -d reprise -X -q -v ON_ERROR_STOP=1 -f "$OUTILS/schema.sql" 2>&1)"; then rc=0; else rc=$?; fi
+  verifier "$titre" "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)"
+  contient "le refus concerne bien le seau" "seau cible plus restrictif" "$refus"
+  verifier "le refus ne laisse aucun seau partiellement modifié" "$avant_seaux" "$(SQL reprise "$SEAUX")"
+}
+verifier_refus_seau "la source ne peut pas rendre le seau public" "update storage.buckets set public=false where id='content';"
+verifier_refus_seau "le plafond ne peut pas augmenter" "update storage.buckets set file_size_limit=1024 where id='content';"
+verifier_refus_seau "une liste MIME non vide ne peut pas être élargie" "update storage.buckets set allowed_mime_types=array['image/jpeg'] where id='content-protected';"
+verifier_refus_seau "un nom différent pour le même identifiant arrête la reprise" "update storage.buckets set name='autre' where id='historique';"
+verifier_refus_seau "la source sans liste ne peut pas retirer une restriction MIME sur la cible" "update storage.buckets set allowed_mime_types=array['image/jpeg'] where id='historique';"
 
 echo "── ⑧ STRUCTURE PRIVÉE NON PRISE EN CHARGE : REFUS EXPLICITE ──────"
 SQL source "create table rencontres_prive.partition_inconnue(id bigint) partition by range(id);" >/dev/null

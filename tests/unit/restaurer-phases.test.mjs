@@ -29,11 +29,12 @@ const sha = (t) => createHash("sha256").update(t, "utf8").digest("hex");
 const heures = (n) => new Date(Date.now() + n * 3600000).toISOString();
 
 /** Une archive réelle sur disque : médias + index + inventaire + comptes, manifeste cohérent. */
-function archive({ fichiers = { "content/photos/u/a.jpg": "AAA" }, inventaire, inventaireTexte, index = true, comptes = [], sansFichierSurDisque = [] } = {}) {
+function archive({ fichiers = { "content/photos/u/a.jpg": "AAA" }, types = {}, inventaire, inventaireTexte, index = true, comptes = [], sansFichierSurDisque = [] } = {}) {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), "passio-reprise-"));
   const idx = {};
   for (const [k, contenu] of Object.entries(fichiers)) {
     idx[k] = { taille: Buffer.byteLength(contenu), md5: md5(contenu) };
+    if (Object.hasOwn(types, k)) idx[k].mime_type = types[k];
     if (!sansFichierSurDisque.includes(k)) { const p = path.join(d, "_storage", ...k.split("/")); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, contenu); }
   }
   const man = { genere_le: "2026-09-15T10:00:00Z", projet: "https://zzzzzzzzzzzzzzzzzzzz.supabase.co", tables: {}, ecarts: [], comptes: comptes.length, medias: { fichiers: Object.keys(fichiers).length, octets: 0, echecs: 0, proprietaires_lus: 0 } };
@@ -79,11 +80,13 @@ function monde(opts = {}) {
     }
     // ── Storage ──
     if (u === URL_CIBLE + "/storage/v1/bucket") {
-      if (m === "GET") return json([...etat.buckets.values()].map((b) => ({ name: b.id })));
+      if (m === "GET") return json([...etat.buckets.values()].map((b) => ({ ...b, name: b.id })));
       if (m === "POST") { const b = JSON.parse(init.body); etat.buckets.set(b.id, { id: b.id, public: b.public, file_size_limit: null }); return json({ name: b.id }); }
     }
     if (u.startsWith(URL_CIBLE + "/storage/v1/object/") && m === "POST") {
       const cle = decodeURIComponent(u.slice((URL_CIBLE + "/storage/v1/object/").length));
+      const liste = etat.buckets.get(cle.split("/")[0])?.allowed_mime_types;
+      if (liste && !liste.includes(new Headers(init.headers).get("Content-Type"))) return texte("format interdit", 415);
       if (etat.refusUpload.has(cle)) return texte("Payload too large", 413);
       const buf = Buffer.from(init.body); etat.objets.set(cle, { buf, mime: new Headers(init.headers).get("Content-Type"), taille: buf.length, etag: md5(buf), owner: null, owner_id: null }); return json({ Key: cle });
     }
@@ -363,6 +366,114 @@ async function verdictAvecPreuve(ctx) {
   finally { const j = process.argv.indexOf("--preuve"); if (j !== -1) process.argv.splice(j, 2); }
 }
 const sansComptes = async (fn) => { process.argv.push("--sans-comptes"); try { return await fn(); } finally { process.argv.splice(process.argv.indexOf("--sans-comptes"), 1); } };
+
+test("MIME à la reprise : images publiques, anciens médias et pièces jointes privées", async t => {
+  // Types canoniques des listes content du 06/11, content images du 22/11 et attachments.
+  const attendus = {
+    "content/images/u/avatar.JPG": "image/jpeg", "content/images/u/b.jpeg": "image/jpeg",
+    "content/images/u/a.png": "image/png", "content/images/u/a.webp": "image/webp",
+    "content/images/u/a.gif": "image/gif", "content/images/u/a.AVIF": "image/avif",
+    "content/images/u/a.HEIC": "image/heic", "content/images/u/a.heif": "image/heif",
+    "content/images/u/a.bmp": "image/bmp",
+    "content/videos/u/a.mp4": "video/mp4", "content/videos/u/a.webm": "video/webm",
+    "content/videos/u/a.MOV": "video/quicktime", "content/videos/u/a.3gp": "video/3gpp",
+    "content/videos/u/a.m4v": "video/x-m4v", "content/audios/u/a.webm": "audio/webm",
+    "content/audios/u/a.mp3": "audio/mpeg", "content/audios/u/a.m4a": "audio/mp4",
+    "content/audios/u/a.aac": "audio/aac", "content/audios/u/a.ogg": "audio/ogg",
+    "content/audios/u/a.WAV": "audio/wav", "content/audios/u/a.flac": "audio/flac",
+    "content-heritage-prive/videos/u/a.webm": "video/webm",
+    "attachments/attachments/d/1234567890123_abc456def_voice.webm": "audio/webm",
+    "attachments/attachments/d/1234567890123_abc456def_voice.mp4": "audio/mp4",
+    "attachments/attachments/d/171_170_abc_voice.webm": "audio/webm",
+    "attachments/attachments/d/171_170_abc_voice.mp4": "audio/mp4",
+    "attachments/attachments/d/1710000000000_voice.webm": "audio/webm",
+    "attachments/attachments/d/1710000000000_voice.mp4": "audio/mp4",
+    "attachments/attachments/d/171_170_abc_transfert.plain": "text/plain",
+    "attachments/attachments/d/170_abc_transfert.quicktim": "video/quicktime",
+    "attachments/attachments/d/170_abc_transfert.msword": "application/msword",
+    "attachments/attachments/d/a.pdf": "application/pdf", "attachments/attachments/d/a.doc": "application/msword",
+    "attachments/attachments/d/a.docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "attachments/attachments/d/a.xls": "application/vnd.ms-excel",
+    "attachments/attachments/d/a.xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "attachments/attachments/d/a.txt": "text/plain", "attachments/attachments/d/a.zip": "application/zip",
+    "autre/a.json": "application/json",
+  };
+  const a = archive({ fichiers: Object.fromEntries(Object.keys(attendus).map(cle => [cle, "ABC"])) });
+  t.after(() => fs.rmSync(a.dossier, { recursive: true, force: true }));
+  const m = monde(), ctx = contexte(a);
+  assert.equal(R._phases.validerArchive(ctx).ok, true);
+  await avec(m, async () => assert.equal(await medias(ctx), true));
+  assert.deepEqual(Object.fromEntries([...m.objets].map(([cle, o]) => [cle, o.mime])), attendus);
+  assert.equal(m.buckets.get("attachments").public, false);
+  assert.equal(m.buckets.get("content-heritage-prive").public, false);
+});
+
+test("un seau absent après --schema ne peut pas être recréé sans restrictions", async t => {
+  const a = archive(), m = monde(), ctx = contexte(a);
+  t.after(() => fs.rmSync(a.dossier, { recursive: true, force: true }));
+  m.buckets.clear();
+  process.argv.push("--schema", path.join(a.dossier, "schema.sql"));
+  try {
+    await avec(m, async () => assert.rejects(medias(ctx), /reprise_seau_absent_apres_schema/));
+    assert.deepEqual(m.journal, ["GET /storage/v1/bucket"]);
+  } finally { process.argv.splice(-2); }
+});
+
+test("une ancienne vidéo dans un seau devenu réservé aux images bloque le lot avant tout envoi", async t => {
+  const a = archive({ fichiers: { "content/photos/u/a.jpg": "AAA", "content/videos/u/a.mp4": "BBB" } });
+  t.after(() => fs.rmSync(a.dossier, { recursive: true, force: true }));
+  const m = monde(), ctx = contexte(a);
+  const seau = m.buckets.get("content");
+  seau.allowed_mime_types = ["image/jpeg"];
+  await avec(m, async () => assert.rejects(medias(ctx), /reprise_media_hors_liste_du_seau/));
+  assert.deepEqual(m.journal, ["GET /storage/v1/bucket"]);
+  assert.equal(m.objets.size, 0);
+  assert.equal(seau.file_size_limit, 26000000);
+  assert.deepEqual(seau.allowed_mime_types, ["image/jpeg"]);
+});
+
+test("les 32 types déclarés par la migration des pièces jointes sont restitués à l’identique", async t => {
+  const migration = fs.readFileSync(new URL("../../migrations/migration_securite_lot3_2026-11-06.sql", import.meta.url), "utf8");
+  const liste = migration.match(/allowed_mime_types\s*=\s*array\[([^\]]+)\]\s*where id = 'attachments'/i);
+  assert.ok(liste);
+  const types = Object.fromEntries([...liste[1].matchAll(/'([a-z0-9.+-]+\/[a-z0-9.+-]+)'/gi)]
+    .map(([, mime], i) => ["attachments/attachments/d/partage_" + i, mime]));
+  assert.equal(new Set(Object.values(types)).size, 32);
+  const a = archive({ fichiers: Object.fromEntries(Object.keys(types).map(cle => [cle, "ABC"])), types });
+  t.after(() => fs.rmSync(a.dossier, { recursive: true, force: true }));
+  const m = monde(), ctx = contexte(a);
+  m.buckets.set("attachments", { id: "attachments", public: false, allowed_mime_types: Object.values(types), file_size_limit: null });
+  assert.equal(R._phases.validerArchive(ctx).ok, true);
+  await avec(m, async () => assert.equal(await medias(ctx), true));
+  assert.deepEqual(Object.fromEntries([...m.objets].map(([cle, o]) => [cle, o.mime])), types);
+});
+
+test("le type archivé distingue WebM et MP4 audio ou vidéo et un type inconnu bloque tout dépôt", async t => {
+  for (const mime of ["video/webm", "audio/webm", "video/mp4", "audio/mp4", "text/html", "application/inconnu"]) {
+    const cle = "attachments/attachments/d/123_abc_transfert." + (mime.endsWith("/mp4") ? "mp4" : "webm");
+    const a = archive({ fichiers: { [cle]: "ABC" }, types: { [cle]: mime } });
+    t.after(() => fs.rmSync(a.dossier, { recursive: true, force: true }));
+    const m = monde(), ctx = contexte(a), attendu = mime.endsWith("/webm") || mime.endsWith("/mp4");
+    assert.equal(R._phases.validerArchive(ctx).ok, attendu);
+    await avec(m, async () => assert.equal(await medias(ctx), attendu));
+    if (attendu) assert.equal(m.objets.get(cle).mime, mime);
+    else assert.deepEqual(m.journal, []);
+  }
+});
+
+test("MIME à la reprise : refuser les cas indéterminés avant tout envoi", async t => {
+  for (const nom of ["fichier.webm", "123_abc_transfert.webm", "123_abc_transfert.mp4", "171_170_abc_transfert.mp4",
+    "170_abc_transfert.vndopenx", "fichier.inconnu", "fichier.constructor"]) {
+    const a = archive({ fichiers: { "content/images/u/image.png": "ABC", ["attachments/attachments/d/" + nom]: "DEF" } });
+    t.after(() => fs.rmSync(a.dossier, { recursive: true, force: true }));
+    const ctx = contexte(a), m = monde();
+    assert.ok(R._phases.validerArchive(ctx).bloquants.includes("reprise_medias_mime_indetermine"));
+    await avec(m, async () => assert.equal(await medias(ctx), false));
+    assert.equal(ctx.bilan.phases.medias.ok, false);
+    assert.equal(m.journal.length, 0);
+    assert.equal(m.objets.size, 0);
+  }
+});
 
 test("ASTRA-46 ① REPRODUCTION : un upload refusé → medias:false, mais preuve.prouvee:true et refus:[] (avant) ; désormais un seul résultat", async () => {
   const a = archive();

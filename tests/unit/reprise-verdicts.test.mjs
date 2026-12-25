@@ -359,6 +359,26 @@ test("ASTRA-55 ② l'index est lu strictement (forme, total, md5, empreinte)", (
   assert.match(V.lireIndexMedias(null).erreur, /absent/);
 });
 
+test("reprise des seaux : une liste MIME vide reste distincte de NULL et une liste absente est refusée", () => {
+  const { ETAPES } = require("../../scripts/schema-executable.js");
+  const seaux = ETAPES.find(e => e.titre === "Seaux de stockage");
+  const prive = { id: "content-protected", name: "content-protected", public: false, file_size_limit: 27262976 };
+  const rendre = types => seaux.rendu([{ ...prive, allowed_mime_types: types }])[0];
+  assert.match(seaux.sql, /\ballowed_mime_types\b/);
+  assert.match(rendre(null), /null::text\[\]/i);
+  assert.match(rendre([]), /array\[\]::text\[\]/i);
+  const ddl = rendre(["image/jpeg", "image/webp", "video/mp4"]);
+  for (const type of ["image/jpeg", "image/webp", "video/mp4"]) assert.ok(ddl.includes(type));
+  assert.match(ddl, /allowed_mime_types\s*=\s*excluded\.allowed_mime_types/i);
+  assert.throws(() => seaux.rendu([prive]), /MIME/);
+  for (const types of ["image/jpeg,image/webp", {}, ["image/jpeg", 2], [["image/jpeg"]]]) {
+    assert.throws(() => rendre(types), /MIME/);
+  }
+  for (const file_size_limit of [true, ["0"], -1, "123abc", Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => seaux.rendu([{ ...prive, file_size_limit, allowed_mime_types: null }]), /limite/);
+  }
+});
+
 test("contre-revue finale de R25 (2026-11-04) : un DDL que le générateur sait INCOMPLET rend l'archive PARTIELLE — en note, jamais en anomalie (les données de la nuit sont déposées, le workflow rougit après)", () => {
   const { ETAPES } = require("../../scripts/schema-executable.js");
   const ligne = ETAPES[0].rendu([{ relname: "telemetry_events_p", k: "p" }])[0];

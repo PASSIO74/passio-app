@@ -145,6 +145,42 @@ function preparerRegistresMedias(colonnes) {
 end $$;`;
   });
 }
+// Le catalogue rend le tableau en JSON pour garder les éléments séparés,
+// y compris ceux qui contiennent une virgule. Une colonne manquante ne vaut
+// jamais NULL. Utiliser E'…' aussi pour le bloc DO qui contient les littéraux.
+function texteSeau(s) {
+  if (typeof s !== "string" || s.includes("\0")) throw new Error("Texte du seau ou type MIME invalide");
+  return "E" + litt(s.replace(/\\/g, "\\\\"));
+}
+
+function rendreSeau(x) {
+  const types = x.allowed_mime_types;
+  if (types !== null && !Array.isArray(types)) throw new Error("Liste MIME absente ou invalide");
+  const mime = types === null ? "null::text[]" : `array[${types.map(texteSeau).join(", ")}]::text[]`;
+  const limite = x.file_size_limit;
+  if ((x.public !== null && typeof x.public !== "boolean") ||
+      !(limite === null || (typeof limite === "string" && /^[0-9]+$/.test(limite)) ||
+        (Number.isSafeInteger(limite) && limite >= 0))) {
+    throw new Error("Visibilité ou limite du seau invalide");
+  }
+  // Sur une cible déjà semée, accepter le rejeu ou des restrictions plus
+  // strictes. Toute ouverture annule la transaction au lieu de sauter le seau.
+  const bloc = `begin
+  insert into storage.buckets as cible (id, name, public, file_size_limit, allowed_mime_types)
+    values (${texteSeau(x.id)}, ${texteSeau(x.name)}, ${x.public}, ${limite}, ${mime})
+  on conflict (id) do update set public=excluded.public, file_size_limit=excluded.file_size_limit,
+    allowed_mime_types=excluded.allowed_mime_types
+  where cible.name = excluded.name
+    and (cible.public is true or excluded.public is not true)
+    and (cible.file_size_limit is null or excluded.file_size_limit <= cible.file_size_limit)
+    and (cible.allowed_mime_types is null
+      or excluded.allowed_mime_types = cible.allowed_mime_types
+      or (cardinality(excluded.allowed_mime_types) > 0 and excluded.allowed_mime_types <@ cible.allowed_mime_types));
+  if not found then raise exception 'Reprise refusée pour un seau cible plus restrictif ou de nom différent'; end if;
+end;`;
+  return `do ${texteSeau(bloc)};`;
+}
+
 const rendreAcl = (objet, x) => `revoke all on ${objet} from ${nomRole(x.role)};`
   + (x.privs ? `\ngrant ${x.privs.toLowerCase()} on ${objet} to ${nomRole(x.role)};` : "")
   + (x.grantables ? `\ngrant ${x.grantables.toLowerCase()} on ${objet} to ${nomRole(x.role)} with grant option;` : "");
@@ -415,8 +451,9 @@ const ETAPES = [
     rendu: (r) => r.map((x) => `do $$ begin\n  alter publication ${ident(x.pubname)} add table ${x.schemaname}.${ident(x.tablename)};\nexception when duplicate_object then null; end $$;`) },
 
   { titre: "Seaux de stockage",
-    sql: `select id, name, public, file_size_limit from storage.buckets order by name`,
-    rendu: (r) => r.map((x) => `insert into storage.buckets (id, name, public, file_size_limit)\n  values (${litt(x.id)}, ${litt(x.name)}, ${x.public}, ${x.file_size_limit === null ? "null" : x.file_size_limit})\n  on conflict (id) do update set public=excluded.public, file_size_limit=excluded.file_size_limit;`) },
+    sql: `select id, name, public, file_size_limit::text as file_size_limit,
+                 to_json(allowed_mime_types) as allowed_mime_types from storage.buckets order by name`,
+    rendu: (r) => r.map(rendreSeau) },
 
   { titre: "Tâches cron — une tâche qui APPELLE un projet n'est recopiée que sur lui",
     sql: `select jobname, schedule, command from cron.job order by jobname`,

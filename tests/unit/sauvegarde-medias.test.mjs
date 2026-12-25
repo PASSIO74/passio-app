@@ -32,7 +32,7 @@ function storage(n, { plafond = 1000, rpcAbsente = false, sansProprietaire = [],
       const b = JSON.parse(init.body);
       if (b.prefix === "") return json([{ name: "photos" }]);              // un dossier : pas d'`id`
       if (b.prefix === "photos") return json([{ name: "u" }]);
-      if (b.prefix === "photos/u") return json(objets.slice(b.offset, b.offset + b.limit).map((o) => ({ name: o.name, id: o.id })));
+      if (b.prefix === "photos/u") return json(objets.slice(b.offset, b.offset + b.limit).map((o) => ({ name: o.name, id: o.id, metadata: o.metadata })));
       return json([]);
     }
     if (u.startsWith(URL + "/storage/v1/object/content/")) {
@@ -72,6 +72,19 @@ function storage(n, { plafond = 1000, rpcAbsente = false, sansProprietaire = [],
 }
 async function avec(st, fn) { const vrai = globalThis.fetch; globalThis.fetch = st.fetch; try { return await fn(); } finally { globalThis.fetch = vrai; } }
 const dossier = () => fs.mkdtempSync(path.join(os.tmpdir(), "passio-sauv-"));
+
+test("l’index garde le type Storage normalisé sans paramètre ni autre métadonnée", async t => {
+  const st = storage(3), d = dossier();
+  t.after(() => fs.rmSync(d, { recursive: true, force: true }));
+  st.objets[0].metadata = { mimetype: "Image/JPEG; charset=utf-8", autre: "omis" };
+  st.objets[1].metadata = { mimetype: "application/octet-stream" };
+  st.objets[2].metadata = { mimetype: "image/png\r\nx-test: faux" };
+  const { index } = await avec(st, () => exporterMedias({ url: URL, cle: "k" }, d, []));
+  const entree = index["content/photos/u/0000.jpg"];
+  assert.equal(entree.mime_type, "image/jpeg");
+  assert.deepEqual(Object.keys(entree).sort(), ["md5", "mime_type", "taille"]);
+  for (const n of [1, 2]) assert.equal(index["content/photos/u/000" + n + ".jpg"].mime_type, undefined);
+});
 
 test("ASTRA-45 ⑤ REPRODUCTION : 1 001 fichiers, plafond 1 000, un seul appel (avant) → 1 000 propriétaires, zéro erreur, dernier objet orphelin ; désormais PAGINÉ et COMPLET", async () => {
   const st = storage(1001, { plafond: 1000 });
