@@ -2585,8 +2585,11 @@ var passioMediaProteges = (function () {
     });
     if (typeof navigator !== "undefined" && navigator.serviceWorker && navigator.serviceWorker.controller) navigator.serviceWorker.controller.postMessage({ type: "PASSIO_PRIVATE_MEDIA_INVALIDATE", epoch: epoch });
   }
+  // Un renouvellement ou une reconnexion au même compte rend caduc un ancien refus.
+  var revisionSession = 0;
   function authChanged(session, event) {
     var nouveau = session && session.user && session.user.id || null;
+    if (nouveau && (event === "SIGNED_IN" || event === "TOKEN_REFRESHED")) revisionSession++;
     if (event === "SIGNED_OUT") invalider(null);
     else if (event === "SIGNED_IN") {
       if (nouveau !== compte() || (attendu !== undefined && nouveau !== attendu)) invalider(nouveau);
@@ -2604,12 +2607,22 @@ var passioMediaProteges = (function () {
     if(!actuelle())throw erreur();
     if (!auteur) return { mode: "anon", epoch: capture };
     if (typeof supa === "undefined" || !window._supaReal || !supa.auth || !supa.auth.getSession) throw erreur();
-    var r = await delai(supa.auth.getSession());
-    if (!actuelle() || r.error) throw erreur();
-    var s = r.data && r.data.session;
-    if (s && s.expires_at && s.expires_at * 1000 < Date.now() + 30000) {
-      r = await delai(supa.auth.refreshSession());
-      if (!actuelle() || r.error) throw erreur(); s = r.data && r.data.session;
+    var revision = revisionSession;
+    function verifier(r) {
+      if (!actuelle() || !r) throw erreur();
+      var e = r.error;
+      // getSession peut lui-même renouveler le jeton. Une absence explicite
+      // ou un refus de session définitif suffit, pas une panne ou un 401 nu.
+      var absente = e ? e.name === "AuthSessionMissingError"
+        || (e.name === "AuthApiError" && (e.code === "session_expired" || e.code === "session_not_found"))
+        : r.data && r.data.session === null;
+      if (absente && revision === revisionSession) invalider(auteur, true);
+      if (e || absente) throw erreur();
+      return r.data && r.data.session;
+    }
+    var s = verifier(await delai(supa.auth.getSession()));
+    if (s && s.user && s.user.id === auteur && s.expires_at && s.expires_at * 1000 < Date.now() + 30000) {
+      s = verifier(await delai(supa.auth.refreshSession()));
     }
     if (!s || !s.user || s.user.id !== auteur || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(s.access_token || "")) throw erreur();
     await cacheGate;

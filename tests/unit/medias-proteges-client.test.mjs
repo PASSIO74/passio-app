@@ -80,6 +80,47 @@ test('refresh A retarde apres logout : aucun repli anon pendant identite A stale
   f.sandbox.MY_UID=null; assert.equal((await f.api.session()).mode,'anon');
 });
 
+test('session absente ou expirée : retire les médias, une panne laisse la lecture en place', async () => {
+  for (const [resultat, retirer] of [
+    [{data:{session:null},error:null},true],
+    [{error:{name:'AuthSessionMissingError',status:400}},true],
+    [{error:{name:'AuthApiError',status:400,code:'session_expired'}},true],
+    [{error:{name:'AuthRetryableFetchError',status:0},data:{session:null}},false],
+    [{error:{status:401}},false],
+    [{error:{name:'AuthApiError',code:'refresh_token_not_found',status:400}},false],
+  ]) {
+    const f=fixture(), image=element(), video=element(); f.nodes.push(image,video);
+    const photo=await f.api.charger(reference,'image',image); image.src=photo;
+    const film=await f.api.charger(reference,'media',video); video.src=film;
+    const compte=f.api.capture(), lire=f.sandbox.supa.auth.getSession;
+    f.sandbox.supa.auth.getSession=async()=>resultat;
+    await assert.rejects(f.api.session());
+    assert.equal(f.api.courant(compte),true);
+    assert.equal(f.revoked.includes(photo),retirer); assert.equal(f.revoked.includes(film),retirer);
+    assert.equal(image.src,retirer?undefined:photo); assert.equal(video.src,retirer?undefined:film);
+    f.sandbox.supa.auth.getSession=lire;
+    assert.equal((await f.api.session()).mode,'user');
+  }
+});
+
+test('refus du renouvellement : aucun retrait tardif pour B ou une session A rétablie', async () => {
+  for (const suite of ['expiration','panne','autre compte','renouvellement','reconnexion']) {
+    const f=fixture(), lire=f.sandbox.supa.auth.getSession;
+    let liberer, debut; const attente=new Promise(r=>debut=r);
+    f.sandbox.supa.auth.getSession=async()=>({data:{session:{user:{id:A},expires_at:1}}});
+    f.sandbox.supa.auth.refreshSession=()=>new Promise(r=>{liberer=r;debut();});
+    const demande=f.api.session(); await attente;
+    f.sandbox.supa.auth.getSession=lire;
+    if (suite==='autre compte') { f.api.authChanged({user:{id:B}},'SIGNED_IN'); f.sandbox.MY_UID=B; }
+    if (suite==='renouvellement') f.api.authChanged({user:{id:A}},'TOKEN_REFRESHED');
+    if (suite==='reconnexion') f.api.authChanged({user:{id:A}},'SIGNED_IN');
+    const blob=await f.api.charger(reference,'image');
+    liberer({data:{session:null},error:suite==='panne'?{name:'AuthRetryableFetchError',status:0}:{name:'AuthApiError',status:400,code:'session_expired'}});
+    await assert.rejects(demande);
+    assert.equal(f.revoked.includes(blob),suite==='expiration',suite);
+  }
+});
+
 test('JWT absent/invalide sous compte connecte : jamais un fetch anon', async () => {
   for(const value of [{data:{session:null}},{error:{status:401}},{data:{session:{user:{id:B},access_token:'synthetic.B.signature'}}}]) {
     const f=fixture({getSession:async()=>value}); await assert.rejects(f.api.charger(reference,'image')); assert.equal(f.calls.length,0);
