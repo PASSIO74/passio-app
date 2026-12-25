@@ -31,6 +31,7 @@
 - 🏁 UNE SORTIE TERMINÉE QUITTE LE FIL ; LES SOUVENIRS VONT À L'ALBUM (2026-12-16)
 - 🖼️ UNE PHOTO PAR PASSION, LA MÊME POUR TOUT LE MONDE (2026-12-02) — migration à appliquer AVANT le client
 - 🧪 UN TEST NE POSE JAMAIS `#feedList` À LA MAIN — LE FIL SE REPEINT ET EMPORTE LA CARTE (2026-12-24)
+- 🔎 REVUE DE LA PR 1460 — COMMANDES DES CARTES SANS `onclick` (2026-12-25)
 
 ---
 
@@ -1251,3 +1252,28 @@ page du même fichier (elle vide `state.seed.posts`) et « Fil et détail »
 (`insertAdjacentHTML`) ; s'ils rougissent au hasard, commencer par là.
 
 **Règle.** Un test ne pose pas `#feedList` à la main : il pose ses données et laisse le fil peindre.
+
+## 🔎 REVUE DE LA PR 1460 — COMMANDES DES CARTES SANS `onclick` (2026-12-25)
+
+Contre-revue technique indépendante audit-passio, **statique et hors ligne**, par Claude Code (pas une
+revue humaine). Tête lue : `66a244a30d51cafe6665e90162808015d7686f6b`, base
+`55fa76d9c83c9b7d651afc31ed74f441127182e2`, diff fourni par l'issue #1461, lu contre `main`.
+**Aucun test, audit ni navigateur exécuté** par ce relecteur.
+
+**Verdict : FAVORABLE, avec réserves. Aucun changement requis avant fusion.**
+
+**Vérifié.**
+- Branchement : les 5 appelants de `_renderPostHTMLSafe` (seul chemin `fil === true`) sont suivis de `_lierCartesFil` dans la même tâche (repli d'exploration, réhydratation y compris repli sur `_fwHtml`, peinture incrémentale, peinture rapide, complément différé), avant `feedWindowSync`. `#feedLoadMoreBtn` est lié sur les 5 chemins qui le posent. Liaisons répétées : même fonction, donc dédoublonnées par le DOM.
+- Hors fil : recherche (`posts.slice(0,6).map`), profils (app-04, app-06) et pages (`pages-pro.js`) gardent leurs `onclick` ; `fil === true` écarte l'index de `Array.map`.
+- Propagation et arguments : chaque écouteur est posé sur la commande (`currentTarget` exact pour `ouvrirMediaFilPleinEcran`) ; `stopPropagation` est conservé (partager, profil du commentaire, et dans `deplierTextePost`, `replyToComment`, `_ouvrirPassionDepuisPost`) ; `preventDefault` sur retour `false` comme avant. Les valeurs passent par `escapeHtml` puis `getAttribute` ; `data-passion-id` existait déjà ; `cSrc` ne vaut que `me`/`seed`. Aucun nom de fonction ne vient du DOM.
+- Clavier et focus : le délégué d'app-08e (`[role="button"],[data-clavier]`) déclenche `click()` sur chaque commande non native ; la promotion en `role="button"` suit la règle DEV-02 ; l'onkeydown de la carte d'activité est retiré, donc pas de double ouverture.
+- Rencontrer : liste, état vide, avis d'exemples, aperçu des commentaires (`CSS.escape` ajouté) et `_patchEventCardJoin` sont liés ; `ui-v4a2-cartes.js` ne régénère aucun nœud.
+- `pages-pro.js` : son `el.onclick` est enregistré après l'écouteur, et `_clicCarteFil` lui cède la main.
+- Robot visiteur (`GESTE`), CSS (`cursor`, sélecteur de partage V2) et tests suivent les nouveaux sélecteurs. Sentinelle : la télémétrie compte les clics par `button,[role=button]`, rôles inchangés, libellés inchangés. Ni CSP ni activation globale touchées ; aucune collision de globals relevée.
+
+**Limites et réserves (pas des régressions sous la CSP actuelle).**
+- Conversion **partielle** : les cartes conditionnelles du fil gardent des handlers inline — carte citée (`carteCiteeHTML`), activité partagée (`carteActiviteFilHTML`), réponses dépliables (`_apercuReponsesHtml`, app-04), mentions, CTA du séparateur et du repli, bulle d'aide. Le test « attributs: 0 » ne regarde que les nœuds `data-carte-*`. Le fil n'est donc **pas prêt pour une CSP stricte** : ne pas l'annoncer ainsi.
+- `mentions-publications.js` : si « Lire la suite » n'est plus le dernier enfant du corps, la branche `innerHTML` le clone sans écouteur — bouton mort dans le fil, sans repli inline.
+- `_lierCartesFil` ne compte pas `[data-carte-clic]` parmi les enfants interactifs avant de promouvoir un conteneur en bouton (point ARIA mineur).
+
+**À surveiller après fusion.** « Lire la suite » après résolution d'une mention ; ouverture de la page d'un post de page pro après réhydratation (`data-page` reste sur l'article : défaut antérieur, non vérifié, hors champ) ; perte du focus sur les bascules de commentaires d'une activité (antérieure) ; clics rageurs Sentinelle sur `.post-body` et `.event-card`.
