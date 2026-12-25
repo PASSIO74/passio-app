@@ -17,7 +17,8 @@
 //   ② l'écran d'inscription porte la ligne du responsable, en mode inscription
 //      seulement, avec le même texte que legal-textes.js ;
 //   ③ la politique (§2 ter) et le réglage « Compte privé » disent la même
-//      chose : couverture visible, fichiers ouvrables par lien direct ;
+//      chose : couverture visible, médias protégés selon les droits,
+//      fichiers publics et anciens liens ouvrables par lien direct ;
 //   ④ la version de la politique SUIT le texte.
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
@@ -67,10 +68,24 @@ test.describe("ASTRA-09 — responsable du traitement à la collecte", () => {
     expect(r.politique).toMatch(/photo de couverture/);
     expect(r.politique).toMatch(/lien direct/);
     expect(r.politique).toMatch(/publications et stories/);
+    // 2026-12-25 : médias protégés (accès selon les droits) ≠ fichiers publics ouvrables par lien direct.
+    expect(r.politique).toMatch(/prénom et ton nom, ton identifiant, ton avatar/);
+    expect(r.politique).toMatch(/abonnés que tu as acceptés/);
+    expect(r.politique).toMatch(/espace protégé : leur ouverture dépend des droits/);
+    expect(r.politique).toMatch(/fichiers publics, comme l.avatar et la photo de couverture, et les fichiers envoyés avant cette protection restent ouvrables par lien direct/);
+    expect(r.politique).toMatch(/copie déjà obtenue par quelqu.un peut subsister/);
+    expect(r.politique).toMatch(/ne promet ni une confidentialité totale, ni l.effacement/);
+    expect(r.politique).toMatch(/Amis proches » ne restreint que les stories publiées pour elle/);
+    // Aucune ancienne affirmation « tout est public » ne doit survivre.
+    expect(r.politique).not.toMatch(/sont hébergés sur un espace public/);
     // Le réglage, dans le formulaire de profil (texte statique du gabarit).
     const src = require("fs").readFileSync(require("path").join(__dirname, "..", "..", "js", "app-06-reels-partage.js"), "utf8");
     expect(src).toMatch(/ta photo de couverture et tes passions restent visibles/);
-    expect(src).toMatch(/ouvrables par lien direct/);
+    expect(src).toMatch(/Ton prénom et ton nom, ton identifiant, ton avatar/);
+    expect(src).toMatch(/médias de tes publications et stories sont protégés : leur accès dépend des droits/);
+    expect(src).toMatch(/Les fichiers publics \(avatar, couverture\) et les anciens liens restent ouvrables par lien direct/);
+    expect(src).toMatch(/une copie déjà obtenue peut subsister/);
+    expect(src).not.toMatch(/pas l'hébergement du fichier/);
   });
 
   test("④ la version de la politique suit le texte", async ({ page }) => {
@@ -81,7 +96,8 @@ test.describe("ASTRA-09 — responsable du traitement à la collecte", () => {
     // 2026-12-01 : §3 nomme la ville approximative de la connexion (Netlify, /geo).
     // 2026-12-16 : §2 et §2 ter, vrai prénom et vrai nom (fin de l'anonymat).
     // 2026-12-24 : §1, éditeur à titre professionnel (entrepreneur individuel).
-    expect(r.version).toBe("2026-12-24");
+    // 2026-12-25 : §2 ter, médias protégés des publications et stories, limites des liens directs.
+    expect(r.version).toBe("2026-12-25");
     expect(r.texte).toContain(r.version);
   });
 });
