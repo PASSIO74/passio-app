@@ -3044,3 +3044,52 @@ filet** : `private-media` (sa fumée le sonde sur la copie), `pilotage` et `comm
 l'horloge de la base et le pilote, bancs `*-chemins` seulement). Le moteur est Node, pas Deno.
 Chaque passage laisse sur la copie les compteurs `edge_ask-ai-global` et, une fois sur vingt, une note
 `push_envoye` sans accusé.
+
+## 25 décembre 2026 · Reprise et preuves de test
+
+Contre-revue `audit-passio` de deux modifications de Codex. Le travail de Claude Code est **statique** : les
+ajouts et suppressions fournis avec la demande ont été lus contre `main` à
+`87a3c9f34defbc310c1f2fc6b1e19192929ef92e`. Aucune commande, aucun test, aucune CI, aucune base, aucun Stripe.
+Codex relira cette entrée. Risque critique. Aucune des deux PR n'est livrée par cette revue et aucune correction
+n'a été faite ici.
+
+**PR 1447 · `747d32fe78871a4e9370c3a7d5261225450c2e89` (procédures Stripe et reprise, documentation seule) :
+FAVORABLE, avec trois remarques non bloquantes.**
+- *Contrôles faits.* Les affirmations ont été confrontées au dépôt : migration du 23/12 qui interdit de rejouer
+  celle du 21/12 et dont le verdict s'appelle bien `paiements_a_rendre` ; `prerequis-fonctions.json` ;
+  `paiements` qui vérifie la signature même sans `STRIPE_SECRET_KEY` ; `pilotage` qui exige la clé pour rendre ;
+  `sauvegarde.yml` (chiffrement `age`, médias le dimanche UTC même sur demande manuelle, mercredi seulement sur
+  le passage planifié, schéma avant export, donc R34 corrigé) ; RES-14 (45 tables, 11 comptes, 43 médias) ;
+  exigence de `JSON.rawJSON` ; refus de `--purger` et de `--tables` en présence des schémas privés.
+- *Remarques.* ① `RECUPERATION.md` ne mentionne plus le refus de la production, toujours codé en dur dans
+  `restaurer-donnees.js` (`PROD_REF`) : à remettre en une ligne. ② L'ancienne étape ④ (rejouer, tout `OK`,
+  sinon pas de réouverture) devient « comparer au schéma attendu ». Le motif est juste, mais aucun document ne dit
+  où trouver ce schéma de référence ni quelle liste contrôler. ③ La procédure ne prévient pas que, si la PR 1449
+  est fusionnée en l'état, les archives produites avant elle peuvent être refusées (voir ci-dessous).
+- *Limites.* Les liens ont été vérifiés sur leur cible, pas rendus. Les parcours Stripe décrits n'ont pas été
+  rejoués.
+
+**PR 1449 · `d0dbd200a4b8eb68f87db8c2a9a5f799d926bdeb` (types MIME des médias à la reprise) : BLOQUANT.**
+- *Ce qui tient.* Le type archivé est normalisé et filtré à l'export, puis relu contre une liste fermée à la
+  reprise : pas d'injection d'en-tête. `Object.hasOwn` écarte les clés héritées. Le double échappement `E'…'`
+  du bloc `DO` est correct pour `'`, `\` et `$$`. `NUL` est refusé, la limite est validée comme nombre. `FOUND`
+  après `INSERT … ON CONFLICT … WHERE` arrête bien la transaction entière. Les refus arrivent avant la levée
+  des plafonds et avant tout dépôt. `lireIndexMedias` tolère le nouveau champ `mime_type`.
+- *Défaut 1, bloquant.* Depuis le 22/11, `content` n'accepte que des images, et les fichiers plus anciens y sont
+  restés (la migration le dit). La reprise restaure désormais cette liste avant le dépôt et, contrairement au
+  plafond de taille, ne la lève pas pendant les envois. Dès qu'un `content/videos/…` ou un `content/audios/…`
+  reste en production, Storage refuse l'objet et la reprise ne peut plus être prouvée. Le test unitaire qui
+  attend `video/mp4` passe seulement parce que le faux Storage (`monde()`) n'applique pas les listes.
+- *Défaut 2, bloquant.* `attachments` autorise `application/x-zip-compressed` (lot 3 du 06/11), absent de
+  `TYPES_REPRISE`. Un zip envoyé depuis Windows rend son archive « MIME indéterminé ». Ce motif est un bloquant
+  de `validerArchive` : la reprise refuse aussi les tables, sans option pour passer outre (seul `--sans-medias`
+  évite le blocage).
+- *Défaut 3, à mesurer.* Les archives antérieures à la PR n'ont pas de `mime_type`. Les anciens vocaux
+  `<ms>_voice.webm`, sans part aléatoire (audit de septembre), ne passent pas l'expression attendue. S'il en reste,
+  toutes les archives encore conservées (30 jours) deviennent irrestaurables avec leurs médias.
+- *Corrections à faire (pas faites ici).* Lever puis rétablir les listes MIME pendant les dépôts, avec un `finally`
+  comme pour les plafonds, ou prouver par le catalogue qu'aucun objet n'est hors liste. Aligner `TYPES_REPRISE` sur
+  l'union des listes des seaux. Faire appliquer `allowed_mime_types` au faux Storage. Mesurer les vocaux anciens.
+- *Limites.* Pas d'exécution des suites SQL et unitaires. Le catalogue de production n'a pas été lu, donc le
+  nombre d'objets concernés reste inconnu. Sans `--schema`, un seau absent est toujours créé sans liste ni plafond :
+  ce défaut existait déjà, la PR ne l'aggrave pas.
