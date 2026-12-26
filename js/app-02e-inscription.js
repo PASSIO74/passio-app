@@ -938,8 +938,23 @@ function _expliquerAppleDejaPris() {
       '<li>supprime-le dans Paramètres › Compte ;</li>' +
       '<li>reviens dans ton compte habituel et relie Apple.</li>' +
     '</ol>' +
-    '<button class="btn primary block" onclick="closeModal()">J’ai compris</button>'
+    '<button class="btn primary block apple-deja-pris-ok">J’ai compris</button>'
   );
+  // Écouteur fixe : on ne vise que l'enfant direct de `#modalContent` posé
+  // par le gabarit ci-dessus, statique.
+  _lierCommandeModale("#modalContent > .apple-deja-pris-ok", function () { closeModal(); });
+}
+
+// Relie UNE commande d'un gabarit statique de cette feuille, juste après son
+// rendu, par un écouteur fixe (aucun gestionnaire intégré). Sélecteur FIXE,
+// fonction choisie dans le code et appelée au clic, jamais lue dans le DOM.
+// Le marqueur `commandeFixe` empêche une double liaison du même nœud.
+function _lierCommandeModale(selecteur, action) {
+  var el = document.querySelector(selecteur);
+  if (!el || el.dataset.commandeFixe === "1") return null;
+  el.dataset.commandeFixe = "1";
+  el.addEventListener("click", function (ev) { action(ev, el); });
+  return el;
 }
 
 // L'écran de connexion peut être peint avant tout changement d'onglet.
@@ -1092,17 +1107,31 @@ function ouvrirConsentementRequis() {
         ? 'Apple vient d’ouvrir un NOUVEAU compte PASSIO, vide. Si tu avais déjà un compte (Google ou e-mail), touche « J’ai déjà un compte » : ce compte vide sera supprimé et tu te reconnecteras comme d’habitude. Tu pourras ensuite relier Apple dans Paramètres › Compte. Sinon, accepte les conditions générales et la politique de confidentialité — rien n’a été accepté à ta place.'
         : 'Nous n’avons pas de trace de ton accord aux conditions en vigueur, réservées aux 18 ans et plus. Pour continuer à utiliser ton compte, accepte les conditions générales et la politique de confidentialité — rien n’a été accepté à ta place.') +
     '</p>' +
-    (appleNeuf ? '<button class="btn ghost block consent-requis-btn" id="consentAppleDejaCompte" onclick="abandonnerCompteAppleNeuf()" style="margin-bottom:12px;">J’ai déjà un compte</button>' : '') +
+    (appleNeuf ? '<button class="btn ghost block consent-requis-btn" id="consentAppleDejaCompte" style="margin-bottom:12px;">J’ai déjà un compte</button>' : '') +
     '<label class="field consent-requis-ligne">' +
       '<input type="checkbox" id="consentRequisCase"/>' +
-      '<span style="font-size:13px;">J’ai 18 ans ou plus et j’accepte les <a href="#" onclick="event.preventDefault();event.stopPropagation();openTermsOfService();return false;">conditions générales</a> et la <a href="#" onclick="event.preventDefault();event.stopPropagation();openPrivacyPolicy();return false;">politique de confidentialité</a>.</span>' +
+      '<span style="font-size:13px;">J’ai 18 ans ou plus et j’accepte les <a href="#" class="consent-requis-cgu">conditions générales</a> et la <a href="#" class="consent-requis-confidentialite">politique de confidentialité</a>.</span>' +
     '</label>' +
     '<div id="consentRequisMsg" style="font-size:12px;color:#ef4444;min-height:16px;margin-top:6px;"></div>' +
-    '<button class="btn primary block consent-requis-btn" onclick="accepterConsentementRequis()">J’accepte et je continue</button>' +
-    '<button class="btn ghost block consent-requis-btn consent-requis-refus" onclick="refuserConsentementRequis()">Refuser et me déconnecter</button>'
+    '<button class="btn primary block consent-requis-btn consent-requis-accepter">J’accepte et je continue</button>' +
+    '<button class="btn ghost block consent-requis-btn consent-requis-refus">Refuser et me déconnecter</button>'
   );
   var _croix = document.querySelector("#modalContent > .modal-close");
   if (_croix) _croix.remove();
+  // Écouteurs fixes, posés à CHAQUE rendu (la réouverture après les CGU
+  // repeint des nœuds neufs). Seuls les enfants directs de `#modalContent`
+  // posés par ce gabarit sont visés. Les liens du label gardent
+  // `preventDefault` (la case ne bascule pas, l'adresse ne change pas) et
+  // `stopPropagation`.
+  _lierCommandeModale("#modalContent > #consentAppleDejaCompte", function () { abandonnerCompteAppleNeuf(); });
+  _lierCommandeModale("#modalContent > .consent-requis-ligne > span > a.consent-requis-cgu", function (ev) {
+    ev.preventDefault(); ev.stopPropagation(); openTermsOfService();
+  });
+  _lierCommandeModale("#modalContent > .consent-requis-ligne > span > a.consent-requis-confidentialite", function (ev) {
+    ev.preventDefault(); ev.stopPropagation(); openPrivacyPolicy();
+  });
+  _lierCommandeModale("#modalContent > .consent-requis-accepter", function () { accepterConsentementRequis(); });
+  _lierCommandeModale("#modalContent > .consent-requis-refus", function () { refuserConsentementRequis(); });
 }
 async function accepterConsentementRequis() {
   var caseAccord = document.getElementById("consentRequisCase");
@@ -1201,7 +1230,7 @@ function _showPasswordRecoveryUI() {
       // confirmation ; celui-ci, qui rattrape une faute de frappe, doit au moins
       // laisser LIRE ce qu'on tape. Même bouton, même fonction que l'inscription.
       '<div style="position:relative;margin-bottom:8px;"><input type="password" id="pwdRecoveryInput" placeholder="••••••••" minlength="8" autocomplete="new-password" class="input" style="width:100%;box-sizing:border-box;font-size:16px;padding-right:44px;"/>' +
-        '<button type="button" onclick="togglePwd(\'pwdRecoveryInput\',this)" aria-label="Afficher ou masquer le mot de passe" style="position:absolute;right:0;top:50%;transform:translateY(-50%);width:44px;height:44px;display:inline-flex;align-items:center;justify-content:center;background:none;border:none;cursor:pointer;font-size:18px;color:var(--muted);padding:0;">👁</button></div>' +
+        '<button type="button" class="pwd-recovery-oeil" aria-label="Afficher ou masquer le mot de passe" style="position:absolute;right:0;top:50%;transform:translateY(-50%);width:44px;height:44px;display:inline-flex;align-items:center;justify-content:center;background:none;border:none;cursor:pointer;font-size:18px;color:var(--muted);padding:0;">👁</button></div>' +
       '<div id="pwdRecoveryMsg" style="font-size:12px;min-height:16px;margin-bottom:10px;"></div>' +
       '<button id="pwdRecoveryBtn" class="btn primary block" style="padding:13px;font-weight:800;">Valider</button>' +
     '</div>';
@@ -1209,6 +1238,10 @@ function _showPasswordRecoveryUI() {
   const input = ov.querySelector("#pwdRecoveryInput");
   const btn = ov.querySelector("#pwdRecoveryBtn");
   const msg = ov.querySelector("#pwdRecoveryMsg");
+  // 👁 relié par écouteur fixe sur le calque NEUF : même appel que l'ancien
+  // attribut, avec le bouton lui-même en second argument.
+  const oeil = ov.querySelector(".pwd-recovery-oeil");
+  if (oeil) oeil.addEventListener("click", function () { togglePwd("pwdRecoveryInput", oeil); });
   setTimeout(function () { try { input.focus(); } catch (e) {} }, 50);
   btn.onclick = async function () {
     const pwd = input.value || "";
