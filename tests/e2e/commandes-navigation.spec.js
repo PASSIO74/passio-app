@@ -1,7 +1,7 @@
 // Commandes de navigation, de profil et de panneaux du HTML initial, liées
 // sans attribut d'événement. Doublures locales : aucune action réelle.
 const { test, expect } = require("@playwright/test");
-const { bootOnboarded } = require("./app-helper");
+const { bootOnboarded, sansDonneesDistantes } = require("./app-helper");
 
 test.use({ viewport: { width: 390, height: 780 }, hasTouch: true, serviceWorkers: "block" });
 
@@ -86,7 +86,7 @@ test("les 26 commandes de navigation sans attribut appellent une seule fois la b
   expect(erreurs).toEqual([]);
 });
 
-test("la langue reste disponible au clavier avant le chargement des lots applicatifs", async ({ page }) => {
+test("la langue est disponible au clavier dans une page sans les lots applicatifs", async ({ page }) => {
   const fs = require("node:fs");
   const path = require("node:path");
   const fichier = nom => fs.readFileSync(path.resolve(__dirname, "../..", nom), "utf8");
@@ -100,6 +100,7 @@ test("la langue reste disponible au clavier avant le chargement des lots applica
   await page.route("**/js/i18n.js", route => route.fulfill({
     contentType: "text/javascript; charset=utf-8", body: fichier("js/i18n.js")
   }));
+  await sansDonneesDistantes(page);
   await page.goto("/accueil-langue");
   await page.locator("#landingLangueBtn").press("Enter");
   await expect(page.locator(".langue-feuille-fond")).toHaveCount(1);

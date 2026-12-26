@@ -321,7 +321,7 @@
   }
   // Les boutons « 🌐 » portent le nom de la langue courante, dans cette langue.
   function peindreBoutons() {
-    // Ce bouton doit fonctionner même si les lots applicatifs attendent encore.
+    // Lier la langue dès que le DOM est prêt, sans dépendance aux lots applicatifs.
     var bouton = document.getElementById("landingLangueBtn");
     if (bouton && bouton.dataset.commandeFixe !== "1") {
       bouton.dataset.commandeFixe = "1";

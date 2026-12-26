@@ -23,8 +23,8 @@
 // ② `renderMessages()` SORT TÔT quand l'écran n'est pas actif, ou quand la
 //    conversation plein écran est ouverte. Décorer avant que l'écran soit actif
 //    ne décore donc rien : c'est l'observateur, et lui seul, qui fait foi.
-// ③ La recherche est DÉPLACÉE, jamais reconstruite : son `oninput` inline
-//    appelle `_globalMsgSearch(this.value)`, et `#convGlobalSearch` est retrouvé
+// ③ La recherche est DÉPLACÉE, jamais reconstruite : son écouteur `input`
+//    appelle `_globalMsgSearch(e.currentTarget.value)`, et `#convGlobalSearch` est retrouvé
 //    par id ailleurs dans l'application. On mémorise sa place d'origine pour la
 //    lui rendre à la coupure.
 //
@@ -190,7 +190,7 @@
     // Retirée sur demande de Benjamin — on n'écrit jamais « depuis » un autre
     // compte dans PASSIO, la rappeler en tête de l'inbox n'informait personne.
 
-    // La recherche est DÉPLACÉE (piège ③) : son `oninput` inline doit survivre.
+    // La recherche est DÉPLACÉE (piège ③) : son écouteur `input` doit survivre.
     var champ = el("convGlobalSearch");
     var boite = champ ? champ.parentNode : null;
     if (boite) deplacer(boite, hote);
