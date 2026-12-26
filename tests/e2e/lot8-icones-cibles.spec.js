@@ -52,7 +52,7 @@ test("③ SOC-C01 : les commandes relevées font 44 px de haut", async ({ page }
     if (filtres.length) out.filtres = Math.min(...filtres);
     goTo("explore");
     out.recherche = h(document.getElementById("explorerSearch"));
-    out.ok = h(document.querySelector('.explorer-hero button[onclick="filterExplore()"]'));
+    out.ok = h(document.querySelector('.explorer-hero #explorerValiderBtn'));
     return out;
   });
   for (const [k, v] of Object.entries(hauteurs)) expect(v, k).toBeGreaterThanOrEqual(44);

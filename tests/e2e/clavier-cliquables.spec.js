@@ -28,8 +28,8 @@ test.describe("clavier — tout élément cliquable est tabulable", () => {
     expect(await page.evaluate(COMPTER_OUBLIES)).toBe(0);
     // et il y en avait bien à traiter : la règle ne passe pas sur du vide
     const traites = await page.evaluate(() => ({
-      feuilles: document.querySelectorAll('div[onclick][role="button"][tabindex="0"]').length,
-      conteneurs: document.querySelectorAll('div[onclick][data-clavier][tabindex="0"]:not([role])').length,
+      feuilles: document.querySelectorAll('div:is([onclick],[data-commande-fixe])[role="button"][tabindex="0"]').length,
+      conteneurs: document.querySelectorAll('div:is([onclick],[data-commande-fixe])[data-clavier][tabindex="0"]:not([role])').length,
     }));
     expect(traites.feuilles).toBeGreaterThan(5);
     expect(traites.conteneurs).toBeGreaterThan(0);

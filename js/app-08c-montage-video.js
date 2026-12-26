@@ -2418,7 +2418,8 @@ function storyTap(sens) {
     if (e.key === "Escape") { e.preventDefault(); closeStoryViewer(); }
     else if (e.key === "ArrowRight") { e.preventDefault(); storyNext(); }
     else if (e.key === "ArrowLeft") { e.preventDefault(); storyPrev(); }
-    else if (e.key === " ") { e.preventDefault(); window._storyEnPause = !window._storyEnPause; }
+    // Le délégué clavier active déjà la zone focalisée. Éviter de basculer aussi la pause.
+    else if (e.key === " " && !(t && t.closest && t.closest(".story-viewer-tap"))) { e.preventDefault(); window._storyEnPause = !window._storyEnPause; }
   });
 })();
 

@@ -2549,4 +2549,101 @@ function _meSetupVideoPreviewControls(video) {
   lier("convFilesRetourBtn", function () { closeConvFiles(); });
   lier("btnAttach", function () { toggleAttachMenu(); });
   lier("btnEmoji", function () { toggleEmojiPanel(); });
+
+  // Stories
+  lier("storyZonePrecedente", function () { storyTap('prev'); });
+  lier("storyZoneSuivante", function () { storyTap('next'); });
+
+  // Connexion et inscription
+  lier("authTabSignin", function () { switchAuthTab('signin'); });
+  lier("authTabSignup", function () { switchAuthTab('signup'); });
+  lier("authResendTopBtn", function () { onbResendConfirmation(); });
+  lier("authInstallTopBtn", function () { installerDepuisInscription(); });
+  lier("authCguLink", function (e) { e.preventDefault(); e.stopPropagation(); openTermsOfService(); });
+  lier("authPrivacyLink", function (e) { e.preventDefault(); e.stopPropagation(); openPrivacyPolicy(); });
+  lier("authGoogleBtn", function () { onbGoogleAuth(); });
+  lier("authAppleBtn", function () { onbAppleAuth(); });
+  lier("authHandle", function () { erreurIdentifiantInscription(''); }, "input");
+  lier("authPassword", function () { majAideMotDePasse(); }, "input");
+  lier("authAfficherMotDePasse", function (e) { togglePwd('authPassword', e.currentTarget); });
+  lier("authPwdSuggest", function () { authProposerMotDePasse(); });
+  lier("authSubmitBtn", function () { onbDoAuth(); });
+  lier("authForgotLink", function () { onbForgotPassword(); });
+  lier("authResendLink", function () { onbResendConfirmation(); });
+  lier("onbAgeRetourBtn", function () { onbPrev(); });
+  lier("onbAgeValiderBtn", function () { onbValidateAge(); });
+  lier("onbNomRetourBtn", function () { onbPrev(); });
+  lier("onbNomValiderBtn", function () { onbValidateName(); });
+  lier("onbPassionSearch", function () { renderPassionGrid(); }, "input");
+  lier("onbPassionsRetourBtn", function () { onbPrev(); });
+  lier("onbPassionsValiderBtn", function () { onbFinish(); });
+
+  // Barre haute et réglages
+  lier("topbarFil", function () { goTo('feed'); });
+  lier("topbarExplorer", function () { goTo('explore'); });
+  lier("topbarMessages", function () { goTo('messages'); });
+  lier("topbarNotifications", function () { openNotifications(); });
+  lier("topbarParametres", function () { toggleDevPanel(); });
+  lier("devPanelFond", function () { fermerParametres(); });
+  lier("settingsCompte", function (e) { toggleSettingsSection(e.currentTarget); });
+  lier("settingsPersonnalisation", function (e) { toggleSettingsSection(e.currentTarget); });
+  lier("settingsSupport", function (e) { toggleSettingsSection(e.currentTarget); });
+  lier("settingsDemo", function (e) { toggleSettingsSection(e.currentTarget); });
+
+  // Profil
+  lier("coverPhotoInput", function (e) { changeCoverPhoto(e); }, "change");
+  lier("profilMenuBtn", function (e) { openMainProfileMenu(e); });
+  // Le rendu du profil remplace cette action dès qu’une photo est disponible.
+  var avatar = document.getElementById("mainProfileAvatar");
+  if (avatar && !avatar.onclick) avatar.onclick = function () { document.getElementById("avatarPhotoInput").click(); };
+  lier("avatarPhotoInput", function (e) { changeAvatarPhoto(e); }, "change");
+  lier("mainProfileBio", function () { openEditMainProfile(); });
+  lier("profilStatPublications", function () { openMyPostsTab(); });
+  lier("profilStatAbonnes", function () { openFollowersList(); });
+  lier("profilStatPassions", function () { ouvrirGestionPassions(); });
+  lier("profilStatAbonnements", function () { openFollowingList(); });
+  lier("nouveauProfilLien", function () { openCreateProfile(); });
+
+  // Publication
+  lier("recBtn", function () { toggleRecording(); });
+  lier("audioFileBtn", function () { document.getElementById('audioInput').click(); });
+  lier("studioPublierBtn", function () { publishPost(); });
+
+  // Recherche et rencontres
+  // Trois événements distincts sur le même champ.
+  var recherche = document.getElementById("explorerSearch");
+  if (recherche && recherche.dataset.commandeFixe !== "1") {
+    recherche.dataset.commandeFixe = "1";
+    recherche.addEventListener("input", function () { filterExplore(); });
+    recherche.addEventListener("keypress", function (e) { if (e.key === "Enter") filterExplore(); });
+    recherche.addEventListener("focus", function () { exRouvrirResultats(); });
+  }
+
+  // Recherche et rencontres
+
+  // Recherche et rencontres
+  lier("explorerClear", function () { exEffacerRecherche(); });
+  lier("explorerValiderBtn", function () { filterExplore(); });
+  lier("irlFiltresFond", function () { closeIrlFiltersPanel(); });
+
+  // Messagerie et fenêtres
+  lier("messagesNouveauBtn", function () { openNewMessage(); });
+  lier("messagesGroupeBtn", function () { openCreateGroup(); });
+  lier("modalBackdrop", function (e) { closeModalOnBackdrop(e); });
+  lier("voixAnnulerBtn", function () { cancelVoiceRecord(); });
+  lier("joindreImageBtn", function (e) {
+    if (e.target !== document.getElementById("attachImageFile")) triggerAttach('image');
+  });
+  lier("attachImageFile", function (e) { handleAttachFile(e.currentTarget, 'media'); }, "change");
+  lier("joindreDocBtn", function (e) {
+    if (e.target !== document.getElementById("attachDocFile")) triggerAttach('doc');
+  });
+  lier("attachDocFile", function (e) { handleAttachFile(e.currentTarget, 'doc'); }, "change");
+  lier("joindreAudioBtn", function (e) {
+    if (e.target !== document.getElementById("attachAudioFile")) triggerAttach('audio');
+  });
+  lier("attachAudioFile", function (e) { handleAttachFile(e.currentTarget, 'audio'); }, "change");
+  lier("joindreLieuBtn", function () { shareLocation(); });
+  lier("joindreFichiersBtn", function () { openConvFiles(); });
+  lier("convFpInput", function (e) { onConvInputTyping(); autoResizeTextarea(e.currentTarget); }, "input");
 })();

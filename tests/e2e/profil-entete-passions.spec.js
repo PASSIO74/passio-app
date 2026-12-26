@@ -220,7 +220,7 @@ test("③ bis bis — ajouter depuis le rail ou depuis Mes passions", async ({ p
              && !b.hasAttribute("aria-disabled"),
       // C'est la MÊME porte : l'id que vise l'aide contextuelle est conservé.
       memeId: b.id,
-      onclick: b.getAttribute("onclick"),
+      sansAttribut: !b.hasAttribute("onclick"),
       invite: (function () {
         const m = document.querySelector("#passionManager .passion-manager-porte-mot");
         return m ? (m.textContent || "").trim() : "";
@@ -241,7 +241,16 @@ test("③ bis bis — ajouter depuis le rail ou depuis Mes passions", async ({ p
     .toBe("Limite de " + apres.offertes + " atteinte — appuie pour voir comment en changer");
   expect(apres.inviteCliquable, "une seule cible pour un seul geste").toBe(false);
   expect(apres.memeId, "l'ancre de l'aide « second_profil » survit").toBe("nouveauProfilLien");
-  expect(apres.onclick, "et elle passe par la porte qui garde le plafond").toContain("openCreateProfile");
+  expect(apres.sansAttribut).toBe(true);
+  expect(await page.evaluate(() => {
+    let appels = 0;
+    const ouvrir = window.openCreateProfile;
+    try {
+      window.openCreateProfile = () => { appels++; };
+      document.getElementById("nouveauProfilLien").click();
+      return appels;
+    } finally { window.openCreateProfile = ouvrir; }
+  }), "la porte passe une seule fois par le contrôle du plafond").toBe(1);
   // ⚠️ AU PLAFOND ELLE REFUSE, MAIS ELLE RESTE ARMÉE (2026-09-04). Ce cas
   // exigeait le contraire — `role` et `tabindex` retirés, `aria-disabled` posé
   // — au motif qu'une cible grisée qui répond promet un refus et fait quand

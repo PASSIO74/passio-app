@@ -827,3 +827,17 @@ setTimeout(function() {
     }
   });
 }, 500);
+
+// Le panneau des emojis se trouve après les lots applicatifs dans le document.
+(function () {
+  function lier(id, action, type) {
+    var el = document.getElementById(id);
+    if (!el || el.dataset.commandeFixe === "1") return;
+    el.dataset.commandeFixe = "1";
+    el.addEventListener(type || "click", action);
+  }
+  lier("emojiOnglet", function (e) { switchEmojiTab('emoji', e.currentTarget); });
+  lier("gifOnglet", function (e) { switchEmojiTab('gif', e.currentTarget); });
+  lier("emojiSearchInput", function (e) { window._onEmojiSearch(e.currentTarget.value); }, "input");
+  lier("gifSearchInput", function (e) { window._onGifSearch(e.currentTarget.value); }, "input");
+})();

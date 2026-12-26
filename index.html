@@ -225,8 +225,8 @@
         <div id="storyMedia" class="story-media-layer"></div>
         <div id="storyOverlays" class="story-overlays-layer"></div>
         <div id="storyContent"></div>
-        <div class="story-viewer-tap story-tap-prev" onclick="storyTap('prev')"></div>
-        <div class="story-viewer-tap story-tap-next" onclick="storyTap('next')"></div>
+        <div class="story-viewer-tap story-tap-prev" id="storyZonePrecedente" role="button" tabindex="0" aria-label="Story précédente"></div>
+        <div class="story-viewer-tap story-tap-next" id="storyZoneSuivante" role="button" tabindex="0" aria-label="Story suivante"></div>
       </div>
     </div>
   </div>
@@ -420,8 +420,8 @@
       <!-- Onglets Se connecter / Créer un compte -->
       <div style="padding:0 20px;width:100%;box-sizing:border-box;">
         <div class="onb-auth-toggle" role="tablist" aria-label="Compte" style="margin-bottom:20px;">
-          <button type="button" role="tab" aria-selected="true" class="onb-auth-tab active" id="authTabSignin" onclick="switchAuthTab('signin')">Se connecter</button>
-          <button type="button" role="tab" aria-selected="false" class="onb-auth-tab" id="authTabSignup" onclick="switchAuthTab('signup')">Créer un compte</button>
+          <button type="button" role="tab" aria-selected="true" class="onb-auth-tab active" id="authTabSignin">Se connecter</button>
+          <button type="button" role="tab" aria-selected="false" class="onb-auth-tab" id="authTabSignup">Créer un compte</button>
         </div>
 
         <div id="authMsg" class="onb-auth-msg"></div>
@@ -446,7 +446,7 @@
                « déjà utilisé » / « confirme ton e-mail » (relevé par audit-passio :
                « existe déjà » sous « Compte créé » disait un doublon à qui venait de s'inscrire). -->
           <p style="margin:0 0 8px;font-size:12px;line-height:1.45;color:var(--muted);">Ton compte attend que tu ouvres le lien envoyé par e-mail. Regarde aussi dans les spams.</p>
-          <button type="button" id="authResendTopBtn" onclick="onbResendConfirmation()" style="display:block;width:100%;min-height:44px;padding:11px 14px;font-size:14px;font-weight:800;color:#fff;background:var(--accent);border:none;border-radius:12px;cursor:pointer;">📧 Renvoyer l'e-mail de confirmation</button>
+          <button type="button" id="authResendTopBtn" style="display:block;width:100%;min-height:44px;padding:11px 14px;font-size:14px;font-weight:800;color:#fff;background:var(--accent);border:none;border-radius:12px;cursor:pointer;">📧 Renvoyer l'e-mail de confirmation</button>
         </div>
 
         <!-- L'INSTALLATION SE PROPOSE AUSSI À LA CRÉATION DU COMPTE (2026-12-03) :
@@ -458,7 +458,7 @@
              reste l'action principale de cet écran. -->
         <div id="authInstallTop" style="display:none;margin:-4px 0 14px;padding:12px;border:1px solid var(--border);border-radius:12px;">
           <p style="margin:0 0 8px;font-size:12px;line-height:1.45;color:var(--muted);">En attendant le lien : ajoute PASSIO à ton écran d'accueil pour la retrouver en un geste.</p>
-          <button type="button" id="authInstallTopBtn" onclick="installerDepuisInscription()" style="display:block;width:100%;min-height:44px;padding:10px 14px;font-size:14px;font-weight:700;color:var(--accent);background:transparent;border:1px solid var(--accent);border-radius:12px;cursor:pointer;">📲 Installer PASSIO</button>
+          <button type="button" id="authInstallTopBtn" style="display:block;width:100%;min-height:44px;padding:10px 14px;font-size:14px;font-weight:700;color:var(--accent);background:transparent;border:1px solid var(--accent);border-radius:12px;cursor:pointer;">📲 Installer PASSIO</button>
         </div>
 
         <!-- LA CASE DE CONSENTEMENT AVANT GOOGLE (2026-11-09) — mesuré sur iPhone : 3 inscriptions
@@ -470,7 +470,7 @@
              SEULEMENT (`switchAuthTab` pose `display: flex`, jamais `""`). -->
         <label class="field" id="authConsentWrap" style="display:none;flex-direction:row;align-items:flex-start;gap:10px;margin:2px 0 12px;">
           <input type="checkbox" id="authConsent" style="width:20px;height:20px;min-width:20px;margin:1px 0 0;accent-color:var(--accent);"/>
-          <span style="display:block;font-size:12px;line-height:1.5;color:var(--muted);margin:0;">J'ai lu et j'accepte les <span id="authCguLink" class="auth-lien-legal" role="button" tabindex="0" onclick="event.preventDefault();event.stopPropagation();openTermsOfService()" style="color:var(--accent);font-weight:700;cursor:pointer;text-decoration:underline;">conditions générales</span> et la <span id="authPrivacyLink" class="auth-lien-legal" role="button" tabindex="0" onclick="event.preventDefault();event.stopPropagation();openPrivacyPolicy()" style="color:var(--accent);font-weight:700;cursor:pointer;text-decoration:underline;">politique de confidentialité</span>. J'ai 18 ans ou plus et j'ai compris que PASSIO est une beta fournie sans garantie.</span>
+          <span style="display:block;font-size:12px;line-height:1.5;color:var(--muted);margin:0;">J'ai lu et j'accepte les <span id="authCguLink" class="auth-lien-legal" role="button" tabindex="0" style="color:var(--accent);font-weight:700;cursor:pointer;text-decoration:underline;">conditions générales</span> et la <span id="authPrivacyLink" class="auth-lien-legal" role="button" tabindex="0" style="color:var(--accent);font-weight:700;cursor:pointer;text-decoration:underline;">politique de confidentialité</span>. J'ai 18 ans ou plus et j'ai compris que PASSIO est une beta fournie sans garantie.</span>
         </label>
 
         <!-- ⚠️ L'ÉCHO DU REFUS VIT HORS DE L'ÉTIQUETTE, ET CE N'EST PAS UN DÉTAIL DE MISE EN PAGE.
@@ -504,7 +504,7 @@
              refuser le premier toucher sur Google. `_amenerConsentementAuxYeux` reste
              le filet d'un refus (Google touché sans cocher, ou « Créer mon compte »). -->
         <div id="authGoogleBloc" style="display:flex;flex-direction:column;gap:10px;margin:0 0 16px;">
-          <button class="btn block" id="authGoogleBtn" onclick="onbGoogleAuth()" style="padding:13px;font-size:14px;font-weight:700;display:flex;align-items:center;justify-content:center;gap:10px;border:1px solid var(--border);background:#fff;color:#3c4043;">
+          <button class="btn block" id="authGoogleBtn" style="padding:13px;font-size:14px;font-weight:700;display:flex;align-items:center;justify-content:center;gap:10px;border:1px solid var(--border);background:#fff;color:#3c4043;">
             <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path fill="#4285F4" d="M17.64 9.2c0-.64-.06-1.25-.16-1.84H9v3.48h4.84a4.14 4.14 0 0 1-1.8 2.72v2.26h2.91c1.7-1.57 2.69-3.88 2.69-6.62z"/><path fill="#34A853" d="M9 18c2.43 0 4.47-.8 5.96-2.18l-2.91-2.26c-.81.54-1.84.86-3.05.86-2.34 0-4.33-1.58-5.04-3.71H.96v2.33A9 9 0 0 0 9 18z"/><path fill="#FBBC05" d="M3.96 10.71A5.41 5.41 0 0 1 3.68 9c0-.59.1-1.17.28-1.71V4.96H.96A9 9 0 0 0 0 9c0 1.45.35 2.82.96 4.04l3-2.33z"/><path fill="#EA4335" d="M9 3.58c1.32 0 2.5.45 3.44 1.35l2.58-2.59C13.46.89 11.43 0 9 0A9 9 0 0 0 .96 4.96l3 2.33C4.67 5.16 6.66 3.58 9 3.58z"/></svg>
             Continuer avec Google
           </button>
@@ -513,7 +513,7 @@
                mener cette connexion (elle pose `window.PASSIO_IOS.apple`) ; `_majBoutonApple`
                (app-02) le montre là et nulle part ailleurs. Le glyphe est le caractère « logo
                Apple » des polices d'Apple : il n'existe que sur ses appareils, là où ce bouton vit. -->
-          <button class="btn block" id="authAppleBtn" onclick="onbAppleAuth()" style="display:none;padding:13px;font-size:14px;font-weight:700;align-items:center;justify-content:center;gap:8px;border:1px solid #000;background:#000;color:#fff;font-family:-apple-system,system-ui,sans-serif;">
+          <button class="btn block" id="authAppleBtn" style="display:none;padding:13px;font-size:14px;font-weight:700;align-items:center;justify-content:center;gap:8px;border:1px solid #000;background:#000;color:#fff;font-family:-apple-system,system-ui,sans-serif;">
             <span aria-hidden="true" style="font-size:17px;line-height:1;">&#xF8FF;</span>
             Continuer avec Apple
           </button>
@@ -543,7 +543,7 @@
         </label>
         <label class="field" id="authHandleWrap" style="display:none;">
           <span>Nom d’utilisateur <small>(facultatif)</small></span>
-          <input id="authHandle" class="input" type="text" placeholder="@benjamin.rando" maxlength="31" autocapitalize="none" spellcheck="false" autocomplete="off" aria-describedby="authHandleAide authHandleErreur" oninput="erreurIdentifiantInscription('')" />
+          <input id="authHandle" class="input" type="text" placeholder="@benjamin.rando" maxlength="31" autocapitalize="none" spellcheck="false" autocomplete="off" aria-describedby="authHandleAide authHandleErreur" />
           <small id="authHandleAide">3 à 30 caractères : lettres de a à z, chiffres, points ou tirets bas. Laisse vide pour recevoir un identifiant.</small>
           <span id="authHandleErreur" class="champ-erreur" role="alert" hidden></span>
         </label>
@@ -558,7 +558,7 @@
         </label>
         <label class="field">
           <span>Mot de passe</span>
-          <div style="position:relative;"><input type="password" class="input" id="authPassword" placeholder="••••••••" autocomplete="current-password" minlength="6" oninput="majAideMotDePasse()" style="font-size:16px;padding-right:44px;"/><button type="button" onclick="togglePwd('authPassword',this)" aria-label="Afficher ou masquer le mot de passe" style="position:absolute;right:0;top:50%;transform:translateY(-50%);width:44px;height:44px;display:inline-flex;align-items:center;justify-content:center;background:none;border:none;cursor:pointer;font-size:18px;color:var(--muted);padding:0;">👁</button></div>
+          <div style="position:relative;"><input type="password" class="input" id="authPassword" placeholder="••••••••" autocomplete="current-password" minlength="6" style="font-size:16px;padding-right:44px;"/><button type="button" id="authAfficherMotDePasse" aria-label="Afficher ou masquer le mot de passe" style="position:absolute;right:0;top:50%;transform:translateY(-50%);width:44px;height:44px;display:inline-flex;align-items:center;justify-content:center;background:none;border:none;cursor:pointer;font-size:18px;color:var(--muted);padding:0;">👁</button></div>
         </label>
         <!-- AIDE AU CHOIX DU MOT DE PASSE (2026-09-16) — les TROIS règles que le
              serveur applique déjà, écrites avant d’être refusé, et une sortie
@@ -571,7 +571,7 @@
         <div id="authPwdHint" style="display:none;margin:-6px 0 12px;">
           <div id="authPwdRules" style="display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;line-height:1.5;"></div>
           <div id="authPwdRefus" style="display:none;font-size:12px;line-height:1.45;margin-top:6px;"></div>
-          <button type="button" id="authPwdSuggest" onclick="authProposerMotDePasse()" style="margin-top:6px;min-height:44px;padding:6px 0;background:none;border:none;font-size:12px;font-weight:800;color:var(--accent);text-decoration:underline;text-align:left;cursor:pointer;">🎲 Proposer un mot de passe</button>
+          <button type="button" id="authPwdSuggest" style="margin-top:6px;min-height:44px;padding:6px 0;background:none;border:none;font-size:12px;font-weight:800;color:var(--accent);text-decoration:underline;text-align:left;cursor:pointer;">🎲 Proposer un mot de passe</button>
         </div>
         <!-- PLUS DE « CONFIRMER LE MOT DE PASSE » (parcours du nouvel inscrit,
              2026-11-20). 10 comptes sur 13 sont nés par ce formulaire, sur un
@@ -586,9 +586,9 @@
 
         <div style="display:flex;flex-direction:column;gap:10px;margin-top:8px;">
           <div id="authCaptcha" style="display:none;margin:0 0 2px;"></div>
-          <button class="btn primary block" id="authSubmitBtn" onclick="onbDoAuth()" style="padding:14px;font-size:15px;font-weight:800;">Se connecter</button>
-          <button type="button" class="auth-lien" id="authForgotLink" onclick="onbForgotPassword()" style="cursor:pointer;font-size:12px;color:var(--accent);text-align:center;padding:11px 4px;min-height:44px;box-sizing:border-box;">Mot de passe oublié ?</button>
-          <button type="button" class="auth-lien" id="authResendLink" onclick="onbResendConfirmation()" style="display:none;cursor:pointer;font-size:12px;color:var(--accent);text-align:center;padding:11px 4px;min-height:44px;box-sizing:border-box;">Renvoyer l'e-mail de confirmation</button>
+          <button class="btn primary block" id="authSubmitBtn" style="padding:14px;font-size:15px;font-weight:800;">Se connecter</button>
+          <button type="button" class="auth-lien" id="authForgotLink" style="cursor:pointer;font-size:12px;color:var(--accent);text-align:center;padding:11px 4px;min-height:44px;box-sizing:border-box;">Mot de passe oublié ?</button>
+          <button type="button" class="auth-lien" id="authResendLink" style="display:none;cursor:pointer;font-size:12px;color:var(--accent);text-align:center;padding:11px 4px;min-height:44px;box-sizing:border-box;">Renvoyer l'e-mail de confirmation</button>
         </div>
       </div>
     </div>
@@ -610,8 +610,8 @@
         <span style="display:block;font-size:11px;line-height:1.4;color:var(--muted);margin-top:4px;">PASSIO est réservé aux 18 ans et plus. Ton année n'est jamais affichée sur ton profil.</span>
       </label>
       <div class="onb-footer">
-        <button class="btn ghost" onclick="onbPrev()">← Retour</button>
-        <button class="btn primary" style="flex:1;" onclick="onbValidateAge()">Valider</button>
+        <button class="btn ghost" id="onbAgeRetourBtn">← Retour</button>
+        <button class="btn primary" style="flex:1;" id="onbAgeValiderBtn">Valider</button>
       </div>
     </div>
 
@@ -626,8 +626,8 @@
         <span style="display:block;font-size:11px;line-height:1.4;color:var(--muted);margin-top:4px;">C'est ton nom public sur PASSIO. Tu pourras le changer plus tard.</span>
       </label>
       <div class="onb-footer">
-        <button class="btn ghost" onclick="onbPrev()">← Retour</button>
-        <button class="btn primary" style="flex:1;" onclick="onbValidateName()">Continuer</button>
+        <button class="btn ghost" id="onbNomRetourBtn">← Retour</button>
+        <button class="btn primary" style="flex:1;" id="onbNomValiderBtn">Continuer</button>
       </div>
     </div>
 
@@ -639,13 +639,13 @@
       <div class="onb-title" id="onbPassionsTitle" style="font-size:20px;margin-bottom:4px;">Tes premières passions</div>
       <p class="onb-text" id="onbPassionsText" style="font-size:12px;margin-bottom:10px;">Choisis 1 à 3 passions. Chacune crée un profil dédié.</p>
       <input type="text" id="onbPassionSearch" placeholder="Chercher une passion…" autocomplete="off"
-             oninput="renderPassionGrid()" aria-label="Chercher une passion"
+             aria-label="Chercher une passion"
              style="display:none;width:100%;box-sizing:border-box;margin-bottom:8px;padding:9px 12px;font-size:16px;border:1.5px solid var(--border);border-radius:12px;background:var(--bg-card);color:var(--text);outline:none;"/>
       <div class="passion-grid" id="passionGrid"></div>
       <div id="onbStarter" style="display:none;margin-top:10px;"></div>
       <div class="onb-footer">
-        <button class="btn ghost" onclick="onbPrev()">← Retour</button>
-        <button class="btn primary" style="flex:1;" onclick="onbFinish()">Entrer sur PASSIO</button>
+        <button class="btn ghost" id="onbPassionsRetourBtn">← Retour</button>
+        <button class="btn primary" style="flex:1;" id="onbPassionsValiderBtn">Entrer sur PASSIO</button>
       </div>
     </div>
 
@@ -653,7 +653,7 @@
 
   <!-- ============ TOPBAR ============ -->
   <div class="app-topbar" role="banner">
-    <div class="topbar-left" onclick="goTo('feed')" style="cursor:pointer;" title="Revenir au fil" role="button" tabindex="0" aria-label="Revenir au fil">
+    <div class="topbar-left" id="topbarFil" style="cursor:pointer;" title="Revenir au fil" role="button" tabindex="0" aria-label="Revenir au fil">
       <div class="brand-logo"><img id="logoTopbar" alt="PASSIO" /></div>
       <div class="brand-text">
         <div class="brand-name">PASSIO</div>
@@ -661,7 +661,7 @@
       </div>
     </div>
     <div class="topbar-right">
-      <div class="topbar-bell" onclick="goTo('explore')" title="Explorer" role="button" tabindex="0" aria-label="Explorer">
+      <div class="topbar-bell" id="topbarExplorer" title="Explorer" role="button" tabindex="0" aria-label="Explorer">
         <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:18px;height:18px;"><circle cx="11" cy="11" r="7"/><path d="M20 20 L16.4 16.4"/></svg>
       </div>
       <!-- §4 (lot UI-7) : l'icône Messages quitte le bandeau supérieur — Messages
@@ -672,22 +672,22 @@
            Messages dès qu'on coupait UI-1 (`passio_ui_v2="0"`), la barre du bas
            historique n'ayant jamais porté cette entrée. Un kill switch doit
            rendre l'état d'avant — c'est la règle du projet, et elle valait ici. -->
-      <div class="topbar-bell" id="topbarMessages" onclick="goTo('messages')" title="Messages" role="button" tabindex="0" aria-label="Messages">
+      <div class="topbar-bell" id="topbarMessages" title="Messages" role="button" tabindex="0" aria-label="Messages">
         <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:18px;height:18px;"><path d="M21 15a2 2 0 0 1 -2 2h-9l-4 3v-14a2 2 0 0 1 2 -2h11a2 2 0 0 1 2 2z"/></svg>
         <span id="msgDot" class="bell-dot" aria-hidden="true"></span>
       </div>
-      <div class="topbar-bell" onclick="openNotifications()" title="Notifications" role="button" tabindex="0" aria-label="Notifications">
+      <div class="topbar-bell" id="topbarNotifications" title="Notifications" role="button" tabindex="0" aria-label="Notifications">
         <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:18px;height:18px;"><path d="M18 8.5 A6 6 0 0 0 6 8.5 C6 14 3.8 15.5 3.8 15.5 H20.2 S18 14 18 8.5 Z"/><path d="M10.2 19 A2 2 0 0 0 13.8 19"/></svg>
         <span class="bell-dot" id="bellDot"></span>
       </div>
-      <div class="hamburger" id="topbarParametres" onclick="toggleDevPanel()" role="button" tabindex="0" aria-label="Paramètres" aria-haspopup="dialog" aria-controls="devPanel" aria-expanded="false">⋯</div>
+      <div class="hamburger" id="topbarParametres" role="button" tabindex="0" aria-label="Paramètres" aria-haspopup="dialog" aria-controls="devPanel" aria-expanded="false">⋯</div>
     </div>
   </div>
 
   <!-- Dev / demo panel -->
   <!-- ENT-C06 (audit UX/UI du 2026-11-10) : le panneau se ferme comme une feuille —
        fond assombri (toucher dehors), croix de 44 px, Échap, retour système. -->
-  <div id="devPanelFond" class="dev-panel-fond" onclick="fermerParametres()" aria-hidden="true"></div>
+  <div id="devPanelFond" class="dev-panel-fond" aria-hidden="true"></div>
   <div id="devPanel" class="dev-panel" role="dialog" aria-label="Paramètres">
     <div class="dev-panel-tete">
       <span class="dev-panel-titre">Paramètres</span>
@@ -699,7 +699,7 @@
     <button class="btn primary block" id="settingsInstaller" style="display:none;min-height:44px">📲 Installer l'app</button>
 
     <!-- COMPTE -->
-    <div class="settings-section" onclick="toggleSettingsSection(this)">
+    <div class="settings-section" id="settingsCompte" data-clavier="1" tabindex="0">
       <div class="settings-section-header">
         <span>Compte</span>
         <span class="settings-arrow">›</span>
@@ -723,7 +723,7 @@
     </div>
 
     <!-- PERSONNALISATION -->
-    <div class="settings-section" onclick="toggleSettingsSection(this)">
+    <div class="settings-section" id="settingsPersonnalisation" data-clavier="1" tabindex="0">
       <div class="settings-section-header">
         <span>Personnalisation</span>
         <span class="settings-arrow">›</span>
@@ -748,7 +748,7 @@
     </div>
 
     <!-- SUPPORT -->
-    <div class="settings-section" onclick="toggleSettingsSection(this)">
+    <div class="settings-section" id="settingsSupport" data-clavier="1" tabindex="0">
       <div class="settings-section-header">
         <span>Support</span>
         <span class="settings-arrow">›</span>
@@ -765,7 +765,7 @@
     </div>
 
     <!-- DÉMO — ENT-C06 : masquée hors mode démo (majSectionDemo, app-02). -->
-    <div class="settings-section" id="settingsDemo" style="display:none" onclick="toggleSettingsSection(this)">
+    <div class="settings-section" id="settingsDemo" style="display:none" data-clavier="1" tabindex="0">
       <div class="settings-section-header">
         <span>Démo</span>
         <span class="settings-arrow">›</span>
@@ -874,16 +874,16 @@
              que la modale puisse le déclencher. -->
         <div class="main-profile-cover" id="mainProfileCover">
           <button type="button" class="profile-photo-open" id="mainCoverOpen" aria-label="Agrandir la photo de couverture" hidden></button>
-          <input type="file" id="coverPhotoInput" accept="image/*" style="display:none;" onchange="changeCoverPhoto(event)"/>
-          <button class="profile-dots-btn on-cover" onclick="openMainProfileMenu(event)" title="Options du profil" aria-label="Options du profil" aria-haspopup="menu">⋯</button>
+          <input type="file" id="coverPhotoInput" accept="image/*" style="display:none;"/>
+          <button class="profile-dots-btn on-cover" id="profilMenuBtn" title="Options du profil" aria-label="Options du profil" aria-haspopup="menu">⋯</button>
         </div>
         <div class="main-profile-body">
           <div class="main-profile-avatar-wrap">
-            <div class="main-profile-avatar" id="mainProfileAvatar" role="button" tabindex="0" aria-label="Changer ma photo de profil" onclick="document.getElementById('avatarPhotoInput').click()">
+            <div class="main-profile-avatar" id="mainProfileAvatar" role="button" tabindex="0" aria-label="Changer ma photo de profil">
               ✨
               <div class="main-profile-avatar-badge">📷</div>
             </div>
-            <input type="file" id="avatarPhotoInput" accept="image/*" style="display:none;" onchange="changeAvatarPhoto(event)"/>
+            <input type="file" id="avatarPhotoInput" accept="image/*" style="display:none;"/>
             <!-- ⚠️ PLUS DE BOUTON « Partager mon profil » (retiré le 2026-11-14 sur
                  demande de Benjamin : « supprime "partager profil", il sert à
                  rien »). Il venait de LOT-12 (PAR-C14) ; `partagerMonProfil` et ses
@@ -905,17 +905,17 @@
                d'app-08 active déjà tout `[role="button"]` à Entrée/Espace, et il ne
                lit pas `defaultPrevented` — Entrée ouvrait l'éditeur DEUX fois. -->
           <div class="main-profile-bio" id="mainProfileBio" role="button" tabindex="0"
-               onclick="openEditMainProfile()"
+
                title="Modifier ta biographie">Ajoute une biographie…</div>
           <div class="main-profile-rs" id="mainProfileRs"></div>
           <!-- Stories à la une (lot E, 2026-11-26) : peint par peindreStoriesUne (app-08), caché sous drapeau
                ET tant qu'aucun groupe n'existe (la bulle « + Nouveau » est retirée, 2026-11-27). -->
           <div class="stories-une" id="mainStoriesUne" hidden></div>
           <div class="main-profile-stats">
-            <div class="main-profile-stat" onclick="openMyPostsTab()" style="cursor:pointer;"><span id="mainStatPosts">0</span><span>publications</span></div>
-            <div class="main-profile-stat" onclick="openFollowersList()" style="cursor:pointer;"><span id="mainStatFollowers">0</span><span>abonnés</span></div>
-            <div class="main-profile-stat" onclick="ouvrirGestionPassions()" style="cursor:pointer;"><span id="mainStatPassions">0</span><span>passions</span></div>
-            <div class="main-profile-stat" onclick="openFollowingList()" style="cursor:pointer;"><span id="mainStatFollowing">0</span><span>abonnements</span></div>
+            <div class="main-profile-stat" id="profilStatPublications" role="button" tabindex="0" style="cursor:pointer;"><span id="mainStatPosts">0</span><span>publications</span></div>
+            <div class="main-profile-stat" id="profilStatAbonnes" role="button" tabindex="0" style="cursor:pointer;"><span id="mainStatFollowers">0</span><span>abonnés</span></div>
+            <div class="main-profile-stat" id="profilStatPassions" role="button" tabindex="0" style="cursor:pointer;"><span id="mainStatPassions">0</span><span>passions</span></div>
+            <div class="main-profile-stat" id="profilStatAbonnements" role="button" tabindex="0" style="cursor:pointer;"><span id="mainStatFollowing">0</span><span>abonnements</span></div>
           </div>
         </div>
       </div>
@@ -1028,7 +1028,7 @@
              `renderProfilesScreen` réécrit `#profileList.innerHTML` en entier. -->
         <div class="passion-manager-porte" id="nouveauProfilLien" role="button" tabindex="0"
              data-passion-tile="__ajouter__" title="Ajouter une passion"
-             aria-label="Ajouter une passion" onclick="openCreateProfile()">
+             aria-label="Ajouter une passion">
           <div class="passion-manager-porte-plus" aria-hidden="true">+</div>
           <div class="passion-manager-porte-corps">
             <div class="passion-manager-porte-titre" id="nouveauProfilTitre">Ajouter une passion</div>
@@ -1152,8 +1152,8 @@
         <div class="recorder">
           <div class="rec-time" id="recTime">00:00</div>
           <div style="display:flex;gap:8px;align-items:center;">
-            <div class="rec-btn" id="recBtn" onclick="toggleRecording()" role="button" tabindex="0" aria-label="Enregistrer un audio"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11 C5 15 8 18 12 18 C16 18 19 15 19 11"/><path d="M12 18 V22"/><path d="M9 22 H15"/></svg></div>
-            <div class="rec-btn" id="audioFileBtn" onclick="$('#audioInput').click()" title="Choisir un fichier audio" style="flex:1;text-align:center;font-size:12px;">Choisir fichier</div>
+            <div class="rec-btn" id="recBtn" role="button" tabindex="0" aria-label="Enregistrer un audio"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11 C5 15 8 18 12 18 C16 18 19 15 19 11"/><path d="M12 18 V22"/><path d="M9 22 H15"/></svg></div>
+            <div class="rec-btn" id="audioFileBtn" role="button" tabindex="0" title="Choisir un fichier audio" style="flex:1;text-align:center;font-size:12px;">Choisir fichier</div>
           </div>
           <div class="rec-status" id="recStatus">Tap pour démarrer l'enregistrement</div>
           <div id="recPlayback" style="margin-top:10px;"></div>
@@ -1185,7 +1185,7 @@
       </label>
 
       <div style="display:flex;gap:8px;margin-top:10px;">
-        <button class="btn primary" style="flex:1;" onclick="publishPost()">Publier</button>
+        <button class="btn primary" style="flex:1;" id="studioPublierBtn">Publier</button>
       </div>
     </section>
 
@@ -1204,13 +1204,13 @@
           <div style="position:relative;">
             <div style="display:flex;align-items:center;gap:8px;background:var(--bg-card);border:1.5px solid var(--border);border-radius:14px;padding:10px 14px;">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" style="width:15px;height:15px;color:var(--muted);flex-shrink:0;"><circle cx="11" cy="11" r="7"/><path d="M20 20 L16.4 16.4"/></svg>
-              <input type="search" id="explorerSearch" enterkeyhint="search" aria-label="Chercher par passion, nom ou @identifiant" placeholder="Passion, nom ou @identifiant…" oninput="filterExplore()" onkeypress="if(event.key==='Enter')filterExplore()" onfocus="exRouvrirResultats()" autocomplete="off" style="flex:1;min-width:0;border:none;background:transparent;font-size:16px;color:var(--text);outline:none;"/>
-              <button type="button" id="explorerClear" class="explorer-clear" onclick="exEffacerRecherche()" aria-label="Effacer la recherche" hidden>×</button><!-- ⚠️ `min-width:0` : un élément flex a un `min-width: auto`, et un `<input>`
+              <input type="search" id="explorerSearch" enterkeyhint="search" aria-label="Chercher par passion, nom ou @identifiant" placeholder="Passion, nom ou @identifiant…" autocomplete="off" style="flex:1;min-width:0;border:none;background:transparent;font-size:16px;color:var(--text);outline:none;"/>
+              <button type="button" id="explorerClear" class="explorer-clear" aria-label="Effacer la recherche" hidden>×</button><!-- ⚠️ `min-width:0` : un élément flex a un `min-width: auto`, et un `<input>`
      a une largeur intrinsèque d'environ 20 caractères (204 px ici). Il refusait
      donc de rétrécir et poussait le bouton « OK » hors de l'écran à 320 px —
      défaut ANTÉRIEUR à ce lot (mesuré identique avec l'ancien libellé d'invite),
      et invisible parce qu'aucune suite ne mesurait la largeur de cet écran. -->
-              <button onclick="filterExplore()" style="background:var(--accent);color:#fff;border:none;border-radius:10px;padding:6px 12px;font-size:12px;font-weight:700;cursor:pointer;">OK</button>
+              <button id="explorerValiderBtn" style="background:var(--accent);color:#fff;border:none;border-radius:10px;padding:6px 12px;font-size:12px;font-weight:700;cursor:pointer;">OK</button>
             </div>
             <div id="exploreSearchResults" style="display:none;position:absolute;top:calc(100% + 6px);left:0;right:0;background:var(--bg-card);border:1.5px solid var(--border);border-radius:14px;box-shadow:0 18px 48px rgba(30,27,54,0.22);z-index:100;overflow:hidden;max-height:360px;overflow-y:auto;"></div>
           </div>
@@ -1302,7 +1302,7 @@
 
       <!-- Panel filtres (bottom-sheet) — éléments toujours dans le DOM pour les sync JS -->
       <div id="irlFiltersPanel" style="display:none;position:fixed;inset:0;z-index:600;">
-        <div onclick="closeIrlFiltersPanel()" style="position:absolute;inset:0;background:rgba(0,0,0,.65);"></div>
+        <div id="irlFiltresFond" role="button" tabindex="0" aria-label="Fermer les filtres" style="position:absolute;inset:0;background:rgba(0,0,0,.65);"></div>
         <div style="position:absolute;bottom:0;left:0;right:0;background:#fff;color:#1a1a1a;border-radius:20px 20px 0 0;padding:20px 16px 36px;max-height:85vh;overflow-y:auto;box-shadow:0 -8px 40px rgba(0,0,0,.18);">
           <div style="width:36px;height:4px;background:var(--border);border-radius:2px;margin:0 auto 18px;"></div>
           <div style="font-size:17px;font-weight:800;color:var(--text);margin-bottom:18px;text-align:center;">Filtre</div>
@@ -1433,8 +1433,8 @@
       <!-- Boutons action (résultats de recherche cachés — utilisés par openNewMessage) -->
       <div id="msgUserResults" style="display:none;"></div>
       <div style="display:flex;gap:8px;margin-bottom:14px;">
-        <button onclick="openNewMessage()" style="flex:1;display:flex;align-items:center;justify-content:center;gap:6px;padding:11px 12px;border-radius:14px;border:none;background:var(--grad-hero);color:#fff;font-size:13px;font-weight:700;cursor:pointer;box-shadow:0 4px 12px rgba(124,58,237,0.3);">Nouveau message</button>
-        <button onclick="openCreateGroup()" style="flex:1;display:flex;align-items:center;justify-content:center;gap:6px;padding:11px 12px;border-radius:14px;border:1.5px solid var(--accent-5-soft);background:var(--bg-card);color:var(--accent);font-size:13px;font-weight:700;cursor:pointer;">Nouveau groupe</button>
+        <button id="messagesNouveauBtn" style="flex:1;display:flex;align-items:center;justify-content:center;gap:6px;padding:11px 12px;border-radius:14px;border:none;background:var(--grad-hero);color:#fff;font-size:13px;font-weight:700;cursor:pointer;box-shadow:0 4px 12px rgba(124,58,237,0.3);">Nouveau message</button>
+        <button id="messagesGroupeBtn" style="flex:1;display:flex;align-items:center;justify-content:center;gap:6px;padding:11px 12px;border-radius:14px;border:1.5px solid var(--accent-5-soft);background:var(--bg-card);color:var(--accent);font-size:13px;font-weight:700;cursor:pointer;">Nouveau groupe</button>
       </div>
 
       <div style="position:relative;margin-bottom:10px;">
@@ -1599,7 +1599,7 @@
   </nav>
 
   <!-- ============ MODALS ============ -->
-  <div id="modalBackdrop" class="modal-backdrop" onclick="closeModalOnBackdrop(event)">
+  <div id="modalBackdrop" class="modal-backdrop">
     <div class="modal" id="modalContent" role="dialog" aria-modal="true"></div>
   </div>
 
@@ -1661,7 +1661,7 @@
       <div class="voice-dot"></div>
       <span id="voiceRecordTimer" style="font-size:13px;font-weight:700;color:#ef4444;min-width:40px;">0:00</span>
       <span id="voiceRecordConsigne" style="flex:1;font-size:12px;color:var(--muted);">Relâche pour envoyer · glisse vers la gauche pour annuler</span>
-      <button type="button" class="voice-annuler" onclick="cancelVoiceRecord()" aria-label="Annuler l'enregistrement">Annuler</button>
+      <button type="button" class="voice-annuler" id="voixAnnulerBtn" aria-label="Annuler l'enregistrement">Annuler</button>
     </div>
 
       <!-- Barre de saisie principale -->
@@ -1671,32 +1671,32 @@
 
         <!-- Menu pièces jointes (DÉPLACÉ DANS TOOLBAR) -->
         <div id="convAttachMenu">
-          <div class="attach-item" onclick="triggerAttach('image')">
+          <div class="attach-item" id="joindreImageBtn" data-clavier="1" tabindex="0">
             <div class="attach-icon" style="background:rgba(139,92,246,0.12);color:var(--att-photo);"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><circle cx="8.5" cy="10" r="1.8"/><path d="M3.5 17l5-5 4.5 4.5 3-2.5 4.5 4"/></svg></div>
             <div class="attach-label">Photo / Vidéo</div>
-            <input type="file" id="attachImageFile" accept="image/*,video/*" style="display:none" onchange="handleAttachFile(this,'media')"/>
+            <input type="file" id="attachImageFile" accept="image/*,video/*" style="display:none"/>
           </div>
-          <div class="attach-item" onclick="triggerAttach('doc')">
+          <div class="attach-item" id="joindreDocBtn" data-clavier="1" tabindex="0">
             <div class="attach-icon" style="background:rgba(14,165,233,0.12);color:var(--att-doc);"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 16.5h4"/></svg></div>
             <div class="attach-label">Document</div>
-            <input type="file" id="attachDocFile" accept=".pdf,.doc,.docx,.xls,.xlsx,.txt,.zip" style="display:none" onchange="handleAttachFile(this,'doc')"/>
+            <input type="file" id="attachDocFile" accept=".pdf,.doc,.docx,.xls,.xlsx,.txt,.zip" style="display:none"/>
           </div>
-          <div class="attach-item" onclick="triggerAttach('audio')">
+          <div class="attach-item" id="joindreAudioBtn" data-clavier="1" tabindex="0">
             <div class="attach-icon" style="background:rgba(16,185,129,0.12);color:var(--att-audio);"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 17.5V5.5l10-2v12"/><circle cx="6.6" cy="17.5" r="2.6"/><circle cx="16.6" cy="15.5" r="2.6"/></svg></div>
             <div class="attach-label">Fichier audio</div>
-            <input type="file" id="attachAudioFile" accept="audio/*" style="display:none" onchange="handleAttachFile(this,'audio')"/>
+            <input type="file" id="attachAudioFile" accept="audio/*" style="display:none"/>
           </div>
-          <div class="attach-item" onclick="shareLocation()">
+          <div class="attach-item" id="joindreLieuBtn" role="button" tabindex="0">
             <div class="attach-icon" style="background:rgba(245,158,11,0.12);color:var(--att-lieu);"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11z"/><circle cx="12" cy="10" r="2.6"/></svg></div>
             <div class="attach-label">Localisation</div>
           </div>
-          <div class="attach-item" onclick="openConvFiles()">
+          <div class="attach-item" id="joindreFichiersBtn" role="button" tabindex="0">
             <div class="attach-icon" style="background:rgba(239,68,68,0.12);color:var(--att-fichiers);"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7.5a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></div>
             <div class="attach-label">Pièces jointes</div>
           </div>
         </div>
         <div class="conv-input-wrap">
-          <textarea id="convFpInput" rows="1" placeholder="Message…" oninput="onConvInputTyping();autoResizeTextarea(this)"></textarea>
+          <textarea id="convFpInput" rows="1" placeholder="Message…"></textarea>
         </div>
         <!-- LOT-4 (MSG-C60) : le bouton GIF séparé a disparu — l'onglet GIF du panneau 😊 le couvre. -->
         <!-- LOT-4 (MSG-C53/C54) : le geste est branché par _brancherBoutonVocal (app-09). -->
@@ -1887,7 +1887,7 @@
      individuellement au build. ACTIF PAR DÉFAUT ; coupé par
      localStorage.passio_ui_6="0" ou window.PASSIO_UI_6=false.
      ⚠️ Il DÉPLACE les nœuds du Studio, il n'en régénère aucun — régénérer
-     tuerait les onclick inline et les nœuds que les lecteurs de fichiers
+     supprimerait les écouteurs et les nœuds que les lecteurs de fichiers
      retrouvent par id. Et le bouton média unique se contente de déclencher
      #photoInput / #videoInput : ce sont leurs gestionnaires EXISTANTS qui
      fixent `studioType`, seule variable d'après laquelle publishPost type le
@@ -1900,7 +1900,7 @@
      ⚠️ renderMessages() repart de zéro (innerHTML) à chaque envoi, réception et
      frappe : la ligne de Passio est reposée par un MutationObserver, avec une
      signature par carte pour n'écrire qu'au changement. La recherche est
-     DÉPLACÉE, jamais reconstruite (son oninput inline appelle _globalMsgSearch). -->
+     DÉPLACÉE, jamais reconstruite (son écouteur appelle _globalMsgSearch). -->
 <script src="js/ui-v6a-messages.js"></script>
 <!-- UI V6A0 (#174 « Créer une activité ») — hors bloc app, inliné au build.
      ACTIF PAR DÉFAUT ; coupé par localStorage.passio_ui_6a0="0" ou
@@ -2026,15 +2026,15 @@
 <div id="convEmojiPanel">
   <!-- BARRE SUPÉRIEURE: Onglets Emoji/GIF + Recherche -->
   <div id="emojiTopBar" role="tablist" aria-label="Emoji ou GIF" style="display:flex;border-bottom:1px solid var(--border);background:var(--bg-soft);flex-shrink:0;padding:8px;gap:8px;align-items:center;">
-    <button type="button" role="tab" aria-selected="true" class="emoji-onglet actif" onclick="switchEmojiTab('emoji',this)">Emoji</button>
-    <button type="button" role="tab" aria-selected="false" class="emoji-onglet" onclick="switchEmojiTab('gif',this)">GIF</button>
+    <button type="button" role="tab" aria-selected="true" class="emoji-onglet actif" id="emojiOnglet">Emoji</button>
+    <button type="button" role="tab" aria-selected="false" class="emoji-onglet" id="gifOnglet">GIF</button>
   </div>
 
   <!-- TAB EMOJI AVEC CATÉGORIES -->
   <div id="emojiTabContent" style="display:flex;flex-direction:column;flex:1;overflow:hidden;">
     <!-- Barre de recherche -->
     <div style="padding:8px;flex-shrink:0;border-bottom:1px solid var(--border);">
-      <input type="text" id="emojiSearchInput" placeholder="Chercher un emoji…" aria-label="Chercher un emoji" oninput="window._onEmojiSearch(this.value)" style="width:100%;padding:8px 12px;border:1px solid var(--border);border-radius:20px;font-size:16px;box-sizing:border-box;">
+      <input type="text" id="emojiSearchInput" placeholder="Chercher un emoji…" aria-label="Chercher un emoji" style="width:100%;padding:8px 12px;border:1px solid var(--border);border-radius:20px;font-size:16px;box-sizing:border-box;">
     </div>
 
     <!-- Grille d'emojis -->
@@ -2045,7 +2045,7 @@
   <div id="gifTabContent" style="display:none;flex-direction:column;flex:1;overflow:hidden;">
     <!-- Barre de recherche -->
     <div style="padding:8px;flex-shrink:0;border-bottom:1px solid var(--border);">
-      <input type="text" id="gifSearchInput" placeholder="Rechercher GIF…" oninput="window._onGifSearch(this.value)" style="width:100%;padding:8px 12px;border:1px solid var(--border);border-radius:20px;font-size:16px;box-sizing:border-box;">
+      <input type="text" id="gifSearchInput" placeholder="Rechercher GIF…" style="width:100%;padding:8px 12px;border:1px solid var(--border);border-radius:20px;font-size:16px;box-sizing:border-box;">
     </div>
 
     <!-- Grille GIF -->
