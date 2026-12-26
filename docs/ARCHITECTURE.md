@@ -64,7 +64,7 @@ Les trois lots coupés, dans l'ordre de chargement :
 | `app-07i-activites-inviter` | inviter depuis une conversation, la carte d'activité dans un message |
 | `app-07j-activites-organiser` | le formulaire, la publication, la gestion, l'annulation et la suppression |
 | `app-07k-activites-prevenir` | prévenir les inscrits, les amis qui y vont, les invitations |
-| `app-07l-activites-apres` | les badges, les avis, le QR de pointage, la validation des participants |
+| `app-07l-activites-apres` | les avis, le QR de pointage, la validation des participants |
 | `app-08a-modales` | les fenêtres, la visite guidée, la session expirée |
 | `app-08b-stories` | les stories et l'éditeur photo commun aux bobines |
 | `app-08c-montage-video` | le montage vidéo |

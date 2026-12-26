@@ -116,7 +116,7 @@ function defaultState() {
 // les réécrirait en boucle dans son propre blob (« last write wins » joue dans
 // les deux sens). Sans la frontière d'envoi, ce client propagerait à son tour
 // les clés qu'il vient de lire.
-const LEGACY_ECONOMY_USER_KEYS = ["score", "passia", "likesReceived", "activePass"];
+const LEGACY_ECONOMY_USER_KEYS = ["score", "passia", "likesReceived", "activePass", "badgesSeen"];
 const LEGACY_ECONOMY_ROOT_KEYS = ["transactions", "quests"];
 
 // ⚠️ Les NOTIFICATIONS déjà stockées promettaient encore des points. Le contenu
@@ -181,6 +181,16 @@ function _estNotifFabriqueeDepuisDemo(n) {
     && NOTIF_DIGEST_IRL_RE.test(String(n.text || ""));
 }
 
+// ⚠️ BADGES D'ASSIDUITÉ RETIRÉS (2026-12-26) : leurs annonces « Badge débloqué :
+// <b>…</b> » restent dans les états stockés et dans le blob `user_state`. Mêmes
+// deux bornes que l'économie : écrites par l'app seule, et la tournure EXACTE en
+// tête de texte (un titre d'activité peut citer ces mots).
+const NOTIF_BADGE_RE = /^Badge débloqué : <b>/;
+function _estNotifBadgeRetire(n) {
+  if (!n || typeof n !== "object") return false;
+  return (!n.fromId || n.fromId === "me") && NOTIF_BADGE_RE.test(String(n.text || ""));
+}
+
 function stripLegacyEconomy(obj) {
   if (!obj || typeof obj !== "object") return obj;
   LEGACY_ECONOMY_ROOT_KEYS.forEach(function (k) { delete obj[k]; });
@@ -189,7 +199,7 @@ function stripLegacyEconomy(obj) {
     // encore le tableau vivant de l'application — le filtrer en place ferait de
     // cette fonction de lecture un effet de bord sur l'état affiché.
     var gardees = obj.notifications.filter(function (n) {
-      return !_estNotifEconomieLegacy(n) && !_estNotifFabriqueeDepuisDemo(n);
+      return !_estNotifEconomieLegacy(n) && !_estNotifFabriqueeDepuisDemo(n) && !_estNotifBadgeRetire(n);
     });
     if (gardees.length !== obj.notifications.length) obj.notifications = gardees;
   }

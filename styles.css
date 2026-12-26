@@ -6990,36 +6990,6 @@
 .event-invite-row:last-child { border-bottom: none; }
 
 /* ===========================================================================
-   BADGES D'ASSIDUITÉ (2026-07-21)
-   ========================================================================= */
-.badge-card {
-  display: flex; align-items: center; gap: 12px;
-  padding: 11px 12px; margin-bottom: 8px;
-  border-radius: 12px; border: 1px solid var(--border);
-  background: var(--bg-card);
-}
-.badge-card.earned {
-  border-color: rgba(124, 58, 237, 0.35);
-  background: rgba(124, 58, 237, 0.06);
-}
-.badge-emoji { font-size: 24px; flex-shrink: 0; filter: grayscale(1); opacity: 0.45; }
-.badge-card.earned .badge-emoji { filter: none; opacity: 1; }
-.badge-label { font-size: 13px; font-weight: 700; color: var(--text); }
-.badge-desc { font-size: 11px; color: var(--muted); margin-top: 1px; }
-.badge-count {
-  font-size: 12px; font-weight: 800; color: var(--muted);
-  flex-shrink: 0; min-width: 34px; text-align: right;
-}
-.badge-card.earned .badge-count { color: var(--accent); }
-/* Barre de progression des badges encore verrouillés : c'est elle qui donne
-   envie d'aller au bout ("3/5" seul ne se ressent pas). */
-.badge-bar {
-  height: 4px; border-radius: 999px; background: var(--bg-deep);
-  margin-top: 6px; overflow: hidden;
-}
-.badge-bar i { display: block; height: 100%; background: var(--accent); border-radius: 999px; }
-
-/* ===========================================================================
    IRL — retour d'expérience & check-in par QR (2026-07-21)
    ========================================================================= */
 .event-feedback-prompt,

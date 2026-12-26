@@ -28,7 +28,6 @@ async function banc(page) {
     window.supaEventCheckinSecret = async () => window.__secret;
     window.supaPointerParCode = async (id, code) => { window.__rpc.push(code); return window.__verdict; };
     window.__checkin = true; window.supaCheckInEvent = async () => window.__checkin;
-    window._announceNewBadges = () => {};
     state.seed.events = [{ id: "ev_r", title: "Rando réelle", passion: "musique", emoji: "🎸", city: "Paris", lat: 48.85, lng: 2.35,
       date: Date.now() - 10 * 60000, time: "10:00", desc: "", attendees: [MY_UID], maybes: [], waitlist: [], checkedIn: [],
       organizerId: MY_UID, status: "active", fromSupabase: true },

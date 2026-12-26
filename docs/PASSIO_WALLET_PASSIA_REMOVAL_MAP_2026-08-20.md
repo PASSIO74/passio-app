@@ -142,7 +142,7 @@ Recherche casse-insensible sur le code vivant (`js/`, `index.html`, `styles.css`
 | `stripLegacyEconomy` + `LEGACY_ECONOMY_*_KEYS` (app-02) | **compatibilité legacy justifiée** — phase C |
 | `if (screen === "wallet" \|\| screen === "shop") screen = "profiles";` (app-02) | **compatibilité legacy justifiée** — anciens deep links |
 | `passion` / `passions` / `passion_requests` / `requests` | **faux positifs** — sous-chaîne « pass » |
-| `.badge-card.earned` (styles.css) | **faux positif** — badges d'assiduité, conservés (jalons concrets, pas un score) |
+| `.badge-card.earned` (styles.css) | **faux positif** — badges d'assiduité, conservés alors (jalons concrets, pas un score) ; retirés le 2026-12-26 |
 | défaut à corriger | **aucun** |
 
 ## Critères d'acceptation — état

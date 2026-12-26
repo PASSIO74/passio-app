@@ -747,10 +747,6 @@ async function supaInit(ouverture) {
       if (typeof chargerPhotosPassions === "function") setTimeout(function () { chargerPhotosPassions().catch(function () {}); }, 3000);
       // Rappels in-app des événements rejoints : cadence J-7 / J-1 / H-2.
       if (typeof _checkEventReminders === "function") _checkEventReminders();
-      // Badges déjà acquis marqués « vus » SANS notification au premier boot :
-      // un compte existant ne doit pas recevoir 6 annonces d'un coup pour des
-      // jalons franchis il y a des mois. Les suivants seront annoncés en direct.
-      if (typeof _seedBadgesSeen === "function") _seedBadgesSeen();
       // RSVP (je viens / peut-être / liste d'attente) + check-ins : rechargés
       // depuis le serveur pour être cohérents d'un appareil à l'autre.
       if (typeof supaLoadMyRsvps === "function") {
