@@ -230,18 +230,18 @@ function openConfigurator() {
   var fontSizeNow = cfg.fontSize || "medium";
   var accentHTML = ACCENT_COLORS.map(function(c) {
     var actif = c.id === accentNow;
-    return '<button type="button" class="config-couleur' + (actif ? ' actif' : '') + '" aria-pressed="' + (actif ? 'true' : 'false') + '" onclick="setConfig(\'accent\',\'' + escapeJsArg(c.id) + '\')"><span class="config-couleur-pastille" aria-hidden="true" style="background:' + c.grad1 + ';"></span><span>' + escapeHtml(c.name) + '</span></button>';
+    return '<button type="button" class="config-couleur' + (actif ? ' actif' : '') + '" aria-pressed="' + (actif ? 'true' : 'false') + '"><span class="config-couleur-pastille" aria-hidden="true" style="background:' + c.grad1 + ';"></span><span>' + escapeHtml(c.name) + '</span></button>';
   }).join("");
   var currentFF = FONT_FAMILIES.find(function(f) { return f.id === fontFamilyNow; }) || FONT_FAMILIES[0];
   var fontFamilyHTML = '\
-    <button type="button" id="fontDropdown" class="config-police" aria-expanded="false" aria-controls="fontDropdownList" onclick="toggleFontDropdown()">\
+    <button type="button" id="fontDropdown" class="config-police" aria-expanded="false" aria-controls="fontDropdownList">\
       <span class="config-police-nom" style="font-family:' + currentFF.family + ';">' + escapeHtml(currentFF.name) + '</span>\
       <span id="fontDropdownArrow" aria-hidden="true">▼</span>\
     </button>\
     <div id="fontDropdownList" class="config-police-liste" style="display:none;"></div>';
   var fontSizeHTML = FONT_SIZES.map(function(f) {
     var actif = f.id === fontSizeNow;
-    return '<button type="button" class="config-taille' + (actif ? ' actif' : '') + '" aria-pressed="' + (actif ? 'true' : 'false') + '" onclick="setConfig(\'fontSize\',\'' + escapeJsArg(f.id) + '\')"><span class="config-taille-aa" aria-hidden="true" style="font-size:' + (Number(f.px) + 4) + 'px;">Aa</span><span>' + escapeHtml(f.name) + '</span></button>';
+    return '<button type="button" class="config-taille' + (actif ? ' actif' : '') + '" aria-pressed="' + (actif ? 'true' : 'false') + '"><span class="config-taille-aa" aria-hidden="true" style="font-size:' + (Number(f.px) + 4) + 'px;">Aa</span><span>' + escapeHtml(f.name) + '</span></button>';
   }).join("");
   openModal('\
     <div class="modal-handle"></div>\
@@ -253,8 +253,24 @@ function openConfigurator() {
     ' + fontFamilyHTML + '\
     <div class="config-rubrique">Taille du texte</div>\
     <div class="config-tailles">' + fontSizeHTML + '</div>\
-    <button class="btn primary block" onclick="closeModal()" style="margin-top:14px;">Fermer</button>\
+    <button class="btn primary block config-fermer" style="margin-top:14px;">Fermer</button>\
   ');
+  // Action 09 : un écouteur par bouton de CE rendu, identifiant d'origine capturé
+  // (aucun texte interprété) ; un nouveau rendu remplace les nœuds et leurs écouteurs.
+  var modale = document.getElementById("modalContent");
+  if (!modale) return;
+  var couleurs = modale.querySelectorAll(".config-couleurs .config-couleur");
+  for (var i = 0; i < couleurs.length && i < ACCENT_COLORS.length; i++) {
+    couleurs[i].addEventListener("click", (function (id) { return function () { setConfig("accent", id); }; })(ACCENT_COLORS[i].id));
+  }
+  var tailles = modale.querySelectorAll(".config-tailles .config-taille");
+  for (var j = 0; j < tailles.length && j < FONT_SIZES.length; j++) {
+    tailles[j].addEventListener("click", (function (id) { return function () { setConfig("fontSize", id); }; })(FONT_SIZES[j].id));
+  }
+  var police = modale.querySelector("#fontDropdown");
+  if (police) police.addEventListener("click", function () { toggleFontDropdown(); });
+  var fermer = modale.querySelector(".config-fermer");
+  if (fermer) fermer.addEventListener("click", function () { closeModal(); });
 }
 
 function setConfig(key, value) {
@@ -1642,10 +1658,15 @@ function _callRenderIncomingUI(inv) {
       '<div class="call-name">' + escapeHtml(idn.name || "Contact") + '</div>' +
       '<div class="call-status">' + (isVideo ? "Appel vidéo entrant…" : "Appel entrant…") + '</div>' +
       '<div class="call-controls call-controls-entrant">' +
-        '<div class="call-commande"><button class="call-control-btn hangup" onclick="declineIncomingCall()" aria-label="Refuser l\'appel" title="Refuser">📵</button><span>Refuser</span></div>' +
-        '<div class="call-commande"><button class="call-control-btn accept" onclick="acceptIncomingCall()" aria-label="Répondre" title="Répondre">✅</button><span>Répondre</span></div>' +
+        '<div class="call-commande"><button class="call-control-btn hangup" aria-label="Refuser l\'appel" title="Refuser">📵</button><span>Refuser</span></div>' +
+        '<div class="call-commande"><button class="call-control-btn accept" aria-label="Répondre" title="Répondre">✅</button><span>Répondre</span></div>' +
       '</div>' +
     '</div>';
+  // Action 09 : écouteurs posés sur les nœuds de CE rendu (innerHTML a remplacé les anciens).
+  const refuser = el.querySelector(".call-controls-entrant .call-control-btn.hangup");
+  if (refuser) refuser.addEventListener("click", function () { declineIncomingCall(); });
+  const repondre = el.querySelector(".call-controls-entrant .call-control-btn.accept");
+  if (repondre) repondre.addEventListener("click", function () { acceptIncomingCall(); });
   _callDialogue(el, idn.name);
   // Entrée d'historique : sans elle, un geste de retour pendant la sonnerie
   // quittait l'application. Le filet du bouton retour (closeCurrentOverlay,
@@ -1673,12 +1694,22 @@ function _callRenderActiveUI() {
       '<div class="call-timer" id="callTimer" hidden>00:00</div>' +
       (_callStatsVisibles() ? '<div class="call-stats" id="callStats"></div>' : '') +
       '<div class="call-controls">' +
-        '<button class="call-control-btn mute" onclick="toggleCallMute(this)" aria-label="Couper le micro" aria-pressed="false" title="Micro">🎙</button>' +
-        (isVideo ? '<button class="call-control-btn video" onclick="toggleCallVideo(this)" aria-label="Couper la caméra" aria-pressed="false" title="Caméra">📷</button>' : '') +
-        (isVideo ? '<button class="call-control-btn flip" onclick="flipCallCamera()" aria-label="Changer de caméra" title="Changer de caméra">🔄</button>' : '') +
-        '<button class="call-control-btn hangup" onclick="endCall()" aria-label="Raccrocher" title="Raccrocher">📞</button>' +
+        '<button class="call-control-btn mute" aria-label="Couper le micro" aria-pressed="false" title="Micro">🎙</button>' +
+        (isVideo ? '<button class="call-control-btn video" aria-label="Couper la caméra" aria-pressed="false" title="Caméra">📷</button>' : '') +
+        (isVideo ? '<button class="call-control-btn flip" aria-label="Changer de caméra" title="Changer de caméra">🔄</button>' : '') +
+        '<button class="call-control-btn hangup" aria-label="Raccrocher" title="Raccrocher">📞</button>' +
       '</div>' +
     '</div>';
+  // Action 09 : écouteurs posés sur les nœuds de CE rendu ; micro et caméra
+  // reçoivent leur propre bouton, comme `this` le leur passait.
+  const micro = el.querySelector(".call-controls .call-control-btn.mute");
+  if (micro) micro.addEventListener("click", function () { toggleCallMute(this); });
+  const camera = el.querySelector(".call-controls .call-control-btn.video");
+  if (camera) camera.addEventListener("click", function () { toggleCallVideo(this); });
+  const retourner = el.querySelector(".call-controls .call-control-btn.flip");
+  if (retourner) retourner.addEventListener("click", function () { flipCallCamera(); });
+  const raccrocher = el.querySelector(".call-controls .call-control-btn.hangup");
+  if (raccrocher) raccrocher.addEventListener("click", function () { endCall(); });
   el.classList.add("active");
   _callDialogue(el, cs.peer.name);
   // Aperçu local — muted posé en PROPRIÉTÉ : l'attribut écrit par innerHTML
