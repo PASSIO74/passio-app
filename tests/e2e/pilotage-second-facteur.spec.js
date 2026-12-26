@@ -4,11 +4,12 @@
 // mais rien ne permettait d'en inscrire un : la condition du GO était hors
 // d'atteinte. On mesure : l'inscription depuis les Réglages (code QR, clé, code
 // vérifié), et un refus « Second facteur requis » qui ne ferme jamais les
-// Réglages où il s'inscrit. Auth et fonction SIMULÉES : rien ne part en production.
-// SUSPENDU le 08/11 (« on le remettra plus tard ») : le code n'est plus demandé à
-// l'ouverture (SECOND_FACTEUR_A_L_OUVERTURE), il ne l'est plus que si la
-// fonction l'exige. Pour le remettre, rétablir aussi le test « le code est
-// demandé à l'ouverture, avant l'application » (historique git, #789).
+// Réglages où il s'inscrit. Auth et fonction SIMULÉES : rien ne part en production,
+// et les codes sont des codes de test, jamais de vrais codes.
+// RÉACTIVÉ le 26/12 (SECOND_FACTEUR_A_L_OUVERTURE, suspendu depuis le 08/11) : une
+// session aal1 qui porte un facteur vérifié donne le code AVANT l'application et
+// avant le premier appel à la fonction ; une session aal2 n'est pas réinterrogée ;
+// le refus « Second facteur requis » de la fonction reste un chemin de secours.
 // ═══════════════════════════════════════════════════════════════════════════
 const { test, expect } = require("@playwright/test");
 const { sansDonneesDistantes } = require("./app-helper");
@@ -25,11 +26,11 @@ function jwt(aal) {
 }
 const utilisateur = (factors) => ({ id: UID, email: EMAIL, aud: "authenticated", role: "authenticated", factors });
 
-async function poserSession(page, factors) {
+async function poserSession(page, factors, aal = "aal1") {
   await page.addInitScript(([cle, jeton, user]) => {
     localStorage.setItem(cle, JSON.stringify({ access_token: jeton, refresh_token: "r", token_type: "bearer",
       expires_in: 3600, expires_at: 4102444800, user }));
-  }, ["sb-njkiyoklssvefstljemx-auth-token", jwt("aal1"), utilisateur(factors)]);
+  }, ["sb-njkiyoklssvefstljemx-auth-token", jwt(aal), utilisateur(factors)]);
 }
 
 // L'Auth simulée : l'état des facteurs évolue comme sur le vrai serveur.
@@ -102,35 +103,70 @@ test("inscription depuis les Réglages : code QR, clé, code vérifié, facteur 
   await page.fill("#sfInscriptionCode", "000000");
   await page.click("#sfActiver");
   await expect(zone.locator(".erreur")).toContainText("Code refusé");
-  // Le bon code active le facteur et élève la session ; la carte dit que le code est suspendu.
+  // Le bon code active le facteur et élève la session ; la carte dit que le code est demandé à l'ouverture.
   await page.fill("#sfInscriptionCode", "123 456");
   await page.click("#sfActiver");
-  await expect(zone).toContainText("Suspendu");
-  await expect(zone).toContainText("n'est plus demandé pour l'instant");
+  await expect(zone).toContainText("Actif");
+  await expect(zone).toContainText("Un code est demandé à chaque ouverture du pilotage.");
   await expect(zone).toContainText("Cette session est vérifiée.");
   expect(etat.verifications.at(-1)).toEqual({ facteur: "f-neuf", code: "123456", defi: "defi-f-neuf" });
 });
 
-test("suspendu : un facteur vérifié n'arrête plus l'ouverture, l'application s'ouvre sans code", async ({ page }) => {
+test("session aal1 avec un facteur vérifié : le code est demandé à l'ouverture, avant l'application et tout appel", async ({ page }) => {
   const etat = { facteurs: [FACTEUR], inscriptions: 0, verifications: [], bonCode: "654321" };
   const appels = [];
   await poserSession(page, [FACTEUR]);
+  await routerAuth(page, etat);
+  await routerFonction(page, appels, (aal) => (aal === "aal2" ? { status: 503, body: { error: "indisponible" } } : { status: 403, body: { error: "Second facteur requis." } }));
+  await page.goto("/pilotage/");
+  // Le formulaire d'abord : ni l'application, ni le moindre appel à la fonction.
+  await expect(page.locator("#ecranSecondFacteur")).toBeVisible();
+  await expect(page.locator("#app")).toBeHidden();
+  expect(appels, "aucun appel métier avant le code").toHaveLength(0);
+  // Un code mal formé ne part pas.
+  await page.fill("#sfCode", "12");
+  await page.click("#sfValider");
+  await expect(page.locator("#sfErreur")).toHaveText("Le code fait 6 chiffres.");
+  expect(etat.verifications).toHaveLength(0);
+  // Un code erroné est refusé : toujours ni application, ni appel.
+  await page.fill("#sfCode", "111111");
+  await page.click("#sfValider");
+  await expect(page.locator("#sfErreur")).toContainText("Code refusé");
+  await expect(page.locator("#app")).toBeHidden();
+  expect(appels, "un code refusé n'ouvre aucun appel").toHaveLength(0);
+  // Le bon code de test élève la session : l'application s'ouvre, chaque appel part en aal2.
+  await page.fill("#sfCode", "654 321");
+  await page.press("#sfCode", "Enter");
+  await expect(page.locator("#app")).toBeVisible();
+  await expect(page.locator("#ecranSecondFacteur")).toBeHidden();
+  expect(etat.verifications.at(-1)).toEqual({ facteur: FACTEUR.id, code: "654321", defi: "defi-" + FACTEUR.id });
+  await expect.poll(() => appels.length).toBeGreaterThan(0);
+  expect(appels.every((a) => a === "aal2"), "les appels métier ne partent qu'avec la session élevée").toBe(true);
+  await page.click('[data-tab="reglages"]');
+  await expect(page.locator("#secondFacteur")).toContainText("Actif");
+  await expect(page.locator("#secondFacteur")).toContainText("Cette session est vérifiée.");
+});
+
+test("session déjà aal2 : le code n'est pas redemandé, l'application s'ouvre", async ({ page }) => {
+  const etat = { facteurs: [FACTEUR], inscriptions: 0, verifications: [], bonCode: "654321" };
+  const appels = [];
+  await poserSession(page, [FACTEUR], "aal2");
   await routerAuth(page, etat);
   await routerFonction(page, appels, () => ({ status: 503, body: { error: "indisponible" } }));
   await page.goto("/pilotage/");
   await expect(page.locator("#app")).toBeVisible();
   await expect(page.locator("#ecranSecondFacteur")).toBeHidden();
   await expect.poll(() => appels.length).toBeGreaterThan(0);
-  expect(appels.every((a) => a === "aal1"), "la lecture part avec la session de connexion, sans code").toBe(true);
-  expect(etat.verifications, "aucun code demandé").toHaveLength(0);
-  await page.click('[data-tab="reglages"]');
-  await expect(page.locator("#secondFacteur")).toContainText("Suspendu");
+  expect(appels.every((a) => a === "aal2")).toBe(true);
+  expect(etat.verifications, "aucun code redemandé").toHaveLength(0);
 });
 
-test("suspendu, mais la fonction l'exige encore : le code est demandé, jamais l'écran de refus", async ({ page }) => {
+test("secours : la fonction exige le second facteur que la session ne connaissait pas, le code est demandé, jamais l'écran de refus", async ({ page }) => {
+  // Le facteur a été vérifié après l'émission de la session (autre appareil) : la session locale
+  // n'en porte aucun, l'ouverture ne demande rien, c'est le refus de la fonction qui le fait.
   const etat = { facteurs: [FACTEUR], inscriptions: 0, verifications: [], bonCode: "654321" };
   const appels = [];
-  await poserSession(page, [FACTEUR]);
+  await poserSession(page, []);
   await routerAuth(page, etat);
   await routerFonction(page, appels, (aal) => (aal === "aal2" ? { status: 503, body: { error: "indisponible" } } : { status: 403, body: { error: "Second facteur requis." } }));
   await page.goto("/pilotage/");
