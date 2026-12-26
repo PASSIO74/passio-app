@@ -124,8 +124,8 @@
      d'écran sans traverser tout le fil. Des boutons, pas des ancres : un
      changement de `#` passerait pour une navigation (popstate, NAV_SCREENS). -->
 <div class="liens-evitement">
-  <button type="button" class="lien-evitement" onclick="allerA('navigation')">Aller à la navigation</button>
-  <button type="button" class="lien-evitement" onclick="allerA('contenu')">Aller au contenu</button>
+  <button type="button" class="lien-evitement" id="lienEvitementNavigation">Aller à la navigation</button>
+  <button type="button" class="lien-evitement" id="lienEvitementContenu">Aller au contenu</button>
 </div>
 
 <div class="app-shell">
@@ -139,7 +139,7 @@
         <div class="brand-name" style="font-size:15px;">PASSIO</div>
       </div>
       <div style="display:flex;align-items:center;gap:8px;">
-        <button type="button" class="langue-bouton" onclick="ouvrirChoixLangue()" aria-label="Langue · Language" data-no-i18n>🌐 <span data-langue-courante>Français</span></button>
+        <button type="button" class="langue-bouton" id="landingLangueBtn" aria-label="Langue · Language" data-no-i18n>🌐 <span data-langue-courante>Français</span></button>
         <div class="landing-badge">Gratuit · 18 ans et +</div>
       </div>
     </div>
@@ -203,8 +203,8 @@
          INSTALLER, en bas du fil DÈS LA PREMIÈRE OUVERTURE (2026-12-04,
          js/installer-bandeau.js), puis sous « Compte créé ! » (#authInstallTop). -->
     <div class="landing-cta">
-      <button onclick="exitLandingAsAuth('signup')" class="btn primary block" style="font-size:15px;padding:14px;font-weight:800;min-height:48px;">Créer un compte</button>
-      <button onclick="exitLandingAsAuth('signin')" class="btn ghost block landing-cta-secondaire" style="margin-top:8px;font-size:15px;padding:12px;font-weight:700;min-height:44px;">Se connecter</button>
+      <button id="landingCreerCompteBtn" class="btn primary block" style="font-size:15px;padding:14px;font-weight:800;min-height:48px;">Créer un compte</button>
+      <button id="landingConnexionBtn" class="btn ghost block landing-cta-secondaire" style="margin-top:8px;font-size:15px;padding:12px;font-weight:700;min-height:44px;">Se connecter</button>
     </div>
 
   </div>
@@ -218,7 +218,7 @@
         <div style="font-size:13px;font-weight:700;" id="storyAuthor">Créateur</div>
         <div style="font-size:11px;opacity:0.75;" id="storyTime">il y a 1h</div>
       </div>
-      <button type="button" class="story-viewer-close" onclick="closeStoryViewer()" aria-label="Fermer">✕</button>
+      <button type="button" class="story-viewer-close" id="storyViewerFermerBtn" aria-label="Fermer">✕</button>
     </div>
     <div class="story-viewer-stage">
       <div class="story-viewer-card" id="storyCard">
@@ -949,7 +949,7 @@
              commande, seule sa forme change. -->
         <div class="passions-page-head">
           <button type="button" class="passions-page-back" id="fermerPassionManager"
-                  onclick="closePassionManager()" title="Retour au profil" aria-label="Retour au profil">
+                  title="Retour au profil" aria-label="Retour au profil">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg>
           </button>
           <!-- ⚠️ « Mes passions », le titre de la PAGE. L'entrée du menu ⋯ garde
@@ -957,7 +957,7 @@
                une page nomme un lieu. -->
           <h2 class="passions-page-title" id="passionManagerTitre">Mes passions</h2>
           <button type="button" class="passions-page-help" id="aidePassionManager"
-                  onclick="openPassionsAide()" title="Comment fonctionnent les passions"
+                  title="Comment fonctionnent les passions"
                   aria-label="Comment fonctionnent les passions">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.2"/><path d="M9.6 9.3a2.5 2.5 0 1 1 3.3 2.4c-.6.2-.9.7-.9 1.3v.5"/><path d="M12 16.7h.01"/></svg>
           </button>
@@ -1055,23 +1055,23 @@
 
       <!-- ONGLETS CONTENU -->
       <div class="profile-tabs" role="group" aria-label="Filtrer par format de contenu">
-        <button class="profile-tab active" data-tab="posts" aria-pressed="true" onclick="switchProfileTab('posts',this)" title="Tout" aria-label="Tout">
+        <button class="profile-tab active" data-tab="posts" id="profileTabPosts" aria-pressed="true" title="Tout" aria-label="Tout">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M8 9h8"/><path d="M8 13h8"/><path d="M8 17h5"/></svg><span class="profile-tab-lbl">Tout</span>
         </button>
-        <button class="profile-tab" data-tab="photos" aria-pressed="false" onclick="switchProfileTab('photos',this)" title="Photos" aria-label="Photos">
+        <button class="profile-tab" data-tab="photos" id="profileTabPhotos" aria-pressed="false" title="Photos" aria-label="Photos">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="8.5" cy="10" r="1.6"/><path d="M4 17l4.5 -4.5a2 2 0 0 1 2.8 0L16 17"/><path d="M14 14.5l1.6 -1.6a2 2 0 0 1 2.8 0L20 14.5"/></svg><span class="profile-tab-lbl">Photos</span>
         </button>
-        <button class="profile-tab" data-tab="videos" aria-pressed="false" onclick="switchProfileTab('videos',this)" title="Vidéos" aria-label="Vidéos">
+        <button class="profile-tab" data-tab="videos" id="profileTabVideos" aria-pressed="false" title="Vidéos" aria-label="Vidéos">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="13" height="14" rx="2.5"/><path d="M16 10.5l4.2 -2.6a.6 .6 0 0 1 .9 .5v7.2a.6 .6 0 0 1 -.9 .5l-4.2 -2.6z"/></svg><span class="profile-tab-lbl">Vidéos</span>
         </button>
-        <button class="profile-tab" data-tab="bobines" aria-pressed="false" onclick="switchProfileTab('bobines',this)" title="Bobines" aria-label="Bobines">
+        <button class="profile-tab" data-tab="bobines" id="profileTabBobines" aria-pressed="false" title="Bobines" aria-label="Bobines">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M8 4v16"/><path d="M16 4v16"/><path d="M4 8h4"/><path d="M4 16h4"/><path d="M16 8h4"/><path d="M16 16h4"/></svg><span class="profile-tab-lbl">Bobines</span>
         </button>
         <!-- ⚠️ « Audio / podcast » remplace l'ancien onglet « Carnets », retiré
              avec le Carnet de voyage (ADR-011 §6). La clé `audio` doit rester
              alignée sur `PROFILE_TAB_KEYS` (app-06) : c'est ce référentiel qui
              filtre, ici comme sur le profil visité. -->
-        <button class="profile-tab" data-tab="audio" aria-pressed="false" onclick="switchProfileTab('audio',this)" title="Audio / podcast" aria-label="Audio / podcast">
+        <button class="profile-tab" data-tab="audio" id="profileTabAudio" aria-pressed="false" title="Audio / podcast" aria-label="Audio / podcast">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11c0 3.9 3.1 7 7 7s7-3.1 7-7"/><path d="M12 18v3.5"/><path d="M9 21.5h6"/></svg><span class="profile-tab-lbl">Audio</span>
         </button>
       </div>
@@ -1164,14 +1164,13 @@
 
       <label class="field" id="fieldPassion">
         <span>Passion liée</span>
-        <select class="input" id="postPassion" onchange="onStudioPassionChange()"></select>
+        <select class="input" id="postPassion"></select>
         <!-- Lot flat_passions_v1 : le choix de la passion devient une RECHERCHE.
              ⚠️ Le `<select>` ci-dessus reste la SOURCE DE VÉRITÉ — `publishPost`
              lit `$("#postPassion").value`. Ce bouton n'affiche que ce qu'il
              contient et écrit dedans ; il ne publie jamais lui-même.
              `hidden` par défaut : hors lot, l'écran est inchangé. -->
         <button type="button" class="input" id="studioPassionBtn" hidden
-                onclick="ouvrirRecherchePassionStudio()"
                 style="text-align:left;cursor:pointer;min-height:46px;">Choisir une passion</button>
         <!-- Rempli par renderStudio, et SEULEMENT quand une passion a été écartée
              du choix (passion personnelle, non publiable — sortie A du 2026-08-30). -->
@@ -1441,8 +1440,8 @@
       <div style="position:relative;margin-bottom:10px;">
         <input id="convGlobalSearch" type="text" class="input" autocomplete="off"
           placeholder="Rechercher une conversation…" aria-label="Rechercher une conversation"
-          oninput="_globalMsgSearch(this.value)" style="width:100%;box-sizing:border-box;padding-right:48px;" />
-        <button type="button" id="convGlobalSearchClear" hidden onclick="_effacerRechercheMessages()" aria-label="Effacer la recherche"
+          style="width:100%;box-sizing:border-box;padding-right:48px;" />
+        <button type="button" id="convGlobalSearchClear" hidden aria-label="Effacer la recherche"
           style="position:absolute;right:0;top:50%;transform:translateY(-50%);width:44px;height:44px;border:0;background:none;color:var(--muted);font-size:18px;cursor:pointer;">✕</button>
       </div>
       <div id="archivedToggleRow" style="margin-bottom:8px;"></div>
@@ -1493,13 +1492,13 @@
     <!-- FIL-C25 : le bandeau ne recouvre plus la barre du haut — il se pose au-dessus de la barre d'onglets ; croix nommée, 44 px. -->
     <div id="offlineBanner" class="bandeau-hors-ligne" role="status" style="display:none;">
       <span>Mode hors-ligne — contenu en cache</span>
-      <button type="button" aria-label="Fermer le bandeau hors ligne" onclick="document.getElementById('offlineBanner').style.display='none'">×</button>
+      <button type="button" id="offlineBannerFermerBtn" aria-label="Fermer le bandeau hors ligne">×</button>
     </div>
 
     <!-- Post detail full-screen overlay -->
     <div id="postDetailPage" style="display:none;position:fixed;inset:0;z-index:200;background:var(--bg-deep);flex-direction:column;overflow-y:auto;-webkit-overflow-scrolling:touch;animation:fadeIn 200ms ease-out;">
       <div style="position:sticky;top:0;z-index:2;background:var(--bg-deep);border-bottom:1px solid var(--border);padding:calc(12px + env(safe-area-inset-top)) 16px 12px;display:flex;align-items:center;gap:10px;">
-        <button onclick="closePost()" aria-label="Fermer la publication" title="Fermer" style="background:none;border:none;font-size:22px;cursor:pointer;color:var(--text);line-height:1;padding:0;min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center;margin:-11px -13px;">←</button>
+        <button id="postDetailFermerBtn" aria-label="Fermer la publication" title="Fermer" style="background:none;border:none;font-size:22px;cursor:pointer;color:var(--text);line-height:1;padding:0;min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center;margin:-11px -13px;">←</button>
         <span style="font-size:15px;font-weight:800;">Publication</span>
       </div>
       <div id="postDetailContent" style="padding:16px 16px 100px;"></div>
@@ -1510,7 +1509,7 @@
       <!-- Hero -->
       <div class="event-detail-hero" id="eventDetailHero">
         <div id="eventDetailCover"></div>
-        <button class="event-detail-back" onclick="closeEventDetail()">← Retour</button>
+        <button class="event-detail-back" id="eventDetailRetourBtn">← Retour</button>
         <button class="event-detail-back" id="eventDetailShareBtn" style="left:auto;right:12px;" aria-label="Partager">Partager</button>
         <div class="event-detail-hero-title" id="eventDetailHeroTitle"></div>
       </div>
@@ -1618,8 +1617,8 @@
       <div class="tour-actions">
         <div class="tour-dots" id="tourDots"></div>
         <div style="display:flex;gap:6px;">
-          <button class="btn ghost small tour-btn" onclick="endTour()">Quitter</button>
-          <button class="btn primary small tour-btn" id="tourNextBtn" onclick="tourNext()">Suivant →</button>
+          <button class="btn ghost small tour-btn" id="tourQuitterBtn">Quitter</button>
+          <button class="btn primary small tour-btn" id="tourNextBtn">Suivant →</button>
         </div>
       </div>
     </div>
@@ -1632,7 +1631,7 @@
     <!-- Settings panel (glisse par-dessus) -->
     <div id="convSettingsPanel" role="dialog" aria-label="Paramètres de la conversation">
       <div class="conv-fp-head" style="gap:10px;">
-        <button class="conv-fp-back" onclick="closeConvSettings()" aria-label="Retour">
+        <button class="conv-fp-back" id="convSettingsRetourBtn" aria-label="Retour">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M12 5l-7 7 7 7"/></svg>
         </button>
         <div id="convSettingsTitre" style="font-weight:800;font-size:16px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">Paramètres</div>
@@ -1643,7 +1642,7 @@
     <!-- Galerie pièces jointes (glisse par-dessus) -->
     <div id="convFilesPanel">
       <div class="conv-fp-head" style="gap:10px;">
-        <button class="conv-fp-back" onclick="closeConvFiles()" aria-label="Retour">
+        <button class="conv-fp-back" id="convFilesRetourBtn" aria-label="Retour">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M12 5l-7 7 7 7"/></svg>
         </button>
         <div style="font-weight:800;font-size:16px;color:var(--text);">Pièces jointes</div>
@@ -1667,8 +1666,8 @@
 
       <!-- Barre de saisie principale -->
       <div class="conv-toolbar" style="position:relative;">
-        <button class="conv-tool-btn" id="btnAttach" onclick="toggleAttachMenu()" title="Pièce jointe" aria-label="Pièce jointe"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
-        <button class="conv-tool-btn" id="btnEmoji" onclick="toggleEmojiPanel()" title="Emoji / GIF" aria-label="Emoji ou GIF"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.8 14.2a4 4 0 0 0 6.4 0"/><path d="M9.4 9.6h.01M14.6 9.6h.01"/></svg></button>
+        <button class="conv-tool-btn" id="btnAttach" title="Pièce jointe" aria-label="Pièce jointe"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+        <button class="conv-tool-btn" id="btnEmoji" title="Emoji / GIF" aria-label="Emoji ou GIF"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.8 14.2a4 4 0 0 0 6.4 0"/><path d="M9.4 9.6h.01M14.6 9.6h.01"/></svg></button>
 
         <!-- Menu pièces jointes (DÉPLACÉ DANS TOOLBAR) -->
         <div id="convAttachMenu">

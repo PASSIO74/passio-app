@@ -2516,4 +2516,37 @@ function _meSetupVideoPreviewControls(video) {
   lier("reelsNextBtn", function () { nextReel(); });
   lier("reelsQuitterPauseBtn", function () { closeReels(); });
   lier("reelsReprendreBtn", function () { resumeReels(); });
+
+  // Navigation et accueil
+  lier("landingCreerCompteBtn", function () { exitLandingAsAuth('signup'); });
+  lier("landingConnexionBtn", function () { exitLandingAsAuth('signin'); });
+  lier("storyViewerFermerBtn", function () { closeStoryViewer(); });
+
+  // Profil : passions et onglets (le bouton reste le second argument)
+  lier("fermerPassionManager", function () { closePassionManager(); });
+  lier("aidePassionManager", function () { openPassionsAide(); });
+  lier("profileTabPosts", function (e) { switchProfileTab('posts', e.currentTarget); });
+  lier("profileTabPhotos", function (e) { switchProfileTab('photos', e.currentTarget); });
+  lier("profileTabVideos", function (e) { switchProfileTab('videos', e.currentTarget); });
+  lier("profileTabBobines", function (e) { switchProfileTab('bobines', e.currentTarget); });
+  lier("profileTabAudio", function (e) { switchProfileTab('audio', e.currentTarget); });
+
+  // Studio
+  lier("postPassion", function () { onStudioPassionChange(); }, "change");
+  lier("studioPassionBtn", function () { ouvrirRecherchePassionStudio(); });
+
+  // Messages
+  lier("convGlobalSearch", function (e) { _globalMsgSearch(e.currentTarget.value); }, "input");
+  lier("convGlobalSearchClear", function () { _effacerRechercheMessages(); });
+
+  // Panneaux
+  lier("offlineBannerFermerBtn", function () { document.getElementById('offlineBanner').style.display = 'none'; });
+  lier("postDetailFermerBtn", function () { closePost(); });
+  lier("eventDetailRetourBtn", function () { closeEventDetail(); });
+  lier("tourQuitterBtn", function () { endTour(); });
+  lier("tourNextBtn", function () { tourNext(); });
+  lier("convSettingsRetourBtn", function () { closeConvSettings(); });
+  lier("convFilesRetourBtn", function () { closeConvFiles(); });
+  lier("btnAttach", function () { toggleAttachMenu(); });
+  lier("btnEmoji", function () { toggleEmojiPanel(); });
 })();

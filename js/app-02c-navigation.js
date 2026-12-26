@@ -928,6 +928,18 @@ function allerA(cible) {
   return !!el;
 }
 
+// Les liens d’évitement sont utilisables dès le chargement de la navigation.
+(function () {
+  function lierLien(id, cible) {
+    const bouton = document.getElementById(id);
+    if (!bouton || bouton.dataset.commandeFixe === "1") return;
+    bouton.dataset.commandeFixe = "1";
+    bouton.addEventListener("click", () => allerA(cible));
+  }
+  lierLien("lienEvitementNavigation", "navigation");
+  lierLien("lienEvitementContenu", "contenu");
+})();
+
 function fermerParametres() {
   var panel = document.getElementById("devPanel");
   if (panel && panel.classList.contains("active")) toggleDevPanel();

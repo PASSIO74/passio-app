@@ -22,7 +22,7 @@ const SCREENS = ["feed", "profiles", "studio", "explore", "irl", "messages", "cd
   // Entrer dans l'app sans créer de compte (mode local seed)
   try {
     await page.evaluate(() => {
-      const btn = document.querySelector('[onclick*="exitLandingAsAuth"]');
+      const btn = document.getElementById("landingCreerCompteBtn");
       if (btn) btn.click();
     });
     await page.waitForTimeout(800);
