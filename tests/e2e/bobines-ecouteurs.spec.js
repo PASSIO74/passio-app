@@ -109,6 +109,31 @@ test("Bobines sans attribut de script, de Répondre aux actions de la discussion
   await verifierLecteur(lecteur);
 });
 
+test("Espace sur la vidéo ou son auteur n'avance pas aussi le lecteur", async ({ page }) => {
+  await page.evaluate(() => {
+    const video = { type: "video", isReel: true, authorId: "u_club", passion: "cuisine", video: "https://example.invalid/a.mp4" };
+    window.buildReels = () => [
+      { ...video, id: "avec", overlays: [{ type: "sondage", q: "Sortie ?", a: "Oui", b: "Non", x: 0.5, y: 0.4, scale: 1 }] },
+      { ...video, id: "sans" },
+    ];
+    window.__gestes = [];
+    window.basculerLectureBobine = zone => window.__gestes.push(zone.closest(".reel-item").dataset.postId);
+    window.nextReel = () => window.__gestes.push("suivante");
+    window._openReelAuthor = id => window.__gestes.push(id);
+    openReels();
+  });
+  const item = page.locator('#reelsList [data-post-id="avec"]');
+  const zone = item.locator(".reel-media-container");
+  await expect(zone.locator(".st-sd-opt")).toHaveCount(2);
+  await zone.press("Space");
+  await item.locator(".reel-author").press("Space");
+  await zone.press("Enter");
+  expect(await page.evaluate(() => window.__gestes)).toEqual(["avec", "u_club", "avec"]);
+  await expect(zone).not.toHaveAttribute("role", "button");
+  await expect(page.locator('#reelsList [data-post-id="sans"] .reel-media-container')).toHaveAttribute("role", "button");
+  await verifierLecteur(page.locator("#reelsViewer"));
+});
+
 test("les erreurs non propagées déclenchent un seul repli et respectent la fermeture", async ({ page }) => {
   const resultat = await page.evaluate(() => {
     const uuid = "11111111-2222-4333-8444-555555555555";

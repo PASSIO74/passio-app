@@ -3566,7 +3566,7 @@ function renderReelHTML(post, idx) {
   const filtreBobine = (typeof storyFiltreClasse === "function") ? storyFiltreClasse(post.overlays) : "";
   return `
     <div class="reel-item" data-reel-idx="${idx}" data-post-id="${escapeHtml(post.id)}">
-      <div class="reel-media-container${filtreBobine ? " " + filtreBobine : ""}"${post.type === "video" ? ' tabindex="0" role="button" aria-label="Lecture ou pause"' : ""}>
+      <div class="reel-media-container${filtreBobine ? " " + filtreBobine : ""}"${post.type === "video" ? ' tabindex="0" data-clavier="1" aria-label="Lecture ou pause"' : ""}>
         ${reelMediaHTML(post, idx > 0)}
         ${(Array.isArray(post.overlays) && post.overlays.length && typeof _storyOverlaysHtml === "function") ? `<div class="reel-overlays-layer">${_storyOverlaysHtml(post.overlays, { bobine: true })}</div>` : ""}
       </div>
@@ -3639,7 +3639,7 @@ function brancherCommandesBobines(liste) {
   liste.querySelectorAll(".reel-item").forEach(item => {
     const id = item.dataset.postId;
     const auteur = item.querySelector(".reel-author");
-    if (!auteur.querySelector("button")) auteur.setAttribute("role", "button");
+    auteur.setAttribute("role", auteur.querySelector("button") ? "group" : "button");
     auteur.addEventListener("click", e => {
       e.preventDefault();
       _openReelAuthor(auteur.dataset.bobineAuteur);
@@ -3655,6 +3655,8 @@ function brancherCommandesBobines(liste) {
     const video = item.querySelector("video.reel-media");
     if (!video) return;
     const zone = item.querySelector(".reel-media-container");
+    // Un sondage ou une mention peut déjà porter ses propres commandes.
+    zone.setAttribute("role", zone.querySelector('button,a[href],[role="button"]') ? "group" : "button");
     zone.addEventListener("click", e => basculerLectureBobine(zone, e));
     video.addEventListener("error", () => {
       if (video.dataset.bobineSecours) reelVideoFallback(video, video.dataset.bobineSecours);
