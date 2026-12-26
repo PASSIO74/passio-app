@@ -2069,10 +2069,14 @@ function renderPassionGrid() {
   }
 
   const depart = v2 ? selectedPassions[0] : null;
+  // Commandes sans script en attribut (CSP, 2026-12-26) : chaque tuile reçoit
+  // plus bas un écouteur fixe qui porte l'identifiant EN MÉMOIRE (`visibles[i]`),
+  // jamais relu du DOM. `role`/`tabindex` posés par le gabarit : la règle
+  // DEV-02 ne les déduit plus d'un `onclick`, et le délégué clavier commun
+  // (Entrée/Espace → `click()`) suffit — pas de second écouteur clavier ici.
   const tiles = visibles.map(p => `
     <div class="passion-tile ${selectedPassions.includes(p.id) ? "selected" : ""} ${p.custom ? "passion-custom" : ""}"
-         data-passion="${escapeHtml(p.id)}"
-         onclick="togglePassion('${escapeJsArg(p.id)}')">
+         data-passion="${escapeHtml(p.id)}" role="button" tabindex="0">
       <div class="passion-tile-emoji">${p.emoji}</div>
       <div class="passion-tile-label">${escapeHtml(p.label)}</div>
       ${p.custom ? '<div class="passion-custom-badge">custom</div>' : ''}
@@ -2082,7 +2086,7 @@ function renderPassionGrid() {
   // ⛔ Tuile masquée tant que `passionsPersoSuspendues()` : voir la note de
   // `openCreateCustomPassion`. Le garde du point de convergence reste en place.
   const createTile = passionsPersoSuspendues() ? "" : `
-    <div class="passion-tile passion-tile-create" onclick="openCreateCustomPassion()">
+    <div class="passion-tile passion-tile-create" role="button" tabindex="0">
       <div class="passion-tile-emoji">＋</div>
       <div class="passion-tile-label">Créer la mienne</div>
     </div>
@@ -2091,7 +2095,26 @@ function renderPassionGrid() {
   // porte qui refuse au tap est un cul-de-sac. Le garde d'`openCreateCustomPassion`
   // reste en place — il couvre tout appelant que ce masquage oublierait.
   const _peutCreer = !(typeof passionsPersoSuspendues === "function" && passionsPersoSuspendues());
-  grid.innerHTML = tiles + ((filtre || !_peutCreer) ? "" : createTile);
+  const _avecCreation = !(filtre || !_peutCreer) && !!createTile;
+  grid.innerHTML = tiles + (_avecCreation ? createTile : "");
+
+  // Liaison locale aux SEULS enfants directs que ce gabarit vient de peindre,
+  // dans l'ordre de `visibles`. Une tuile dont la position ne correspond pas
+  // à l'identifiant attendu n'est pas reliée (contenu imprévu : on ne devine
+  // pas). `innerHTML` a remplacé les nœuds précédents : aucun écouteur doublé.
+  const _enfants = grid.querySelectorAll(":scope > .passion-tile");
+  visibles.forEach(function (p, i) {
+    const el = _enfants[i];
+    if (!el || el.classList.contains("passion-tile-create") || el.getAttribute("data-passion") !== String(p.id)) return;
+    const id = p.id;
+    el.addEventListener("click", function () { togglePassion(id); });
+  });
+  if (_avecCreation) {
+    const tuileCreer = _enfants[visibles.length];
+    if (tuileCreer && tuileCreer.classList.contains("passion-tile-create")) {
+      tuileCreer.addEventListener("click", function () { openCreateCustomPassion(); });
+    }
+  }
 
   renderOnbStarter();
 }
@@ -2115,7 +2138,6 @@ function renderOnbStarter() {
     const p = passionById(id);
     const actif = id === depart;
     return '<button type="button" class="onb-starter-chip" data-passion-depart="' + escapeHtml(id) + '"'
-      + ' onclick="setStarterPassion(\'' + escapeJsArg(id) + '\')"'
       + ' aria-pressed="' + (actif ? "true" : "false") + '"'
       + ' style="display:inline-flex;align-items:center;gap:5px;padding:7px 11px;border-radius:999px;font-size:12px;'
       + 'cursor:pointer;min-height:34px;border:1.5px solid ' + (actif ? "var(--accent)" : "var(--border)") + ';'
@@ -2132,6 +2154,18 @@ function renderOnbStarter() {
     +   'Tu pourras ajouter d\'autres passions ensuite. Les autres passions choisies '
     +   'alimentent ton Fil sans que tu aies à les créer.'
     + '</div>';
+  // Écouteurs fixes (CSP, 2026-12-26) : l'identifiant vient de l'instantané
+  // `ids`, pris au rendu, jamais du DOM. Seules les puces de la rangée que ce
+  // gabarit vient de peindre sont visées, dans leur ordre. Bouton natif :
+  // Entrée/Espace déclenchent déjà `click`.
+  const ids = selectedPassions.slice();
+  const rangee = hote.children[1];
+  const chips = rangee ? rangee.querySelectorAll(":scope > button.onb-starter-chip") : [];
+  ids.forEach(function (id, i) {
+    const b = chips[i];
+    if (!b || b.getAttribute("data-passion-depart") !== String(id)) return;
+    b.addEventListener("click", function () { setStarterPassion(id); });
+  });
   hote.style.display = "block";
 }
 
@@ -2188,8 +2222,15 @@ function openCreateCustomPassion() {
         Tes passions déjà créées ne sont pas touchées : elles restent sur ton profil.\
         Choisis une passion du catalogue pour publier dès maintenant.\
       </div>\
-      <button class="btn primary block" onclick="closeModal()">J\'ai compris</button>\
+      <button type="button" class="btn primary block" data-passion-suspendue-ok="1">J\'ai compris</button>\
     ');
+    // Écouteur fixe (CSP, 2026-12-26) sur le DERNIER enfant du contenu : le
+    // bouton que ce gabarit statique vient d'injecter.
+    const contenuSusp = document.getElementById("modalContent");
+    const okSusp = contenuSusp ? contenuSusp.lastElementChild : null;
+    if (okSusp && okSusp.getAttribute("data-passion-suspendue-ok") === "1") {
+      okSusp.addEventListener("click", function () { closeModal(); });
+    }
     return;
   }
 
@@ -2242,8 +2283,8 @@ function openCreateCustomPassion() {
     <label class="field">
       <span>Es-tu créateur/influenceur dans ce domaine ?</span>
       <div style="display:flex;gap:8px;margin-top:4px;">
-        <button class="pill" id="creatorYes" onclick="document.getElementById('creatorYes').classList.add('active');document.getElementById('creatorNo').classList.remove('active');">Oui</button>
-        <button class="pill" id="creatorNo" onclick="document.getElementById('creatorNo').classList.add('active');document.getElementById('creatorYes').classList.remove('active');">Non</button>
+        <button class="pill" id="creatorYes">Oui</button>
+        <button class="pill" id="creatorNo">Non</button>
       </div>
     </label>
 
@@ -2256,7 +2297,7 @@ function openCreateCustomPassion() {
       <span class="field-label">Choisis un symbole</span>
       <div class="emoji-palette" id="customEmojiPalette">
         ${palette.map((opt, i) => `
-          <button type="button" class="emoji-chip ${i === 0 ? 'selected' : ''}" data-emoji="${escapeHtml(opt.emoji)}" data-color="${escapeHtml(opt.color)}" onclick="selectCustomEmoji('${escapeJsArg(opt.emoji)}','${escapeJsArg(opt.color)}')">${opt.emoji}</button>
+          <button type="button" class="emoji-chip ${i === 0 ? 'selected' : ''}" data-emoji="${escapeHtml(opt.emoji)}" data-color="${escapeHtml(opt.color)}">${opt.emoji}</button>
         `).join("")}
       </div>
     </div>
@@ -2281,8 +2322,33 @@ function openCreateCustomPassion() {
       </div>
     </div>
 
-    <button class="btn primary block" onclick="submitPassionRequest()">Envoyer ma demande</button>
+    <button class="btn primary block" data-passion-demande-envoyer="1">Envoyer ma demande</button>
   `);
+  // Écouteurs fixes (CSP, 2026-12-26). La liste `pendingHTML` (demandes
+  // locales) précède le gabarit : on ne relie que des nœuds de la partie FIXE,
+  // repérés par leur position (dernière occurrence, dernier enfant), et les
+  // arguments viennent de `palette`, jamais du DOM.
+  (function () {
+    const contenu = document.getElementById("modalContent");
+    if (!contenu) return;
+    const dernier = function (sel) { const l = contenu.querySelectorAll(sel); return l.length ? l[l.length - 1] : null; };
+    const oui = dernier("#creatorYes"), non = dernier("#creatorNo");
+    if (oui && non) {
+      oui.addEventListener("click", function () { oui.classList.add("active"); non.classList.remove("active"); });
+      non.addEventListener("click", function () { non.classList.add("active"); oui.classList.remove("active"); });
+    }
+    const pal = dernier("#customEmojiPalette");
+    const puces = pal ? pal.querySelectorAll(":scope > button.emoji-chip") : [];
+    palette.forEach(function (opt, i) {
+      const b = puces[i];
+      if (!b || b.getAttribute("data-emoji") !== opt.emoji) return;
+      b.addEventListener("click", function () { selectCustomEmoji(opt.emoji, opt.color); });
+    });
+    const envoyer = contenu.lastElementChild;
+    if (envoyer && envoyer.getAttribute("data-passion-demande-envoyer") === "1") {
+      envoyer.addEventListener("click", function () { submitPassionRequest(); });
+    }
+  })();
   setTimeout(() => {
     const input = document.getElementById("customPassionName");
     if (input) {
