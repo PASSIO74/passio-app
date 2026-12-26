@@ -171,15 +171,32 @@ test.describe("Paramètres → Compte", () => {
     await expect(page.locator("#settingsAuthSwitch")).toHaveText("Se connecter avec un autre compte");
     await expect(page.locator("#settingsLogout")).toBeVisible();
 
+    // Espion LOCAL sur doLogout, posé AVANT le geste : il note ses arguments et
+    // l'état de la fenêtre au moment de l'appel, et ne déconnecte JAMAIS.
+    await page.evaluate(() => {
+      window.__appelsDoLogout = [];
+      window.doLogout = function () {
+        const ouverte = document.getElementById("modalBackdrop").classList.contains("active");
+        window.__appelsDoLogout.push({ args: Array.from(arguments), fenetreOuverte: ouverte });
+      };
+    });
+
     await page.locator("#settingsAuthSwitch").click();
     await page.waitForTimeout(400);
     // Changer de compte déconnecte : on l'annonce avant de le faire.
     await expect(page.locator("#modalBackdrop.active .modal-title")).toContainText("Se connecter avec un autre compte");
-    expect(await page.evaluate(() => {
-      const b = Array.from(document.querySelectorAll("#modalContent .btn"))
-        .map((x) => x.getAttribute("onclick") || "").join(" ");
-      return /doLogout\(\s*'signin'\s*\)/.test(b);
-    })).toBe(true);
+    // L'ouverture seule ne déconnecte pas.
+    expect(await page.evaluate(() => window.__appelsDoLogout)).toEqual([]);
+    // Le vrai « Continuer » de la fenêtre active, sans script en attribut
+    // (`script-src-attr 'none'`) : c'est le GESTE qui doit déconnecter.
+    const continuer = page.locator("#modalBackdrop.active").getByRole("button", { name: "Continuer", exact: true });
+    await expect(continuer).toHaveCount(1);
+    expect(await continuer.evaluate((b) => b.hasAttribute("onclick"))).toBe(false);
+    await continuer.click();
+    // Un seul appel, avec l'unique argument « signin », fenêtre déjà fermée.
+    expect(await page.evaluate(() => window.__appelsDoLogout)).toEqual([
+      { args: ["signin"], fenetreOuverte: false },
+    ]);
   });
 });
 
