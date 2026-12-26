@@ -2595,6 +2595,41 @@ var passioMediaProteges = (function () {
     });
     if (typeof navigator !== "undefined" && navigator.serviceWorker && navigator.serviceWorker.controller) navigator.serviceWorker.controller.postMessage({ type: "PASSIO_PRIVATE_MEDIA_INVALIDATE", epoch: epoch });
   }
+  function retenirDom(){return typeof document==="undefined"?[]:Array.from(document.querySelectorAll("[data-pmp-epoch]")).map(function(el){return {element:el,refs:Object.assign({},el._pmpReferences||{})};});}
+  // DÉSABONNEMENT CONFIRMÉ (2026-12-26). Le retrait d'un abonnement refusait bien la
+  // lecture SUIVANTE, mais l'image déjà décodée restait affichée au même compte faute
+  // d'invalidation. Même cycle que la relève du relais : époque de LECTURE seulement
+  // (écritures en cours, identité, préférences intactes), lectures en vol annulées,
+  // Blobs révoqués, caches purgés, puis chaque visuel repart par une lecture NEUVE —
+  // droits relus par le courtier. N'agit que pour le compte capturé AVANT l'écriture
+  // (`capture()`), toujours courant, hors de toute transition d'identité : une réponse
+  // tardive ne touche jamais un autre compte.
+  function relireAutorisations(c) {
+    var auteur = compte();
+    if (!c || !auteur || c.uid !== auteur || c.epoch !== epochIdentite || bloque || (attendu !== undefined && attendu !== auteur)) return false;
+    var enAttenteRelais = !!(repriseTransport && repriseTransport.uid === auteur);
+    var reprise = enAttenteRelais ? repriseTransport.noeuds : retenirDom(), copies = [];
+    images.forEach(function (e) { copies.push(e.url); }); if (media && media.entry) copies.push(media.entry.url);
+    invalider(auteur, true);
+    if (typeof document !== "undefined") {
+      // Une copie hors `cibles` (visionneuse plein écran) : décodée, elle survit à la révocation.
+      document.querySelectorAll("img, a, video, source").forEach(function (el) {
+        ["src", "href", "poster"].forEach(function (a) {
+          if (copies.indexOf(el.getAttribute(a)) === -1) return;
+          var visionneuse = el.closest && el.closest("#fullImgViewer"); if (visionneuse) visionneuse.remove(); else el.removeAttribute(a);
+        });
+      });
+    }
+    reprise.forEach(function (r) { var el = r.element; if (!el.isConnected) return;
+      if (el.tagName === "IMG" && local(r.refs.src || "")) el.setAttribute("data-pmp-src", r.refs.src);
+      else if ((el.tagName === "VIDEO" || el.tagName === "AUDIO") && local(r.refs.video || r.refs.src || "")) el.setAttribute("data-video-public-src", r.refs.video || r.refs.src);
+      if (local(r.refs.poster || "")) el.setAttribute("data-pmp-poster", r.refs.poster);
+    });
+    // Une relève du relais encore attendue garde ses nœuds pour `controllerchange`.
+    if (enAttenteRelais) repriseTransport = { uid: auteur, noeuds: reprise };
+    if (installe && typeof document !== "undefined") monter(document);
+    return true;
+  }
   // Un renouvellement ou une reconnexion au même compte rend caduc un ancien refus.
   // Le SDK embarqué (2.116.0) peut encore rendre le même jeton pendant ses
   // 90 s de renouvellement anticipé. Cette lecture ne dément pas un refus.
@@ -3196,7 +3231,6 @@ var passioMediaProteges = (function () {
     window.addEventListener("passio:medias-proteges",function(event){if(event.detail&&event.detail.actif===false){invalider(compte());cpVider();}});
     // Cache des photos publiques coupé : rien ne reste sur l'appareil.
     try{if(!cpVoulu()){if(typeof indexedDB!=="undefined")indexedDB.deleteDatabase(CP_DB);}else{cpOuvrir();setTimeout(cpBalayer,5000);}}catch(_){}
-    function retenirDom(){return Array.from(document.querySelectorAll("[data-pmp-epoch]")).map(function(el){return {element:el,refs:Object.assign({},el._pmpReferences||{})};});}
     function observerRelais(){
       if(!navigator.serviceWorker)return;
       navigator.serviceWorker.getRegistration().then(function(reg){
@@ -3256,7 +3290,7 @@ var passioMediaProteges = (function () {
     new MutationObserver(function (records) { records.forEach(function (r) { if(r.type==="attributes")monter(r.target);else{if(observateurImages)r.removedNodes.forEach(function(n){if(!n.querySelectorAll)return;if(n.matches&&n.matches("img,video")){observateurImages.unobserve(n);enAttente.delete(n);}n.querySelectorAll("img,video").forEach(function(el){observateurImages.unobserve(el);enAttente.delete(el);});});r.addedNodes.forEach(monter);} }); }).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:["src","poster","data-video-public-src","data-pmp-src","data-pmp-poster"]});
     monter(document);
   }
-  return { parser:parser, local:local, route:route, contextualiser:contextualiser, invalider:invalider, authChanged:authChanged, session:session,
+  return { parser:parser, local:local, route:route, contextualiser:contextualiser, invalider:invalider, relireAutorisations:relireAutorisations, authChanged:authChanged, session:session,
     charger:charger, jouer:jouer, arreterLecture:arreterLecture, pret:pret, installer:installer,avecSession:avecSession,capacites:capacites,
     capture:function(){return {uid:compte(),epoch:epochIdentite};},courant:function(c){return !!c&&c.uid===compte()&&c.epoch===epochIdentite;},
     surInvalidation:function(f){if(typeof f==="function")invalidations.push(f);},

@@ -129,6 +129,10 @@ async function supaUnfollowUser(targetId) {
   if (typeof _compteAuthReel === "function" && !_compteAuthReel()) return { ok: true, local: true };
   var _cid = null;
   try { if (window.tel && tel.flowStart) _cid = tel.flowStart("unfollow_user", { target: targetId }); } catch (e) {}
+  // Compte et époque d'identité capturés AVANT l'écriture : une réponse tardive,
+  // arrivée sous un autre compte ou après une reconnexion, n'invalide rien.
+  var _lectures = null;
+  try { if (typeof passioMediaProteges !== "undefined" && passioMediaProteges && passioMediaProteges.capture) _lectures = passioMediaProteges.capture(); } catch (e) {}
   try {
     const res = await supa.from("follows").delete().eq("follower_id", MY_UID).eq("following_id", targetId).select("following_id");
     let ok = !!(!res || !res.error);
@@ -143,6 +147,14 @@ async function supaUnfollowUser(targetId) {
       } catch (e) { ok = false; }
     }
     try { window.tel && tel.settle(_cid, "saved", ok, res && res.error); } catch (e) {}
+    // DÉSABONNEMENT CONFIRMÉ (2026-12-26) : une photo protégée déjà décodée restait
+    // affichée. Les lectures privées repartent par une autorisation NEUVE (même cycle
+    // que la relève du relais : ni écriture annulée, ni déconnexion). Jamais sur un
+    // échec, ni en mode local (retour plus haut) ; le verdict rendu ne change pas.
+    if (ok && _lectures) {
+      try { passioMediaProteges.relireAutorisations(_lectures); }
+      catch (e) { try { if (typeof diagLog === "function") diagLog("medias_relecture", "echec"); } catch (_) {} }
+    }
     // ⚠️ LE VERDICT REMONTE (2026-09-22). Cette fonction avalait `{ error }` et
     // ne rendait RIEN : un DELETE refusé (RLS, réseau) laissait l'écran annoncer
     // « Demande annulée » pendant que la demande vivait encore côté serveur —
