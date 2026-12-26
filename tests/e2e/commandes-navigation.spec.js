@@ -85,3 +85,23 @@ test("les 26 commandes de navigation sans attribut appellent une seule fois la b
   }, COMMANDES);
   expect(erreurs).toEqual([]);
 });
+
+test("la langue reste disponible au clavier avant le chargement des lots applicatifs", async ({ page }) => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const fichier = nom => fs.readFileSync(path.resolve(__dirname, "../..", nom), "utf8");
+  const bouton = fichier("index.html").match(/<button[^>]+id="landingLangueBtn"[^>]*>.*?<\/button>/);
+  expect(bouton).toBeTruthy();
+  await page.route("**/accueil-langue", route => route.fulfill({
+    contentType: "text/html; charset=utf-8",
+    headers: { "Content-Security-Policy": "script-src-attr 'none'" },
+    body: '<!doctype html><html lang="fr"><head><script src="/js/i18n.js"></script></head><body>' + bouton[0] + '</body></html>'
+  }));
+  await page.route("**/js/i18n.js", route => route.fulfill({
+    contentType: "text/javascript; charset=utf-8", body: fichier("js/i18n.js")
+  }));
+  await page.goto("/accueil-langue");
+  await page.locator("#landingLangueBtn").press("Enter");
+  await expect(page.locator(".langue-feuille-fond")).toHaveCount(1);
+  await expect(page.locator(".langue-feuille")).toBeVisible();
+});

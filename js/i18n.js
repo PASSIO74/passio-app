@@ -321,6 +321,12 @@
   }
   // Les boutons « 🌐 » portent le nom de la langue courante, dans cette langue.
   function peindreBoutons() {
+    // Ce bouton doit fonctionner même si les lots applicatifs attendent encore.
+    var bouton = document.getElementById("landingLangueBtn");
+    if (bouton && bouton.dataset.commandeFixe !== "1") {
+      bouton.dataset.commandeFixe = "1";
+      bouton.addEventListener("click", function () { window.ouvrirChoixLangue(); });
+    }
     var bs = document.querySelectorAll("[data-langue-courante]");
     for (var i = 0; i < bs.length; i++) bs[i].textContent = nomLangue(langue);
     var ms = document.querySelectorAll("[data-langue-mot]");

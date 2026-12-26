@@ -2518,9 +2518,6 @@ function _meSetupVideoPreviewControls(video) {
   lier("reelsReprendreBtn", function () { resumeReels(); });
 
   // Navigation et accueil
-  lier("lienEvitementNavigation", function () { allerA('navigation'); });
-  lier("lienEvitementContenu", function () { allerA('contenu'); });
-  lier("landingLangueBtn", function () { ouvrirChoixLangue(); });
   lier("landingCreerCompteBtn", function () { exitLandingAsAuth('signup'); });
   lier("landingConnexionBtn", function () { exitLandingAsAuth('signin'); });
   lier("storyViewerFermerBtn", function () { closeStoryViewer(); });
