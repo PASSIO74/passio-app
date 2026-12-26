@@ -1240,6 +1240,9 @@ document.addEventListener("keydown", (e) => {
   if (cible && (cible.tagName === "INPUT" || cible.tagName === "TEXTAREA" || cible.isContentEditable)) return;
   if (document.querySelector("#reelCommentsPanel.open, .cmt-sheet-ov, #modalBackdrop.active, #feuilleConfirmation")) return;
   if (e.key === "Escape") { closeReels(); return; }
+  // La zone vidéo, l’auteur et leurs boutons traitent déjà Espace. Les
+  // autres raccourcis du lecteur, dont les flèches, restent disponibles.
+  if (e.key === " " && cible?.closest?.("#reelsList .reel-media-container, #reelsList .reel-author")) return;
   if (e.key === "ArrowDown" || e.key === "PageDown" || e.key === " ") {
     e.preventDefault();
     nextReel();

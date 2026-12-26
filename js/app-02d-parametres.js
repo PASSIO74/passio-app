@@ -199,8 +199,9 @@ function videoPubliqueAutoplay() {
   return prefs.autoplay && !prefs.dataEco && !document.hidden && !reduit;
 }
 
-function boutonVideoPubliqueHTML() {
-  return '<button type="button" data-video-public-play onclick="lireVideoPubliqueBouton(this,event)" aria-label="Lire la vidéo" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:4;min-width:48px;min-height:48px;border:1px solid #fff8;border-radius:999px;padding:12px 18px;background:#111c;color:#fff;cursor:pointer;">▶ Lire</button>';
+function boutonVideoPubliqueHTML(options) {
+  const action = options?.ecouteur ? "" : ' onclick="lireVideoPubliqueBouton(this,event)"';
+  return '<button type="button" data-video-public-play' + action + ' aria-label="Lire la vidéo" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:4;min-width:48px;min-height:48px;border:1px solid #fff8;border-radius:999px;padding:12px 18px;background:#111c;color:#fff;cursor:pointer;">▶ Lire</button>';
 }
 
 function videoPubliqueBouton(video, visible) {
