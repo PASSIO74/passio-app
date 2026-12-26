@@ -14,6 +14,7 @@ import { seuilEchelle, pivotEchelle } from "./echelle.js";
 import { ligneReception } from "./reception.js";
 import { profilVisite } from "./profil-visite.js";
 export { resumerDetailOuverture } from "./detail-ouverture.js";
+export { aalDuJeton } from "./niveau-authentification.js";
 
 /** Le compte de l'éditeur (même adresse que PASSIO_EDITEUR.email, js/legal-textes.js). */
 export const COMPTE_PILOTE = "passioadmin@gmail.com";
@@ -34,19 +35,6 @@ export function autorise(user, extra = "") {
 /** Une PR ne se fusionne d'ici que si elle vient de CE dépôt, ouverte et hors brouillon. */
 export function fusionAutorisee(pr, depot) {
   return !!pr && pr.state === "open" && !pr.draft && !!(pr.head && pr.head.repo && pr.head.repo.full_name === depot) && !!pr.head.sha;
-}
-
-/**
- * Le niveau d'authentification porté par un jeton DÉJÀ VALIDÉ par `auth.getUser()`
- * (cette fonction ne vérifie aucune signature). Illisible = aucun niveau.
- */
-export function aalDuJeton(enTeteAuthorization) {
-  try {
-    const charge = String(enTeteAuthorization || "").split(".")[1] || "";
-    const texte = atob(charge.replace(/-/g, "+").replace(/_/g, "/"));
-    const aal = JSON.parse(texte).aal;
-    return typeof aal === "string" ? aal : null;
-  } catch (_e) { return null; }
 }
 
 /** Comparaison sans sortie anticipée : le temps ne dit pas combien de caractères sont justes. */

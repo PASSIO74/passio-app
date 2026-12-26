@@ -21,6 +21,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.118.0";
 import { autorise, egaliteConstante, passage, verifierSignature, sha256Hex, lireEvenements } from "../_shared/commercial.js";
 import { REVISION } from "../_shared/revision.js";
+import { aalDuJeton } from "../_shared/niveau-authentification.js";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -107,6 +108,8 @@ Deno.serve(async (req) => {
   const { data: userData, error: userErr } = await userClient.auth.getUser();
   if (userErr || !userData?.user) return json({ error: "Non authentifié" }, 401);
   if (!autorise(userData.user, env("PILOTAGE_EMAILS") || "")) return json({ error: "Réservé au compte de l'éditeur." }, 403);
+  // Même seuil que la fonction pilotage : le niveau ne se lit qu'après authentification.
+  if (env("PILOTAGE_EXIGER_AAL2") === "1" && aalDuJeton(authHeader) !== "aal2") return json({ error: "Second facteur requis." }, 403);
 
   if (action === "etat") {
     const { data, error } = await admin.rpc("commercial_etat", {});

@@ -944,3 +944,8 @@ test("⑧ npm run verif porte ce banc", () => {
   const pkg = JSON.parse(lire("package.json"));
   assert.match(pkg.scripts.verif, /node --test tests\/unit\/edge-functions-verrous\.test\.mjs/);
 });
+
+test("le niveau d'authentification ne couple pas les déploiements : niveau-authentification.js part avec commercial et pilotage, pilotage.js avec pilotage seul", () => {
+  assert.deepEqual([...AUDIT.emportes.get(S("niveau-authentification.js"))].sort(), ["commercial", "pilotage"]);
+  assert.deepEqual([...AUDIT.emportes.get(S("pilotage.js"))], ["pilotage"]);
+});

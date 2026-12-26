@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { chargerFonction } from "./lib/executer-fonction.mjs";
 import * as M_COMMERCIAL from "../../supabase/functions/_shared/commercial.js";
+import * as M_NIVEAU from "../../supabase/functions/_shared/niveau-authentification.js";
 
 const SOURCE = fs.readFileSync("supabase/functions/commercial/index.ts", "utf8");
 const URL_FN = "https://banc.supabase.co/functions/v1/commercial";
@@ -43,6 +44,7 @@ const MODULES = {
   },
   "../_shared/commercial.js": M_COMMERCIAL,
   "../_shared/revision.js": { REVISION: "revision-du-banc" },
+  "../_shared/niveau-authentification.js": M_NIVEAU,
 };
 
 let gestionnaire;
@@ -159,4 +161,75 @@ test("⑥ pilote : sans session 401, autre compte 403, éditeur → état et ré
   assert.deepEqual(banc.rpcs.at(-1).args.p, { envois_actifs: true, lien_linkedin: "https://www.linkedin.com/company/passio/" }, "un champ hors liste n'est jamais transmis");
   assert.equal((await appeler("", { corps: { action: "regler", lien_video: "javascript:alert(1)" } })).status, 400);
   assert.equal((await appeler("", { corps: { action: "inconnue" } })).status, 400);
+});
+
+// Second facteur : le même seuil que la fonction pilotage (PILOTAGE_EXIGER_AAL2), par le VRAI module partagé.
+// Identités fictives seulement ; le jeton a la forme d'un JWT, `aalDuJeton` lit le niveau dans sa charge.
+const jwt = (charge) => "e30." + Buffer.from(JSON.stringify(charge)).toString("base64url") + ".signature";
+const AAL1 = { Authorization: "Bearer " + jwt({ aal: "aal1" }) };
+const AAL2 = { Authorization: "Bearer " + jwt({ aal: "aal2" }) };
+const ARME = { PILOTAGE_EMAILS: EDITEUR.email, PILOTAGE_EXIGER_AAL2: "1" };
+
+test("⑦ second facteur armé : le module réel lit le niveau ; sans session 401, hors rôle 403 — avant toute lecture du niveau", async () => {
+  assert.equal(M_NIVEAU.aalDuJeton(AAL2.Authorization), "aal2", "prémisse : le module partagé réel lit aal2");
+  assert.equal(M_NIVEAU.aalDuJeton(AAL1.Authorization), "aal1", "prémisse : le module partagé réel lit aal1");
+  await remettre({ env: ARME });
+  const sans = await appeler("", { corps: { action: "etat" }, entetes: AAL2 });
+  assert.equal(sans.status, 401, "un jeton aal2 sans session valide reste refusé");
+  assert.equal(banc.rpcs.length, 0);
+  await remettre({ user: { id: "x", email: "quelquun@exemple.fr", email_confirmed_at: "2026-01-01" }, env: ARME });
+  const autre = await appeler("", { corps: { action: "regler", envois_actifs: true }, entetes: AAL2 });
+  assert.equal(autre.status, 403);
+  assert.equal(autre.corps.error, "Réservé au compte de l'éditeur.", "hors rôle : le refus de rôle, pas celui du niveau");
+  assert.equal(banc.rpcs.length, 0);
+});
+
+test("⑦bis second facteur armé : l'éditeur sans aal2 est refusé AVANT toute opération, sur les deux actions de pilote", async () => {
+  for (const entetes of [AAL1, {}, { Authorization: "Bearer illisible" }]) {
+    for (const corps of [{ action: "etat" }, { action: "regler", envois_actifs: true, arret_urgence: false }]) {
+      await remettre({ user: EDITEUR, env: ARME });
+      const r = await appeler("", { corps, entetes });
+      assert.equal(r.status, 403, `${corps.action} sans aal2`);
+      assert.equal(r.corps.error, "Second facteur requis.");
+      assert.deepEqual(banc.rpcs, [], `${corps.action} : aucune opération métier sans le niveau élevé`);
+    }
+  }
+});
+
+test("⑦ter second facteur armé : l'éditeur en aal2 lit l'état et règle comme avant", async () => {
+  await remettre({ user: EDITEUR, env: { ...ARME, COMMERCIAL_BREVO_API_KEY: "k" } });
+  const e = await appeler("", { corps: { action: "etat" }, entetes: AAL2 });
+  assert.equal(e.status, 200); assert.equal(e.corps.fournisseur, "brevo");
+  assert.deepEqual(noms(), ["commercial_etat"]);
+  const r = await appeler("", { corps: { action: "regler", envois_actifs: true, jeton_ingestion_sha256: "pirate" }, entetes: AAL2 });
+  assert.equal(r.status, 200);
+  assert.deepEqual(banc.rpcs.at(-1), { nom: "commercial_regler", args: { p: { envois_actifs: true } } });
+  assert.equal((await appeler("", { corps: { action: "inconnue" }, entetes: AAL2 })).status, 400);
+});
+
+test("⑦quater option absente ou différente de 1 : un jeton aal1 suffit toujours à l'éditeur", async () => {
+  for (const env of [{ PILOTAGE_EMAILS: EDITEUR.email }, { PILOTAGE_EMAILS: EDITEUR.email, PILOTAGE_EXIGER_AAL2: "0" }]) {
+    await remettre({ user: EDITEUR, env });
+    assert.equal((await appeler("", { corps: { action: "etat" }, entetes: AAL1 })).status, 200);
+    assert.equal((await appeler("", { corps: { action: "regler", envois_actifs: false }, entetes: AAL1 })).status, 200);
+  }
+});
+
+test("⑧ second facteur armé : les autres portes (OPTIONS, passage, ingestion, désinscription, webhook) ne le demandent pas", async () => {
+  await remettre({ env: ARME });
+  assert.equal((await appeler("", { methode: "OPTIONS" })).status, 200);
+  assert.equal((await appeler("", { methode: "GET" })).status, 405);
+  const p = await appeler("", { corps: { action: "passage" }, entetes: { "x-passio-veille": "secret-veille" } });
+  assert.equal(p.status, 200);
+  assert.equal((await appeler("", { corps: { action: "passage" } })).status, 401, "le passage garde son propre refus");
+  await remettre({ env: ARME });
+  const i = await appeler("", { corps: { action: "ingerer", lot: [{ nom: "Club" }] }, entetes: { "x-passio-commercial": JETON } });
+  assert.equal(i.status, 200); assert.equal(i.corps.ajoutes, 1);
+  await remettre({ env: ARME });
+  const s = await M_COMMERCIAL.signer("secret-veille", PID);
+  const d = await appeler(`?desinscription=${PID}&s=${s}`, { methode: "GET" });
+  assert.equal(d.status, 302); assert.match(d.entetes.get("Location"), /etat=ok&organisation=/);
+  await remettre({ env: ARME });
+  const w = await appeler(`?webhook=${JETON_WH}`, { corps: [{ event: "delivered", "message-id": "<m>" }] });
+  assert.equal(w.status, 200); assert.equal(w.corps.traites, 1);
 });
