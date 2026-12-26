@@ -270,13 +270,23 @@ function photoBullePassion(passionId, profil, meta) {
 }
 
 // La photo d'une CARTE ou d'un aperçu, en calque PAR-DESSUS l'emoji : si
-// l'image manque (pas encore produite, réseau), `onerror` la retire et l'emoji
+// l'image manque (pas encore produite, réseau), elle se retire et l'emoji
 // reste visible. En `background:` sur l'avatar, un 404 laissait un disque vide,
 // sans photo ni emoji (revue du 2026-12-02).
+// Pas d'attribut `onerror` (script inline, refusé par la politique) : `error` ne
+// bouillonne pas, il est donc lu en CAPTURE sur le document, écouteur posé UNE
+// fois, et ne retire que l'`img.passion-photo-calque` défaillante elle-même.
 function photoPassionCalque(url) {
   if (!url || safeUrlAttr(passioThumb(url, 192)) === "#") return "";
+  if (typeof document !== "undefined" && !document._passioCalqueErreur) {
+    document._passioCalqueErreur = true;
+    document.addEventListener("error", function (ev) {
+      var cible = ev && ev.target;
+      if (cible && cible.tagName === "IMG" && cible.classList && cible.classList.contains("passion-photo-calque")) cible.remove();
+    }, true);
+  }
   return '<img class="passion-photo-calque" src="' + safeUrlAttr(passioThumb(url, 192)) + '" alt="" loading="lazy" decoding="async"'
-    + ' onerror="this.remove()" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit;"/>';
+    + ' style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit;"/>';
 }
 
 // Qui voit le 📷 : le créateur d'une passion créée dans l'app, ou un éditeur.

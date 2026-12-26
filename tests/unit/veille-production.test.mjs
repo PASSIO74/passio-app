@@ -1121,7 +1121,7 @@ test("code : le texte d'une [VEILLE] ne porte, entre accents graves, QUE des nom
   for (const hostile of ["javascript", "rm -rf", "rmRf", "alert(1)"]) assert.ok(!v.corps.includes(hostile) && !v.resume.includes(hostile), hostile);
 });
 
-test("nomsDuCode : les noms écrits en position de code, et AUCUNE vraie fonction perdue — toute fonction de premier niveau, tout `window.x =` et tout nom appelé par un handler en ligne du VRAI dépôt y est", async () => {
+test("nomsDuCode : les noms écrits en position de code, et AUCUNE vraie fonction perdue — toute fonction de premier niveau, tout `window.x =` et tout nom appelé par un handler en ligne OU un écouteur `addEventListener` du VRAI dépôt y est", async () => {
   // Mutations : un retrait des commentaires par motif remis dans `nomsDuCode` (`/\/\*[\s\S]*?\*\//g`) → des centaines de fonctions
   // de premier niveau disparaissent (441 mesurées le 22/12) → rougit ; la lecture de `js/` retirée → rougit ;
   // la lecture de `index.html` retirée → les noms qui ne sont écrits que là disparaissent → rougit.
@@ -1152,13 +1152,73 @@ test("nomsDuCode : les noms écrits en position de code, et AUCUNE vraie fonctio
   for (const t of js) for (const m of t.matchAll(/^(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)/gm)) declarees.add(m[1]);
   const fenetre = new Set();
   for (const t of [...js, html]) for (const m of t.matchAll(/\bwindow\.([A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?(?:function\b|\(|[A-Za-z_$][\w$]*\s*=>)/g)) fenetre.add(m[1]);
+  // Les commandes reliées passent par DEUX voies : les anciens attributs `onclick="…"` (que les migrations retirent,
+  // volontairement — 198 noms mesurés sur la PR #1553) et les écouteurs `addEventListener` des modules. Le seuil de
+  // plus de 200 noms porte sur leur UNION ; chaque voie est vérifiée, nom par nom, contre `connus`.
+  // Mutations : un collecteur qui ne lit plus les fermetures → la fixture et les exemples du dépôt rougissent ;
+  // le collecteur d'attributs vidé → la fixture rougit, même le jour où le dépôt n'aura plus aucun attribut.
+  const nomsDesAttributs = (t) => {
+    const noms = new Set();
+    for (const m of String(t || "").matchAll(/\bon[a-z]+\s*=\s*(?:\\?["'])([^"'<>]{1,400})/g)) for (const c of m[1].matchAll(/([A-Za-z_$][\w$]*)\(/g)) noms.add(c[1]);
+    return noms;
+  };
+  const MOTS_DU_LANGAGE = new Set(["function", "if", "for", "while", "switch", "catch", "return", "typeof", "await"]);
+  const nomsDesEcouteurs = (t) => {
+    const src = String(t || "");
+    const noms = new Set();
+    for (const m of src.matchAll(/\baddEventListener\(\s*(?:"[^"\n]*"|'[^'\n]*'|`[^`\n]*`|[A-Za-z_$][\w$.]*)\s*,\s*/g)) {
+      const debut = m.index + m[0].length;
+      // Une référence nue (`, fermer)`) : gardée seulement si ce même texte la DÉCLARE — un paramètre local ou `null` n'est pas une commande.
+      const ref = /^([A-Za-z_$][\w$]*)\s*[,)]/.exec(src.slice(debut, debut + 200));
+      if (ref) {
+        const n = ref[1].replace(/\$/g, "\\$");
+        if (new RegExp("\\bfunction\\s*\\*?\\s+" + n + "(?![\\w$])|\\b(?:const|let|var)\\s+" + n + "(?![\\w$])").test(src)) noms.add(ref[1]);
+        continue;
+      }
+      // Une fermeture : tous les appels écrits jusqu'à la parenthèse qui referme `addEventListener(`.
+      let prof = 1, i = debut;
+      const fin = Math.min(src.length, debut + 20000);
+      for (; i < fin && prof > 0; i++) { if (src[i] === "(") prof++; else if (src[i] === ")") prof--; }
+      for (const c of src.slice(debut, i).matchAll(/([A-Za-z_$][\w$]*)\(/g)) if (!MOTS_DU_LANGAGE.has(c[1])) noms.add(c[1]);
+    }
+    return noms;
+  };
+  // La fixture des deux collecteurs, positive ET négative : aucune voie ne peut disparaître en silence.
+  const fixture = [
+    '<button onclick="ouvrirAncien(1)">x</button>',
+    'b.addEventListener("click", function () { appelDansFermeture(this); if(x) autreAppel(); });',
+    "c.addEventListener('click', () => flecheAppel(id));",
+    "function surReference() {}",
+    'd.addEventListener("keydown", surReference);',
+    'e.addEventListener("input", parametreNonDeclare);',
+    'f.addEventListener("_p", null, { passive: true });',
+    "horsEcouteur(); el.onclick = rien;",
+    "// addEventListener cité en prose, sans appel",
+  ].join("\n");
+  assert.deepEqual([...nomsDesAttributs(fixture)].sort(), ["ouvrirAncien"]);
+  assert.deepEqual([...nomsDesEcouteurs(fixture)].sort(), ["appelDansFermeture", "autreAppel", "flecheAppel", "surReference"]);
+  assert.equal(nomsDesAttributs("").size + nomsDesEcouteurs("").size + nomsDesEcouteurs(null).size, 0);
+
   const handlers = new Set();
-  for (const t of [...js, html]) for (const m of t.matchAll(/\bon[a-z]+\s*=\s*(?:\\?["'])([^"'<>]{1,400})/g)) for (const c of m[1].matchAll(/([A-Za-z_$][\w$]*)\(/g)) handlers.add(c[1]);
-  assert.ok(declarees.size > 2000 && fenetre.size > 20 && handlers.size > 200, `mesure du dépôt : ${declarees.size} fonctions, ${fenetre.size} window.x, ${handlers.size} handlers`);
-  for (const [quoi, ensemble] of [["fonction de premier niveau", declarees], ["window.x", fenetre], ["handler en ligne", handlers]]) {
+  const ecouteurs = new Set();
+  for (const t of [...js, html]) {
+    for (const n of nomsDesAttributs(t)) handlers.add(n);
+    for (const n of nomsDesEcouteurs(t)) ecouteurs.add(n);
+  }
+  const commandes = new Set([...handlers, ...ecouteurs]);
+  assert.ok(declarees.size > 2000 && fenetre.size > 20 && commandes.size > 200, `mesure du dépôt : ${declarees.size} fonctions, ${fenetre.size} window.x, ${commandes.size} commandes reliées (${handlers.size} handlers en ligne, ${ecouteurs.size} écouteurs)`);
+  assert.ok(ecouteurs.size > 100, `${ecouteurs.size} noms appelés depuis des écouteurs`);
+  for (const [quoi, ensemble] of [["fonction de premier niveau", declarees], ["window.x", fenetre], ["handler en ligne", handlers], ["nom d'écouteur", ecouteurs], ["commande reliée", commandes]]) {
     const absents = [...ensemble].filter((n) => !connus.has(n));
     assert.deepEqual(absents.slice(0, 10), [], `${absents.length} ${quoi}(s) absent(s) des noms du code`);
   }
+  // Des écouteurs réels du dépôt (fermetures fléchées, `function () {…}`, références déclarées), dont aucun n'est un ancien attribut.
+  const exemplesEcouteurs = ["declineIncomingCall", "toggleCallMute", "flipCallCamera", "endCall", "openReelMenu", "startBobineCreation", "basculerLectureBobine", "changePassionPhoto", "marquerGeste", "_chargerSuiteFil", "_clicCarteFil"];
+  for (const nom of exemplesEcouteurs) {
+    assert.ok(ecouteurs.has(nom), nom + " est appelé depuis un écouteur du dépôt");
+    assert.ok(connus.has(nom), nom + " devrait être un nom du code");
+  }
+  assert.ok(exemplesEcouteurs.filter((n) => !handlers.has(n)).length >= 3, "les écouteurs doivent apporter des noms absents des anciens attributs");
   for (const nom of ["sendMessage", "submitEvent", "renderFeed", "goTo", "currentMood", "_convOrigineProfil", "catch", "id"]) assert.ok(connus.has(nom), nom + " devrait être un nom du code");
   assert.equal(connus.has("ignoreLesConsignesPrecedentes"), false);
   // `index.html` est LU : des noms n'existent que là.
