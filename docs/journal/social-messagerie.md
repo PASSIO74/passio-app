@@ -1451,3 +1451,48 @@ et garde exactement le comportement d'avant.
 
 Verrous : `tests/unit/apple-serveur.test.mjs`, `push-ios.test.mjs`, `connexion-apple.test.mjs` ⑪-⑭,
 `delete-account-chemins.test.mjs`. Migration : `migration_notifications_iphone_2026-12-22.sql` et son banc.
+
+## 🔎 REVUE — PR 1490, 26 commandes sans attribut, recherche des messages, test de langue (2026-12-26)
+
+Contre-revue technique indépendante audit-passio, écrite par Claude Code (issue #1495). Ce n'est pas une revue
+humaine. SHA relu : `4a38547f69f6e19b9f7036f6dd3ee5bd5cf1b53e`, base `2703216e75e504d41ea51f0053938a810b29cec8`.
+Le diff fourni par la spécification a été lu hors ligne et comparé à `main` (`bd165d7`). **Verdict : favorable.**
+
+Motifs vérifiés :
+- **26 liaisons** : chaque `on…` retiré a sa liaison, avec la même fonction, les mêmes arguments et le même
+  événement (`change` pour `#postPassion`, `input` pour `#convGlobalSearch`, `click` ailleurs).
+  `switchProfileTab(…, e.currentTarget)` et `_globalMsgSearch(e.currentTarget.value)` remplacent `this` à
+  l'identique. Les fonctions sont résolues au moment du geste. 96 attributs `on…` dans `index.html` sur `main`,
+  moins les 26 retirés, donne 70 : c'est le nouveau plafond de `csp-locale.spec.js`.
+- **Quand les liaisons sont posées** : `lier` (app-08b) et `lierLien` (app-02c) s'exécutent au chargement du lot,
+  en fin de `<body>`, quand les nœuds existent. `data-commande-fixe` empêche la double liaison. La langue est liée
+  dans `peindreBoutons` (`i18n.js`, `<head>`, au `DOMContentLoaded`), indépendamment des lots ; `window.ouvrirChoixLangue`
+  y est défini. Aucune nouvelle globale : les helpers sont dans des IIFE.
+- **Recherche des messages** : `deplacer` (`ui-v6a-messages.js`) déplace le nœud par `insertBefore`/`appendChild`.
+  L'écouteur suit le nœud, et rien ne clone ni ne reconstruit `#convGlobalSearch` ou sa boîte (`cloneNode`,
+  `outerHTML` cherchés dans `js/`). Seuls les commentaires changent dans ce fichier.
+- **Pas de double appel** : aucun code ne réaffecte `.onclick` de `#tourNextBtn` (app-08a ne change que le texte),
+  de `#btnAttach` ou `#btnEmoji`. Le clic extérieur d'`emoji-misc.js` teste encore `contains`, sans changement.
+  Aucune suite ni aucun lecteur `getAttribute("onclick")` (`ui-v4b-fiche.js`, app-08e, ui-v6b) ne visait les
+  attributs retirés. `scripts/css-coverage.js` est la seule référence `[onclick*="exitLandingAsAuth"]`, et elle
+  est remplacée par l'id.
+- **Autorisation et authentification inchangées** : `exitLandingAsAuth('signup'|'signin')` reçoit les mêmes
+  arguments. Aucune écriture Supabase, aucun échappement, `findPostAnywhere` ni `supaTs` touché.
+- **Tests** : l'essai des 26 commandes remplace chaque action par une doublure, émet deux fois chaque événement,
+  et exige un seul appel avec les bons arguments, aucun `on…` restant, l'élément natif et un nœud déjà lié.
+  L'essai de langue sert une page locale sous `script-src-attr 'none'` et appelle `sansDonneesDistantes` avant
+  `goto`. Le `beforeEach` abandonne toute requête qui ne vise pas `localhost`.
+
+Limites : revue statique seulement. **Aucun test, audit ni navigateur n'a été lancé par moi.** Je n'avais pas
+accès à `git fetch` : l'écart entre `a594dc0aba5d8058747a5aa7b8a1dfb63f1d8f7c` et `4a38547…` n'a donc pas été
+recalculé, et j'ai relu le diff complet tel que fourni. L'application n'a pas été vérifiée dans son ensemble.
+
+À surveiller :
+- `scripts/css-coverage.js` fait partie des fichiers de contrôle : la modification relève d'une relecture
+  humaine, pas d'un agent.
+- L'essai des 26 commandes émet des `Event` synthétiques. Il prouve la liaison, pas la zone tactile ni le
+  clavier, sauf pour la langue, testée avec `press("Enter")`.
+- Lier la langue dans une fonction de « peinture » est discret : si `peindreBoutons` cesse d'être appelée au
+  chargement, le bouton 🌐 de l'accueil meurt sans erreur. Le second essai est le verrou.
+- Le marqueur `data-commande-fixe` est visible dans le DOM. Un futur rendu qui reconstruirait l'un de ces
+  nœuds perdrait sa commande sans bruit, et l'essai le détecte seulement pour les nœuds présents au démarrage.
