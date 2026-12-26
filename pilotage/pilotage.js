@@ -1657,6 +1657,8 @@
       await verifierCode(id, $("sfCode").value);
       $("sfErreur").hidden = true;
       await demarrer();
+      // Un lien direct a pu charger cet onglet avant la validation du code.
+      if ($("commercial").classList.contains("actif")) chargerCommercial();
     } catch (e) {
       $("sfErreur").hidden = false;
       $("sfErreur").textContent = "Code refusé : " + ((e && e.message) || "réessaie avec le code suivant") + ".";

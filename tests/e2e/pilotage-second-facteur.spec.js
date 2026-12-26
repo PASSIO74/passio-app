@@ -173,6 +173,24 @@ test("session aal1 avec un facteur vérifié : le serveur peut toujours exiger u
   await expect(page.locator("#secondFacteur")).toContainText("Cette session est vérifiée.");
 });
 
+test("lien direct vers la direction commerciale : relecture si le serveur impose un code", async ({ page }) => {
+  const etat = { facteurs: [FACTEUR], verifications: [], bonCode: "654321" };
+  await poserSession(page, [FACTEUR]);
+  await routerAuth(page, etat);
+  const refus = { status: 403, body: { error: "Second facteur requis." } };
+  await routerFonction(page, [], (aal) => aal === "aal2" ? { status: 200, body: { aFaire: [] } } : refus);
+  await page.route("**/functions/v1/commercial", (route) => {
+    const verifie = route.request().headers().authorization === "Bearer " + jwt("aal2");
+    return route.fulfill(verifie ? { json: {} } : { status: refus.status, json: refus.body });
+  });
+  await page.goto("/pilotage/#commercial");
+  await expect(page.locator("#comEtat")).toContainText("Second facteur requis");
+  await page.fill("#sfCode", etat.bonCode);
+  await page.click("#sfValider");
+  await expect(page.locator("#commercial")).toBeVisible();
+  await expect(page.locator("#comEtat")).toContainText("Mis à jour");
+});
+
 test("session déjà aal2 : le code n'est pas redemandé, l'application s'ouvre", async ({ page }) => {
   const etat = { facteurs: [FACTEUR], inscriptions: 0, verifications: [], bonCode: "654321" };
   const appels = [];
