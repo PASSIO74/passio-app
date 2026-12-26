@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { chargerFonction } from "./lib/executer-fonction.mjs";
 import * as M_COMMERCIAL from "../../supabase/functions/_shared/commercial.js";
+import * as M_PILOTAGE from "../../supabase/functions/_shared/pilotage.js";
 
 const SOURCE = fs.readFileSync("supabase/functions/commercial/index.ts", "utf8");
 const URL_FN = "https://banc.supabase.co/functions/v1/commercial";
@@ -43,6 +44,7 @@ const MODULES = {
   },
   "../_shared/commercial.js": M_COMMERCIAL,
   "../_shared/revision.js": { REVISION: "revision-du-banc" },
+  "../_shared/pilotage.js": M_PILOTAGE,
 };
 
 let gestionnaire;
@@ -159,4 +161,57 @@ test("⑥ pilote : sans session 401, autre compte 403, éditeur → état et ré
   assert.deepEqual(banc.rpcs.at(-1).args.p, { envois_actifs: true, lien_linkedin: "https://www.linkedin.com/company/passio/" }, "un champ hors liste n'est jamais transmis");
   assert.equal((await appeler("", { corps: { action: "regler", lien_video: "javascript:alert(1)" } })).status, 400);
   assert.equal((await appeler("", { corps: { action: "inconnue" } })).status, 400);
+});
+
+// Jeton FICTIF au format JWT : seule sa charge (`aal`) est lue par aalDuJeton, après getUser (doublé ici).
+const b64u = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+const jetonFictif = (aal) => `Bearer ${b64u({ alg: "HS256", typ: "JWT" })}.${b64u({ sub: "u1", aal })}.signature-fictive`;
+const AAL1 = { Authorization: jetonFictif("aal1") };
+const AAL2 = { Authorization: jetonFictif("aal2") };
+
+test("⑦ pilote avec PILOTAGE_EXIGER_AAL2=1 : sans le niveau aal2, refus 403 AVANT toute opération ; avec, état et réglages nominaux", async () => {
+  const OPT = { PILOTAGE_EMAILS: EDITEUR.email, PILOTAGE_EXIGER_AAL2: "1" };
+  for (const corps of [{ action: "etat" }, { action: "regler", envois_actifs: true }]) {
+    for (const entetes of [AAL1, {}, { Authorization: "Bearer illisible" }]) {
+      await remettre({ user: EDITEUR, env: OPT });
+      const r = await appeler("", { corps, entetes });
+      assert.equal(r.status, 403, `${corps.action} sans aal2`);
+      assert.equal(r.corps.error, "Second facteur requis.");
+      assert.deepEqual(banc.rpcs, [], "aucune opération métier sans le second facteur");
+    }
+  }
+  await remettre({ user: EDITEUR, env: { ...OPT, COMMERCIAL_BREVO_API_KEY: "k" } });
+  const e = await appeler("", { corps: { action: "etat" }, entetes: AAL2 });
+  assert.equal(e.status, 200); assert.equal(e.corps.fournisseur, "brevo");
+  assert.deepEqual(noms(), ["commercial_etat"]);
+  await remettre({ user: EDITEUR, env: OPT });
+  const r = await appeler("", { corps: { action: "regler", envois_actifs: true }, entetes: AAL2 });
+  assert.equal(r.status, 200);
+  assert.deepEqual(banc.rpcs, [{ nom: "commercial_regler", args: { p: { envois_actifs: true } } }]);
+});
+
+test("⑦bis option active : sans session 401, hors rôle 403 (même avec aal2) — priorités inchangées", async () => {
+  await remettre({ env: { PILOTAGE_EXIGER_AAL2: "1" } });
+  const sans = await appeler("", { corps: { action: "etat" }, entetes: AAL2 });
+  assert.equal(sans.status, 401); assert.equal(sans.corps.error, "Non authentifié");
+  await remettre({ user: { id: "x", email: "quelquun@exemple.fr", email_confirmed_at: "2026-01-01" }, env: { PILOTAGE_EXIGER_AAL2: "1" } });
+  const autre = await appeler("", { corps: { action: "regler", envois_actifs: true }, entetes: AAL2 });
+  assert.equal(autre.status, 403); assert.equal(autre.corps.error, "Réservé au compte de l'éditeur.");
+  assert.deepEqual(banc.rpcs, []);
+});
+
+test("⑦ter option active : passage, ingestion, désinscription et webhook fonctionnent sans second facteur", async () => {
+  const OPT = { env: { PILOTAGE_EXIGER_AAL2: "1" } };
+  await remettre(OPT);
+  assert.equal((await appeler("", { corps: { action: "passage" }, entetes: { "x-passio-veille": "secret-veille" } })).status, 200);
+  await remettre(OPT);
+  const ing = await appeler("", { corps: { action: "ingerer", lot: [{ nom: "Club" }] }, entetes: { "x-passio-commercial": JETON } });
+  assert.equal(ing.status, 200); assert.equal(ing.corps.ajoutes, 1);
+  await remettre(OPT);
+  const s = await M_COMMERCIAL.signer("secret-veille", PID);
+  const desabo = await appeler(`?desinscription=${PID}&s=${s}`, { methode: "GET" });
+  assert.equal(desabo.status, 302); assert.match(desabo.entetes.get("Location"), /etat=ok/);
+  await remettre(OPT);
+  const wh = await appeler(`?webhook=${JETON_WH}`, { corps: [{ event: "delivered", "message-id": "<m>" }] });
+  assert.equal(wh.status, 200); assert.equal(wh.corps.traites, 1);
 });
