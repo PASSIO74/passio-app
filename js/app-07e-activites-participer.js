@@ -689,9 +689,6 @@ function checkInEvent(id) {
     }
     toast("Arrivée confirmée — bon moment !", "success");
     _refreshEventDetailIfOpen(id);
-    // Pointer son arrivée est l'action qui débloque le plus de badges (sorties,
-    // fiabilité, villes) : c'est le bon moment pour les annoncer.
-    if (typeof _announceNewBadges === "function") _announceNewBadges();
   };
   const sansPosition = () => {
     toast("Position indisponible — saisis le code d'accueil affiché sur place", "warning");

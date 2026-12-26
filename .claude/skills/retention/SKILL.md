@@ -20,7 +20,7 @@ La croissance sans rétention est un seau percé. Objectif : transformer une vis
 1. **Récompense variable** : notifications de likes/commentaires/réactions/follows (déjà en place) — vérifier la latence realtime et que rien ne se perd (`supaLoadNotifications`).
 2. **Boucle d'habitude** : stories (anneaux vus/non-vus), fil classé par pertinence (`rankFeedPosts`), lives → raisons de revenir chaque jour.
 3. **Investissement** : plus un user crée (posts, carnets CDV, événements), plus il revient. Mesurer le taux de création et lever les frictions (skill `/onboarding`).
-4. **Badges/étoiles** (`PASSIO_BADGES`, `score`/`RANKS`) : jalons d'assiduité → renforcement.
+4. **Pas de badges, points ni étoiles** : retirés (ADR-009, puis badges le 2026-12-26) — ne pas les réintroduire.
 5. **Re-engagement** : digest hebdo, rappels d'événements — sans spammer (`/notifications-strategy`).
 
 ## Méthode

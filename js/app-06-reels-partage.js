@@ -1461,8 +1461,7 @@ function renderMainProfile() {
   // (index.html). Rien à écrire ici — et surtout aucun `getElementById` laissé
   // derrière : un renderer qui adresse un nœud supprimé est exactement le piège
   // du `renderTopbar` d'ADR-009, et `renderMainProfile` est rappelée à chaque
-  // publication. Les badges continuent de se débloquer et de s'annoncer par
-  // toast (`_announceNewBadges`) : c'est un jalon fêté, plus un compteur exposé.
+  // publication. Le moteur de badges lui-même est parti le 2026-12-26.
 
   // Les souvenirs de sortie vivent dans l'album, pas dans les publications (2026-12-16).
   var postCount = state.userPosts.filter(function (p) { return !estSouvenirSortie(p); }).length;

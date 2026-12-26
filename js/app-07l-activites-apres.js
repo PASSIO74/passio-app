@@ -1,135 +1,4 @@
 /* ============================================================================
-   BADGES D'ASSIDUITE (2026-07-21)
-   ----------------------------------------------------------------------------
-   Mecanique de retention de Timeleft/Meetup : ce qui ramene quelqu'un a un 2e
-   puis un 3e evenement, ce n'est pas la notification, c'est la PROGRESSION
-   visible. Le systeme d'etoiles (RANKS) mesure deja l'activite globale ; les
-   badges, eux, racontent des jalons CONCRETS et nommes (« 5 sorties », « 3 pays »).
-
-   Entierement DERIVE de l'etat existant (aucune table, aucune colonne) :
-   check-ins, evenements rejoints/crees, carnets, pays du passeport. Un badge ne
-   se « gagne » donc jamais deux fois et ne peut pas se desynchroniser.
-   ========================================================================== */
-
-// Les compteurs bruts sur lesquels reposent tous les badges.
-function myEngagementStats() {
-  var u = (state && state.user) || {};
-  var me = (typeof MY_UID !== "undefined" && MY_UID) ? MY_UID : "me";
-
-  var evs = (typeof allEvents === "function") ? allEvents() : [];
-  var joined = u.joinedEvents || [];
-  var checkedIn = u.checkedInEvents || [];
-
-  // « Sorties » = evenements rejoints DEJA PASSES (s'inscrire n'est pas y aller).
-  var attended = evs.filter(function (e) {
-    return e && joined.indexOf(e.id) > -1 && _eventIsOver(e);
-  }).length;
-
-  var organized = evs.filter(function (e) {
-    return e && (e.organizerId === me || e.authorId === me);
-  }).length;
-
-  // Villes distinctes des evenements auxquels j'ai participe.
-  var cities = {};
-  evs.forEach(function (e) {
-    if (e && joined.indexOf(e.id) > -1 && _eventIsOver(e) && e.city) cities[String(e.city).toLowerCase()] = 1;
-  });
-
-  // ⚠️ Le passeport de voyage a été retiré avec le Carnet de voyage (§6). Les
-  // trois jalons qu'il nourrissait (voyages, kilomètres, pays) valent donc zéro
-  // — ils ne sont PAS supprimés de la structure : les badges correspondants
-  // restent visibles comme non acquis plutôt que de disparaître d'un profil qui
-  // les affichait hier. C'est un retrait de fonctionnalité, pas une remise à
-  // zéro de l'historique de quelqu'un.
-  var passport = { trips: [], km: 0, countries: [] };
-
-  return {
-    attended: attended,
-    checkedIn: checkedIn.length,
-    organized: organized,
-    cities: Object.keys(cities).length,
-    trips: passport.trips.length,
-    km: passport.km,
-    countries: passport.countries.length,
-  };
-}
-
-// Chaque badge : un palier atteint ou non. `goal` sert a afficher la progression
-// (« 3/5 ») sur les badges encore verrouilles — c'est ca qui donne envie.
-var PASSIO_BADGES = [
-  { id: "first_out",  emoji: "\u{1F44B}", label: "Première sortie", desc: "Participer à un événement",        stat: "attended",  goal: 1 },
-  { id: "regular",    emoji: "\u{1F501}", label: "Habitué·e",       desc: "5 sorties à ton actif",            stat: "attended",  goal: 5 },
-  { id: "veteran",    emoji: "\u{1F3C5}", label: "Vétéran",         desc: "15 sorties à ton actif",           stat: "attended",  goal: 15 },
-  { id: "reliable",   emoji: "\u{2705}",  label: "Fiable",          desc: "Pointer son arrivée 3 fois",       stat: "checkedIn", goal: 3 },
-  { id: "host",       emoji: "\u{1F3AA}", label: "Organisateur",    desc: "Créer un événement",               stat: "organized", goal: 1 },
-  { id: "host_pro",   emoji: "\u{1F31F}", label: "Hôte confirmé·e", desc: "Créer 5 événements",               stat: "organized", goal: 5 },
-  { id: "explorer",   emoji: "\u{1F5FA}", label: "Explorateur",     desc: "Sortir dans 3 villes différentes", stat: "cities",    goal: 3 },
-  { id: "traveler",   emoji: "\u{1F9F3}", label: "Voyageur",        desc: "Publier un premier voyage",        stat: "trips",     goal: 1 },
-  { id: "globetrot",  emoji: "\u{1F30D}", label: "Globe-trotteur",  desc: "Traverser 3 pays",                 stat: "countries", goal: 3 },
-  { id: "long_haul",  emoji: "\u{1F6E3}", label: "Grand rouleur",   desc: "Parcourir 1 000 km cumulés",       stat: "km",        goal: 1000 },
-];
-
-// Renvoie les badges enrichis de leur progression. `earned` est vrai des que le
-// compteur atteint l'objectif — rien n'est stocke, donc rien ne peut deriver.
-function myBadges() {
-  var s = myEngagementStats();
-  return PASSIO_BADGES.map(function (b) {
-    var have = s[b.stat] || 0;
-    return {
-      id: b.id, emoji: b.emoji, label: b.label, desc: b.desc,
-      have: have, goal: b.goal, earned: have >= b.goal,
-      pct: Math.max(0, Math.min(100, Math.round((have / b.goal) * 100))),
-    };
-  });
-}
-
-function myBadgeCount() {
-  return myBadges().filter(function (b) { return b.earned; }).length;
-}
-
-// Detecte les badges NOUVELLEMENT obtenus et les annonce. Appele apres les actions
-// qui peuvent en debloquer un (check-in, participation, publication de voyage).
-// La memoire des badges deja annonces evite de re-feter au moindre re-render.
-function _announceNewBadges() {
-  try {
-    if (!state || !state.user) return;
-    var known = state.user.badgesSeen || [];
-    var fresh = myBadges().filter(function (b) {
-      return b.earned && known.indexOf(b.id) === -1;
-    });
-    if (!fresh.length) return;
-    state.user.badgesSeen = known.concat(fresh.map(function (b) { return b.id; }));
-    saveState();
-    fresh.forEach(function (b, i) {
-      setTimeout(function () {
-        if (typeof pushNotification === "function") {
-          pushNotification("Badge débloqué : <b>" + escapeHtml(b.label) + "</b> — " + escapeHtml(b.desc), b.emoji);
-        }
-        if (typeof toast === "function") toast(b.emoji + " Badge débloqué : " + b.label);
-      }, i * 900);
-    });
-  } catch (e) {}
-}
-
-// Marque les badges deja obtenus comme « vus » SANS les annoncer : au tout premier
-// passage d'un compte existant, on ne veut pas 6 toasts d'un coup pour des jalons
-// franchis il y a des mois. Appele au boot.
-function _seedBadgesSeen() {
-  try {
-    if (!state || !state.user || state.user.badgesSeen) return;
-    state.user.badgesSeen = myBadges().filter(function (b) { return b.earned; })
-      .map(function (b) { return b.id; });
-    saveState();
-  } catch (e) {}
-}
-
-// ⚠️ `openBadgesSheet()` a été RETIRÉE le 2026-08-31 : la pastille « 🏅 N » du
-// profil, son unique appelant, est partie avec le système de points. Le moteur
-// de badges (`myBadges`, `_announceNewBadges`) reste : il fête un jalon par un
-// toast, il n'expose plus aucun compteur. Réintroduire une visionneuse
-// demanderait d'abord une porte d'entrée — sans elle, c'est du code mort.
-
-/* ============================================================================
    IRL — RETOUR D'EXPÉRIENCE APRÈS L'ÉVÉNEMENT (2026-07-21)
    ----------------------------------------------------------------------------
    La boucle d'Eventbrite/Meetup qui manquait : un événement se terminait dans le
@@ -840,7 +709,6 @@ async function _pointerParCodeServeur(ev, code) {
     _marquerPointeLocal(ev);
     toast(verdict === "ok" ? "Arrivée confirmée — bon moment !" : "Tu as déjà pointé ton arrivée", "success");
     _refreshEventDetailIfOpen(ev.id);
-    if (verdict === "ok" && typeof _announceNewBadges === "function") _announceNewBadges();
     return verdict;
   }
   _direRefusPointage(verdict, ev.id);
@@ -872,7 +740,6 @@ function _checkInViaCode(ev) {
   _marquerPointeLocal(ev);
   toast("Arrivée confirmée — bon moment !", "success");
   _refreshEventDetailIfOpen(ev.id);
-  if (typeof _announceNewBadges === "function") _announceNewBadges();
 }
 
 // Lien profond #irl-checkin-<eventId>-<code> (celui que porte le QR).

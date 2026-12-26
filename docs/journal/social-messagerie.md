@@ -49,6 +49,7 @@
 - ✉️ « MESSAGE » D'UN PROFIL NE MARCHAIT QU'UNE FOIS — une fonction qui s'écrasait elle-même (2026-12-21)
 - 🔔 CHAQUE MESSAGE PRÉVIENT — la fenêtre de 5 minutes est retirée, la cloche regroupe par conversation (2026-12-21)
 - 🍎 L'APPLICATION iPHONE : NOTIFICATIONS, LIENS, FIN DU LIEN APPLE (2026-12-22)
+- 🏅 LES BADGES D'ASSIDUITÉ SONT RETIRÉS — le moteur tournait encore, sans aucun écran (2026-12-26)
 
 ## 🔒 SUIVRE UN COMPTE PRIVÉ — « quand je clique dessus il ne se passe rien » (2026-09-22)
 
@@ -1496,3 +1497,16 @@ recalculé, et j'ai relu le diff complet tel que fourni. L'application n'a pas �
   chargement, le bouton 🌐 de l'accueil meurt sans erreur. Le second essai est le verrou.
 - Le marqueur `data-commande-fixe` est visible dans le DOM. Un futur rendu qui reconstruirait l'un de ces
   nœuds perdrait sa commande sans bruit, et l'essai le détecte seulement pour les nœuds présents au démarrage.
+
+## 🏅 LES BADGES D'ASSIDUITÉ SONT RETIRÉS — le moteur tournait encore, sans aucun écran (2026-12-26)
+
+Benjamin, capture de la cloche à l'appui : « Pourquoi il y a des badges ? Le système n'existe plus. »
+La pastille du profil était partie le 2026-08-31, mais le moteur (`PASSIO_BADGES`, `_announceNewBadges`,
+app-07l) avait été gardé pour « fêter un jalon » : il écrivait encore « Badge débloqué : … » dans la cloche.
+
+- Moteur, appels (pointage GPS, par code, local) et amorçage au démarrage supprimés.
+- Annonces déjà stockées et `user.badgesSeen` retirés par `stripLegacyEconomy` aux TROIS frontières
+  (chargement, hydratation serveur, envoi) : un ancien appareil ne les fait pas revenir.
+- Le filtre ne vise que ce que l'app a écrit (`fromId` absent ou « me ») avec la tournure exacte en tête.
+
+Verrou : `tests/e2e/profil-badges-visibles.spec.js`.
