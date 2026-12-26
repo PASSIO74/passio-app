@@ -609,7 +609,7 @@ export const PAGES_REGLAGE = Object.freeze({
 export const PALIERS_CROISSANCE = Object.freeze([
   { seuil: 0, nom: "Lancement", geste: "Densité d'abord : une ville, trois passions, recruter 15 à 20 hôtes. Aucune monétisation." },
   { seuil: 100, nom: "100 inscrits", geste: "Vérifier que 2 à 4 rencontres réelles ont lieu chaque semaine ; installer la Session PASSIO hebdomadaire." },
-  { seuil: 300, nom: "300 inscrits", geste: "Mesurer les actifs par semaine et la rétention à 4 semaines ; lancer la structure (micro-entreprise) et le dépôt INPI s'ils ne sont pas faits." },
+  { seuil: 300, nom: "300 inscrits", geste: "Mesurer les actifs par semaine et la rétention à 4 semaines. Vérifier si la marque PASSIO a été déposée à l’INPI." },
   { seuil: 1000, nom: "1 000 inscrits", geste: "Relire les 5 seuils de la phase 2 (§ 3) ; si 3 organisateurs demandent à faire payer : prérequis légaux, puis billetterie (lot L4)." },
   { seuil: 2000, nom: "2 000 inscrits", geste: "Si le pilote organisateurs a tenu : l'ouvrir à tous les organisateurs, puis les lieux partenaires. Les membres ne paient jamais (ADR-013)." },
   { seuil: 5000, nom: "5 000 inscrits", geste: "Ouvrir la 2e ville avec un ambassadeur local, seulement si la première tient ses seuils d'usage." },
