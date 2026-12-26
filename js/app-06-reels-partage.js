@@ -3241,7 +3241,10 @@ function renderProfilePassionRail() {
   var nbSel = 0;
   profilePassionsSelectionnees().forEach(function (pr) { selIds[pr.id] = 1; nbSel++; });
 
-  var ajouter = '<button type="button" class="profile-tile profile-passion-add" aria-label="Ajouter une passion" onclick="openCreateProfile()">'
+  // Bouton « Ajouter » relié par écouteur fixe (`_lierAjoutPassion`, plus bas),
+  // dans le cas vide comme dans le cas général ; `openCreateProfile` garde le
+  // contrôle du plafond.
+  var ajouter = '<button type="button" class="profile-tile profile-passion-add" aria-label="Ajouter une passion">'
     + '<span class="profile-tile-avatar" aria-hidden="true">+</span>'
     + '<span class="profile-tile-label">Ajouter</span></button>';
   if (!vivantes.length) {
@@ -3251,6 +3254,7 @@ function renderProfilePassionRail() {
       ecrireRailCoulissant(rail, vide);
     }
     rail.classList.toggle("has-filter", false);
+    _lierAjoutPassion(rail);
     return rail;
   }
 
@@ -3258,7 +3262,7 @@ function renderProfilePassionRail() {
   var sig = (Object.keys(selIds).sort().join("+") || "-") + "|"
     + vivantes.map(function (p) { return p.id + ":" + p.passion; }).join(",")
     + "|" + posts.length;
-  if (rail.getAttribute("data-v9-sig") === sig) return rail;
+  if (rail.getAttribute("data-v9-sig") === sig) { _lierAjoutPassion(rail); return rail; }
   rail.setAttribute("data-v9-sig", sig);
   rail.classList.toggle("has-filter", nbSel > 0);
 
@@ -3288,7 +3292,20 @@ function renderProfilePassionRail() {
   // Même raison qu'au Fil : le rail coulisse, sa position doit survivre
   // à la reconstruction déclenchée par le choix d'une passion (`ecrireRailCoulissant`).
   ecrireRailCoulissant(rail, html);
+  _lierAjoutPassion(rail);
   return rail;
+}
+
+// Relie le bouton « Ajouter » du rail du Profil, enfant DIRECT du rail. Le
+// drapeau du nœud empêche une seconde liaison quand le rail est rendu sans être
+// réécrit (signature `data-v9-sig` inchangée) ; un bouton neuf reçoit la sienne.
+function _lierAjoutPassion(rail) {
+  if (!rail || !rail.querySelector) return null;
+  var btn = rail.querySelector(":scope > .profile-passion-add");
+  if (!btn || btn._passioAjoutLie) return btn;
+  btn._passioAjoutLie = true;
+  btn.addEventListener("click", function () { openCreateProfile(); });
+  return btn;
 }
 
 // ── Gérer ses passions : un panneau, plus une section de la page ────────────
@@ -4563,6 +4580,9 @@ function renderProfileStrip() {
   // horizontalement, et une réécriture brute renverrait la rangée tout à gauche
   // — donc hors de vue la bulle qu'on vient de cocher, si elle était à droite.
   if (box._lastHtml !== tilesHTML) { ecrireRailCoulissant(box, tilesHTML); box._lastHtml = tilesHTML; }
+  // Liaison de la tuile « Suivis » (app-02), rail réutilisé OU reconstruit :
+  // le drapeau du nœud évite toute double liaison.
+  lierTuileSuivis(box);
 }
 
 // ⚠️ `ouvrirRecherchePassionsCompte` A ÉTÉ RETIRÉE ICI LE 2026-09-03, avec la

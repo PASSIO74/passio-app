@@ -1500,7 +1500,7 @@ function renderIrlPassionTiles() {
   // Sans elle, l'écran ne propose que les passions du compte et celles qui ont
   // déjà une activité : chercher « yoga aérien » serait impossible.
   const chercheTile = (typeof PassioFlatUI !== "undefined" && PassioFlatUI.actif())
-    ? `<button class="msg-tile psel-tile-chercher" onclick="ouvrirRecherchePassionIRL()"
+    ? `<button class="msg-tile psel-tile-chercher"
          title="Chercher une passion" aria-label="Chercher une passion">
          <span class="msg-tile-icon">🔍</span>
          <span class="msg-tile-label">Chercher</span>
@@ -1512,6 +1512,12 @@ function renderIrlPassionTiles() {
     <div class="msg-filter-tiles">${chercheTile}
       ${shown.map(tileHtml).join("")}
     </div>`;
+  // « Chercher » est relié par écouteur fixe sur le bouton tout juste écrit :
+  // la rangée étant réécrite à chaque rendu, chaque bouton est neuf et reçoit
+  // une seule liaison. L'écouteur suit le nœud, que UI-4A5 déplace ou non la
+  // rangée dans sa vue « Filtres ».
+  const chercheBtn = row.querySelector(".psel-tile-chercher");
+  if (chercheBtn) chercheBtn.addEventListener("click", function () { ouvrirRecherchePassionIRL(); });
 }
 
 var irlDateFilters = new Set(); // Vide par défaut = afficher TOUS les événements futurs
