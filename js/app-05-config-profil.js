@@ -1964,6 +1964,53 @@ if (typeof document !== "undefined") {
   else setTimeout(_vliveBootChecks, 300);
 }
 
+// ══════════════════════════════════════════════════════════════════════════
+// GROUPES : COMMANDES SANS SCRIPT EN ATTRIBUT (2026-12-26, action 09, #1540)
+// ──────────────────────────────────────────────────────────────────────────
+// Les rendus de groupe (création, cases, membres, ajout, filtre) ne portent plus
+// ni `onclick`, ni `oninput`, ni `onkeydown`. Chaque rendu ouvre UN carnet
+// (`_grpLiaisons`) : un gabarit y inscrit une fermeture sur les identifiants et
+// noms d'ORIGINE (jamais une commande lue dans le balisage) et reçoit une marque
+// éphémère `data-grp-lien` (jeton aléatoire + rang). Une fois le fragment posé,
+// `lier(racine)` relie chaque marque trouvée EXACTEMENT une fois sous cette
+// racine, puis la retire : un fragment rerendu ne se relie jamais deux fois.
+// ══════════════════════════════════════════════════════════════════════════
+var _grpLiaisonsRendus = 0;
+function _grpLiaisons() {
+  var alea = "";
+  try {
+    var t = new Uint32Array(2);
+    crypto.getRandomValues(t);
+    alea = t[0].toString(36) + t[1].toString(36);
+  } catch (e) { alea = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2); }
+  _grpLiaisonsRendus++;
+  var jeton = "gl" + _grpLiaisonsRendus + "x" + alea;
+  var entrees = [];
+  function marquer(ecoutes) {
+    entrees.push(ecoutes);
+    return ' data-grp-lien="' + jeton + '-' + (entrees.length - 1) + '"';
+  }
+  return {
+    clic: function (fn) { return marquer({ click: fn }); },
+    saisie: function (fn) { return marquer({ input: fn }); },
+    // Case à cocher : le clic bascule, Entrée/Espace valent un clic (_caseClavier).
+    caseACocher: function (fn) { return marquer({ click: fn, keydown: function (e) { _caseClavier(e, this); } }); },
+    lier: function (racine) {
+      if (!racine || !racine.querySelectorAll) return;
+      entrees.forEach(function (ecoutes, i) {
+        var trouves = racine.querySelectorAll('[data-grp-lien="' + jeton + '-' + i + '"]');
+        trouves.forEach(function (n) { n.removeAttribute("data-grp-lien"); });
+        if (trouves.length !== 1) return;
+        var noeud = trouves[0];
+        Object.keys(ecoutes).forEach(function (type) {
+          var fn = ecoutes[type];
+          if (typeof fn === "function") noeud.addEventListener(type, function (e) { fn.call(noeud, e); });
+        });
+      });
+    }
+  };
+}
+
 // Création de groupe (conversation multi-utilisateurs)
 // LOT-44 (MSG-C28) : Entrée ou Espace sur une case = un clic.
 function _caseClavier(e, el) {
@@ -1991,10 +2038,11 @@ function toggleGroupUser(el) {
 // recherche ; la base refusait ensuite leurs identifiants et l'écran disait
 // « Groupe créé ». Pour un COMPTE : tes contacts réels (conversations), puis la
 // recherche de personnes du serveur ; jamais un personnage d'exemple.
-function _grpOptionHTML(u, coche) {
+function _grpOptionHTML(u, coche, liens) {
   // LOT-44 (MSG-C28) : une case qu'on coche dit son état (role=checkbox,
   // aria-checked) et se coche au clavier (Entrée, Espace).
-  return '<div class="group-user-option' + (coche ? ' selected' : '') + '" role="checkbox" tabindex="0" aria-checked="' + (coche ? 'true' : 'false') + '" data-uid="' + escapeHtml(u.id) + '" data-nom="' + escapeHtml(u.name || "") + '" onclick="toggleGroupUser(this)" onkeydown="_caseClavier(event,this)">' +
+  var lien = liens ? liens.caseACocher(function () { toggleGroupUser(this); }) : "";
+  return '<div class="group-user-option' + (coche ? ' selected' : '') + '" role="checkbox" tabindex="0" aria-checked="' + (coche ? 'true' : 'false') + '" data-uid="' + escapeHtml(u.id) + '" data-nom="' + escapeHtml(u.name || "") + '"' + lien + '>' +
     '<input type="checkbox" value="' + escapeHtml(u.id) + '"' + (coche ? ' checked' : '') + ' />' +
     '<span class="msg-avatar" style="background:' + avatarBg(u) + ';width:36px;height:36px;font-size:18px;flex-shrink:0;">' + avatarInner(u) + '</span>' +
     '<span style="flex:1;font-size:13px;">' + escapeHtml(u.name || "Passionné") + identifiantHTML(u.handle) + '</span>' +
@@ -2014,16 +2062,18 @@ function _grpPeindreCandidats(liste, vide) {
   var box = document.getElementById("grpNewList");
   if (!box) return;
   var sel = window._grpSel || new Map();
+  var liens = _grpLiaisons();
   // Les personnes déjà cochées restent en tête, même hors de la recherche courante.
   var dejaVus = {};
   var html = [];
   sel.forEach(function (nom, id) {
     dejaVus[id] = true;
     var u = (liste || []).find(function (x) { return x.id === id; }) || { id: id, name: nom };
-    html.push(_grpOptionHTML(u, true));
+    html.push(_grpOptionHTML(u, true, liens));
   });
-  (liste || []).forEach(function (u) { if (!dejaVus[u.id]) html.push(_grpOptionHTML(u, false)); });
+  (liste || []).forEach(function (u) { if (!dejaVus[u.id]) html.push(_grpOptionHTML(u, false, liens)); });
   box.innerHTML = html.length ? html.join("") : '<div class="grp-new-vide" style="font-size:12px;color:var(--muted);padding:8px 0;">' + escapeHtml(vide || "Aucune personne trouvée.") + '</div>';
+  liens.lier(box);
 }
 function grpChercherMembres(q) {
   var brut = String(q || "").trim();
@@ -2064,7 +2114,7 @@ function toggleGroupPassion(el) {
 // leurs métadonnées à `passionById`, qui sait déjà retomber sur
 // `PassioPassions.parId` (repli d'affichage d'app-02). Même famille que le
 // panneau de première visite corrigé le même jour.
-function _groupePassionsHTML() {
+function _groupePassionsHTML(liens) {
   const vivantes = (typeof passionsVivantes === "function")
     ? passionsVivantes()
     : ((state.user && state.user.profiles) || []).filter(pr => !pr.archived);
@@ -2087,7 +2137,7 @@ function _groupePassionsHTML() {
     });
   });
   return out.map(p =>
-    `<div class="group-passion-option" role="checkbox" tabindex="0" aria-checked="false" data-pid="${escapeHtml(p.id)}" onclick="toggleGroupPassion(this)" onkeydown="_caseClavier(event,this)">
+    `<div class="group-passion-option" role="checkbox" tabindex="0" aria-checked="false" data-pid="${escapeHtml(p.id)}"${liens ? liens.caseACocher(function () { toggleGroupPassion(this); }) : ""}>
       <input type="checkbox" value="${escapeHtml(p.id)}" />
       <span>${escapeHtml(p.emoji)} ${escapeHtml(p.label)}</span>
     </div>`
@@ -2112,7 +2162,9 @@ function _groupeRepeindreEnGardantLesCoches() {
   const coches = Array.from(grille.querySelectorAll(".group-passion-option.selected"))
     .map(el => el.getAttribute("data-pid"))
     .filter(Boolean);
-  grille.innerHTML = _groupePassionsHTML();
+  const liens = _grpLiaisons();
+  grille.innerHTML = _groupePassionsHTML(liens);
+  liens.lier(grille);
   coches.forEach(function (pid) {
     const el = grille.querySelector('.group-passion-option[data-pid="' + (window.CSS && CSS.escape ? CSS.escape(pid) : pid) + '"]');
     if (!el) return;
@@ -2138,12 +2190,13 @@ function openCreateGroup() {
   const compte = (typeof _compteAuthReel === "function") && _compteAuthReel();
   window._grpSel = new Map();
   window._grpRequete = "";
+  const liens = _grpLiaisons();
   // Sans compte, rien ne part en base : l'aperçu d'avant reste (exemples).
-  const userOptions = compte ? "" : seedUsers.slice(0, 10).map(u => _grpOptionHTML(u, false)).join("");
+  const userOptions = compte ? "" : seedUsers.slice(0, 10).map(u => _grpOptionHTML(u, false, liens)).join("");
   const recherche = compte
-    ? `<input type="search" class="input" id="grpNewSearch" placeholder="Nom ou @identifiant…" oninput="grpChercherMembres(this.value)" style="margin-bottom:8px;" />`
+    ? `<input type="search" class="input" id="grpNewSearch" placeholder="Nom ou @identifiant…"${liens.saisie(function () { grpChercherMembres(this.value); })} style="margin-bottom:8px;" />`
     : "";
-  const passionOptions = _groupePassionsHTML();
+  const passionOptions = _groupePassionsHTML(liens);
 
   const html = `
     <div class="modal-handle"></div>
@@ -2165,9 +2218,10 @@ function openCreateGroup() {
     ${recherche}
     <div class="group-user-list" id="grpNewList">${userOptions}</div>
 
-    <button class="btn primary block" onclick="confirmCreateGroup()" style="margin-top:14px;">Créer le groupe</button>
+    <button class="btn primary block"${liens.clic(function () { confirmCreateGroup(); })} style="margin-top:14px;">Créer le groupe</button>
   `;
   openModal(html);
+  liens.lier(document.getElementById("modalContent"));
   _groupeAssurerLibelles();
   if (compte) grpChercherMembres("");
 }
@@ -2329,16 +2383,20 @@ async function _completerNomsMembres(convId, ids) {
     var c = getConversations().find(function(x) { return x.id === convId; });
     var bd = document.getElementById("modalBackdrop");
     if (!c || window._grpConvId !== convId || !bd || !bd.classList.contains("active")) return;
-    document.querySelectorAll("#grpPanel_members .grp-membre").forEach(function(el) {
+    var panneau = document.getElementById("grpPanel_members");
+    if (!panneau) return;
+    var liens = _grpLiaisons();
+    panneau.querySelectorAll(".grp-membre").forEach(function(el) {
       var id = el.getAttribute("data-membre");
-      if (ids.indexOf(id) >= 0) el.outerHTML = _ligneMembreGroupe(c, id, enAttente);
+      if (ids.indexOf(id) >= 0) el.outerHTML = _ligneMembreGroupe(c, id, enAttente, liens);
     });
+    liens.lier(panneau);
   };
   peindre(true);
   try { await _resolveProfilesByIds(ids); } catch (e) { try { diagLog("groupe_noms_membres: " + (e && e.message)); } catch (_e) {} }
   peindre(false);
 }
-function _ligneMembreGroupe(c, uid, enAttente) {
+function _ligneMembreGroupe(c, uid, enAttente, liens) {
   var convId = c.id;
   var jeCree = estCreateurGroupe(c) && !_convActivite(convId);
   var qui = _identiteMembreGroupe(uid), u = qui.u, p = qui.p;
@@ -2346,12 +2404,16 @@ function _ligneMembreGroupe(c, uid, enAttente) {
   var avatar = u ? '<span style="width:40px;height:40px;border-radius:50%;background:' + avatarBg(u) + ';display:flex;align-items:center;justify-content:center;font-size:18px;">' + avatarInner(u) + '</span>'
     : '<span style="width:40px;height:40px;border-radius:50%;background:' + escapeHtml((p && p.color) || "#8b5cf6") + ';display:flex;align-items:center;justify-content:center;font-size:18px;">' + escapeHtml((p && p.emoji) || "👤") + '</span>';
   var estCreateur = !!(c.createdBy && c.createdBy === uid);
+  // Fermetures sur l'identifiant et le nom d'ORIGINE de cette ligne.
+  var nomOrigine = qui.nom;
+  var lienProfil = liens ? liens.clic(function () { openUserProfile(uid, "seed"); }) : "";
+  var lienRetirer = (liens && jeCree && !estCreateur) ? liens.clic(function () { confirmerRetraitMembre(convId, uid, nomOrigine); }) : "";
   return '<div class="grp-membre" data-membre="' + escapeHtml(uid) + '" style="display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border);">' +
-    `<button type="button" class="grp-membre-profil" aria-label="Voir le profil de ${escapeHtml(qui.nom || "ce membre")}" onclick="openUserProfile('${escapeJsArg(uid)}','seed')">` +
+    `<button type="button" class="grp-membre-profil" aria-label="Voir le profil de ${escapeHtml(qui.nom || "ce membre")}"${lienProfil}>` +
       avatar + '<span><strong>' + escapeHtml(nom) + '</strong>' +
       (estCreateur ? '<small>A créé le groupe</small>' : '') +
     '</span></button>' +
-    ((jeCree && !estCreateur) ? '<button class="btn ghost grp-retirer" style="min-height:44px;font-size:13px;padding:0 14px;color:#b91c1c;border-color:rgba(185,28,28,0.35);" onclick="confirmerRetraitMembre(\'' + escapeJsArg(convId) + '\',\'' + escapeJsArg(uid) + '\',\'' + escapeJsArg(qui.nom) + '\')">Retirer</button>' : '') +
+    ((jeCree && !estCreateur) ? '<button class="btn ghost grp-retirer" style="min-height:44px;font-size:13px;padding:0 14px;color:#b91c1c;border-color:rgba(185,28,28,0.35);"' + lienRetirer + '>Retirer</button>' : '') +
   '</div>';
 }
 
@@ -2370,13 +2432,14 @@ function _renderGroupMembersModal(convId) {
   // Discussion d'activité : ni « Ajouter » ni « Retirer » (sujet 159, voir _convActivite).
   var jeCree = estCreateurGroupe(c) && !activite;
   var moi = (state.user && state.user.general) || {};
+  var liens = _grpLiaisons();
 
   var membersHTML = '<div style="display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border);">' +
     '<div style="width:40px;height:40px;border-radius:50%;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:18px;color:#fff;">' + escapeHtml(moi.profileEmoji || "😊") + '</div>' +
     '<div style="flex:1;"><div style="font-weight:700;font-size:13px;">Toi</div>' + (estCreateurGroupe(c) ? '<div style="font-size:11px;color:var(--muted);">A créé le groupe</div>' : '') + '</div>' +
   '</div>';
 
-  membersHTML += memberIds.map(function(uid) { return _ligneMembreGroupe(c, uid); }).join("");
+  membersHTML += memberIds.map(function(uid) { return _ligneMembreGroupe(c, uid, false, liens); }).join("");
 
   var passionsHTML = (c.groupPassions || (c.passion ? [c.passion] : [])).filter(Boolean).map(function(pid) {
     var p = passionById(pid);
@@ -2396,20 +2459,23 @@ function _renderGroupMembersModal(convId) {
       return '<div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--border);">' +
         '<div style="width:36px;height:36px;border-radius:50%;background:' + avatarBg(u) + ';display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0;">' + avatarInner(u) + '</div>' +
         '<span style="flex:1;font-size:13px;font-weight:600;">' + escapeHtml(u.name) + '</span>' +
-        '<button class="btn primary" style="font-size:11px;padding:5px 12px;" onclick="addGroupMember(\'' + escapeJsArg(convId) + '\',\'' + escapeJsArg(u.id) + '\')">+ Ajouter</button>' +
+        '<button class="btn primary" style="font-size:11px;padding:5px 12px;"' + liens.clic(function () { addGroupMember(convId, u.id); }) + '>+ Ajouter</button>' +
       '</div>';
     }).join("");
   }
 
   // Avatar groupe (photo ou emoji)
   var grpAvatarHTML;
+  // Rôle et tabulation posés par le gabarit : le délégué clavier d'app-08 les
+  // déduisait de l'ancien `onclick`, absent désormais.
+  var ouvrirPhoto = ' role="button" tabindex="0"' + liens.clic(function () { pickGroupPhoto(convId); });
   if (c.groupPhoto) {
-    grpAvatarHTML = '<div style="position:relative;width:72px;height:72px;margin:0 auto 12px;cursor:pointer;" onclick="pickGroupPhoto(\'' + escapeJsArg(convId) + '\')">' +
+    grpAvatarHTML = '<div style="position:relative;width:72px;height:72px;margin:0 auto 12px;cursor:pointer;"' + ouvrirPhoto + '>' +
       '<div style="width:72px;height:72px;border-radius:50%;background:url(\'' + (_cssUrl(passioThumb(c.groupPhoto, 192)) || "") + '\') center/cover;border:3px solid var(--accent);"></div>' +
       '<div style="position:absolute;bottom:0;right:0;width:24px;height:24px;border-radius:50%;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:13px;border:2px solid var(--bg-card);">📷</div>' +
     '</div>';
   } else {
-    grpAvatarHTML = '<div style="position:relative;width:72px;height:72px;margin:0 auto 12px;cursor:pointer;" onclick="pickGroupPhoto(\'' + escapeJsArg(convId) + '\')">' +
+    grpAvatarHTML = '<div style="position:relative;width:72px;height:72px;margin:0 auto 12px;cursor:pointer;"' + ouvrirPhoto + '>' +
       '<div style="width:72px;height:72px;border-radius:50%;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:32px;">👥</div>' +
       '<div style="position:absolute;bottom:0;right:0;width:24px;height:24px;border-radius:50%;background:var(--bg-deep);display:flex;align-items:center;justify-content:center;font-size:13px;border:2px solid var(--bg-card);">📷</div>' +
     '</div>';
@@ -2420,14 +2486,14 @@ function _renderGroupMembersModal(convId) {
     grpAvatarHTML +
     '<div class="modal-title" style="margin-top:0;">👥 ' + escapeHtml(c.groupName || "Groupe") + '</div>' +
     '<div style="font-size:12px;color:var(--muted);margin-bottom:10px;">' + nbMembres + ' membre' + (nbMembres > 1 ? 's' : '') + '</div>' +
-    '<div onclick="editGroupDescription(\'' + escapeJsArg(convId) + '\')" style="cursor:pointer;font-size:13px;color:' + (c.groupDesc ? 'var(--text)' : 'var(--muted)') + ';background:var(--bg-deep);border-radius:10px;padding:9px 12px;margin-bottom:10px;">' +
+    '<div role="button" tabindex="0"' + liens.clic(function () { editGroupDescription(convId); }) + ' style="cursor:pointer;font-size:13px;color:' + (c.groupDesc ? 'var(--text)' : 'var(--muted)') + ';background:var(--bg-deep);border-radius:10px;padding:9px 12px;margin-bottom:10px;">' +
       (c.groupDesc ? escapeHtml(c.groupDesc) : 'Ajouter une description…') + '</div>' +
     '<div style="margin-bottom:12px;">' + passionsHTML + '</div>' +
     (activite ? '<div class="grp-activite-note" style="font-size:12px;color:var(--muted);margin-bottom:10px;">Les membres sont les personnes qui viennent à l’activité — ' + (activite.gere ? 'gère-les depuis sa fiche.' : 'la liste suit les inscriptions.') + '</div>' : '') +
     // Onglets
     '<div role="tablist" aria-label="Groupe" style="display:flex;gap:0;margin-bottom:14px;border-bottom:2px solid var(--border);">' +
-      '<button id="grpTab_members" role="tab" aria-selected="true" aria-controls="grpPanel_members" onclick="switchGroupTab(\'members\')" style="flex:1;background:none;border:none;padding:8px 0;font-size:13px;font-weight:700;color:var(--accent);border-bottom:2px solid var(--accent);margin-bottom:-2px;cursor:pointer;">Membres (' + nbMembres + ')</button>' +
-      (jeCree ? '<button id="grpTab_add" role="tab" aria-selected="false" aria-controls="grpPanel_add" onclick="switchGroupTab(\'add\')" style="flex:1;background:none;border:none;padding:8px 0;font-size:13px;font-weight:700;color:var(--muted);cursor:pointer;">Ajouter</button>' : '') +
+      '<button id="grpTab_members" role="tab" aria-selected="true" aria-controls="grpPanel_members"' + liens.clic(function () { switchGroupTab("members"); }) + ' style="flex:1;background:none;border:none;padding:8px 0;font-size:13px;font-weight:700;color:var(--accent);border-bottom:2px solid var(--accent);margin-bottom:-2px;cursor:pointer;">Membres (' + nbMembres + ')</button>' +
+      (jeCree ? '<button id="grpTab_add" role="tab" aria-selected="false" aria-controls="grpPanel_add"' + liens.clic(function () { switchGroupTab("add"); }) + ' style="flex:1;background:none;border:none;padding:8px 0;font-size:13px;font-weight:700;color:var(--muted);cursor:pointer;">Ajouter</button>' : '') +
     '</div>' +
     // Panneau Membres
     '<div id="grpPanel_members" style="display:block;">' +
@@ -2437,18 +2503,19 @@ function _renderGroupMembersModal(convId) {
     '<div id="grpPanel_add" style="display:none;">' +
       '<div style="position:relative;margin-bottom:10px;">' +
         '<span style="position:absolute;left:12px;top:50%;transform:translateY(-50%);pointer-events:none;display:inline-flex;"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" style="width:14px;height:14px;color:var(--muted);display:block;"><circle cx="11" cy="11" r="7"/><path d="M20 20 L16.4 16.4"/></svg></span>' +
-        '<input id="grpSearchInput" type="text" placeholder="Chercher une personne…" aria-label="Chercher une personne à ajouter" enterkeyhint="search" oninput="filterGroupAddList(this.value)" ' +
+        '<input id="grpSearchInput" type="text" placeholder="Chercher une personne…" aria-label="Chercher une personne à ajouter" enterkeyhint="search"' + liens.saisie(function () { filterGroupAddList(this.value); }) + ' ' +
           'style="width:100%;box-sizing:border-box;padding:9px 12px 9px 34px;border-radius:12px;border:1px solid var(--border);background:var(--bg-deep);color:var(--text);font-size:13px;outline:none;">' +
       '</div>' +
       '<div id="grpAddList" style="max-height:240px;overflow-y:auto;">' + buildNonMembersHTML("") + '</div>' +
     '</div>' +
     '<div style="display:flex;gap:8px;margin-top:12px;">' +
-      '<button class="btn ghost" onclick="closeModal();openConversation(\'' + escapeJsArg(convId) + '\')" style="flex:1;">← Retour</button>' +
+      '<button class="btn ghost"' + liens.clic(function () { closeModal(); openConversation(convId); }) + ' style="flex:1;">← Retour</button>' +
       ((activite && activite.gere)
-        ? '<button class="btn ghost grp-voir-activite" onclick="closeModal();openEventDetails(\'' + escapeJsArg(activite.eventId) + '\')" style="flex:1;">Voir l’activité</button>'
-        : '<button class="btn ghost" onclick="leaveGroup(\'' + escapeJsArg(convId) + '\')" style="flex:1;color:#ef4444;border-color:rgba(239,68,68,0.3);">Quitter le groupe</button>') +
+        ? '<button class="btn ghost grp-voir-activite"' + liens.clic(function () { closeModal(); openEventDetails(activite.eventId); }) + ' style="flex:1;">Voir l’activité</button>'
+        : '<button class="btn ghost"' + liens.clic(function () { leaveGroup(convId); }) + ' style="flex:1;color:#ef4444;border-color:rgba(239,68,68,0.3);">Quitter le groupe</button>') +
     '</div>'
   );
+  liens.lier(document.getElementById("modalContent"));
 
   // Stocker les non-membres dans le DOM pour la recherche
   window._grpNonMembers = nonMembers;
@@ -2548,13 +2615,15 @@ function filterGroupAddList(query) {
     list.innerHTML = '<div style="font-size:12px;color:var(--muted);padding:8px 0;">Aucun résultat.</div>';
     return;
   }
+  var liens = _grpLiaisons();
   list.innerHTML = filtered.map(function(u) {
     return '<div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--border);">' +
       '<div style="width:36px;height:36px;border-radius:50%;background:' + avatarBg(u) + ';display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0;">' + avatarInner(u) + '</div>' +
       '<span style="flex:1;font-size:13px;font-weight:600;">' + escapeHtml(u.name) + '</span>' +
-      '<button class="btn primary" style="font-size:11px;padding:5px 12px;" onclick="addGroupMember(\'' + escapeJsArg(convId) + '\',\'' + escapeJsArg(u.id) + '\')">+ Ajouter</button>' +
+      '<button class="btn primary" style="font-size:11px;padding:5px 12px;"' + liens.clic(function () { addGroupMember(convId, u.id); }) + '>+ Ajouter</button>' +
     '</div>';
   }).join("");
+  liens.lier(list);
 }
 
 function _groupMemberName(userId) {
