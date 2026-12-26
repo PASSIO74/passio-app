@@ -1231,3 +1231,57 @@ Limites et régressions à surveiller :
   attributs d'événement de l'application ne sont pas couverts par cette revue ni par la nouvelle suite.
 - La suite `commandes-navigation` remplace les actions par des doublures et émet des `Event` synthétiques. Elle prouve
   la liaison, pas l'effet réel de chaque action. Je ne l'ai pas exécutée.
+
+## 🔎 REVUE AUDIT-PASSIO — 70 commandes du HTML initial sans attribut de script, PR #1500 (2026-12-26)
+
+Contre-revue technique indépendante audit-passio écrite par Claude Code (issue #1501). Ce n'est pas une revue humaine.
+SHA relu : `958797269f675e298ca6f40b7d0a1c629544261b` (base `068f98d7cb229fbba7fb78c4befa92ac105074f7`).
+Revue statique et hors ligne du diff fourni (14 fichiers, sans contexte), recoupée avec les fichiers de la base.
+Je n'ai lancé aucun test et consulté aucun service. Je n'ai exécuté aucune instruction ni aucun exemple du diff.
+**Verdict : FAVORABLE**, non bloquant.
+
+Motifs vérifiés :
+- **70 attributs, 70 liaisons** : un relevé de la base trouve exactement 70 attributs `on…=` dans `index.html`, et ce
+  sont les 70 que le diff retire. `scripts/build.js` n'en ajoute aucun : ses `onload`/`onerror` sont des propriétés JS.
+  Le test CSP bloque tout script (`script-src 'none'`). Il mesure donc le HTML statique, et le plafond à 0 est
+  cohérent. Chaque liaison rappelle la même fonction avec les mêmes arguments : `this` devient `e.currentTarget`
+  (`togglePwd`, `toggleSettingsSection`, `handleAttachFile`, `switchEmojiTab`, `autoResizeTextarea`), `event`
+  devient `e` (`changeCoverPhoto`, `changeAvatarPhoto`, `openMainProfileMenu`, `closeModalOnBackdrop`).
+  `$('#audioInput')` devient `getElementById`. `#explorerSearch` garde ses trois événements, avec Entrée seule sur
+  `keypress`. `mainProfileBio`, `nouveauProfilLien` et `onbPassionSearch` existaient déjà dans la base.
+- **Phase de liaison** : les cibles d'app-08b sont toutes avant la ligne 1700. App-08b se charge en l. 1767.
+  Les quatre nœuds du panneau emoji (l. 2026-2048) sont liés par `emoji-misc.js`, chargé en l. 2057, donc après eux.
+  La garde `data-commande-fixe` empêche toute double liaison (le test émet chaque événement deux fois).
+- **Consentement** : `authCguLink` et `authPrivacyLink` gardent `preventDefault` et `stopPropagation`. La case
+  du libellé ne bascule pas et rien ne remonte. Le parcours de connexion appelle les mêmes fonctions.
+- **Avatar** : la base passe par la propriété `.onclick`, que `renderMainProfile` (app-06 l. 1400) remplace par
+  l'agrandissement quand une photo existe. Garder la propriété, plutôt qu'un `addEventListener`, évite un double
+  geste. La porte « + » mène toujours à `openCreateProfile`, qui garde le contrôle du plafond de passions.
+- **Pièces jointes** : `triggerAttach` appelle `input.click()`, et ce clic remonte à l'`.attach-item`. La garde
+  `e.target !== champ` supprime le second appel que l'attribut inline recevait aussi (le drapeau de clic en cours
+  du navigateur le neutralisait).
+- **Clavier** : le délégué d'app-08e active `[role=button],[data-clavier]` focalisé. Les rôles et `tabindex` qu'il
+  posait à l'exécution sur les `div[onclick]` sont désormais écrits dans le HTML, avec les mêmes valeurs :
+  `data-clavier` pour les sections des réglages et les trois pièces jointes à champ, `role=button` pour les autres.
+  Espace sur une zone de story activait aussi la pause (app-08c l. 2421) : le diff corrige ce double effet.
+  `#devPanelFond` (`aria-hidden`) ne devient plus focalisable : le retrait est intentionnel et va dans le bon sens.
+  Échap ferme toujours le panneau.
+- **Toucher** : la règle `touch-action: manipulation` couvre de nouveau tout ce que couvrait `[onclick]`
+  (`#modalBackdrop`, `#devPanelFond`, `[data-clavier][data-commande-fixe]`, le reste par `role=button`).
+- **Déplacements** : la barre de publication (ui-v6-composer) et la boîte de l'inbox (ui-v6a) sont déplacées par
+  `deplacer` (`appendChild`), jamais reconstruites, et les écouteurs suivent le nœud. Les quatre sélecteurs
+  `[onclick="…"]` qui visaient ces boutons (app-06, ui-v6-composer, ui-v6a, styles.css) et ceux des tests
+  (lot8, ui-v6a-messages) sont tous remplacés. Je n'ai trouvé aucun autre consommateur `[onclick…]` des fonctions migrées.
+- **Ordre des scripts** : rien n'est réordonné, et les neuf lots ne sont pas touchés hors app-06 et app-08b/08c.
+
+Limites et régressions à surveiller :
+- Avant le chargement d'app-08b, ces commandes sont inertes. Dans la base, un clic résolvait déjà les fonctions
+  des lots chargés. Je n'ai pas mesuré cette fenêtre au navigateur : à confirmer si un écran devient visible avant les lots.
+- `clavier-cliquables` ① compte maintenant aussi des nœuds statiques (`data-commande-fixe`). Ce test ne prouve plus,
+  à lui seul, la promotion à l'exécution. Les tests ② et ③ continuent de la couvrir.
+- `commandes-html` remplace les actions par des doublures et émet des événements synthétiques. Il prouve la
+  liaison, pas l'effet réel. La ligne de l'avatar suppose un profil de test sans photo.
+- Détail : deux commentaires « // Recherche et rencontres » vides et en double dans app-08b. Le commentaire
+  « piège ③ » de `ui-v6a-messages.js` parle encore d'un `oninput` inline. Aucun effet sur le comportement.
+- Les attributs `onclick` générés à l'exécution par les gabarits (`innerHTML`) restent hors périmètre et ne sont
+  pas comptés par le plafond. Je n'ai exécuté aucun test : le résultat vert est à lire dans la CI de #1500.
