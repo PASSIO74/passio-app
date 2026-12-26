@@ -1184,3 +1184,50 @@ Limites et régressions à surveiller :
 - Une session sans `expires_at` numérique ne valide jamais l'ordre : seuls les événements Auth peuvent alors
   masquer un refus ancien.
 - Les quatre nouveaux tests dépendent du dispositif `vm` de la suite. Leur résultat vert reste à lire dans la CI de #1466.
+
+## 🔎 REVUE AUDIT-PASSIO — langue, accès rapides et 26 commandes sans attribut, PR #1490 (2026-12-26)
+
+Contre-revue technique indépendante audit-passio écrite par Claude Code (issue #1492). Ce n'est pas une revue humaine.
+SHA relu : `a594dc0aba5d8058747a5aa7b8a1dfb63f1d8f7c` (base `2703216e75e504d41ea51f0053938a810b29cec8`,
+proposition précédente de Claude Code `609cd94e34226d0124fccf84690916ad202f1771`). Revue statique et hors ligne du
+diff fourni (`index.html`, `js/app-02c-navigation.js`, `js/app-08b-stories.js`, `js/i18n.js`, `scripts/css-coverage.js`,
+`tests/e2e/commandes-navigation.spec.js`, `tests/e2e/csp-locale.spec.js`), recoupée avec les fichiers de la base.
+Je n'ai lancé aucun test et consulté aucun service. Je n'ai exécuté aucune instruction ni aucun exemple du diff.
+**Verdict : FAVORABLE**, non bloquant.
+
+Motifs vérifiés :
+- **26 attributs retirés, 26 liaisons** : 23 passent par `lier()` d'app-08b (garde `data-commande-fixe`, une seule fois
+  par nœud, type par défaut `click`), 2 accès rapides par l'IIFE d'app-02c, la langue par `i18n.js`. Les fonctions
+  et arguments sont les mêmes que dans la base : `signup`/`signin`, `switchProfileTab(clé, e.currentTarget)` (le
+  `this` d'avant), `_globalMsgSearch(e.currentTarget.value)` sur `input`, `onStudioPassionChange` sur `change`.
+  Le bandeau hors ligne garde son masquage en ligne de code. Les 17 nouveaux identifiants n'existent nulle part
+  ailleurs dans `index.html`, `js/`, `tests/` ni `styles.css`. Aucun appel `lier()` antérieur ne vise l'un des 26 nœuds :
+  la garde ne fait donc pas taire une nouvelle liaison.
+- **Moment de liaison** : tous les nœuds sont dans le balisage statique avant les lots (l. ≤ 1670, lots à partir
+  de 1743). App-08b et app-02c s'exécutent à leur chargement et trouvent leurs nœuds. Les nœuds déplacés
+  (`.profile-tabs` par ui-v7, la boîte de `#convGlobalSearch` par ui-v6a) le sont par `deplacer`, sans reconstruction :
+  les écouteurs suivent le nœud. `#tourNextBtn` ne voit changer que son `textContent` (app-08a l. 247).
+- **Accès rapides** : avant, `onclick="allerA(…)"` levait une ReferenceError tant qu'app-02c n'était pas chargé. Après,
+  la liaison est posée au chargement d'app-02c, juste après `allerA`. La disponibilité est donc la même.
+- **Langue** : `window.ouvrirChoixLangue` est défini dans `<head>`. La liaison est posée dans `peindreBoutons`,
+  appelée une seule fois (DOMContentLoaded ou tout de suite), avec une garde. `#landing` est `display: none` tant qu'un
+  lot ne lui donne pas `.active`. Le bouton n'est donc ni visible ni focalisable avant les lots : aucune fenêtre perdue
+  en pratique. Entrée et Espace restent natifs (`<button>`), et aucun écouteur clavier n'a été ajouté ni retiré.
+- **Sélecteurs** : seul consommateur `[onclick*=…]` d'une des fonctions migrées : `scripts/css-coverage.js`, remplacé par
+  `#landingCreerCompteBtn`. C'est le premier bouton que visait l'ancien sélecteur (`signup`). `audit-handlers`,
+  `rendreTabulable` (natifs exclus) et `_syncProfileTabButtons` (lit `data-tab`) ne dépendent pas de l'attribut.
+- **Seuil 70** : 96 − 26 = 70, et la mesure (`/^on[a-z]+$/` sur le build) compte bien `onchange` et `oninput`.
+- **Hors périmètre respecté** : aucune modification d'authentification, de consentement, de permission, d'écriture
+  Supabase ni de rendu de contenu d'autrui. `exitLandingAsAuth` reçoit les mêmes arguments.
+
+Limites et régressions à surveiller :
+- Le commentaire d'`i18n.js` (« même si les lots applicatifs attendent encore ») et le titre du second test exagèrent.
+  Les lots sont des scripts bloquants, sans `defer` dans `scripts/build.js` : la liaison arrive APRÈS eux, au
+  DOMContentLoaded. Le test monte une page sans lots, il ne prouve donc pas l'avant. Pas de défaut tant que
+  `#landing` reste masqué jusqu'aux lots. Si l'accueil devient visible plus tôt, il faudra une délégation sur `document`.
+- Le commentaire « piège ③ » de `js/ui-v6a-messages.js` (l. 26-27, 193) parle encore d'un `oninput` inline. Il est devenu
+  inexact, sans effet sur le comportement.
+- Je n'ai pas mesuré le compte réel de la base (96) ni son passage à 70 : la CI de #1490 en fait foi. Les autres
+  attributs d'événement de l'application ne sont pas couverts par cette revue ni par la nouvelle suite.
+- La suite `commandes-navigation` remplace les actions par des doublures et émet des `Event` synthétiques. Elle prouve
+  la liaison, pas l'effet réel de chaque action. Je ne l'ai pas exécutée.
