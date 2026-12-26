@@ -94,6 +94,24 @@ test.describe("Confidentialité cross-compte (RLS)", () => {
         signupUser(A, "Priv Alice"), signupUser(B, "Priv Bob"), signupUser(C, "Priv Carol"),
       ]);
       expect(uidA && uidB && uidC).toBeTruthy();
+      // Identités d'exercice : trois comptes distincts, chaque page porte le sien.
+      expect(new Set([uidA, uidB, uidC]).size, "trois comptes d'exercice distincts").toBe(3);
+      for (const [p, u, qui] of [[A, uidA, "A"], [B, uidB, "B"], [C, uidC, "C"]]) {
+        expect(await p.evaluate((x) => MY_UID === x, u), "la page " + qui + " porte le compte d'exercice attendu").toBe(true);
+      }
+      // Lecture d'audience : `select("id")` filtré par l'identifiant créé, rien
+      // d'autre. Rend un VERDICT : une erreur ou une donnée absente n'est jamais
+      // un zéro (n = -1 hors tableau).
+      const lireStory = (p) => p.evaluate(async (sid) => {
+        const { data, error } = await supa.from("stories").select("id").eq("id", sid);
+        const tableau = Array.isArray(data);
+        return { ok: !error, code: error ? String(error.code || "?") : null, tableau, n: tableau ? data.length : -1 };
+      }, storyId);
+      const exiger = (v, n, quoi) => {
+        expect(v.ok, quoi + " : requête réussie (" + v.code + ")").toBe(true);
+        expect(v.tableau, quoi + " : vrai tableau").toBe(true);
+        expect(v.n, quoi).toBe(n);
+      };
 
       // A passe son compte en PRIVÉ, comme le fait la case du profil : choix PROUVÉ
       // (`privacyChoisi`), puis écriture de `is_private` par `supaSavePublicProfile`.
@@ -136,19 +154,30 @@ test.describe("Confidentialité cross-compte (RLS)", () => {
       expect(publication.publie, "la story texte est réellement publiée").toBe(true);
       storyId = publication.id;
       expect(storyId).toBeTruthy();
+      // Le propriétaire voit sa seule ligne.
+      exiger(await lireStory(A), 1, "A voit sa propre story");
 
       // B suit A. supaFollowUser est fire-and-forget → on ATTEND que la ligne
       // follows soit réellement écrite (sinon la policy story ne peut pas la voir).
+      // Attente bornée, interrompue par la première erreur : un refus du
+      // service n'est pas une ligne « pas encore là ».
       await B.evaluate((aid) => supaFollowUser(aid), uidA);
-      await B.evaluate(async (aid) => {
+      const relation = await B.evaluate(async (aid) => {
         const start = Date.now();
+        let v = { ok: false, code: "aucune lecture", tableau: false, n: -1, status: null };
         while (Date.now() - start < 12000) {
-          const { data } = await supa.from("follows").select("follower_id").eq("follower_id", MY_UID).eq("following_id", aid);
-          if (data && data.length) return true;
+          const { data, error } = await supa.from("follows").select("status").eq("follower_id", MY_UID).eq("following_id", aid);
+          const tableau = Array.isArray(data);
+          v = { ok: !error, code: error ? String(error.code || "?") : null, tableau, n: tableau ? data.length : -1, status: tableau && data[0] ? data[0].status : null };
+          if (!v.ok || !v.tableau || v.n > 0) break;
           await new Promise((r) => setTimeout(r, 700));
         }
-        return false;
+        return v;
       }, uidA);
+      exiger(relation, 1, "la relation B→A est écrite");
+      expect(relation.status, "la relation B→A vers un compte privé est en attente").toBe("pending");
+      // En attente, B ne voit rien.
+      exiger(await lireStory(B), 0, "B en attente ne voit PAS la story");
 
       // ⚠️ MÊME PRÉMISSE PÉRIMÉE QUE `blocage-acces` : depuis la migration
       // d'ouverture (production, 2026-09-12), s'abonner à un compte privé écrit
@@ -169,21 +198,30 @@ test.describe("Confidentialité cross-compte (RLS)", () => {
       expect(accepte, "A accepte la demande d'abonnement de B").toBe("accepted");
 
       // Abonné : poll (la propagation RLS peut traîner d'un instant).
-      let seenByFollower = 0;
+      // Attente bornée, interrompue par la première erreur.
+      let seenByFollower = { ok: false, code: "aucune lecture", tableau: false, n: -1 };
       { const start = Date.now();
         while (Date.now() - start < 12000) {
-          seenByFollower = await B.evaluate(async (sid) => { const { data } = await supa.from("stories").select("id").eq("id", sid); return (data || []).length; }, storyId);
-          if (seenByFollower) break;
+          seenByFollower = await lireStory(B);
+          if (!seenByFollower.ok || !seenByFollower.tableau || seenByFollower.n === 1) break;
           await B.waitForTimeout(700);
         } }
-      const seenByStranger = await C.evaluate(async (sid) => {
-        const { data } = await supa.from("stories").select("id").eq("id", sid);
-        return (data || []).length;
-      }, storyId);
-      log(`abonné voit=${seenByFollower} · étranger voit=${seenByStranger}`);
-      expect(seenByStranger, "le NON-abonné ne voit PAS la story du compte privé").toBe(0);
-      expect(seenByFollower, "l'abonné voit la story du compte privé").toBe(1);
+      const seenByStranger = await lireStory(C);
+      log(`abonné voit=${seenByFollower.n} · étranger voit=${seenByStranger.n}`);
+      exiger(seenByStranger, 0, "le NON-abonné ne voit PAS la story du compte privé");
+      exiger(seenByFollower, 1, "l'abonné voit la story du compte privé");
       log("✅ stories de compte privé protégées côté serveur");
+
+      // Retrait de la relation B→A, ciblé sur les deux comptes d'exercice (la
+      // même suppression que le nettoyage, restreinte), avant le nettoyage.
+      const retrait = await B.evaluate(async (aid) => {
+        const { data, error } = await supa.from("follows").delete().eq("follower_id", MY_UID).eq("following_id", aid).select("follower_id");
+        const tableau = Array.isArray(data);
+        return { ok: !error, code: error ? String(error.code || "?") : null, tableau, n: tableau ? data.length : -1 };
+      }, uidA);
+      exiger(retrait, 1, "B retire sa seule relation vers A");
+      exiger(await lireStory(B), 0, "B désabonné ne voit plus la story");
+      exiger(await lireStory(A), 1, "A voit toujours sa story");
 
       // Nettoyage
       await A.evaluate(async (sid) => { try { await supa.from("stories").delete().eq("id", sid); } catch (e) {} });
