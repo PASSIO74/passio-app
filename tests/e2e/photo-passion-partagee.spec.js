@@ -210,7 +210,8 @@ test("⑥ une image absente laisse l'emoji de la carte, jamais un disque vide", 
 
 test("⑥ bis le calque ne porte aucun attribut de script ; URL vide ou javascript: refusée", async ({ page }) => {
   await demarrer(page);
-  const html = await page.evaluate(() => photoPassionCalque("/img/passions/musique.webp"));
+  const html = await page.evaluate(() => photoPassionCalque("https://exemple.invalid/img/passions/musique.webp"));
+  expect(await page.evaluate(() => photoPassionCalque("/img/passions/musique.webp"))).toBe("");
   expect(html).toContain('class="passion-photo-calque"');
   expect(html).not.toMatch(/\son[a-z]+=/i);
   expect(html).toContain("musique");
