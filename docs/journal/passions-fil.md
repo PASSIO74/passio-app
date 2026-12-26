@@ -32,6 +32,7 @@
 - 🖼️ UNE PHOTO PAR PASSION, LA MÊME POUR TOUT LE MONDE (2026-12-02) — migration à appliquer AVANT le client
 - 🧪 UN TEST NE POSE JAMAIS `#feedList` À LA MAIN — LE FIL SE REPEINT ET EMPORTE LA CARTE (2026-12-24)
 - 🔎 REVUE DE LA PR 1460 — COMMANDES DES CARTES SANS `onclick` (2026-12-25)
+- 🔎 REVUE FINALE DE LA PR 1486 — BOBINES SANS ATTRIBUT DE SCRIPT, CLAVIER CORRIGÉ (2026-12-26)
 
 ---
 
@@ -1277,3 +1278,32 @@ revue humaine). Tête lue : `66a244a30d51cafe6665e90162808015d7686f6b`, base
 - `_lierCartesFil` ne compte pas `[data-carte-clic]` parmi les enfants interactifs avant de promouvoir un conteneur en bouton (point ARIA mineur).
 
 **À surveiller après fusion.** « Lire la suite » après résolution d'une mention ; ouverture de la page d'un post de page pro après réhydratation (`data-page` reste sur l'article : défaut antérieur, non vérifié, hors champ) ; perte du focus sur les bascules de commentaires d'une activité (antérieure) ; clics rageurs Sentinelle sur `.post-body` et `.event-card`.
+
+## 🔎 REVUE FINALE DE LA PR 1486 — BOBINES SANS ATTRIBUT DE SCRIPT, CLAVIER CORRIGÉ (2026-12-26)
+
+Contre-revue technique indépendante audit-passio, **statique et hors ligne**, par Claude Code (pas une
+revue humaine), après le premier avis 1489. Tête lue : `3ec3ba85d002ea9c38cf57d896c3b0236490b74f`,
+base `2703216e75e504d41ea51f0053938a810b29cec8`. Le diff vient de l'issue #1491. Je l'ai lu contre `main` = la base :
+7 fichiers (app-02d, app-04, app-05, app-06, trois suites e2e). **Je n'ai exécuté aucun test, audit ni navigateur.**
+
+**Verdict : FAVORABLE, avec réserves. Aucune anomalie bloquante.**
+
+**Vérifié.**
+- Commandes : `brancherCommandesBobines` suit chaque `innerHTML` de `#reelsList`, l'état vide compris. La liste est reconstruite à chaque ouverture et vidée par `closeReels`, donc pas de double liaison. Le bouton « ▶ Lire » n'est jamais recréé (`videoPubliqueBouton` bascule `hidden`). Les autres appelants de `boutonVideoPubliqueHTML` et `_commentairesSuiteHtml` gardent leur `onclick` (option absente). Pas de collision de nom ; les sélecteurs liés sont toujours émis par `renderReelHTML`.
+- Médias : l'erreur `<video>`/`<img>` ne remonte pas, d'où l'écouteur direct. Le repli est protégé par `fallbackUsed`, `isConnected` et `src` présent (`reelVideoFallback`). Après `closeReels` (`replaceChildren`), une erreur tardive ne relance rien. `once` sur l'image vaut l'ancien `this.onerror=null`.
+- URL : le secours passe par `passioMediaProteges.route(…, {type:"posts", id})` puis `safeUrlAttr`. Il est relu décodé par `dataset`. `javascript:` ou un hôte protégé non routable donnent `#` ou `""` : pas de secours, placeholder `_reelVideoError` au lieu de l'ancienne chaîne `escapeJsArg` dans `onerror`. C'est un progrès.
+- Capture Suivre : l'écouteur en CAPTURE sur `#reelsList` (`stopPropagation`) empêche le clic d'atteindre `.reel-author`, désormais écouté en phase de bulle. Le nom reste cliquable (test ② adapté).
+- Espace : app-06 (chargé avant app-08e) sort sur Espace dans `.reel-media-container` ou `.reel-author` ; le délégué d'app-08e active alors la zone focalisée (`el === cible`, `data-clavier`) une seule fois. Sur une option de sondage ou « Suivre », le délégué remonte à l'ancêtre `data-clavier` ≠ cible et se retire. Le bouton natif agit, et le vote est capté par `_storyStickersBrancher` (capture, `stopPropagation`), donc pas de pause parasite.
+- Rôles imbriqués : les stickers de bobine (sondage, mention, activité) sont des `<button>`, donc la zone passe à `group`. L'auteur est `group` avec « Suivre », `button` sinon. Flèches, PageUp/PageDown et Échap restent servis par app-06.
+- Discussion : `comments.map` est 1:1 (aucun filtre), donc l'indice du `forEach` égale celui du gabarit (`reel-replies-${idx}`, `replyToReelCommentBox`). Chaque repeint (`_refreshCommentThreadUINow` → `loadReelComments`, pagination comprise) relie le nouveau DOM. Identifiants via `escapeHtml` puis `dataset`, nom via `textContent` : aucune donnée d'autrui dans un gestionnaire.
+- Confidentialité : aucune lecture ni écriture Supabase ajoutée, aucune télémétrie touchée, aucun nom de fonction lu dans le DOM. Les suites e2e coupent tout hôte non local.
+
+**Limites et réserves.**
+- Couverture **limitée au lecteur et au panneau de discussion des bobines** : le reste de l'application garde des attributs `on*`. Ne pas annoncer l'application compatible avec une CSP stricte.
+- Rôle ARIA : `role` d'auteur figé à l'ouverture. Après retrait de « Suivre », il reste `group` (activable par `data-clavier`, sémantique imparfaite). Une zone `group` porte un `aria-label` de commande.
+- Antérieur, hors champ : Espace sur Répondre, Partager, Plus, son ou « ▶ Lire » (hors zone et auteur) passe toujours la bobine (`preventDefault` + `nextReel`).
+- Discussion vide (`comments.length === 0`) : aucun bouton de suite rendu, comme avant.
+- La CSP des tests est posée par `<meta>` après le démarrage : elle ne prouve que les nœuds peints ensuite.
+
+**À surveiller après fusion.** Repli vidéo d'une bobine à média protégé sur iPhone ; Espace et Entrée au
+lecteur d'écran sur une bobine à sondage ; profil ouvert depuis l'auteur puis retour (`_bobineRetourProfil`).
