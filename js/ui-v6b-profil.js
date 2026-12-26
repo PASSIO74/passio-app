@@ -140,13 +140,11 @@
   // Le lot UI-6B garde tout le reste (identité, crayon, cartes) ; seul ce
   // renommage part, avec sa restitution dans `toutRendre()`.
 
+  // (#1543) La carte historique ne porte plus de script : son identifiant se
+  // lit dans une donnée INERTE (`data-profile-card`), posée par app-06 sur la
+  // seule carte de multisélection. Aucune commande n'est plus relue du HTML.
   function idDeCarte(carte) {
-    try {
-      var h = carte.getAttribute("onclick") || "";
-      var m = h.match(/toggleProfileSelect\('([^']*)'\)/);
-      if (!m) return "";
-      return m[1].replace(/\\'/g, "'").replace(/\\\\/g, "\\");
-    } catch (e) { return ""; }
+    try { return carte.getAttribute("data-profile-card") || ""; } catch (e) { return ""; }
   }
 
   function profilActifId() {

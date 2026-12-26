@@ -3974,6 +3974,45 @@ function _effacerPagePassionsEntete() {
   }
 }
 
+// ── Cartes de passion : gestes posés par écouteurs, sans script dans le HTML ──
+// (#1543) Chaque nœud reçoit son écouteur DIRECTEMENT, par une fermeture sur
+// l'identifiant d'origine (`ids`, dans l'ordre exact du rendu) : rien n'est
+// relu ni interprété depuis le balisage. Les nœuds sont neufs à chaque rendu
+// (`innerHTML`), donc deux rendus n'empilent jamais deux effets.
+// ⚠️ Le « ⋯ » DOIT porter son propre écouteur : `_profileDotsOpen` ancre le
+// menu sur `ev.currentTarget`. Les globaux sont résolus À L'APPEL (une suite
+// peut les intercepter), jamais capturés au rendu.
+function _brancherCartesPassions(list, ids, unifiees) {
+  if (!list) return;
+  var cartes = list.children;
+  for (var i = 0; i < cartes.length && i < ids.length; i++) {
+    (function (carte, id) {
+      carte.addEventListener("click", function () {
+        if (unifiees) openEditPassionProfile(id);
+        else toggleProfileSelect(id);
+      });
+      var badge = carte.querySelector(".passion-photo-badge");
+      if (badge) badge.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        var inp = document.getElementById("passionPhoto_" + id);
+        if (inp) inp.click();
+      });
+      var photo = carte.querySelector('input[id^="passionPhoto_"]');
+      if (photo) {
+        photo.addEventListener("click", function (ev) { ev.stopPropagation(); });
+        photo.addEventListener("change", function (ev) { ev.stopPropagation(); changePassionPhoto(ev, id); });
+      }
+      var fond = carte.querySelector('input[id^="passionCover_"]');
+      if (fond) {
+        fond.addEventListener("click", function (ev) { ev.stopPropagation(); });
+        fond.addEventListener("change", function (ev) { ev.stopPropagation(); changePassionCoverPhoto(ev, id); });
+      }
+      var dots = carte.querySelector(".profile-dots-btn");
+      if (dots) dots.addEventListener("click", function (ev) { openPassionProfileMenu(ev, id); });
+    })(cartes[i], ids[i]);
+  }
+}
+
 function renderProfilesScreen() {
   renderMainProfile();
   // Le rail de passions se remonte à chaque rendu : le lot UI-7 reconstruit sa
@@ -4018,7 +4057,9 @@ function renderProfilesScreen() {
     // la carte ICI, sur cette page seulement, plutôt que de toucher l'autorité
     // et son repli dont dépendent dix autres surfaces. L'état vide de cette
     // page existe déjà (`refonte-multi-passion` ① quater).
+    var _idsCartesV8 = [];
     list.innerHTML = passionsVivantes().filter(function (p) { return !_estRemplissagePassion(p); }).map(function (p) {
+      _idsCartesV8.push(String(p.id));
       var et = _passionEtiquette(p);
       // Photo PARTAGÉE en calque par-dessus l'emoji (`photoPassionCalque`, app-02) :
       // une image absente laisse l'emoji, jamais un disque vide.
@@ -4044,20 +4085,21 @@ function renderProfilesScreen() {
       // `switchToProfile` son seul point d'écriture — cet écran ne l'expose plus
       // comme un rang, parce qu'il n'en est pas un.
       return '<div class="profile-card v8-passion-card' + (_pCover ? " has-cover" : "") + '"'
-        + ' data-v8-card="' + escapeHtml(String(p.id)) + '" style="' + coverStyle + '"'
-        + ' onclick="openEditPassionProfile(\'' + escapeJsArg(String(p.id)) + '\')">'
+        + ' data-v8-card="' + escapeHtml(String(p.id)) + '" style="' + coverStyle + 'touch-action:manipulation;"'
+        + ' tabindex="0" data-tabulable="1" data-clavier="1">'
         + '<div class="avatar lg" style="' + avatarStyle + 'position:relative;">' + avatarContent
-        + (badgePhotoPassionVisible(p.passion) ? '<div class="passion-photo-badge" role="button" tabindex="0" aria-label="Changer la photo de cette passion" onclick="event.stopPropagation();document.getElementById(\'passionPhoto_' + escapeJsArg(String(p.id)) + '\').click()">📷</div>' : '')
-        + '<input type="file" id="passionPhoto_' + escapeHtml(String(p.id)) + '" accept="image/*" style="display:none;" onclick="event.stopPropagation();" onchange="event.stopPropagation();changePassionPhoto(event,\'' + escapeJsArg(String(p.id)) + '\')"/>'
-        + '<input type="file" id="passionCover_' + escapeHtml(String(p.id)) + '" accept="image/*" style="display:none;" onclick="event.stopPropagation();" onchange="event.stopPropagation();changePassionCoverPhoto(event,\'' + escapeJsArg(String(p.id)) + '\')"/>'
+        + (badgePhotoPassionVisible(p.passion) ? '<div class="passion-photo-badge" role="button" tabindex="0" aria-label="Changer la photo de cette passion">📷</div>' : '')
+        + '<input type="file" id="passionPhoto_' + escapeHtml(String(p.id)) + '" accept="image/*" style="display:none;"/>'
+        + '<input type="file" id="passionCover_' + escapeHtml(String(p.id)) + '" accept="image/*" style="display:none;"/>'
         + '</div>'
         + '<div class="profile-card-body">'
         + '<div class="profile-card-name">' + escapeHtml(et.emoji) + " " + escapeHtml(et.label) + '</div>'
         + '<div class="v8-card-meta">' + escapeHtml(compte) + '</div>'
         + '</div>'
-        + '<button class="profile-dots-btn" onclick="openPassionProfileMenu(event,\'' + escapeJsArg(String(p.id)) + '\')" title="Options" aria-label="Options de la passion" aria-haspopup="menu">⋯</button>'
+        + '<button class="profile-dots-btn" title="Options" aria-label="Options de la passion" aria-haspopup="menu">⋯</button>'
         + '</div>';
     }).join("");
+    _brancherCartesPassions(list, _idsCartesV8, true);
   } else {
 
     _effacerPagePassionsEntete();
@@ -4066,7 +4108,9 @@ function renderProfilesScreen() {
       // Plus de décompte verbeux : on garde uniquement la fonction Réinitialiser
       // quand une sélection est active, sinon rien.
       if (window.profilesFilterSelection.size > 0) {
-        sub.innerHTML = `<span class="link" onclick="clearProfilesFilter()">Réinitialiser</span>`;
+        sub.innerHTML = `<span class="link" role="button" tabindex="0" data-tabulable="1">Réinitialiser</span>`;
+        var _reinit = sub.querySelector(".link");
+        if (_reinit) _reinit.addEventListener("click", function () { clearProfilesFilter(); });
         sub.style.display = "";
       } else {
         sub.innerHTML = "";
@@ -4074,7 +4118,9 @@ function renderProfilesScreen() {
       }
     }
 
+    const _idsCartesHisto = [];
     list.innerHTML = state.user.profiles.map(p => {
+      _idsCartesHisto.push(String(p.id));
       const passion    = passionById(p.passion);
       const isSelected = window.profilesFilterSelection.has(p.id);
       const _pPhoto = photoBullePassion(p.passion, p, passion);
@@ -4089,11 +4135,11 @@ function renderProfilesScreen() {
         ? `background:linear-gradient(90deg, rgba(0,0,0,0.62), rgba(0,0,0,0.30)), url('${_pCoverSure}') center/cover;`
         : "";
 
-      return `<div class="profile-card ${isSelected?"selected":""} ${_pCover?"has-cover":""}" style="${coverStyle}${isSelected ? "border:2px solid var(--accent);" : ""}" onclick="toggleProfileSelect('${escapeJsArg(p.id)}')">
+      return `<div class="profile-card ${isSelected?"selected":""} ${_pCover?"has-cover":""}" style="${coverStyle}${isSelected ? "border:2px solid var(--accent);" : ""}touch-action:manipulation;" data-profile-card="${escapeHtml(String(p.id))}" tabindex="0" data-tabulable="1" data-clavier="1">
         <div class="avatar lg" style="${avatarStyle}position:relative;">${avatarContent}
-          ${badgePhotoPassionVisible(p.passion) ? `<div class="passion-photo-badge" role="button" tabindex="0" aria-label="Changer la photo de cette passion" onclick="event.stopPropagation();document.getElementById('passionPhoto_${escapeJsArg(p.id)}').click()">📷</div>` : ""}
-          <input type="file" id="passionPhoto_${p.id}" accept="image/*" style="display:none;" onclick="event.stopPropagation();" onchange="event.stopPropagation();changePassionPhoto(event,'${escapeJsArg(p.id)}')"/>
-          <input type="file" id="passionCover_${p.id}" accept="image/*" style="display:none;" onclick="event.stopPropagation();" onchange="event.stopPropagation();changePassionCoverPhoto(event,'${escapeJsArg(p.id)}')"/>
+          ${badgePhotoPassionVisible(p.passion) ? `<div class="passion-photo-badge" role="button" tabindex="0" aria-label="Changer la photo de cette passion">📷</div>` : ""}
+          <input type="file" id="passionPhoto_${p.id}" accept="image/*" style="display:none;"/>
+          <input type="file" id="passionCover_${p.id}" accept="image/*" style="display:none;"/>
         </div>
         <div class="profile-card-body" style="flex:1;">
           <div class="profile-card-name">
@@ -4101,9 +4147,10 @@ function renderProfilesScreen() {
           </div>
           ${p.bio ? `<div class="profile-card-bio">${escapeHtml(p.bio)}</div>` : ""}
         </div>
-        <button class="profile-dots-btn" onclick="openPassionProfileMenu(event,'${escapeJsArg(p.id)}')" title="Options du profil" aria-label="Options du profil" aria-haspopup="menu" style="flex-shrink:0;">⋯</button>
+        <button class="profile-dots-btn" title="Options du profil" aria-label="Options du profil" aria-haspopup="menu" style="flex-shrink:0;">⋯</button>
       </div>`;
     }).join("");
+    _brancherCartesPassions(list, _idsCartesHisto, false);
   }
 
   // La liste des archives, HORS des deux branches : sous kill switch elle doit
