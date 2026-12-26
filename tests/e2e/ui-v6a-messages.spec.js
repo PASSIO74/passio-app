@@ -81,9 +81,9 @@ test.describe("UI-6A — inbox Messages", () => {
     await expect(tete.locator("#convGlobalSearch")).toHaveCount(1);
 
     // Les deux gros boutons sont masqués, JAMAIS retirés.
-    await expect(page.locator('#screen-messages button[onclick="openNewMessage()"]')).toHaveCount(1);
-    await expect(page.locator('#screen-messages button[onclick="openNewMessage()"]')).toBeHidden();
-    await expect(page.locator('#screen-messages button[onclick="openCreateGroup()"]')).toBeHidden();
+    await expect(page.locator('#screen-messages #messagesNouveauBtn')).toHaveCount(1);
+    await expect(page.locator('#screen-messages #messagesNouveauBtn')).toBeHidden();
+    await expect(page.locator('#screen-messages #messagesGroupeBtn')).toBeHidden();
 
     // La tête est en PREMIER dans l'écran.
     expect(await page.evaluate(() =>
@@ -221,8 +221,8 @@ test.describe("UI-6A — inbox Messages", () => {
     expect(await page.evaluate(() =>
       document.documentElement.classList.contains("passio-ui-6a"))).toBe(false);
     await expect(page.locator("#v6aHead")).toHaveCount(0);
-    await expect(page.locator('#screen-messages button[onclick="openNewMessage()"]')).toBeVisible();
-    await expect(page.locator('#screen-messages button[onclick="openCreateGroup()"]')).toBeVisible();
+    await expect(page.locator('#screen-messages #messagesNouveauBtn')).toBeVisible();
+    await expect(page.locator('#screen-messages #messagesGroupeBtn')).toBeVisible();
     await expect(page.locator("#convGlobalSearch")).toBeVisible();
     await expect(page.locator(".v6a-psn")).toHaveCount(0);
 
@@ -240,7 +240,7 @@ test.describe("UI-6A — inbox Messages", () => {
 
     await expect(page.locator("#v6aHead")).toHaveCount(0);
     await expect(page.locator(".v6a-psn")).toHaveCount(0);
-    await expect(page.locator('#screen-messages button[onclick="openNewMessage()"]')).toBeVisible();
+    await expect(page.locator('#screen-messages #messagesNouveauBtn')).toBeVisible();
     // La recherche est revenue DANS l'écran, hors de la tête démontée.
     expect(await page.evaluate(() => {
       const ec = document.getElementById("screen-messages");

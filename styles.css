@@ -9625,7 +9625,7 @@ body.ctx-locked #appMain { overflow: hidden; }
 
 /* Le bouton de publication est le nœud HISTORIQUE, déplacé tel quel : il porte
    la hauteur de `.btn` (39 px), sous la cible tactile de 44 px du projet. On la
-   remonte sans le recréer — son `onclick="publishPost()"` doit rester intact. */
+   remonte sans le recréer — son écouteur de publication doit rester intact. */
 :root.passio-ui-6 [data-v6-publier] { min-height: 48px; }
 
 /* ── §11 : les mécaniques économiques sont sorties du cœur ─────────────────
@@ -11086,7 +11086,8 @@ html:not(.passio-first-run) .fr-only { display: none !important; }
    même exigence que pour le <meta viewport>, qui garde `user-scalable`.
    ═══════════════════════════════════════════════════════════════════════════ */
 button, a, label, select, summary,
-[role="button"], [onclick], [data-carte-clic], [data-irl-action] {
+[role="button"], [onclick], [data-clavier][data-commande-fixe], #modalBackdrop, #devPanelFond,
+[data-carte-clic], [data-irl-action] {
   touch-action: manipulation;
 }
 
@@ -13081,7 +13082,7 @@ button, a, label, select, summary,
 #settingsLogout { min-height: 44px; font-size: 13px !important; }
 .main-profile-stat { min-height: 44px; }
 .explorer-hero #explorerSearch { min-height: 44px; }
-.explorer-hero button[onclick="filterExplore()"] { min-height: 44px; min-width: 44px; }
+.explorer-hero #explorerValiderBtn { min-height: 44px; min-width: 44px; }
 #postMoodRow .pill { min-height: 44px; }
 #visitedProfileActions .btn { min-height: 44px; }
 .profile-dots-btn::after { content: ""; position: absolute; inset: -5px; min-width: 44px; min-height: 44px; }

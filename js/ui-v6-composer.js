@@ -231,10 +231,10 @@
     // ⑥ Le bouton de publication, sans sa récompense.
     var barre = null;
     try {
-      var btn = ec.querySelector('button[onclick="publishPost()"]');
+      var btn = ec.querySelector('#studioPublierBtn');
       if (btn) {
         barre = btn.parentNode;
-        // Un seul nœud de texte à réécrire : l'attribut onclick reste intact.
+        // Un seul nœud de texte à réécrire : l’écouteur du bouton reste intact.
         btn.textContent = "Publier";
         btn.setAttribute("data-v6-publier", "1");
       }

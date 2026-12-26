@@ -5868,7 +5868,7 @@ function renderStudio() {
   try { proposerBrouillonStudio(); } catch (e) {}
   try { rafraichirQuestionStudio(); } catch (e) {}
   // LOT-15 (CRE-C10) : qui verra la publication.
-  try { var _bp = document.querySelector('#screen-studio button[onclick="publishPost()"]'); if (_bp) peindreLigneAudience(_bp.parentNode, "publication"); } catch (e) {}
+  try { var _bp = document.querySelector('#screen-studio #studioPublierBtn'); if (_bp) peindreLigneAudience(_bp.parentNode, "publication"); } catch (e) {}
   // Pages pro (2026-12-17) : « Publier au nom de », si je gère une page.
   try { if (window.PassioPages) PassioPages.peindreStudio(); } catch (e) {}
 }

@@ -199,7 +199,7 @@
     // appelle exactement les mêmes fonctions, et un retrait empêcherait la
     // coupure de les rendre sans rechargement.
     try {
-      var b = ec.querySelector('button[onclick="openNewMessage()"]');
+      var b = ec.querySelector('#messagesNouveauBtn');
       if (b && b.parentNode) b.parentNode.setAttribute("data-v6a-legacy", "1");
     } catch (e) { fail("legacy", e); }
 
