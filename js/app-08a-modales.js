@@ -44,8 +44,13 @@ function openModal(html, panel) {
   // qui le veut le repose après l'ouverture (`openUserProfile`).
   try { const _m = document.querySelector(".modal"); if (_m) _m.classList.remove("modal-fullscreen"); } catch (e) {}
   // Injecte un bouton × de fermeture en haut à droite de tous les modals
-  const closeBtn = `<button type="button" class="modal-close" onclick="closeModal()" aria-label="Fermer">×</button>`;
-  $("#modalContent").innerHTML = closeBtn + html;
+  const closeBtn = `<button type="button" class="modal-close" aria-label="Fermer">×</button>`;
+  const contenuModale = $("#modalContent");
+  contenuModale.innerHTML = closeBtn + html;
+  // La croix est reliée par écouteur fixe. On ne vise que le PREMIER enfant,
+  // celui qu'on vient d'injecter, jamais un nœud du contenu libre `html`.
+  const croix = contenuModale.firstElementChild;
+  if (croix && croix.classList.contains("modal-close")) croix.addEventListener("click", function () { closeModal(); });
   if (backdrop) backdrop.classList.add("active");
   try { _modalAccessible(); } catch (e) {}
   // `panel` explicite (appelant) sinon dérivé du gabarit — voir _panelDepuisHtml.

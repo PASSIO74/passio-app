@@ -45,8 +45,8 @@
 //            action, arg, title, tileKey }
 function _passionTileOnclick(action, arg) {
   var a = escapeJsArg(String(arg == null ? "" : arg));
-  if (action === "feedFollowing")  return "toggleFeedFollowing()";
-  if (action === "feedPassion")    return "toggleProfileFilter('" + a + "')";
+  // « feedFollowing » n'a plus de gestionnaire en attribut : voir lierTuileSuivis.
+  if (action === "feedPassion")   return "toggleProfileFilter('" + a + "')";
   if (action === "profilePassion") return arg == null ? "setProfilePassion(null)" : "setProfilePassion('" + a + "')";
   if (action === "visitedPassion") return "setVisitedPassion('" + a + "')";
   return "";
@@ -92,6 +92,9 @@ function passionTileHTML(o) {
   var surErreur = o.fallbackUrl
     ? ' onerror="if(this.dataset.repli){this.onerror=null;this.style.visibility=\'hidden\';}else{this.dataset.repli=\'1\';this.src=\'' + escapeJsArg(o.fallbackUrl) + '\';}"'
     : ' onerror="this.onerror=null;this.style.visibility=\'hidden\';"';
+  // La tuile Suivis est reliée par écouteurs fixes (lierTuileSuivis, plus bas).
+  var parEcouteur = (o.action === "feedFollowing");
+  if (parEcouteur) surErreur = "";
   var avatarContent = o.photoUrl
     ? '<img loading="lazy" decoding="async" class="profile-tile-photo" ' + passioMediaProteges.attributImage(passioThumb(o.photoUrl, 192)) + '="' + safeUrlAttr(passioThumb(o.photoUrl, 192)) + '" alt="' + escapeHtml(label) + '"'
       + surErreur
@@ -107,7 +110,7 @@ function passionTileHTML(o) {
   // publications, ni au Fil ni au Profil : `o.count` est ignoré, et la classe
   // `.profile-tile-count` est partie avec ses règles CSS.
   return '<div class="profile-tile ' + (selected ? "active" : "") + '"'
-    + ' onclick="' + _passionTileOnclick(o.action, o.arg) + '"'
+    + (parEcouteur ? "" : ' onclick="' + _passionTileOnclick(o.action, o.arg) + '"')
     + ' title="' + escapeHtml(o.title || label) + '"'
     // Cle d'identification de la bulle, pour la resynchronisation et les tests.
     // Le neutre « Toutes » porte la chaine vide, comme la selection qu'il pose.
@@ -126,6 +129,33 @@ function passionTileHTML(o) {
     + '<div class="profile-tile-label" style="font-weight:600;color:' + (selected ? "var(--accent)" : "") + ';">'
     + escapeHtml(label) + '</div>'
     + '</div>';
+}
+
+// ── LA TUILE « SUIVIS » EST RELIÉE PAR ÉCOUTEURS FIXES (2026-12-26) ─────────
+// Elle ne porte plus de script en attribut : `renderProfileStrip` (app-06)
+// appelle cette fonction après CHAQUE passage, que le rail ait été reconstruit
+// ou réutilisé tel quel par son garde `_lastHtml`. Le drapeau posé sur le nœud
+// empêche une seconde liaison sur une tuile réutilisée ; une tuile neuve
+// (rail reconstruit) n'a pas le drapeau et reçoit les siens.
+// Clavier : la tuile garde `role="button"` et `tabindex="0"` ; Entrée et
+// Espace passent par le délégué unique d'app-08, qui déclenche un clic — donc
+// cet écouteur, une seule fois. Aucun écouteur clavier ici (voir plus haut).
+// Photo : cette tuile n'a pas d'image de secours, une image en échec est
+// seulement masquée par `visibility`, comme pour les autres tuiles.
+function lierTuileSuivis(rail) {
+  if (!rail || !rail.querySelector) return null;
+  var tuile = rail.querySelector(':scope > [data-passion-tile="__suivis__"]');
+  if (!tuile || tuile._passioSuivisLie) return tuile;
+  tuile._passioSuivisLie = true;
+  tuile.addEventListener("click", function () { toggleFeedFollowing(); });
+  var photo = tuile.querySelector("img.profile-tile-photo");
+  if (photo) {
+    photo.addEventListener("error", function masquerPhotoSuivis() {
+      photo.removeEventListener("error", masquerPhotoSuivis);
+      photo.style.visibility = "hidden";
+    });
+  }
+  return tuile;
 }
 
 // ⚠️ `passionChipHTML` A VÉCU ICI LE 2026-09-02, ET SEULEMENT CE JOUR-LÀ. Elle
