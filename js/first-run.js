@@ -1738,14 +1738,14 @@
     if (typeof window.sessionExpiree === "function" && window.sessionExpiree()) {
       var ctxE = CONTEXTES[actionContext] ? actionContext : "preferences";
       tel("session_expiree_gate_shown", { ctx: ctxE });
-      try { openModal(gateSessionExpireeHTML(ctxE)); } catch (e) { journal("gate expirée " + ctxE, e); }
+      try { openModal(gateSessionExpireeHTML(ctxE)); brancherPorteExpiree(); } catch (e) { journal("gate expirée " + ctxE, e); }
       return false;
     }
     if (!estVisiteur()) return true;
     var ctx = CONTEXTES[actionContext] ? actionContext : "preferences";
     memoriserRetour(ctx);
     tel("guest_auth_gate_shown", { ctx: ctx });
-    try { openModal(gateHTML(ctx)); } catch (e) { journal("gate " + ctx, e); }
+    try { openModal(gateHTML(ctx)); brancherPorte(ctx); } catch (e) { journal("gate " + ctx, e); }
     return false;
   }
 
@@ -1756,10 +1756,33 @@
       + '<div class="modal-subtitle">' + escapeHtml(TEXTE_COMMUN) + '</div>'
       + '<div class="fr-gate-pitch">' + escapeHtml(PITCH) + '</div>'
       + '<div class="fr-gate-actions">'
-      +   '<button type="button" class="btn primary block" onclick="PassioFirstRun.allerInscription(\'' + escapeJsArg(ctx) + '\')">Créer mon compte</button>'
-      +   '<button type="button" class="btn ghost block" onclick="PassioFirstRun.allerConnexion(\'' + escapeJsArg(ctx) + '\')">J\'ai déjà un compte</button>'
-      +   '<button type="button" class="btn ghost block fr-gate-stay" onclick="PassioFirstRun.continuerExploration()">Continuer à explorer</button>'
+      +   '<button type="button" class="btn primary block fr-gate-inscription">Créer mon compte</button>'
+      +   '<button type="button" class="btn ghost block fr-gate-connexion">J\'ai déjà un compte</button>'
+      +   '<button type="button" class="btn ghost block fr-gate-stay fr-gate-explorer">Continuer à explorer</button>'
       + '</div>';
+  }
+
+  // Commandes des deux portes reliées par écouteur fixe, juste après
+  // `openModal` : aucun gestionnaire intégré dans le gabarit. On ne vise que
+  // `#modalContent > .fr-gate-actions`, bloc statique de nos gabarits, jamais
+  // un nœud de contenu libre. L'appel passe par `window.PassioFirstRun` AU
+  // MOMENT DU CLIC, comme le faisait l'attribut ; `ctx` est capturé (il sort
+  // de la liste fermée `CONTEXTES`). Le marqueur `commandeFixe` empêche une
+  // double liaison si le même nœud était revisité.
+  function lierCommandePorte(selecteur, action) {
+    var b = document.querySelector("#modalContent > .fr-gate-actions > " + selecteur);
+    if (!b || b.dataset.commandeFixe === "1") return;
+    b.dataset.commandeFixe = "1";
+    b.addEventListener("click", function () { action(); });
+  }
+  function brancherPorte(ctx) {
+    lierCommandePorte(".fr-gate-inscription", function () { window.PassioFirstRun.allerInscription(ctx); });
+    lierCommandePorte(".fr-gate-connexion", function () { window.PassioFirstRun.allerConnexion(ctx); });
+    lierCommandePorte(".fr-gate-explorer", function () { window.PassioFirstRun.continuerExploration(); });
+  }
+  function brancherPorteExpiree() {
+    lierCommandePorte(".fr-gate-reconnecter", function () { reconnecterSession(); });
+    lierCommandePorte(".fr-gate-lecture", function () { closeModal(); });
   }
 
   function gateSessionExpireeHTML(ctx) {
@@ -1769,8 +1792,8 @@
       + '<div class="modal-title fr-gate-title">' + escapeHtml(titre) + '</div>'
       + '<div class="modal-subtitle">Ta session a expiré. Tes données restent sur cet appareil, en lecture seule : rien n\'est perdu, rien ne partira sans toi.</div>'
       + '<div class="fr-gate-actions">'
-      +   '<button type="button" class="btn primary block" onclick="reconnecterSession()">Se reconnecter</button>'
-      +   '<button type="button" class="btn ghost block fr-gate-stay" onclick="closeModal()">Continuer en lecture</button>'
+      +   '<button type="button" class="btn primary block fr-gate-reconnecter">Se reconnecter</button>'
+      +   '<button type="button" class="btn ghost block fr-gate-stay fr-gate-lecture">Continuer en lecture</button>'
       + '</div>';
   }
 
@@ -2303,9 +2326,16 @@
       + '<div class="fr-tip-title" id="frTipTitle">' + escapeHtml(e.titre) + '</div>'
       + '<div class="fr-tip-text" id="frTipText">' + escapeHtml(e.texte) + '</div>'
       + '<div class="fr-tip-actions">'
-      +   '<button type="button" class="fr-tip-skip" onclick="PassioFirstRun.abandonnerTour()">Ne plus afficher</button>'
-      +   '<button type="button" class="fr-tip-ok" onclick="PassioFirstRun.fermerBulle()">Compris</button>'
+      +   '<button type="button" class="fr-tip-skip">Ne plus afficher</button>'
+      +   '<button type="button" class="fr-tip-ok">Compris</button>'
       + '</div>';
+    // Écouteurs fixes sur la bulle FRAÎCHEMENT créée (une seule fois, nœud
+    // neuf) ; appel résolu au clic par `window.PassioFirstRun`, sans
+    // transmettre l'événement (`fermerBulle()` sans argument).
+    var btnPasser = bulle.querySelector(".fr-tip-actions > .fr-tip-skip");
+    if (btnPasser) btnPasser.addEventListener("click", function () { window.PassioFirstRun.abandonnerTour(); });
+    var btnCompris = bulle.querySelector(".fr-tip-actions > .fr-tip-ok");
+    if (btnCompris) btnCompris.addEventListener("click", function () { window.PassioFirstRun.fermerBulle(); });
 
     // Ancrage borné à la fenêtre, en respectant les safe areas basses (la barre
     // de navigation occupe le bas de l'écran sur mobile).
