@@ -483,6 +483,77 @@ test.describe('medias proteges client synthetique',()=>{
     }finally{await context.close();}
   });
 
+  // Action 07 (2026-12-26) — APPAREIL PARTAGÉ HORS CONNEXION. A regarde une photo privée
+  // décodée, le réseau tombe, A se déconnecte et B se connecte. La transition passe par la
+  // VRAIE API du client (`authChanged`, appelée par le callback Auth d'app-08, PUIS adoption
+  // de `MY_UID`), jamais par `login()` qui invaliderait à la place du client.
+  const IMAGE_NEUTRE='data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+  const basculer=(page,id,event)=>page.evaluate(([id,event])=>{passioMediaProteges.authChanged(id?syntheticSession(id).data.session:null,event);MY_UID=id;},[id,event]);
+  // Statut HTTP réel du courtier : une panne de connexion rend 'reseau', jamais 200 ni 404.
+  const statut=(page,url)=>page.evaluate(async url=>{try{const r=await passioMediaProteges.avecSession(c=>fetch(url,{method:'POST',headers:{...c.headers,'X-Passio-Media-Read':'1'},signal:c.signal,cache:'no-store',credentials:'omit'}));return {status:r.status,octets:(await r.arrayBuffer()).byteLength};}catch(_){return {status:'reseau',octets:0};}},url);
+  for(const avecSW of [true,false]){
+    test('appareil partage hors ligne : A puis B par la vraie transition, photo privee retiree et non restituee — '+(avecSW?'avec':'sans')+' service worker',async({browser,context:contexteDefaut,page:pageDefaut})=>{
+      let context=contexteDefaut,page=pageDefaut,propre=null;
+      if(!avecSW){
+        context=propre=await browser.newContext({serviceWorkers:'block'});
+        await context.route('**/*',route=>new URL(route.request().url()).origin===srv.origin?route.continue():route.abort());
+        page=await context.newPage();await sansDonneesDistantes(page);
+        await page.goto(srv.origin);await basculer(page,srv.A,'SIGNED_IN');
+      }
+      try{
+        const photo=path(srv.A),lectures=()=>srv.events.filter(e=>e.kind==='authorize'||e.kind==='bytes').length;
+        // Le mode du worker est celui annoncé : sinon la variante ne prouve rien.
+        expect(await page.evaluate(()=>!!navigator.serviceWorker.controller)).toBe(avecSW);
+        await page.evaluate(url=>{const img=document.createElement('img');img.id='partage';img.style.cssText='width:40px;height:40px';passioMediaProteges.poserImage(img,url);document.querySelector('#content').append(img);},photo);
+        await page.waitForFunction(()=>document.getElementById('partage').src.startsWith('blob:'));
+        const affichee=await page.locator('#partage').evaluate(async i=>{await i.decode();return {src:i.src,width:i.naturalWidth};});
+        expect(affichee.width).toBe(1);
+        const sujets=srv.events.filter(e=>e.kind==='authorize').map(e=>e.subject);
+        expect(sujets.length).toBeGreaterThan(0);expect(sujets.every(s=>s==='A')).toBe(true);
+        // Mise hors ligne RÉELLE du contexte ; toute demande de repli public serait vue ici.
+        const publics=[];context.on('request',r=>{if(/\/public\//.test(new URL(r.url()).pathname))publics.push(r.url());});
+        await context.setOffline(true);
+        // Témoin : hors ligne, la photo reste affichée et son Blob se relit encore.
+        expect(await page.evaluate(async src=>{const i=document.getElementById('partage');let lu=-1;try{lu=(await (await fetch(src)).arrayBuffer()).byteLength;}catch(_){}
+          return {enLigne:navigator.onLine,src:i.getAttribute('src')===src,width:i.naturalWidth,lu,octets:passioMediaProteges.etat().imageBytes,controle:!!navigator.serviceWorker.controller};},affichee.src))
+          .toEqual({enLigne:false,src:true,width:1,lu:42,octets:42,controle:avecSW});
+        const avantTransition=lectures();
+        await basculer(page,null,'SIGNED_OUT');await basculer(page,srv.B,'SIGNED_IN');
+        // Image retirée, ancienne adresse blob révoquée, rien en mémoire.
+        expect(await page.evaluate(async src=>{const i=document.getElementById('partage');let revoquee=false;try{await fetch(src);}catch(_){revoquee=true;}
+          return {src:i.getAttribute('src'),ref:i.getAttribute('data-pmp-src'),revoquee,octets:passioMediaProteges.etat().imageBytes};},affichee.src))
+          .toEqual({src:null,ref:null,revoquee:true,octets:0});
+        // Même photo privée, sans réseau : ni lecture, ni Blob, ni repli public, ni Cache API.
+        expect(await page.evaluate(async url=>{
+          let lu=false;try{await passioMediaProteges.charger(url,'image');lu=true;}catch(_){}
+          const img=document.createElement('img');img.id='partage-bis';img.style.cssText='width:40px;height:40px';passioMediaProteges.poserImage(img,url);document.querySelector('#content').append(img);
+          await new Promise((ok,ko)=>{const t=setTimeout(()=>ko(new Error('fixture_echec_timeout')),5000),o=new MutationObserver(()=>{if(img.getAttribute('aria-label')==='Média indisponible'){clearTimeout(t);o.disconnect();ok();}});o.observe(img,{attributes:true,attributeFilter:['aria-label']});});
+          const src=img.getAttribute('src');img.remove();
+          const caches_=[];for(const k of await caches.keys())caches_.push(...(await (await caches.open(k)).keys()).map(r=>r.url));
+          return {lu,src,origine:document.getElementById('partage').getAttribute('src'),caches:caches_.filter(u=>u.includes('/private-media/'))};
+        },photo)).toEqual({lu:false,src:IMAGE_NEUTRE,origine:null,caches:[]});
+        expect(lectures()).toBe(avantTransition);expect(publics).toEqual([]);
+        // Retour en ligne : B est REFUSÉ par le courtier sur la même photo (statut réel, sujet B).
+        await context.setOffline(false);
+        expect(await page.evaluate(()=>navigator.onLine)).toBe(true);
+        srv.events.length=0;
+        expect(await statut(page,srv.origin+photo)).toEqual({status:404,octets:0});
+        expect(await page.evaluate(async url=>{try{await passioMediaProteges.charger(url,'image');return true;}catch(_){return false;}},photo)).toBe(false);
+        const refus=srv.events.filter(e=>e.kind==='authorize').map(e=>e.subject);
+        expect(refus.length).toBeGreaterThan(0);expect(refus.every(s=>s==='B')).toBe(true);
+        expect(srv.events.filter(e=>e.kind==='bytes')).toEqual([]);
+        expect(await page.locator('#partage').getAttribute('src')).toBeNull();
+        // Témoin positif : même photo, même transport, bonne identité (A revient) — lue.
+        await basculer(page,null,'SIGNED_OUT');await basculer(page,srv.A,'SIGNED_IN');
+        srv.events.length=0;
+        expect(await statut(page,srv.origin+photo)).toEqual({status:200,octets:42});
+        expect(srv.events.filter(e=>e.kind==='authorize').map(e=>e.subject)).toEqual(['A']);
+        expect(srv.events.filter(e=>e.kind==='bytes').map(e=>e.bytes)).toEqual([42]);
+        expect(publics).toEqual([]);
+      }finally{if(propre)await propre.close();}
+    });
+  }
+
   test('octets A deja autorises retardes, changement worker puis B : aucun rendu tardif',async({page})=>{
     srv.holdMedia();
     await page.evaluate(url=>{const img=document.createElement('img');img.id='held-image';passioMediaProteges.poserImage(img,url);document.querySelector('#content').append(img);},path(srv.A));
