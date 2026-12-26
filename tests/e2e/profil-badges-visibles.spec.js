@@ -13,7 +13,7 @@ const { bootOnboarded } = require("./app-helper");
 const BADGE = { id: "x_badge", kind: "local", fromId: "me", html: true, unread: true, createdAt: Date.now(),
   emoji: "🎪", text: "Badge débloqué : <b>Organisateur</b> — Créer un événement" };
 const RAPPEL = { id: "x_rappel", kind: "local", fromId: "me", html: true, unread: true, createdAt: Date.now(),
-  emoji: "⏰", text: "Rappel : <b>Badge débloqué : la soirée</b> demain à 10:00" };
+  emoji: "⏰", text: "Rappel. Badge débloqué : <b>la soirée</b> demain à 10:00" };
 const AUTRUI = { id: "x_autrui", kind: "comment", fromId: "u_autre", unread: true, createdAt: Date.now(),
   emoji: "💬", text: "Badge débloqué : <b>bravo</b>" };
 
