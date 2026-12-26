@@ -3213,3 +3213,48 @@ Ce n'est pas une revue humaine. J'ai recoupé le diff reçu dans la spécificati
   audit n'a été exécuté (pas de droit `node`/`npm`) : la CI fait foi. Aucun service, aucune donnée et aucun secret
   n'ont été consultés. Les exemples du diff n'ont pas été exécutés, et il ne contenait aucune instruction adressée à
   l'agent.
+
+## 26 décembre 2026 · Contre-revue de la PR 1486 (commandes et médias du lecteur de bobines sans attribut d'événement)
+
+**PR 1486 · `5e47a51f59ae16617f819eb943343a0a38280cfd` (base `2703216e75e504d41ea51f0053938a810b29cec8`) : FAVORABLE,
+avec des remarques non bloquantes.** Revue statique hors ligne par Claude Code (contre-revue audit-passio, issue 1487).
+Ce n'est pas une revue humaine. J'ai comparé le diff reçu dans la spécification avec `js/app-05`, `app-04`, `app-02a`,
+`app-02d`, `app-06`, `app-08b`, `app-08e` et `index.html` de la base.
+- *Écouteurs par rendu.* `#reelsList` n'est écrit que par `openReels` (liste vide comme liste pleine) et vidé par
+  `closeReels` (`replaceChildren`). Aucun autre lot ne recrée un `.reel-item` (`scrollToReel`, `ui-v5-bobines` et
+  `app-08c` ne font que lire ou décorer). `brancherCommandesBobines` est appelé après chaque `innerHTML` : un écouteur
+  par nœud neuf, sans doublon. Les fonctions et arguments sont identiques à ceux des attributs retirés (`id` lu dans
+  `data-post-id`, échappé par `escapeHtml`, puis relu décodé par `dataset`).
+- *Capture du suivi.* L'écouteur de `.reel-suivre` reste en capture sur la liste, avec `stopPropagation` : le clic
+  n'atteint plus `.reel-author`, qui n'ouvre donc pas le profil. `preventDefault` remplace `return false`.
+- *Clavier.* Le délégué global (`app-08e`, Entrée/Espace sur `[role="button"],[data-clavier]` focalisé) active
+  `.reel-author` (`data-clavier`, et `role="button"` sans bouton de suivi), la zone vidéo, les avatars et noms de la
+  discussion. Auparavant, la règle DEV-02 donnait ces rôles à partir de l'`onclick`. Ils sont maintenant posés à la main.
+- *Échappement.* Les identifiants d'autres comptes passent de `escapeJsArg` (dans `onclick`) à `escapeHtml` (dans
+  `data-*`), puis sont relus par `dataset` : c'est le bon contexte, et la règle MSG-02 est respectée. Le nom passé à
+  `replyToReelCommentBox` vient de `textContent`, c'est-à-dire du nom affiché, sans réanalyse.
+- *Repli vidéo.* `post.fallback` n'est plus une chaîne JS dans un `onerror`. Il passe par `passioMediaProteges.route`
+  dans le contexte `posts/<id>` (`contextualiser` ne couvrait pas `fallback`), puis par `safeUrlAttr`. Une adresse
+  `media.passio.invalid` invalide donne `""`, un schéma refusé donne `#` : dans les deux cas, pas de repli, mais le
+  message « non lisible ». L'écouteur `error` est permanent, mais `reelVideoFallback` garde `fallbackUsed`, `isConnected`
+  et `src` (pas de relance après fermeture), et `_reelVideoError` garde `errShown`. L'image utilise `{ once: true }`, ce
+  qui équivaut à `this.onerror=null`.
+- *Discussion et pagination.* La boucle `map` sur `comments` ne filtre rien : l'indice dans le DOM correspond bien à
+  l'indice du `map`, donc `replyToReelCommentBox`, `reel-replies-<idx>` et `aria-controls` restent alignés. Chaque
+  `loadReelComments` reconstruit et relie la liste. `[data-cmtsuite]` appelle le même chargeur. L'état « Chargement… »
+  est désactivé, et la modale du fil (`app-04` l. 957) garde l'ancien bouton (`options` absent).
+- *Fabriques partagées.* `boutonVideoPubliqueHTML` et `_commentairesSuiteHtml` gardent leur sortie quand `options` est
+  absent. Aucune collision de global n'apparaît pour `brancherCommandesBobines`. Aucun appel Supabase n'est touché.
+- *Remarques non bloquantes.* ① La zone vidéo devient `role="button"`, alors que ses calques (`_storyOverlaysHtml`)
+  peuvent contenir des boutons (événement, mention, sondage) : c'est un bouton qui contient des commandes, ce que DEV-02
+  évitait avec `data-clavier`. ② La zone vidéo est désormais focalisable : Espace y déclenche le délégué (pause ou
+  lecture) ET l'écouteur du lecteur (`app-06`, `nextReel`). Entrée n'a pas ce problème. ③ Si un bouton de suivi est
+  inséré plus tard, `.reel-author` garde `role="button"`. ④ Les tests remplacent des globaux (`openUserProfile`,
+  `lancerVideoPublique`…) : ils prouvent le câblage, pas les actions réelles.
+- *À surveiller.* Un futur rendu partiel d'un `.reel-item` ou de la discussion qui n'appellerait pas les fonctions de
+  liaison produirait des boutons morts, sans aucune erreur. Les calques et sondages des bobines, ainsi que les autres
+  attributs `on*=` de l'application, ne sont pas couverts par cette PR.
+- *Limites.* Revue faite sur la base plus le diff fourni : je n'ai pas récupéré la tête de la PR. Je n'ai exécuté
+  aucune suite ni aucun audit (pas de droit `node`/`npm`) : la CI fait foi. Je n'ai consulté aucun service, aucune
+  donnée et aucun secret. Je n'ai pas exécuté les exemples du diff, et il ne contenait aucune instruction adressée à
+  l'agent.
