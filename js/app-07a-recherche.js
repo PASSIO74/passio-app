@@ -1,28 +1,78 @@
+// ══════════════════════════════════════════════════════════════════════════
+// COMMANDES SANS SCRIPT EN ATTRIBUT (2026-12-26, action 09 du plan de sécurité)
+// ──────────────────────────────────────────────────────────────────────────
+// Les fragments de ce fichier ne portent plus aucun `onclick` ni `onerror`.
+// Chaque rendu ouvre UN carnet de liaisons (`_rechLiaisons`) : un gabarit y
+// inscrit une fermeture (arguments capturés, jamais une commande lue dans le
+// balisage) et reçoit en échange une marque temporaire `data-rech-lien` propre
+// à ce rendu (jeton aléatoire + rang). Dès que le fragment est dans le DOM,
+// `lier(racine)` relie chaque marque trouvée EXACTEMENT une fois sous cette
+// racine, puis retire la marque : un fragment rerendu ne se relie jamais deux
+// fois, et la marque d'un autre rendu n'est jamais prise pour la sienne.
+// ══════════════════════════════════════════════════════════════════════════
+var _rechLiaisonsRendus = 0;
+function _rechLiaisons() {
+  var alea = "";
+  try {
+    var t = new Uint32Array(2);
+    crypto.getRandomValues(t);
+    alea = t[0].toString(36) + t[1].toString(36);
+  } catch (e) { alea = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2); }
+  _rechLiaisonsRendus++;
+  var jeton = "rl" + _rechLiaisonsRendus + "x" + alea;
+  var entrees = [];
+  function marquer(type, fn) {
+    entrees.push({ type: type, fn: fn });
+    return ' data-rech-lien="' + jeton + '-' + (entrees.length - 1) + '"';
+  }
+  return {
+    clic: function (fn) { return marquer("click", fn); },
+    erreur: function (fn) { return marquer("error", fn); },
+    lier: function (racine) {
+      if (!racine || !racine.querySelectorAll) return;
+      entrees.forEach(function (en, i) {
+        var trouves = racine.querySelectorAll('[data-rech-lien="' + jeton + '-' + i + '"]');
+        trouves.forEach(function (n) { n.removeAttribute("data-rech-lien"); });
+        if (trouves.length !== 1 || typeof en.fn !== "function") return;
+        var noeud = trouves[0];
+        noeud.addEventListener(en.type, function (e) { en.fn.call(noeud, e); });
+        // Une image déjà tombée en erreur avant la liaison (cache) est masquée aussi.
+        if (en.type === "error" && noeud.tagName === "IMG" && noeud.getAttribute("src")
+            && noeud.complete && noeud.naturalWidth === 0) en.fn.call(noeud);
+      });
+    }
+  };
+}
+function _rechTexte(x) { return String(x == null ? "" : x); }
+function _rechMasquerImage() { this.style.display = "none"; }
+
 // ---- Affichage résultats IA ----
 // Peint le bloc de réponse (en-tête + badge de source + corps + recherches liées).
 // `bodyHtml` est déjà du HTML sûr (réponse IA échappée, ou HTML local maîtrisé).
 function _aiRenderResult(query, bodyHtml, badge) {
   var resultContent = document.getElementById("aiResultContent");
   if (!resultContent) return;
+  var liens = _rechLiaisons();
   var related = aiGetRelated(query);
   var relatedHTML = related.length
     ? '<div class="ai-section-label" style="margin-top:18px;">Recherches liées</div>' +
       '<div class="ai-related">' +
         related.map(function(s) {
-          return '<button class="ai-related-btn" onclick="sendAIQuery(\'' + s.replace(/'/g, "\\'") + '\')">' + escapeHtml(s) + '</button>';
+          return '<button class="ai-related-btn"' + liens.clic(function () { sendAIQuery(s); }) + '>' + escapeHtml(s) + '</button>';
         }).join("") +
       '</div>'
     : "";
   resultContent.innerHTML =
     '<div class="ai-result-header">' +
       '<div class="ai-result-query">"' + escapeHtml(query) + '"</div>' +
-      '<button class="ai-result-back" onclick="aiShowHome()">‹ Retour</button>' +
+      '<button class="ai-result-back"' + liens.clic(function () { aiShowHome(); }) + '>‹ Retour</button>' +
     '</div>' +
     '<div style="display:inline-flex;align-items:center;gap:6px;background:rgba(124,58,237,0.08);border:1px solid rgba(124,58,237,0.2);border-radius:20px;padding:4px 10px;font-size:11px;color:var(--muted);margin-bottom:12px;">' +
       badge +
     '</div>' +
     bodyHtml +
     relatedHTML;
+  liens.lier(resultContent);
 }
 
 // Interroge l'Edge Function `ask-ai` (Claude) avec un timeout. Renvoie le texte
@@ -77,15 +127,17 @@ function sendAIQuery(forceQuery) {
   resultContent.style.display = "block";
 
   // Afficher loading
+  var liens = _rechLiaisons();
   resultContent.innerHTML =
     '<div class="ai-result-header">' +
       '<div class="ai-result-query">"' + escapeHtml(query) + '"</div>' +
-      '<button class="ai-result-back" onclick="aiShowHome()">‹ Retour</button>' +
+      '<button class="ai-result-back"' + liens.clic(function () { aiShowHome(); }) + '>‹ Retour</button>' +
     '</div>' +
     '<div class="ai-loading">' +
       '<div class="ai-dot"></div><div class="ai-dot"></div><div class="ai-dot"></div>' +
       '<span>Réflexion en cours…</span>' +
     '</div>';
+  liens.lier(resultContent);
 
   // 1) On tente l'IA Claude (Edge Function). 2) Repli automatique et transparent
   // sur le moteur local si elle n'est pas déployée / indisponible → l'assistant
@@ -228,20 +280,25 @@ function filterExplore() {
 // n'est chargé qu'au premier usage réel de la recherche, et c'en est un.
 // LOT-11 (REC-C08, REC-C12) — Passions qui ont des publications RÉELLES (le même
 // compte que la tuile des tendances), et recherche dans le socle embarqué.
-function _exPassionsActivesHTML(n) {
+// `liens` (2026-12-26) : le carnet du rendu appelant, qui relie les commandes
+// une fois le fragment posé (`_rechLiaisons`).
+function _exOuvrirPassionDepuisRecherche(pid) {
+  return function () { openPassionExplorer(pid); exFermerResultats(); };
+}
+function _exPassionsActivesHTML(n, liens) {
   var ps = (typeof passionsAvecPublications === "function") ? passionsAvecPublications().slice(0, n) : [];
   if (!ps.length) return "";
   return "<div class='ex-suggestions' style='padding:4px 14px 12px;display:flex;flex-wrap:wrap;gap:8px;justify-content:center;'>"
     + ps.map(function (p) {
-      return "<button type='button' class='pill' onclick=\"openPassionExplorer('" + escapeJsArg(p.id) + "');exFermerResultats();\">" + escapeHtml(p.emoji || "✨") + " " + escapeHtml(p.label) + "</button>";
+      return "<button type='button' class='pill'" + (liens ? liens.clic(_exOuvrirPassionDepuisRecherche(_rechTexte(p.id))) : "") + ">" + escapeHtml(p.emoji || "✨") + " " + escapeHtml(p.label) + "</button>";
     }).join("") + "</div>";
 }
-function _exRechercheLocaleHTML(query) {
+function _exRechercheLocaleHTML(query, liens) {
   var q = (typeof plierRecherche === "function") ? plierRecherche(query) : String(query || "").toLowerCase();
   var ps = PASSIONS.filter(function (p) { return p && p.label && ((typeof plierRecherche === "function") ? plierRecherche(p.label) : p.label.toLowerCase()).indexOf(q) >= 0; }).slice(0, 6);
   if (!ps.length) return "";
   return ps.map(function (p) {
-    return "<div onclick=\"openPassionExplorer('" + escapeJsArg(p.id) + "');exFermerResultats();\" style='display:flex;align-items:center;gap:12px;padding:10px 14px;cursor:pointer;border-top:1px solid var(--border);'>"
+    return "<div" + (liens ? liens.clic(_exOuvrirPassionDepuisRecherche(_rechTexte(p.id))) : "") + " style='display:flex;align-items:center;gap:12px;padding:10px 14px;cursor:pointer;border-top:1px solid var(--border);'>"
       + "<div style='font-size:20px;'>" + escapeHtml(p.emoji || "✨") + "</div><div style='font-weight:700;font-size:13px;'>" + escapeHtml(p.label) + "</div></div>";
   }).join("");
 }
@@ -327,11 +384,13 @@ function _exSearchLancer(query) {
   // pas comme suggestion ni comme résultat. Les garde-fous serveur restent inchangés.
     var fu = supaFormatted.concat(seedUsers).filter(function (u) { return !(typeof isBlocked === "function" && isBlocked(u.id)); }).slice(0, 8);
 
+    var liens = _rechLiaisons();
     if (fp.length === 0 && fu.length === 0) {
       // LOT-11 (REC-C08) : un « aucun résultat » qui aide à reformuler, et trois
       // passions qui ont des publications, à toucher.
       cible.innerHTML = "<div class='ex-aucun' style='padding:14px 16px;color:var(--muted);font-size:13px;text-align:center;'>Aucun résultat pour « " + escapeHtml(query) + " ».<br>Vérifie l'orthographe, ou essaie un mot plus court.</div>"
-        + _exPassionsActivesHTML(3);
+        + _exPassionsActivesHTML(3, liens);
+      liens.lier(cible);
       return;
     }
 
@@ -344,14 +403,24 @@ function _exSearchLancer(query) {
       // cherche un pseudo ne traverse plus six lignes avant les personnes.
       var _plus = fp.length > 3 ? fp.length - 3 : 0;
       fp.forEach(function(p, _i) {
-        html += "<div" + (_i >= 3 ? " class='ex-passion-plus' hidden" : "") + " onclick=\"openPassionExplorer('" + escapeJsArg(p.id) + "','',\'" + escapeJsArg(p.label || p.id) + "\');document.getElementById('exploreSearchResults').style.display='none';\" style='display:flex;align-items:center;gap:12px;padding:10px 14px;cursor:pointer;border-bottom:1px solid var(--border);'>" +
+        var _pid = _rechTexte(p.id), _plabel = _rechTexte(p.label || p.id);
+        html += "<div" + (_i >= 3 ? " class='ex-passion-plus' hidden" : "") + liens.clic(function () {
+          openPassionExplorer(_pid, "", _plabel);
+          var _r = document.getElementById("exploreSearchResults");
+          if (_r) _r.style.display = "none";
+        }) + " style='display:flex;align-items:center;gap:12px;padding:10px 14px;cursor:pointer;border-bottom:1px solid var(--border);'>" +
           "<div style='width:38px;height:38px;border-radius:12px;background:#ede9fe;display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0;'>" + escapeHtml(p.emoji || "✨") + "</div>" +
           "<div style='flex:1;'><div style='font-weight:700;font-size:13px;color:var(--text);'>" + escapeHtml(p.label || p.id) + "</div></div>" +
           "<div style='font-size:11px;font-weight:700;color:var(--accent);'>Explorer →</div>" +
           "</div>";
       });
       if (_plus) {
-        html += "<button type='button' class='ex-voir-plus' onclick=\"event.stopPropagation();this.parentNode.querySelectorAll('.ex-passion-plus').forEach(function(x){x.hidden=false});this.remove();\">Voir " + _plus + " autre" + (_plus > 1 ? "s passions" : " passion") + "</button>";
+        html += "<button type='button' class='ex-voir-plus'" + liens.clic(function (e) {
+          if (e) e.stopPropagation();
+          var parent = this.parentNode;
+          if (parent) parent.querySelectorAll(".ex-passion-plus").forEach(function (x) { x.hidden = false; });
+          this.remove();
+        }) + ">Voir " + _plus + " autre" + (_plus > 1 ? "s passions" : " passion") + "</button>";
       }
     }
 
@@ -364,12 +433,17 @@ function _exSearchLancer(query) {
 
         var _photo = _userPhoto(u);
         var _avContent = _photo
-          ? "<img " + passioMediaProteges.attributImage(_photo) + "='" + safeUrlAttr(_photo) + "' style='width:100%;height:100%;object-fit:cover;border-radius:50%;display:block;' onerror=\"this.style.display='none'\" />"
+          ? "<img " + passioMediaProteges.attributImage(_photo) + "='" + safeUrlAttr(_photo) + "' style='width:100%;height:100%;object-fit:cover;border-radius:50%;display:block;'" + liens.erreur(_rechMasquerImage) + " />"
           : "<span style='font-size:18px;line-height:1;'>" + escapeHtml(u.profileEmoji || u.emoji || (u.name && u.name[0]) || "?") + "</span>";
         // Attribut style en quotes SIMPLES : une apostrophe dans la couleur d'un
         // autre compte en sortait. _cssColor refuse quotes, url( et expression(.
         var _avBgColor = _cssColor(u.avatar || u.color || "#8b5cf6");
-        html += "<div onclick=\"openUserProfile('" + escapeJsArg(u.id) + "');document.getElementById('exploreSearchResults').style.display='none';\" style='display:flex;align-items:center;gap:10px;padding:10px 14px;cursor:pointer;border-bottom:1px solid var(--border);'>" +
+        var _uid = _rechTexte(u.id);
+        html += "<div" + liens.clic(function () {
+          openUserProfile(_uid);
+          var _r = document.getElementById("exploreSearchResults");
+          if (_r) _r.style.display = "none";
+        }) + " style='display:flex;align-items:center;gap:10px;padding:10px 14px;cursor:pointer;border-bottom:1px solid var(--border);'>" +
           "<div style='width:44px;height:44px;border-radius:50%;background:" + _avBgColor + ";display:flex;align-items:center;justify-content:center;flex-shrink:0;overflow:hidden;border:2px solid rgba(124,58,237,0.15);'>" + _avContent + "</div>" +
           "<div style='flex:1;min-width:0;overflow:hidden;'>" +
             "<div style='font-weight:700;font-size:13px;color:var(--text);margin-bottom:3px;'>" + escapeHtml(u.name||"") + "</div>" +
@@ -382,6 +456,7 @@ function _exSearchLancer(query) {
     }
 
     cible.innerHTML = html;
+    liens.lier(cible);
   }).catch(function (e) {
     // ⚠️ LE PANNEAU EST MIS À « Recherche… » DE FAÇON SYNCHRONE et n'est réécrit
     // que dans le `.then` : un rejet non traité le laissait figé POUR TOUJOURS,
@@ -390,10 +465,25 @@ function _exSearchLancer(query) {
     if (jeton !== _exSearchJeton) return;
     var c = document.getElementById("exploreSearchResults");
     // LOT-11 (REC-C12) : hors ligne, on le DIT, et on cherche dans ce qu'on a.
-    if (c) c.innerHTML = (typeof navigator !== "undefined" && navigator.onLine === false)
-      ? "<div style='padding:14px 16px;color:var(--muted);font-size:13px;text-align:center;'>Tu es hors ligne : la recherche reprendra dès que le réseau revient.</div>" + _exRechercheLocaleHTML(query)
+    if (!c) return;
+    var liensRepli = _rechLiaisons();
+    c.innerHTML = (typeof navigator !== "undefined" && navigator.onLine === false)
+      ? "<div style='padding:14px 16px;color:var(--muted);font-size:13px;text-align:center;'>Tu es hors ligne : la recherche reprendra dès que le réseau revient.</div>" + _exRechercheLocaleHTML(query, liensRepli)
       : "<div style='padding:14px 16px;color:var(--muted);font-size:13px;text-align:center;'>La recherche n'a pas abouti. Réessaie.</div>";
+    liensRepli.lier(c);
   });
+}
+
+// Fermetures des lignes de créateurs (2026-12-26) : l'identifiant et le nom sont
+// capturés en texte. Le suivi ARRÊTE la propagation : un tap sur « Suivre »
+// n'ouvre jamais le profil de la ligne.
+function _pexOuvrirProfil(uid) {
+  var id = _rechTexte(uid);
+  return function () { openUserProfile(id); };
+}
+function _pexSuivre(uid, nom) {
+  var id = _rechTexte(uid), n = _rechTexte(nom);
+  return function (e) { if (e) e.stopPropagation(); toggleFollowUser(id, n); };
 }
 
 // `retourUserId` (2026-09-01) : d'où l'on vient, quand on vient d'un profil.
@@ -441,9 +531,11 @@ function openPassionExplorer(pid, retourUserId, libelleConnu) {
   // (`toggleFollowUser`, app-04) : il garde `requireAuthentication`, sait
   // désuivre, et met le bouton à jour. Le `toast('Suivi·e')` d'avant ne suivait
   // personne — un bouton qui ment est pire qu'un bouton absent.
+  // Un carnet de liaisons pour CE rendu de la fiche (`_rechLiaisons`).
+  var liens = _rechLiaisons();
   function ligne(u) {
     var suivi = ((state.user.following || []).indexOf(u.id) >= 0);
-    return '<div class="list-row" onclick="openUserProfile(\'' + escapeJsArg(u.id) + '\')">' +
+    return '<div class="list-row"' + liens.clic(_pexOuvrirProfil(u.id)) + '>' +
       '<div class="avatar" style="background:' + avatarBg(u) + ';">' + avatarInner(u) + '</div>' +
       '<div class="list-row-body">' +
         '<div class="list-row-title">' + escapeHtml(u.name || "Passionné") + '</div>' +
@@ -453,7 +545,7 @@ function openPassionExplorer(pid, retourUserId, libelleConnu) {
       // `followBtn_<uid>` pour les mêmes comptes, et il PRÉCÈDE la modale dans le
       // document — `getElementById` retournait donc le bouton caché derrière.
       '<button class="btn small" data-follow-uid="' + escapeHtml(u.id) + '"' + attrsBoutonSuivi(u.id) +
-        ' onclick="event.stopPropagation();toggleFollowUser(\'' + escapeJsArg(u.id) + '\',\'' + escapeJsArg(u.name || "") + '\')">' +
+        liens.clic(_pexSuivre(u.id, u.name || "")) + '>' +
         libelleBoutonSuivi(u.id) + '</button>' +
     '</div>';
   }
@@ -467,16 +559,16 @@ function openPassionExplorer(pid, retourUserId, libelleConnu) {
   var _v8Arch = false;
   try { _v8Arch = !!(hasProfile && hasProfile.archived && typeof passionsUnifieesActives === "function" && passionsUnifieesActives()); } catch (e) {}
   var profileBtn = _v8Arch
-    ? '<button class="btn small ghost" onclick="restaurerPassion(\'' + escapeJsArg(hasProfile.id) + '\')">Restaurer cette passion</button>'
+    ? '<button class="btn small ghost"' + liens.clic((function (id) { return function () { restaurerPassion(id); }; })(_rechTexte(hasProfile.id))) + '>Restaurer cette passion</button>'
     : (hasProfile
       ? '<span class="pill active">Ta passion</span>'
-      : '<button class="btn small primary pex-ajouter" onclick="quickCreateProfile(\'' + escapeJsArg(pid) + '\')">＋ Ajouter à mes passions</button>');
+      : '<button class="btn small primary pex-ajouter"' + liens.clic((function (id) { return function () { quickCreateProfile(id); }; })(_rechTexte(pid))) + '>＋ Ajouter à mes passions</button>');
 
   // Le retour est un LIEN, pas une croix : la croix ferme déjà la modale, et
   // fermer ne ramène pas au profil. Le libellé nomme la destination.
   var retourHTML = retourUserId
     ? '<div class="passion-explorer-retour"><span class="link" role="button" tabindex="0"'
-      + ' onclick="openUserProfile(\'' + escapeJsArg(String(retourUserId)) + '\')">← Retour au profil</span></div>'
+      + liens.clic(_pexOuvrirProfil(retourUserId)) + '>← Retour au profil</span></div>'
     : '';
 
   // ⚠️ `p.emoji` ET `p.label` SONT ÉCHAPPÉS. Ils l'étaient partout ailleurs et
@@ -497,9 +589,9 @@ function openPassionExplorer(pid, retourUserId, libelleConnu) {
     +   '</div>'
     +   '<div style="margin-left:auto;">' + profileBtn + '</div>'
     + '</div>'
-    + _pexActionsHTML(pid, p.label || pid)
+    + _pexActionsHTML(pid, p.label || pid, liens)
     + _pexAgendaHoteHTML(pid)
-    + _pexActivitesHTML(pid, p.label || pid)
+    + _pexActivitesHTML(pid, p.label || pid, liens)
     + '<div class="section-title" style="margin-top:6px;">Créateurs</div>'
     + '<div id="pexCreators">' + creatorsHTML + '</div>'
     + '<div id="pexLiees"></div>'
@@ -507,20 +599,22 @@ function openPassionExplorer(pid, retourUserId, libelleConnu) {
     // Un hôte NOMMÉ (2026-12-12) : les publications chargées APRÈS l'ouverture
     // (lien partagé sur un réseau lent, app-06 ⑩) y sont repeintes sans rouvrir
     // la page — `pexRafraichirPublications`.
-    + '<div id="pexPublications" data-pex-pid="' + escapeHtml(String(pid)) + '">' + _pexPublicationsHTML(pid, p.label || pid) + '</div>'
+    + '<div id="pexPublications" data-pex-pid="' + escapeHtml(String(pid)) + '">' + _pexPublicationsHTML(pid, p.label || pid, liens) + '</div>'
     // ⚠️ EN BAS, ET DISCRET. Signaler n'est pas une action de découverte : la
     // placer en tête ferait d'une fiche de passion un formulaire de plainte.
-    // `escapeJsArg` et non `escapeHtml` pour l'argument : le libellé passe dans
-    // une chaîne JS simple-quotée d'un `onclick`, et le HTML décode `&#39;`
-    // AVANT le parse JS — un nom avec apostrophe casserait le bouton.
+    // Les deux arguments sont CAPTURÉS par la fermeture (2026-12-26) : un
+    // libellé avec apostrophe ou guillemet arrive tel quel, sans aucun parse JS.
     + '<div class="passion-explorer-signaler" style="margin-top:18px;text-align:center;">'
     +   '<span class="link" role="button" tabindex="0" data-tel="passion_signaler"'
     +   ' style="font-size:11.5px;color:var(--muted);"'
-    +   ' onclick="reportPassion(\'' + escapeJsArg(String(pid)) + '\', \'' + escapeJsArg(String(p.label || pid)) + '\')">'
+    +   liens.clic((function (a, b) { return function () { reportPassion(a, b); }; })(String(pid), String(p.label || pid))) + '>'
     +   'Signaler cette passion</span>'
     + '</div>';
 
   openModal(html);
+  // Les commandes de la fiche sont reliées sous `#modalContent`, et seulement
+  // les marques de CE rendu.
+  liens.lier(document.getElementById("modalContent"));
   // LOT-11 (REC-C11) : la fiche s'ouvre EN HAUT — ouverte depuis un résultat, elle
   // héritait du défilement de la fiche précédente (scrollTop 1 226 mesuré).
   try { var _mc = document.getElementById("modalContent"); if (_mc) _mc.scrollTop = 0; } catch (e) {}
@@ -540,13 +634,16 @@ function _pexCompteTexte(pid) {
 
 // LOT-11 (REC-C09, REC-C17) : « 6 sur N » et un chemin vers le fil filtré ; une
 // fiche vide propose d'être la personne qui commence.
-function _pexPublicationsHTML(pid, label) {
+// `liens` (2026-12-26) : le carnet du rendu appelant (`_rechLiaisons`).
+function _pexPublicationsHTML(pid, label, liens) {
   var posts = allFeedPosts().filter(function (x) { return x.passion === pid; });
+  var id = _rechTexte(pid);
   return posts.length
     ? posts.slice(0,6).map(renderPostHTML).join("")
-      + (posts.length > 6 ? '<div class="pex-suite"><span>6 sur ' + posts.length + '</span> <button type="button" class="btn small ghost" onclick="closeModal();setFeedPassions([\'' + escapeJsArg(pid) + '\']);goTo(\'feed\')">Voir dans le fil</button></div>' : "")
+      + (posts.length > 6 ? '<div class="pex-suite"><span>6 sur ' + posts.length + '</span> <button type="button" class="btn small ghost"'
+        + (liens ? liens.clic(function () { closeModal(); setFeedPassions([id]); goTo("feed"); }) : "") + '>Voir dans le fil</button></div>' : "")
     : '<div class="empty"><div class="empty-icon">✏️</div><div class="empty-text">Aucune publication pour l\'instant</div>'
-      + '<button type="button" class="btn primary pex-publier" onclick="closeModal();publierSurPassion(\'' + escapeJsArg(pid) + '\')">Publier sur ' + escapeHtml(label || pid) + '</button></div>';
+      + '<button type="button" class="btn primary pex-publier"' + (liens ? liens.clic(function () { closeModal(); publierSurPassion(id); }) : "") + '>Publier sur ' + escapeHtml(label || pid) + '</button></div>';
 }
 
 // Repeint les publications et leur compte de la page À L'ÉCRAN, si c'est bien
@@ -559,7 +656,9 @@ function pexRafraichirPublications(pid) {
   if (!mb || !mb.classList.contains("active") || !hote || hote.getAttribute("data-pex-pid") !== String(pid)) return false;
   var label = "";
   try { var t = document.querySelector("#modalContent [data-pex-page] .modal-title"); if (t) label = t.textContent || ""; } catch (e) {}
-  hote.innerHTML = _pexPublicationsHTML(pid, label || pid);
+  var liens = _rechLiaisons();
+  hote.innerHTML = _pexPublicationsHTML(pid, label || pid, liens);
+  liens.lier(hote);
   var compte = document.querySelector("#modalContent .pex-compte");
   if (compte) compte.textContent = _pexCompteTexte(pid);
   return true;
@@ -593,17 +692,18 @@ function partagePassionActif() {
   return true;
 }
 
-// ⚠️ `escapeJsArg` pour les deux arguments : ils passent dans une chaîne JS
-// simple-quotée d'un `onclick`, et le libellé d'une passion CRÉÉE dans l'app a
-// été tapé par quelqu'un (même règle que « Signaler cette passion »).
-function _pexActionsHTML(pid, label) {
+// Les deux arguments sont CAPTURÉS par des fermetures (2026-12-26) : le libellé
+// d'une passion CRÉÉE dans l'app a été tapé par quelqu'un, il n'est jamais
+// parsé comme du code. `liens` : le carnet du rendu appelant (`_rechLiaisons`).
+function _pexActionsHTML(pid, label, liens) {
   if (!partagePassionActif()) return "";
+  var id = String(pid), nom = String(label || "");
   return '<div class="pex-actions" style="display:flex;gap:8px;margin:0 0 16px;">'
     + '<button type="button" class="btn primary pex-action-publier" data-tel="passion_publier"'
-    +   ' style="flex:1;min-height:44px;" onclick="publierDepuisPassion(\'' + escapeJsArg(String(pid)) + '\')">Publier</button>'
+    +   ' style="flex:1;min-height:44px;"' + (liens ? liens.clic(function () { publierDepuisPassion(id); }) : "") + '>Publier</button>'
     + '<button type="button" class="btn secondary pex-action-partager" data-tel="passion_partager"'
     +   ' style="flex:1;min-height:44px;display:inline-flex;align-items:center;justify-content:center;gap:6px;"'
-    +   ' onclick="partagerPassion(\'' + escapeJsArg(String(pid)) + '\',\'' + escapeJsArg(String(label || "")) + '\')">'
+    +   (liens ? liens.clic(function () { partagerPassion(id, nom); }) : "") + '>'
     +   shareIconSvg(16) + ' Partager</button>'
     + '</div>';
 }
@@ -671,7 +771,7 @@ function _pexPeindreAgenda(pid, label, retourUserId) {
 // signale le passage au réel) qui réutilise le moteur EXISTANT de la passerelle
 // (`PassioUIV3.seeActivities` : Rencontrer filtré sur la passion, sans demande
 // de position). Aucune fonction nouvelle ; sans le moteur, aucune porte.
-function _pexActivitesHTML(pid, label) {
+function _pexActivitesHTML(pid, label, liens) {
   try {
     if (!window.PassioUIV3 || typeof PassioUIV3.seeActivities !== "function") return "";
     var maintenant = Date.now();
@@ -681,7 +781,7 @@ function _pexActivitesHTML(pid, label) {
     var compte = n ? " · " + n + " à venir" : "";
     return '<button type="button" class="btn block pex-activites" data-tel="passion_activites"'
       + ' style="min-height:48px;margin:0 0 16px;background:var(--v4b-coral-texte,#c13d28);color:#fff;border-color:transparent;font-weight:800;"'
-      + ' onclick="closeModal(); PassioUIV3.seeActivities(\'' + escapeJsArg(String(pid)) + '\')">'
+      + (liens ? liens.clic((function (id) { return function () { closeModal(); PassioUIV3.seeActivities(id); }; })(String(pid))) : "") + '>'
       + 'Voir les activités ' + escapeHtml(String(label)) + compte
       + '</button>';
   } catch (e) { return ""; }
@@ -720,25 +820,39 @@ function _pexChargerCreateurs(pid, creatorsSeed) {
         return true;
       });
       if (!reels.length) return;
+      var liens = _rechLiaisons();
       var html = reels.map(function (u) {
         var suivi = ((state.user.following || []).indexOf(u.id) >= 0);
         var _av = { avatar: u.color || "#8b5cf6", profileEmoji: u.emoji || "✨", photoUrl: u.avatar_url || null };
         var nom = u.username || "Passionné";
-        return '<div class="list-row" onclick="openUserProfile(\'' + escapeJsArg(u.id) + '\')">' +
+        return '<div class="list-row"' + liens.clic(_pexOuvrirProfil(u.id)) + '>' +
           '<div class="avatar" style="background:' + avatarBg(_av) + ';">' + avatarInner(_av) + '</div>' +
           '<div class="list-row-body">' +
             '<div class="list-row-title">' + escapeHtml(nom) + '</div>' +
             '<div class="list-row-meta">' + escapeHtml(String(u.bio || "").slice(0, 60)) + '</div>' +
           '</div>' +
           '<button class="btn small" data-follow-uid="' + escapeHtml(u.id) + '"' + attrsBoutonSuivi(u.id) +
-            ' onclick="event.stopPropagation();toggleFollowUser(\'' + escapeJsArg(u.id) + '\',\'' + escapeJsArg(nom) + '\')">' +
+            liens.clic(_pexSuivre(u.id, nom)) + '>' +
             libelleBoutonSuivi(u.id) + '</button>' +
         '</div>';
       }).join("");
       // Les vrais comptes d'abord ; le seed derrière, et seulement s'il en reste.
-      var repli = (creatorsSeed && creatorsSeed.length) ? cible.innerHTML : "";
-      if (repli.indexOf("class=\"empty\"") >= 0) repli = "";
-      cible.innerHTML = html + repli;
+      // ⚠️ Les lignes du seed sont CONSERVÉES telles quelles (2026-12-26) : les
+      // resérialiser par `innerHTML` perdait leurs écouteurs. On ne pose devant
+      // elles que les nouvelles lignes, reliées dans un gabarit détaché.
+      var gabarit = document.createElement("div");
+      gabarit.innerHTML = html;
+      liens.lier(gabarit);
+      if (!(creatorsSeed && creatorsSeed.length)) {
+        cible.textContent = "";
+      } else {
+        Array.prototype.slice.call(cible.children).forEach(function (n) {
+          if (n.classList && n.classList.contains("empty")) n.remove();
+        });
+      }
+      var frag = document.createDocumentFragment();
+      while (gabarit.firstChild) frag.appendChild(gabarit.firstChild);
+      cible.insertBefore(frag, cible.firstChild);
     })
     .catch(function (e) {
       try { diagLog("explorer createurs " + (e && e.message ? e.message : e)); } catch (_) {}
@@ -759,14 +873,17 @@ function _pexPeindreLiees(pid) {
     var l = [];
     try { l = PassioPassions.liees(pid, 6) || []; } catch (e) { l = []; }
     if (!l.length) { cible.innerHTML = ""; return; }
+    var liens = _rechLiaisons();
     cible.innerHTML = '<div class="section-title" style="margin-top:14px;">Passions proches</div>'
       + '<div style="display:flex;flex-wrap:wrap;gap:8px;">'
       + l.map(function (x) {
+          var id = _rechTexte(x.id);
           return '<span class="pill" role="button" tabindex="0" style="cursor:pointer;"'
-            + ' onclick="openPassionExplorer(\'' + escapeJsArg(x.id) + '\')">'
+            + liens.clic(function () { openPassionExplorer(id); }) + '>'
             + escapeHtml(x.emoji || "✨") + ' ' + escapeHtml(x.label || x.id) + '</span>';
         }).join("")
       + '</div>';
+    liens.lier(cible);
   }
   try {
     if (!window.PassioPassions || !PassioPassions.actif()) return;
