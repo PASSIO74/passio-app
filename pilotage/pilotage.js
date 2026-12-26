@@ -1618,17 +1618,9 @@
   $("refusDeco").addEventListener("click", deconnecter);
 
   // ─── Second facteur (TOTP) ──────────────────────────────────────
-  // La fonction `pilotage` sait exiger un second facteur (PILOTAGE_EXIGER_AAL2), mais rien ne permettait
-  // d'en inscrire un (audit de sécurité du 06/11, A-01 : condition du GO). L'inscription vit dans les
-  // Réglages ; une fois un facteur vérifié, son code est demandé à chaque ouverture d'une session aal1,
-  // avant l'application et avant le premier appel à la fonction. Une session déjà aal2 n'est pas
-  // réinterrogée. Sans facteur vérifié, l'application s'ouvre et les Réglages proposent l'inscription.
-  // Les valeurs reçues de l'Auth s'affichent en texte ; le code QR est une image `data:image/svg+xml`.
-  //
-  // Réactivé (suspendu du 08/11 au 26/12). Le secours reste : si la fonction répond « Second facteur
-  // requis », le code est demandé (voir `actualiser`) — le pilotage ne se ferme jamais à son éditeur.
-  // Le réglage serveur PILOTAGE_EXIGER_AAL2 est géré séparément par le mainteneur.
-  const SECOND_FACTEUR_A_L_OUVERTURE = true;
+  // Seul le serveur décide si un code est nécessaire (PILOTAGE_EXIGER_AAL2).
+  // Le refus explicite dans actualiser() ouvre le formulaire. L'inscription
+  // d'un facteur dans les Réglages reste indépendante de cette exigence.
   let sfInscription = null, sfEnCours = false;
   function codeValide(v) { return /^\d{6}$/.test(String(v || "").replace(/\s+/g, "")); }
   async function niveauSession() {
@@ -1665,6 +1657,8 @@
       await verifierCode(id, $("sfCode").value);
       $("sfErreur").hidden = true;
       await demarrer();
+      // Un lien direct a pu charger cet onglet avant la validation du code.
+      if ($("commercial").classList.contains("actif")) chargerCommercial();
     } catch (e) {
       $("sfErreur").hidden = false;
       $("sfErreur").textContent = "Code refusé : " + ((e && e.message) || "réessaie avec le code suivant") + ".";
@@ -1688,16 +1682,14 @@
     }
     vider("secondFacteur");
     if ((facteurs.totp || []).some((f) => f.status === "verified")) {
-      zone.append(carte("Application d'authentification", SECOND_FACTEUR_A_L_OUVERTURE ? "Actif" : "Inactif",
-        (SECOND_FACTEUR_A_L_OUVERTURE ? "Un code est demandé à chaque ouverture du pilotage. "
-          : "Inscrite, mais son code n'est pas demandé à l'ouverture. ")
-        + (niveau && niveau.currentLevel === "aal2" ? "Cette session est vérifiée." : "Cette session n'est pas encore vérifiée."),
-        SECOND_FACTEUR_A_L_OUVERTURE ? "vert" : "gris"));
+      zone.append(carte("Application d'authentification", "Enregistrée",
+        niveau && niveau.currentLevel === "aal2" ? "Cette session est vérifiée."
+          : "Un code sera demandé uniquement si le serveur l’exige.", "gris"));
       return;
     }
     if (sfInscription) { zone.append(carteInscription()); return; }
-    const c = carte("Aucun second facteur", "À faire",
-      "Ajoute une application d'authentification (Google Authenticator, 1Password, Authy…). Le pilotage pourra ensuite l'exiger.", "orange");
+    const c = carte("Aucun second facteur", "Non configuré",
+      "Tu peux ajouter une application d'authentification si le pilotage te demande un code.", "gris");
     const b = el("button", "btn btn-plein", "Ajouter un second facteur"); b.type = "button"; b.id = "sfAjouter";
     b.addEventListener("click", commencerInscription);
     actions(c).append(b);
@@ -1753,7 +1745,7 @@
       try {
         await verifierCode(sfInscription.id, champ.value);
         sfInscription = null;
-        succes("Second facteur activé.");
+        succes("Application d’authentification enregistrée.");
         rendreSecondFacteur();
       } catch (e) {
         err.hidden = false; err.textContent = "Code refusé : " + ((e && e.message) || "réessaie avec le code suivant") + ".";
@@ -1790,10 +1782,6 @@
     const session = data && data.session;
     if (!session) { ecran("connexion"); return; }
     compte = session.user && session.user.email;
-    // Un facteur vérifié et une session encore en aal1 : le code d'abord, l'application et le premier
-    // appel à la fonction ensuite. Session aal2 ou aucun facteur vérifié : l'application directement.
-    const niveau = SECOND_FACTEUR_A_L_OUVERTURE ? await niveauSession() : null;
-    if (niveau && niveau.nextLevel === "aal2" && niveau.currentLevel !== "aal2") { demanderSecondFacteur(""); return; }
     ecran("app");
     vider("compte").append(carte(compte || "Compte", "Connecté", "Session partagée avec PASSIO sur ce téléphone."));
     majInstall();
