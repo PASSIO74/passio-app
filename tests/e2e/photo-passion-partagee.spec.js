@@ -188,12 +188,33 @@ test("⑥ une image absente laisse l'emoji de la carte, jamais un disque vide", 
     const av = c.querySelector(".avatar");
     const img = av.querySelector("img.passion-photo-calque");
     const avant = !!img;
-    if (img) img.dispatchEvent(new Event("error"));
+    const sansAttribut = !!img && !img.hasAttribute("onerror") && !/onerror/i.test(img.outerHTML);
+    // Une image SANS la classe du calque, dans le même avatar : elle reste.
+    const autre = document.createElement("img");
+    autre.className = "autre-image";
+    av.appendChild(autre);
+    // `error` d'une image ne bouillonne pas : l'événement synthétique non plus.
+    if (img) img.dispatchEvent(new Event("error", { bubbles: false }));
+    autre.dispatchEvent(new Event("error", { bubbles: false }));
     await new Promise((res) => setTimeout(res, 50));
-    return { avant, apres: !!av.querySelector("img.passion-photo-calque"), texte: av.textContent };
+    const autreReste = autre.isConnected;
+    autre.remove();
+    return { avant, sansAttribut, autreReste, apres: !!av.querySelector("img.passion-photo-calque"), texte: av.textContent };
   });
   expect(r.avant, "la photo est posée en calque").toBe(true);
+  expect(r.sansAttribut, "aucun script inline onerror sur le calque").toBe(true);
   expect(r.apres, "l'image en échec se retire").toBe(false);
+  expect(r.autreReste, "une image sans la classe du calque reste inchangée").toBe(true);
   expect(r.texte, "l'emoji de la passion reste affiché").toMatch(/\p{Extended_Pictographic}/u);
+});
+
+test("⑥ bis le calque ne porte aucun attribut de script ; URL vide ou javascript: refusée", async ({ page }) => {
+  await demarrer(page);
+  const html = await page.evaluate(() => photoPassionCalque("/img/passions/musique.webp"));
+  expect(html).toContain('class="passion-photo-calque"');
+  expect(html).not.toMatch(/\son[a-z]+=/i);
+  expect(html).toContain("musique");
+  expect(await page.evaluate(() => photoPassionCalque(""))).toBe("");
+  expect(await page.evaluate(() => photoPassionCalque("javascript:alert(1)"))).toBe("");
 });
 
