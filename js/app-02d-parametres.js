@@ -8,13 +8,47 @@
 // Restent : ce qui notifie, dit en une phrase ; l'état de la permission du
 // téléphone. Le récap de la semaine et sa case ont été RETIRÉS le 2026-11-14
 // (demande de Benjamin) : plus rien à enregistrer ici, donc plus de « Sauvegarder ».
+
+// COMMANDES DES FENÊTRES SANS SCRIPT EN ATTRIBUT (2026-12-26). Chaque bouton de
+// commande porte une marque `data-commande-parametres="<jeton>-<clé>"`, où le
+// jeton est tiré à CHAQUE rendu : un texte libre de la fenêtre (texte légal,
+// crédits, nom d'éditeur) ne peut pas le deviner, donc ne peut pas se faire
+// relier. Juste après `openModal`, `_lierCommandesParametres` cherche chaque
+// marque dans `#modalContent`, n'en relie qu'une trouvée EXACTEMENT une fois, à
+// la fonction FIXE donnée par le code (jamais un nom lu dans le document), puis
+// retire la marque. Une réouverture rend des nœuds neufs : un geste = un appel.
+var _commandesParametresRendus = 0;
+function _jetonCommandesParametres() {
+  var alea = "";
+  try {
+    var t = new Uint32Array(2);
+    crypto.getRandomValues(t);
+    alea = t[0].toString(36) + t[1].toString(36);
+  } catch (e) { alea = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2); }
+  _commandesParametresRendus++;
+  return "cp" + _commandesParametresRendus + "x" + alea;
+}
+function _lierCommandesParametres(jeton, actions) {
+  var contenu = document.getElementById("modalContent");
+  if (!contenu || !jeton || !actions) return;
+  Object.keys(actions).forEach(function (cle) {
+    var action = actions[cle];
+    if (typeof action !== "function") return;
+    var marque = jeton + "-" + cle;
+    var trouves = contenu.querySelectorAll('[data-commande-parametres="' + marque + '"]');
+    trouves.forEach(function (n) { n.removeAttribute("data-commande-parametres"); });
+    if (trouves.length !== 1) return;
+    trouves[0].addEventListener("click", function () { action(); });
+  });
+}
+
 function _etatPermissionNotif() {
   try {
     if (typeof Notification === "undefined") return "absent";
     return Notification.permission; // "granted" | "denied" | "default"
   } catch (e) { return "absent"; }
 }
-function _notifPermissionHTML() {
+function _notifPermissionHTML(jeton) {
   var e = _etatPermissionNotif();
   // Le ton vient d'une classe (styles.css), jamais d'une valeur dans `style`.
   var ligne = function (txt) {
@@ -24,7 +58,7 @@ function _notifPermissionHTML() {
   if (e === "denied") return ligne("Ce téléphone bloque les notifications de PASSIO. Pour les recevoir, autorise-les dans les réglages du navigateur ou de l'application.");
   if (e === "absent") return ligne("Ce navigateur ne sait pas afficher de notifications : tu les retrouves dans la cloche 🔔.");
   return ligne("Ce téléphone ne t'affiche pas encore les notifications de PASSIO.")
-    + '<button type="button" class="btn primary block" id="notifAutoriser" onclick="_notifAutoriser()" style="margin:-4px 0 12px;">Autoriser les notifications</button>';
+    + '<button type="button" class="btn primary block" id="notifAutoriser" data-commande-parametres="' + jeton + '-autoriser" style="margin:-4px 0 12px;">Autoriser les notifications</button>';
 }
 async function _notifAutoriser() {
   try {
@@ -34,14 +68,19 @@ async function _notifAutoriser() {
   try { openNotifSettings(); } catch (e) {}
 }
 function openNotifSettings() {
+  var jeton = _jetonCommandesParametres();
   openModal('\
     <div class="modal-handle"></div>\
     <div class="modal-title">Notifications</div>\
     <p class="notif-ce-qui-notifie" style="font-size:13px;line-height:1.5;margin:4px 0 12px;">Tu es prévenu·e des messages qu\'on t\'envoie, des commentaires sur ce que tu publies, des abonnements, et de ce qui se passe autour des activités que tu organises ou que tu as rejointes (dont un rappel la veille et deux heures avant).</p>\
-    ' + _notifPermissionHTML() + '\
+    ' + _notifPermissionHTML(jeton) + '\
     <p style="font-size:12px;color:var(--muted);margin:6px 0 0;">Pour couper une conversation précise : ouvre-la, puis « Paramètres » › « Couper les notifications ».</p>\
-    <button class="btn primary block" onclick="closeModal()" style="margin-top:14px;">Fermer</button>\
+    <button class="btn primary block" data-commande-parametres="' + jeton + '-fermer" style="margin-top:14px;">Fermer</button>\
   ');
+  _lierCommandesParametres(jeton, {
+    autoriser: function () { _notifAutoriser(); },
+    fermer: function () { closeModal(); }
+  });
 }
 
 function openPrivacySettings() {
@@ -50,14 +89,19 @@ function openPrivacySettings() {
   // « Afficher mon activité », « Qui peut m'écrire ? » s'enregistraient et rien ne les lisait.
   // Une personne inquiète après une rencontre croyait avoir fermé sa messagerie.
   // Un réglage de confidentialité ne revient qu'avec sa garde serveur.
+  var jeton = _jetonCommandesParametres();
   openModal('\
     <div class="modal-handle"></div>\
     <div class="modal-title">Confidentialité</div>\
     <p style="font-size:13px;line-height:1.5;margin:4px 0 12px;">Pour limiter qui te voit et qui te contacte : passe en compte privé depuis ton profil, ou bloque un compte depuis son profil.</p>\
     <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-top:1px solid var(--border);"><span style="font-size:13px;">Mesure d\'usage<br><span style="font-size:11.5px;color:var(--muted);">Écrans ouverts, erreurs, identifiant d\'appareil. Jamais le contenu de ce que tu écris.</span></span><input type="checkbox" id="privTelemetry" ' + (_mesureUsageActive() ? 'checked' : '') + ' style="width:20px;height:20px;flex:0 0 auto;accent-color:var(--accent);"></label>\
-    <button class="btn primary block" onclick="savePrivacySettings()" style="margin-top:14px;">Sauvegarder</button>\
-    <button type="button" class="btn ghost block" id="privExporter" onclick="exporterMesDonnees()" style="margin-top:8px;">Exporter mes données (JSON)</button>\
+    <button class="btn primary block" data-commande-parametres="' + jeton + '-sauvegarder" style="margin-top:14px;">Sauvegarder</button>\
+    <button type="button" class="btn ghost block" id="privExporter" data-commande-parametres="' + jeton + '-exporter" style="margin-top:8px;">Exporter mes données (JSON)</button>\
   ');
+  _lierCommandesParametres(jeton, {
+    sauvegarder: function () { savePrivacySettings(); },
+    exporter: function () { exporterMesDonnees(); }
+  });
 }
 
 // ⚠️ PORTABILITÉ EN LIBRE-SERVICE (EXP-08, RGPD art. 20, 2026-09-14). La
@@ -306,13 +350,15 @@ function openContentSettings() {
   // français) — retirés. Restent les deux réglages branchés (lus par
   // `preferencesVideoPublique`), sous un nom qui dit ce qu'ils règlent.
   var content = Object.assign({}, cfg.content || {}, preferencesVideoPublique());
+  var jeton = _jetonCommandesParametres();
   openModal('\
     <div class="modal-handle"></div>\
     <div class="modal-title">Vidéos et données</div>\
     <label style="display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--border);"><span style="font-size:13px;">Lecture auto des vidéos</span><input type="checkbox" id="contentAutoplay" ' + (content.autoplay ? 'checked' : '') + ' style="width:20px;height:20px;accent-color:var(--accent);"></label>\
     <label style="display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--border);"><span style="font-size:13px;">Mode économie de données</span><input type="checkbox" id="contentDataEco" ' + (content.dataEco ? 'checked' : '') + ' style="width:20px;height:20px;accent-color:var(--accent);"></label>\
-    <button class="btn primary block" onclick="saveContentSettings()" style="margin-top:14px;">Sauvegarder</button>\
+    <button class="btn primary block" data-commande-parametres="' + jeton + '-sauvegarder" style="margin-top:14px;">Sauvegarder</button>\
   ');
+  _lierCommandesParametres(jeton, { sauvegarder: function () { saveContentSettings(); } });
 }
 function saveContentSettings() {
   var cfg = getCurrentConfig();
@@ -340,6 +386,7 @@ function versionAffichee() {
   return "Version " + String(r.buildId || "").slice(0, 12) + (r.commit ? " · " + String(r.commit).slice(0, 8) : "");
 }
 function openAbout() {
+  var jeton = _jetonCommandesParametres();
   openModal('\
     <div class="modal-handle"></div>\
     <div style="text-align:center;margin-bottom:16px;">\
@@ -355,22 +402,31 @@ function openAbout() {
       Fondé avec ❤️ par des passionnés.\
     </div>\
     <div style="display:flex;gap:8px;margin-top:14px;">\
-      <button class="btn block" onclick="openLegalNotice()" style="flex:1;">Mentions légales</button>\
-      <button class="btn primary block" onclick="closeModal()" style="flex:1;">Fermer</button>\
+      <button class="btn block" data-commande-parametres="' + jeton + '-mentions" style="flex:1;">Mentions légales</button>\
+      <button class="btn primary block" data-commande-parametres="' + jeton + '-fermer" style="flex:1;">Fermer</button>\
     </div>\
   ');
+  _lierCommandesParametres(jeton, {
+    mentions: function () { openLegalNotice(); },
+    fermer: function () { closeModal(); }
+  });
 }
 
 function openLogoutConfirm() {
+  var jeton = _jetonCommandesParametres();
   openModal('\
     <div class="modal-handle"></div>\
     <div class="modal-title">Se déconnecter ?</div>\
     <p style="font-size:13px;color:var(--muted);margin-bottom:16px;">Tu garderas ton compte et ton contenu. Tu pourras te reconnecter à tout moment.</p>\
     <div style="display:flex;gap:8px;">\
-      <button class="btn ghost" onclick="closeModal()" style="flex:1;">Annuler</button>\
-      <button class="btn primary" onclick="closeModal();doLogout(\'signin\');" style="flex:1;background:#ef4444;">Se déconnecter</button>\
+      <button class="btn ghost" data-commande-parametres="' + jeton + '-annuler" style="flex:1;">Annuler</button>\
+      <button class="btn primary" data-commande-parametres="' + jeton + '-deconnecter" style="flex:1;background:#ef4444;">Se déconnecter</button>\
     </div>\
   ');
+  _lierCommandesParametres(jeton, {
+    annuler: function () { closeModal(); },
+    deconnecter: function () { closeModal(); doLogout("signin"); }
+  });
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -581,15 +637,20 @@ function openAccountSwitch() {
     openAuthScreen("signin");
     return;
   }
+  var jeton = _jetonCommandesParametres();
   openModal('\
     <div class="modal-handle"></div>\
     <div class="modal-title">Se connecter avec un autre compte</div>\
     <p style="font-size:13px;color:var(--muted);margin-bottom:16px;">Tu vas être déconnecté de ce compte, puis l\'écran de connexion s\'ouvrira. Ce compte et tout son contenu restent intacts — tu pourras y revenir quand tu veux.</p>\
     <div style="display:flex;gap:8px;">\
-      <button class="btn ghost" onclick="closeModal()" style="flex:1;">Annuler</button>\
-      <button class="btn primary" onclick="closeModal();doLogout(\'signin\');" style="flex:1;">Continuer</button>\
+      <button class="btn ghost" data-commande-parametres="' + jeton + '-annuler" style="flex:1;">Annuler</button>\
+      <button class="btn primary" data-commande-parametres="' + jeton + '-continuer" style="flex:1;">Continuer</button>\
     </div>\
   ');
+  _lierCommandesParametres(jeton, {
+    annuler: function () { closeModal(); },
+    continuer: function () { closeModal(); doLogout("signin"); }
+  });
 }
 window.openAccountSwitch = openAccountSwitch;
 
@@ -993,6 +1054,7 @@ async function doLogout(intention) {
    concernée : une session de récupération est exemptée des deux gardes côté
    serveur (GoTrue ≥ 2.189 ; prod en 2.196). */
 function openChangePassword() {
+  var jeton = _jetonCommandesParametres();
   openModal('\
     <div class="modal-handle"></div>\
     <div class="modal-title">Changer mon mot de passe</div>\
@@ -1007,10 +1069,14 @@ function openChangePassword() {
       <input type="text" class="input" id="cpNonce" inputmode="numeric" autocomplete="one-time-code" placeholder="Code reçu par e-mail"/></label>\
     <div id="cpMsg" style="font-size:12px;min-height:16px;margin:8px 0 2px;"></div>\
     <div style="display:flex;gap:8px;margin-top:10px;">\
-      <button class="btn ghost" onclick="closeModal()" style="flex:1;">Annuler</button>\
-      <button class="btn primary" id="cpBtn" onclick="doChangePassword()" style="flex:1;">Valider</button>\
+      <button class="btn ghost" data-commande-parametres="' + jeton + '-annuler" style="flex:1;">Annuler</button>\
+      <button class="btn primary" id="cpBtn" data-commande-parametres="' + jeton + '-valider" style="flex:1;">Valider</button>\
     </div>\
   ');
+  _lierCommandesParametres(jeton, {
+    annuler: function () { closeModal(); },
+    valider: function () { doChangePassword(); }
+  });
   _cpMasquerMotDePasseActuelSiAbsent();
 }
 
@@ -1118,6 +1184,7 @@ window.doChangePassword = doChangePassword;
    ============================================================ */
 
 function openDeleteAccountConfirm() {
+  var jeton = _jetonCommandesParametres();
   openModal('\
     <div class="modal-handle"></div>\
     <div class="modal-title" style="color:#ef4444;">Supprimer mon compte</div>\
@@ -1131,15 +1198,20 @@ function openDeleteAccountConfirm() {
     <p style="font-size:12px;color:var(--muted);margin-bottom:14px;">Ton compte et ton adresse e-mail sont retirés de nos serveurs immédiatement ; en cas d’incident technique, au plus tard sous 30 jours (art. 17 RGPD). Pour toute question : ' + escapeHtml(PASSIO_EDITEUR.email) + '</p>\
     <div class="suppression-export">\
       <p style="margin:0 0 8px;font-size:13px;line-height:1.45;"><b>Avant de partir</b>, garde une copie de tes publications, messages et réglages.</p>\
-      <button type="button" class="btn ghost block" id="privExporter" onclick="exporterMesDonnees()">Télécharger mes données</button>\
+      <button type="button" class="btn ghost block" id="privExporter" data-commande-parametres="' + jeton + '-exporter">Télécharger mes données</button>\
     </div>\
     <label class="field"><span>Tape <strong>SUPPRIMER</strong> pour confirmer</span>\
       <input type="text" class="input" id="deleteConfirmInput" autocomplete="off" placeholder="SUPPRIMER"/></label>\
     <div style="display:flex;gap:8px;margin-top:12px;">\
-      <button class="btn ghost" onclick="closeModal()" style="flex:1;">Annuler</button>\
-      <button class="btn primary" onclick="doDeleteAccount()" style="flex:1;background:#ef4444;white-space:nowrap;">Supprimer</button>\
+      <button class="btn ghost" data-commande-parametres="' + jeton + '-annuler" style="flex:1;">Annuler</button>\
+      <button class="btn primary" data-commande-parametres="' + jeton + '-supprimer" style="flex:1;background:#ef4444;white-space:nowrap;">Supprimer</button>\
     </div>\
   ');
+  _lierCommandesParametres(jeton, {
+    exporter: function () { exporterMesDonnees(); },
+    annuler: function () { closeModal(); },
+    supprimer: function () { doDeleteAccount(); }
+  });
 }
 
 async function doDeleteAccount() {
@@ -1303,7 +1375,7 @@ async function doDeleteAccount() {
 // l'application, à l'octet près ».
 
 // Le cadre commun des trois modales légales : titre, corps défilant, boutons.
-function _legalModale(titre, corps, boutons) {
+function _legalModale(titre, corps, boutons, jeton, actions) {
   openModal(
     '<div class="modal-handle"></div>' +
     '<div class="modal-title">' + escapeHtml(titre) + '</div>' +
@@ -1311,6 +1383,7 @@ function _legalModale(titre, corps, boutons) {
     '<div class="legal-corps" style="font-size:12.5px;color:var(--muted);line-height:1.65;max-height:55vh;overflow-y:auto;padding-right:4px;">' + corps + '</div>' +
     boutons
   );
+  _lierCommandesParametres(jeton, actions);
   _legalSommaire();
 }
 // LOT-44 (audit UX/UI du 2026-11-10, TRA-C26) : 6 000 à 7 500 caractères dans une
@@ -1345,30 +1418,42 @@ function _legalSommaire() {
 }
 
 function openPrivacyPolicy() {
+  var jeton = _jetonCommandesParametres();
   _legalModale("Politique de confidentialité", passioTextePolitique(),
-    '<button class="btn primary block" onclick="closeModal()" style="margin-top:14px;">J\'ai compris</button>');
+    '<button class="btn primary block" data-commande-parametres="' + jeton + '-fermer" style="margin-top:14px;">J\'ai compris</button>',
+    jeton, { fermer: function () { closeModal(); } });
 }
 
 // ---------------------------------------------------------------------------
 // Conditions générales d'utilisation
 // ---------------------------------------------------------------------------
 function openTermsOfService() {
+  var jeton = _jetonCommandesParametres();
   _legalModale("Conditions générales d'utilisation", passioTexteCGU(),
     '<div style="display:flex;gap:8px;margin-top:14px;">' +
-      '<button class="btn block" onclick="openLegalNotice()" style="flex:1;">Mentions légales</button>' +
-      '<button class="btn primary block" onclick="closeModal()" style="flex:1;">J\'ai compris</button>' +
-    '</div>');
+      '<button class="btn block" data-commande-parametres="' + jeton + '-mentions" style="flex:1;">Mentions légales</button>' +
+      '<button class="btn primary block" data-commande-parametres="' + jeton + '-fermer" style="flex:1;">J\'ai compris</button>' +
+    '</div>',
+    jeton, {
+      mentions: function () { openLegalNotice(); },
+      fermer: function () { closeModal(); }
+    });
 }
 
 // ---------------------------------------------------------------------------
 // Mentions légales
 // ---------------------------------------------------------------------------
 function openLegalNotice() {
+  var jeton = _jetonCommandesParametres();
   _legalModale("Mentions légales", passioTexteMentionsLegales(),
     '<div style="display:flex;gap:8px;margin-top:14px;">' +
-      '<button class="btn block" onclick="openCreditsPhotosPassions()" style="flex:1;">Crédits photos</button>' +
-      '<button class="btn primary block" onclick="closeModal()" style="flex:1;">Fermer</button>' +
-    '</div>');
+      '<button class="btn block" data-commande-parametres="' + jeton + '-credits" style="flex:1;">Crédits photos</button>' +
+      '<button class="btn primary block" data-commande-parametres="' + jeton + '-fermer" style="flex:1;">Fermer</button>' +
+    '</div>',
+    jeton, {
+      credits: function () { openCreditsPhotosPassions(); },
+      fermer: function () { closeModal(); }
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -1378,9 +1463,11 @@ function openLegalNotice() {
 // toujours échappé ; le lien est RECONSTRUIT ici depuis le nom de fichier.
 // ---------------------------------------------------------------------------
 function openCreditsPhotosPassions() {
+  var jeton = _jetonCommandesParametres();
   openModal('<div class="modal-handle"></div><div class="modal-title">Crédits photos</div>' +
     '<div id="creditsPhotosPassions" style="font-size:12.5px;color:var(--muted);">Chargement…</div>' +
-    '<button class="btn primary block" onclick="openLegalNotice()" style="margin-top:14px;">Retour</button>');
+    '<button class="btn primary block" data-commande-parametres="' + jeton + '-retour" style="margin-top:14px;">Retour</button>');
+  _lierCommandesParametres(jeton, { retour: function () { openLegalNotice(); } });
   fetch("data/passions-photos-credits.json", { cache: "force-cache" })
     .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
     .then(function (d) {
