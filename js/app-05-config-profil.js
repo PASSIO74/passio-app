@@ -4689,15 +4689,34 @@ document.addEventListener("visibilitychange", function () {
 window.addEventListener("pageshow", function (e) { vliveFiletReveiller(!!(e && e.persisted) && typeof filetEstLeSeulChemin === "function" && filetEstLeSeulChemin()); });
 
 // Bulles « 🔴 LIVE » injectées en tête de la barre des stories (renderStories).
-function _vliveChipsHtml() {
+// SANS script dans le balisage (CSP) : `liaisons` (tableau fourni par
+// renderStories) reçoit, pour chaque bulle et dans l'ordre du HTML, l'id
+// ORIGINAL du direct et une fermeture `lier(el)` qui pose le clic (→
+// joinVideoLive avec cet id, jamais relu du DOM) et le repli d'image. Le clavier
+// passe par `role="button"` + `tabindex` : le délégué global (app-08e) change
+// Entrée/Espace en clic — un seul effet par geste. L'id figure aussi, échappé,
+// en `data-vlive-id` : un direct dont seul l'id ou l'ordre change rend un HTML
+// différent, donc invalide le cache `_lastHtml` du rail.
+function _vliveChipsHtml(liaisons) {
   const mine = (typeof MY_UID !== "undefined" && MY_UID) || "";
   return (window._videoLives || []).filter(r => r.author_id !== mine).map(r => {
+    const id = r.id;
+    if (Array.isArray(liaisons)) {
+      liaisons.push({
+        id: id,
+        lier: function (el) {
+          el.addEventListener("click", function () { joinVideoLive(id); });
+          const img = el.querySelector("img[data-vlive-media]");
+          if (img) img.addEventListener("error", function () { this.style.display = "none"; });
+        },
+      });
+    }
     const inner = r.author_photo
-      ? '<img loading="lazy" decoding="async" ' + passioMediaProteges.attributImage(r.author_photo) + '="' + (typeof safeUrlAttr === "function" ? safeUrlAttr(r.author_photo) : "") + '" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:50%;" onerror="this.style.display=\'none\'"/>'
+      ? '<img loading="lazy" decoding="async" ' + passioMediaProteges.attributImage(r.author_photo) + '="' + (typeof safeUrlAttr === "function" ? safeUrlAttr(r.author_photo) : "") + '" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:50%;" data-vlive-media="1"/>'
       : escapeHtml(r.author_emoji || "🔴");
     const tip = r.title ? (r.author_name || "Live") + " — " + r.title : "Rejoindre le live";
     return '' +
-      '<div class="story-item" onclick="joinVideoLive(\'' + escapeJsArg(r.id) + '\')" title="' + escapeHtml(tip) + '">' +
+      '<div class="story-item" data-vlive-chip="1" data-vlive-id="' + escapeHtml(String(id)) + '" tabindex="0" data-tabulable="1" role="button" title="' + escapeHtml(tip) + '">' +
         '<div class="story-ring vlive-ring">' +
           '<div class="story-inner" style="background:#111;">' + inner + '</div>' +
         '</div>' +
@@ -5641,30 +5660,58 @@ function _vliveRenderUI(mode, row) {
       (canFollow ? '<button class="vlive-follow' + (_vliveEtatSuivi(authorId) === "suivi" ? " on" : "") + '" id="vliveFollowBtn"'
         + ((typeof aideBoutonSuivi === "function") ? ' title="' + escapeHtml(aideBoutonSuivi(authorId)) + '" aria-label="' + escapeHtml(aideBoutonSuivi(authorId)) + '"' : "")
         + (_vliveEtatSuivi(authorId) === "attente" ? ' style="box-shadow:inset 0 0 0 1px rgba(255,255,255,0.85);"' : "")
-        + ' onclick="_vliveToggleFollow()">' + ((typeof libelleBoutonSuivi === "function") ? escapeHtml(libelleBoutonSuivi(authorId)) : (iFollow ? "✓ Suivi" : "Suivre")) + '</button>' : "") +
-      '<button class="vlive-icon-btn" onclick="_vliveShare()" aria-label="Partager le live">↗</button>' +
-      '<button class="vlive-close" onclick="' + (isHost ? "endVideoLive()" : "leaveVideoLive()") + '" aria-label="Quitter">✕</button>' +
+        + ' data-vlive-cmd="suivre">' + ((typeof libelleBoutonSuivi === "function") ? escapeHtml(libelleBoutonSuivi(authorId)) : (iFollow ? "✓ Suivi" : "Suivre")) + '</button>' : "") +
+      '<button class="vlive-icon-btn" data-vlive-cmd="partager" aria-label="Partager le live">↗</button>' +
+      '<button class="vlive-close" data-vlive-cmd="quitter" aria-label="Quitter">✕</button>' +
     '</div>' +
     (title ? '<div class="vlive-title-pill">' + escapeHtml(title) + '</div>' : "") +
     '<div class="vlive-status" id="vliveStatus">' + (isHost ? "" : "Connexion au direct…") + '</div>' +
     '<div class="vlive-paused" id="vlivePaused" style="display:none;">⏸<span>Le live est en pause</span>' +
-      (isHost ? '<button class="vlive-resume-btn" onclick="toggleVlivePause()" aria-label="Reprendre le live">▶ Reprendre le live</button>' : "") +
+      (isHost ? '<button class="vlive-resume-btn" data-vlive-cmd="reprendre" aria-label="Reprendre le live">▶ Reprendre le live</button>' : "") +
     '</div>' +
-    '<button id="vliveUnmuteBtn" class="vlive-unmute" style="display:none;" onclick="_vliveUnmute()">🔊 Activer le son</button>' +
+    '<button id="vliveUnmuteBtn" class="vlive-unmute" style="display:none;" data-vlive-cmd="son">🔊 Activer le son</button>' +
     '<div class="vlive-bottom">' +
       '<div class="vlive-chat-list" id="vliveChatList" aria-live="polite"></div>' +
       '<div class="vlive-chat-bar">' +
-        '<input id="vliveChatInput" placeholder="Commenter…" maxlength="200" autocomplete="off"' +
-          ' onkeydown="if(event.key===&quot;Enter&quot;){_vliveSendChat();}"/>' +
-        '<button class="vlive-bar-btn" onclick="_vliveSendChat()" aria-label="Envoyer">➤</button>' +
+        '<input id="vliveChatInput" placeholder="Commenter…" maxlength="200" autocomplete="off"/>' +
+        '<button class="vlive-bar-btn" data-vlive-cmd="envoyer" aria-label="Envoyer">➤</button>' +
         (isHost
-          ? '<button class="vlive-bar-btn" id="vlivePauseBtn" onclick="toggleVlivePause(this)" aria-label="Mettre en pause">⏸</button>' +
-            '<button class="vlive-bar-btn" id="vliveMicBtn" onclick="toggleVliveMic(this)" aria-label="Couper le micro" aria-pressed="false">🎙</button>' +
-            '<button class="vlive-bar-btn" onclick="flipVliveCamera()" aria-label="Changer de caméra">🔄</button>'
+          ? '<button class="vlive-bar-btn" id="vlivePauseBtn" data-vlive-cmd="pause" aria-label="Mettre en pause">⏸</button>' +
+            '<button class="vlive-bar-btn" id="vliveMicBtn" data-vlive-cmd="micro" aria-label="Couper le micro" aria-pressed="false">🎙</button>' +
+            '<button class="vlive-bar-btn" data-vlive-cmd="camera" aria-label="Changer de caméra">🔄</button>'
           : "") +
       '</div>' +
     '</div>';
+  _vliveLierCommandes(el, isHost);
   el.classList.add("active");
+}
+
+// Commandes de l'overlay SANS script dans le balisage (CSP). L'overlay est
+// repeint en entier par `innerHTML` à chaque rendu : les nœuds sont neufs, un
+// écouteur par nœud ne se double donc jamais. Chaque commande appelle la
+// fonction globale AU MOMENT DU GESTE (une doublure de test reste vue) avec
+// EXACTEMENT les arguments de l'ancien `onclick` : le bouton pour la pause et le
+// micro (`this`), aucun argument ailleurs — jamais l'événement. Hôte et
+// spectateur gardent des commandes distinctes (quitter = terminer pour l'hôte).
+// Aucun stopPropagation : la propagation est celle d'avant.
+function _vliveLierCommandes(el, isHost) {
+  const actions = {
+    suivre: function () { _vliveToggleFollow(); },
+    partager: function () { _vliveShare(); },
+    quitter: isHost ? function () { endVideoLive(); } : function () { leaveVideoLive(); },
+    reprendre: function () { toggleVlivePause(); },
+    son: function () { _vliveUnmute(); },
+    envoyer: function () { _vliveSendChat(); },
+    pause: function (b) { toggleVlivePause(b); },
+    micro: function (b) { toggleVliveMic(b); },
+    camera: function () { flipVliveCamera(); },
+  };
+  el.querySelectorAll("[data-vlive-cmd]").forEach(function (b) {
+    const f = actions[b.getAttribute("data-vlive-cmd")];
+    if (f) b.addEventListener("click", function () { f(b); });
+  });
+  const champ = el.querySelector("#vliveChatInput");
+  if (champ) champ.addEventListener("keydown", function (event) { if (event.key === "Enter") { _vliveSendChat(); } });
 }
 
 // Suivre / ne plus suivre l'hôte depuis l'overlay spectateur.

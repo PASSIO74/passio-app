@@ -72,8 +72,9 @@ function _storyBubbleInner(g) {
 // par getAttribute — jamais interpolé dans du code). Un seul écouteur délégué
 // par point de montage, la même fonction à chaque rendu : addEventListener la
 // déduplique, un rerendu ne double donc jamais un clic. Les bulles des directs
-// vidéo (`_vliveChipsHtml`, composant séparé) ne portent pas d'action ici et
-// gardent leur propre commande.
+// vidéo (`_vliveChipsHtml`, composant séparé) ne portent pas d'action ici :
+// leurs fermetures (`liaisons`) sont posées par `_lierDirectsRail`, au repeint
+// seulement (les nœuds conservés gardent leurs écouteurs).
 function _clicRailStories(ev) {
   const t = ev.target;
   const cible = t && t.closest ? t.closest("[data-story-action]") : null;
@@ -97,6 +98,14 @@ function _lierRailStories(racine, repeint) {
   racine.querySelectorAll("img[data-story-media]").forEach(function (img) {
     img.addEventListener("error", _imageBulleIndisponible);
   });
+}
+// Bulles des directs : une fermeture par bulle, dans l'ordre du HTML. Appelée
+// UNIQUEMENT après un repeint (nœuds neufs) — une fermeture n'est pas
+// dédupliquée par addEventListener, la reposer sur un nœud conservé doublerait
+// le clic.
+function _lierDirectsRail(racine, liaisons) {
+  const bulles = racine.querySelectorAll("[data-vlive-chip]");
+  for (let i = 0; i < bulles.length && i < liaisons.length; i++) liaisons[i].lier(bulles[i]);
 }
 
 function renderStories() {
@@ -153,7 +162,8 @@ function renderStories() {
   // sélecteur « Créer » → « Plus » → « Live vidéo » (js/ui-v2-shell.js).
   // Ne PAS la remettre ici : ce serait un doublon, et c'est exactement ce qui a
   // été retiré. Les directs réels, eux, restent affichés ci-dessous.
-  if (typeof _vliveChipsHtml === "function") { try { html += _vliveChipsHtml(); } catch (e) {} }
+  const liaisonsDirects = [];
+  if (typeof _vliveChipsHtml === "function") { try { html += _vliveChipsHtml(liaisonsDirects); } catch (e) { liaisonsDirects.length = 0; } }
 
   html += others.map(g => {
     const allSeen = !!g.allSeen;
@@ -171,12 +181,12 @@ function renderStories() {
   // filtres, realtime) — reconstruire des bulles identiques re-décode les
   // avatars (flash visible) et invalide le layout pour rien.
   const repeint = row._lastHtml !== html;
-  if (repeint) { row.innerHTML = html; row._lastHtml = html; }
+  if (repeint) { row.innerHTML = html; row._lastHtml = html; _lierDirectsRail(row, liaisonsDirects); }
   _lierRailStories(row, repeint);
   const rowFeed = $("#storiesRowFeed");
   if (rowFeed && rowFeed !== row) {
     const repeintFeed = rowFeed._lastHtml !== html;
-    if (repeintFeed) { rowFeed.innerHTML = html; rowFeed._lastHtml = html; }
+    if (repeintFeed) { rowFeed.innerHTML = html; rowFeed._lastHtml = html; _lierDirectsRail(rowFeed, liaisonsDirects); }
     _lierRailStories(rowFeed, repeintFeed);
   }
 }

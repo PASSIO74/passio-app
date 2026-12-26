@@ -111,20 +111,52 @@ test.describe("Live — pause et reprise", () => {
 
   test("⑧ caméra retournée PENDANT l'échange de piste : la pause s'applique à la nouvelle", async ({ page }) => {
     await hote(page);
-    const allumee = await page.evaluate(async () => {
+    // ⚠️ Deux caméras SIMULÉES : avec une seule (`enumerateDevices` réel d'un
+    // poste de CI), `changerCameraPiste` garde l'ancienne piste, replaceTrack
+    // n'est jamais appelé et l'ancienne version attendait sans limite.
+    const r = await page.evaluate(async () => {
       const H = window._vliveHost;
-      let lacher;
-      H.pcs = { v1: { pc: { getSenders: () => [{ track: { kind: "video" }, replaceTrack: () => new Promise(r => { lacher = r; }) }] } } };
+      const depart = H.stream.getVideoTracks()[0];
       const cv = document.createElement("canvas"); cv.width = 16; cv.height = 16; cv.getContext("2d").fillRect(0, 0, 16, 16);
-      navigator.mediaDevices.getUserMedia = async () => cv.captureStream(5);
-      const p = flipVliveCamera();
-      while (!lacher) await new Promise(r => setTimeout(r, 10));
-      toggleVlivePause();          // pause posée pendant replaceTrack
-      lacher();
-      await p;
-      return H.stream.getVideoTracks()[0].enabled;
+      const neuve = cv.captureStream(5).getVideoTracks()[0];
+      navigator.mediaDevices.enumerateDevices = async () => [
+        { kind: "videoinput", deviceId: "cam-avant", label: "Caméra avant", groupId: "a" },
+        { kind: "videoinput", deviceId: "cam-arriere", label: "Caméra arrière", groupId: "b" },
+      ];
+      navigator.mediaDevices.getUserMedia = async () => new MediaStream([neuve]);
+      const remplacees = [];
+      let fluxDeDepart = null, pauseVue = null;
+      H.pcs = { v1: { pc: { getSenders: () => [{ track: { kind: "video" }, replaceTrack: async (t) => {
+        remplacees.push(t);
+        fluxDeDepart = H.stream.getVideoTracks()[0] === depart;
+        toggleVlivePause();        // pause posée PENDANT replaceTrack, flux encore celui de départ
+        pauseVue = H.paused;
+      } }] } } };
+      await flipVliveCamera();
+      const finale = H.stream.getVideoTracks()[0];
+      return {
+        echanges: remplacees.length,
+        echangeVersNeuve: remplacees[0] === neuve,
+        neuveDistincte: neuve !== depart,
+        fluxDeDepartPendantEchange: fluxDeDepart,
+        pauseDansEchange: pauseVue,
+        fluxPorteLaNeuve: finale === neuve,
+        pistesVideo: H.stream.getVideoTracks().length,
+        neuveAllumee: neuve.enabled,
+        enPause: !!H.paused,
+      };
     });
-    expect(allumee).toBe(false);
+    expect(r).toEqual({
+      echanges: 1,
+      echangeVersNeuve: true,
+      neuveDistincte: true,
+      fluxDeDepartPendantEchange: true,
+      pauseDansEchange: true,
+      fluxPorteLaNeuve: true,
+      pistesVideo: 1,
+      neuveAllumee: false,
+      enPause: true,
+    });
   });
 
   for (const largeur of [360, 390]) {
