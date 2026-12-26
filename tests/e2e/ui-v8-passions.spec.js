@@ -71,6 +71,57 @@ async function poserTroisPassions(page) {
   });
 }
 
+// (#1543) Les cartes ne portent plus de script dans le HTML : on mesure le
+// COMPORTEMENT, pas un attribut. Toutes les actions sensibles sont interceptées
+// (aucune modale, aucun sélecteur de fichier, aucune écriture). L'écran est
+// rendu DEUX fois avant les gestes : un geste = un seul effet.
+async function mesurerGestesCartes(page) {
+  return page.evaluate(() => {
+    try { localStorage.setItem("passio_photo_passion_partagee_v1", "0"); } catch (e) {}
+    const noms = ["openEditPassionProfile", "toggleProfileSelect", "_profileDotsOpen", "changePassionPhoto", "changePassionCoverPhoto", "clearProfilesFilter"];
+    const vrais = {};
+    const r = { edit: [], toggle: [], dots: [], photo: [], fond: [], reinit: 0, dotsCible: false, clicsInput: 0 };
+    noms.forEach((n) => { vrais[n] = window[n]; });
+    window.openEditPassionProfile = (id) => { r.edit.push(id); };
+    window.toggleProfileSelect = (id) => { r.toggle.push(id); };
+    window._profileDotsOpen = (ev) => {
+      if (ev) { ev.stopPropagation(); ev.preventDefault(); }
+      r.dots.push(1);
+      r.dotsCible = !!(ev && ev.currentTarget && ev.currentTarget.classList.contains("profile-dots-btn"));
+    };
+    window.changePassionPhoto = (ev, id) => { r.photo.push(id); };
+    window.changePassionCoverPhoto = (ev, id) => { r.fond.push(id); };
+    window.clearProfilesFilter = () => { r.reinit++; };
+    try {
+      renderProfilesScreen();
+      renderProfilesScreen();
+      const carte = document.querySelector("#profileList .profile-card");
+      r.scripts = [...document.querySelectorAll("#profileList [onclick], #profileList [onchange], #profilesQuotaSub [onclick]")].length;
+      if (!carte) return r;
+      carte.querySelector(".profile-card-name").click();
+      r.apresClic = r.edit.length + r.toggle.length;
+      carte.focus();
+      carte.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      r.apresClavier = r.edit.length + r.toggle.length;
+      carte.querySelector(".profile-dots-btn").click();
+      r.apresDots = r.edit.length + r.toggle.length;
+      const photo = carte.querySelector('input[id^="passionPhoto_"]');
+      const fond = carte.querySelector('input[id^="passionCover_"]');
+      photo.addEventListener("click", (e) => { r.clicsInput++; e.preventDefault(); });
+      const badge = carte.querySelector(".passion-photo-badge");
+      r.badge = !!badge;
+      if (badge) badge.click();
+      r.apresBadge = r.edit.length + r.toggle.length;
+      photo.dispatchEvent(new Event("change", { bubbles: true }));
+      fond.dispatchEvent(new Event("change", { bubbles: true }));
+      r.apresFichiers = r.edit.length + r.toggle.length;
+    } finally {
+      noms.forEach((n) => { window[n] = vrais[n]; });
+    }
+    return r;
+  });
+}
+
 async function ouvrirProfil(page, onglet) {
   await page.evaluate(() => goTo("profiles"));
   await page.waitForFunction(() => {
@@ -147,11 +198,24 @@ test.describe("UI-8 — un profil personnel, plusieurs passions", () => {
     await ouvrirProfil(page, "apropos");
 
     await expect(page.locator("#profileList .v8-passion-card")).toHaveCount(3);
-    // Aucune carte ne porte le handler de multisélection, ni la classe qui la
-    // marquait « sélectionnée ».
-    expect(await page.evaluate(() =>
-      [...document.querySelectorAll("#profileList .profile-card")]
-        .filter((c) => (c.getAttribute("onclick") || "").includes("toggleProfileSelect")).length)).toBe(0);
+    // Aucune carte ne déclenche la multisélection, ni ne porte la classe qui la
+    // marquait « sélectionnée ». (#1543) Mesuré au COMPORTEMENT : toucher une
+    // carte ouvre l'édition de CETTE passion, une seule fois, jamais le filtre.
+    const g = await mesurerGestesCartes(page);
+    expect(g.scripts).toBe(0);
+    expect(g.toggle).toEqual([]);
+    expect(g.apresClic).toBe(1);
+    expect(g.edit[0]).toBe("v8_moto");
+    expect(g.apresClavier).toBe(2);
+    expect(g.dots.length).toBe(1);
+    expect(g.dotsCible).toBe(true);
+    expect(g.apresDots).toBe(2);
+    expect(g.badge).toBe(true);
+    expect(g.clicsInput).toBe(1);
+    expect(g.apresBadge).toBe(2);
+    expect(g.photo).toEqual(["v8_moto"]);
+    expect(g.fond).toEqual(["v8_moto"]);
+    expect(g.apresFichiers).toBe(2);
     await expect(page.locator("#profileList .profile-card.selected")).toHaveCount(0);
     await expect(page.locator("#profilesQuotaSub")).not.toContainText("Réinitialiser");
     // La porte d'ajout reste — devenue la BULLE « + » du panneau le 2026-09-03,
@@ -622,10 +686,45 @@ test.describe("UI-8 — un profil personnel, plusieurs passions", () => {
     await expect(page.locator("#v8ActivePassion")).toHaveCount(0);
     await expect(page.locator("#v9ProfilePassions")).toHaveCount(0);
     await expect(page.locator("#profileList .v8-passion-card")).toHaveCount(0);
-    // La carte historique, avec son handler de multisélection.
-    expect(await page.evaluate(() =>
-      [...document.querySelectorAll("#profileList .profile-card")]
-        .filter((c) => (c.getAttribute("onclick") || "").includes("toggleProfileSelect")).length)).toBe(3);
+    // La carte historique, avec sa multisélection. (#1543) Mesuré au
+    // COMPORTEMENT : trois cartes porteuses de leur donnée inerte, et toucher la
+    // première bascule le filtre de CETTE passion, une seule fois.
+    await expect(page.locator("#profileList .profile-card[data-profile-card]")).toHaveCount(3);
+    const g = await mesurerGestesCartes(page);
+    expect(g.scripts).toBe(0);
+    expect(g.edit).toEqual([]);
+    expect(g.apresClic).toBe(1);
+    expect(g.toggle[0]).toBe("v8_moto");
+    expect(g.apresClavier).toBe(2);
+    expect(g.dots.length).toBe(1);
+    expect(g.dotsCible).toBe(true);
+    expect(g.apresDots).toBe(2);
+    expect(g.badge).toBe(true);
+    expect(g.clicsInput).toBe(1);
+    expect(g.apresBadge).toBe(2);
+    expect(g.photo).toEqual(["v8_moto"]);
+    expect(g.fond).toEqual(["v8_moto"]);
+    expect(g.apresFichiers).toBe(2);
+    // « Réinitialiser » du quota : sans script, et il appelle bien l'action.
+    const reinit = await page.evaluate(() => {
+      const vrai = window.clearProfilesFilter;
+      let n = 0;
+      window.clearProfilesFilter = () => { n++; };
+      try {
+        window.profilesFilterSelection = new Set(["v8_moto"]);
+        renderProfilesScreen();
+        renderProfilesScreen();
+        const lien = document.querySelector("#profilesQuotaSub .link");
+        const avecScript = !!(lien && lien.hasAttribute("onclick"));
+        if (lien) lien.click();
+        return { trouve: !!lien, avecScript, n };
+      } finally {
+        window.clearProfilesFilter = vrai;
+        window.profilesFilterSelection = new Set();
+        renderProfilesScreen();
+      }
+    });
+    expect(reinit).toEqual({ trouve: true, avecScript: false, n: 1 });
     // Et UI-6B reprend la main sur l'état des cartes.
     await expect(page.locator("#profileList .v6b-ident")).toHaveCount(3);
   });
