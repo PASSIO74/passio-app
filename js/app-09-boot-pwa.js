@@ -23,11 +23,20 @@ function pwaShowOverlay() {
 
   const APP_URL = 'https://passio-app.netlify.app/';
 
+  // Action 09 : les boutons du rendu sont reliés par écouteur, juste après
+  // l'injection, et seulement ceux de CE rendu (aucun attribut onclick).
+  const lierBoutons = function () {
+    const inst = content.querySelector(".pwa-btn-install");
+    if (inst) inst.addEventListener("click", function () { pwaInstall(); });
+    const passer = content.querySelector(".pwa-btn-skip");
+    if (passer) passer.addEventListener("click", function () { pwaDismiss(); });
+  };
+
   // ═══ CAS 1 : Prompt natif dispo (Chrome/Edge/Samsung/Opera sur Android ou Desktop) ═══
   if (window._pwaPrompt) {
     content.innerHTML = `
-      <button class="pwa-btn-install" onclick="pwaInstall()">📲&nbsp;&nbsp;Installer PASSIO</button>
-      <button class="pwa-btn-skip" onclick="pwaDismiss()">Plus tard</button>`;
+      <button class="pwa-btn-install">📲&nbsp;&nbsp;Installer PASSIO</button>
+      <button class="pwa-btn-skip">Plus tard</button>`;
 
   // ═══ CAS 2 : iPhone/iPad sur Safari ═══
   } else if (_isIOSSafari) {
@@ -43,9 +52,9 @@ function pwaShowOverlay() {
           <span style="font-size:13px;color:#374151;">Choisis <strong style="color:#6d28d9;">"Sur l'écran d'accueil"</strong> puis <strong style="color:#6d28d9;">Ajouter</strong></span>
         </div>
       </div>
-      <button class="pwa-btn-skip" onclick="pwaDismiss()">Fermer</button>`;
+      <button class="pwa-btn-skip">Fermer</button>`;
 
-  // ═══ CAS 4 : Android sans prompt (Firefox Android) → ouvre Chrome automatiquement ═══
+  // ═══ CAS 4: Android sans prompt (Firefox Android) → ouvre Chrome automatiquement ═══
   } else if (_isAndroid) {
     // Tente Chrome → Edge → Samsung Internet dans l'ordre
     var ci = 'intent://' + APP_URL.replace('https://','') + '#Intent;scheme=https;package=com.android.chrome;end';
@@ -58,8 +67,9 @@ function pwaShowOverlay() {
         <div style="font-size:16px;font-weight:800;color:#1e1b4b;margin-bottom:6px;">Ouverture en cours…</div>
         <div style="font-size:13px;color:#6b7280;margin-bottom:16px;">PASSIO s'installe automatiquement dans ton navigateur</div>
         <div class="pwa-spinner" style="margin:0 auto 16px;width:36px;height:36px;border:4px solid #ede9fe;border-top-color:#7c3aed;border-radius:50%;animation:spin 0.8s linear infinite;"></div>
-        <button class="pwa-btn-skip" onclick="pwaDismiss()">Annuler</button>
+        <button class="pwa-btn-skip">Annuler</button>
       </div>`;
+    lierBoutons();
     ov.style.display = "flex";
     // Cascade automatique : Chrome → Edge → Samsung
     setTimeout(() => { window.location.href = ci; }, 400);
@@ -81,9 +91,9 @@ function pwaShowOverlay() {
           <span style="font-size:13px;color:#374151;">Choisis <strong style="color:#6d28d9;">"Ajouter au Dock…"</strong> puis <strong style="color:#6d28d9;">Ajouter</strong></span>
         </div>
       </div>
-      <button class="pwa-btn-skip" onclick="pwaDismiss()">Fermer</button>`;
+      <button class="pwa-btn-skip">Fermer</button>`;
 
-  // ═══ CAS 6 : Firefox Mac → ouvre Safari automatiquement ═══
+  // ═══ CAS 6: Firefox Mac → ouvre Safari automatiquement ═══
   } else if (_isFirefox && _isMac) {
     content.innerHTML = `
       <div style="text-align:center;padding:8px 0 16px;">
@@ -91,8 +101,9 @@ function pwaShowOverlay() {
         <div style="font-size:16px;font-weight:800;color:#1e1b4b;margin-bottom:6px;">Ouverture dans Safari…</div>
         <div style="font-size:13px;color:#6b7280;margin-bottom:16px;">Safari va s'ouvrir pour installer PASSIO sur ton Mac</div>
         <div style="margin:0 auto 16px;width:36px;height:36px;border:4px solid #ede9fe;border-top-color:#7c3aed;border-radius:50%;animation:spin 0.8s linear infinite;"></div>
-        <button class="pwa-btn-skip" onclick="pwaDismiss()">Annuler</button>
+        <button class="pwa-btn-skip">Annuler</button>
       </div>`;
+    lierBoutons();
     ov.style.display = "flex";
     setTimeout(() => { window.location.href = APP_URL.replace('https://', 'x-safari-https://'); }, 500);
     return;
@@ -105,8 +116,9 @@ function pwaShowOverlay() {
         <div style="font-size:16px;font-weight:800;color:#1e1b4b;margin-bottom:6px;">Ouverture dans Edge…</div>
         <div style="font-size:13px;color:#6b7280;margin-bottom:16px;">Microsoft Edge va s'ouvrir et installer PASSIO automatiquement</div>
         <div style="margin:0 auto 16px;width:36px;height:36px;border:4px solid #ede9fe;border-top-color:#0078d4;border-radius:50%;animation:spin 0.8s linear infinite;"></div>
-        <button class="pwa-btn-skip" onclick="pwaDismiss()">Annuler</button>
+        <button class="pwa-btn-skip">Annuler</button>
       </div>`;
+    lierBoutons();
     ov.style.display = "flex";
     setTimeout(() => { window.location.href = 'microsoft-edge:' + APP_URL; }, 500);
     return;
@@ -118,10 +130,11 @@ function pwaShowOverlay() {
         <div style="font-size:44px;margin-bottom:8px;">📲</div>
         <div style="font-size:16px;font-weight:800;color:#1e1b4b;margin-bottom:8px;">Installer PASSIO</div>
         <div style="font-size:13px;color:#6b7280;margin-bottom:16px;">Ouvre ce lien dans <strong>Chrome</strong> ou <strong>Edge</strong> pour installer l'app en 1 clic.</div>
-        <button class="pwa-btn-skip" onclick="pwaDismiss()">Fermer</button>
+        <button class="pwa-btn-skip">Fermer</button>
       </div>`;
   }
 
+  lierBoutons();
   ov.style.display = "flex";
 }
 
@@ -217,9 +230,14 @@ function pwaShowBannerInstall() {
     '<div style="background:var(--accent-tile, #f5efff);border-radius:14px;padding:14px;margin-bottom:14px;text-align:left;font-size:14px;color:var(--text, #1f1235);line-height:1.6;">' +
     hint +
     '</div>' +
-    '<button class="pwa-btn-install" onclick="pwaDismiss();window.focus();" style="margin-bottom:8px;">Compris</button>' +
-    '<button class="pwa-btn-skip" onclick="pwaDismiss()">Fermer</button>' +
+    '<button class="pwa-btn-install" style="margin-bottom:8px;">Compris</button>' +
+    '<button class="pwa-btn-skip">Fermer</button>' +
     '</div>';
+  // Action 09 : écouteurs posés sur les deux boutons de CE rendu.
+  var compris = content.querySelector(".pwa-btn-install");
+  if (compris) compris.addEventListener("click", function () { pwaDismiss(); window.focus(); });
+  var fermer = content.querySelector(".pwa-btn-skip");
+  if (fermer) fermer.addEventListener("click", function () { pwaDismiss(); });
   ov.style.display = "flex";
 }
 
@@ -1559,6 +1577,24 @@ function _envoyerPositionMesuree(fp, c, lat, lng) {
     }, 300);
 }
 
+// Action 09 (plan de sécurité) : un rendu de la messagerie ne porte plus de
+// script dans son HTML. Chaque contrôle reçoit, le temps du rendu, l'indice de
+// sa fermeture dans une liste LOCALE à la fonction de rendu ; on relie ici les
+// seuls contrôles de `racine`, puis le marqueur disparaît. Un nœud recopié
+// plus tard n'emporte ni écouteur ni marqueur.
+function _lierFermeturesRendu(racine, fermetures) {
+  if (!racine || !fermetures) return;
+  var els = racine.querySelectorAll("[data-fermeture]");
+  for (var k = 0; k < els.length; k++) {
+    var el = els[k];
+    var n = Number(el.getAttribute("data-fermeture"));
+    el.removeAttribute("data-fermeture");
+    var fn = Number.isInteger(n) && n >= 0 && n < fermetures.length ? fermetures[n] : null;
+    if (typeof fn !== "function") continue;
+    el.addEventListener("click", (function (f, cible) { return function () { f(cible); }; })(fn, el));
+  }
+}
+
 function openConvFiles() {
   // Ferme le menu pièce jointe (au lieu de le basculer) → appelable aussi depuis
   // le panneau Paramètres sans rouvrir le menu par effet de bord.
@@ -1586,14 +1622,19 @@ function openConvFiles() {
     });
 
     var html = "";
+    var fermetures = [];
+    var lien = function (fn) { fermetures.push(fn); return ' data-fermeture="' + (fermetures.length - 1) + '"'; };
     if (medias.length) {
       html += '<div class="csetting-section">Médias (' + medias.length + ')</div><div class="conv-files-grid">';
       medias.forEach(function (md) {
         if (md.kind === "video") {
           // Pièce jointe → `data-pj`, URL signée posée par signerPiecesJointes après le innerHTML (seau privé, 2026-09-11).
-          html += '<video ' + attrMediaSrc(md.src) + ' style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:12px;cursor:pointer;" muted playsinline onclick="this.paused?this.play():this.pause()"></video>';
+          html += '<video ' + attrMediaSrc(md.src) + ' style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:12px;cursor:pointer;" muted playsinline' +
+            lien(function (el) { if (el.paused) el.play(); else el.pause(); }) + '></video>';
         } else {
-          html += '<img ' + attrMediaSrc(md.src) + ' loading="lazy" decoding="async" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:12px;cursor:pointer;" onclick="openFullImg(this.src)"/>';
+          // `src` lu AU CLIC : l'URL signée n'existe qu'après signerPiecesJointes.
+          html += '<img ' + attrMediaSrc(md.src) + ' loading="lazy" decoding="async" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:12px;cursor:pointer;"' +
+            lien(function (el) { openFullImg(el.src); }) + '/>';
         }
       });
       html += '</div>';
@@ -1605,8 +1646,8 @@ function openConvFiles() {
         var durStr = Math.floor(v.dur / 60) + ":" + String(v.dur % 60).padStart(2, "0");
         var dateStr = v.at ? new Date(v.at).toLocaleDateString("fr-FR") : "";
         html += '<div style="display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--border);">' +
-          '<button id="pb_' + v.aid + '" onclick="_playVoiceById(\'' + escapeJsArg(v.aid) + '\')" style="width:34px;height:34px;border-radius:50%;background:rgba(139,92,246,0.12);border:none;color:var(--accent);cursor:pointer;font-size:15px;display:flex;align-items:center;justify-content:center;flex-shrink:0;">▶</button>' +
-          '<div style="flex:1;height:28px;background:rgba(139,92,246,0.12);border-radius:8px;overflow:hidden;cursor:pointer;" onclick="_playVoiceById(\'' + escapeJsArg(v.aid) + '\')"><div id="wf_' + v.aid + '" style="height:100%;background:var(--accent);border-radius:8px;width:0%;transition:width 0.15s;"></div></div>' +
+          '<button id="pb_' + v.aid + '"' + lien(function () { _playVoiceById(v.aid); }) + ' style="width:34px;height:34px;border-radius:50%;background:rgba(139,92,246,0.12);border:none;color:var(--accent);cursor:pointer;font-size:15px;display:flex;align-items:center;justify-content:center;flex-shrink:0;">▶</button>' +
+          '<div style="flex:1;height:28px;background:rgba(139,92,246,0.12);border-radius:8px;overflow:hidden;cursor:pointer;"' + lien(function () { _playVoiceById(v.aid); }) + '><div id="wf_' + v.aid + '" style="height:100%;background:var(--accent);border-radius:8px;width:0%;transition:width 0.15s;"></div></div>' +
           '<span id="dur_' + v.aid + '" style="font-size:11px;color:var(--muted);flex-shrink:0;min-width:30px;text-align:right;">' + durStr + '</span>' +
           (dateStr ? '<span style="font-size:11px;color:var(--muted);flex-shrink:0;">' + dateStr + '</span>' : '') +
           '</div>';
@@ -1623,7 +1664,8 @@ function openConvFiles() {
           html += '<a ' + attrMediaSrc(f.url, "href") + ' target="_blank" rel="noopener" style="text-decoration:none;">' + row + '</a>';
         } else {
           window["_doc_" + f.key] = { data: f.data, name: f.name };
-          html += row.replace('<div style="display:flex;align-items:center;gap:12px;', '<div onclick="_docDownload(\'' + escapeJsArg(f.key) + '\')" style="display:flex;align-items:center;gap:12px;');
+          var cleDoc = String(f.key);
+          html += row.replace('<div style="display:flex;align-items:center;gap:12px;', '<div' + lien(function () { _docDownload(cleDoc); }) + ' style="display:flex;align-items:center;gap:12px;');
         }
       });
     }
@@ -1634,6 +1676,7 @@ function openConvFiles() {
         '<div style="font-size:13px;margin-top:6px;">Les photos, vidéos, vocaux et fichiers échangés dans cette conversation apparaîtront ici.</div></div>';
     }
     content.innerHTML = html;
+    _lierFermeturesRendu(content, fermetures);
     if (typeof signerPiecesJointes === "function") signerPiecesJointes(content);
     panel.classList.add("open");
   } catch (e) { console.error("openConvFiles:", e); }
@@ -1653,8 +1696,10 @@ function openConvSettings(convId) {
     var c = convs.find(function(x) { return x.id === convId; });
     if (!c) return;
     var isDM = !c.isGroup;
-    var uid = (c.userId || "").replace(/'/g, "\\'");
-    var uname = String(c.userName || "Utilisateur").replace(/'/g, "\\'");
+    // Action 09 : chaînes ORIGINALES, passées en argument par fermeture (plus
+    // d'échappement maison pour un code JS écrit dans le HTML).
+    var uid = String(c.userId || "");
+    var uname = String(c.userName || "Utilisateur");
     var blocked = isDM && typeof isBlocked === "function" && isBlocked(c.userId);
 
     // LOT-31 (audit UX/UI du 2026-11-10, MSG-C24) : une conversation d'EXEMPLE
@@ -1666,8 +1711,11 @@ function openConvSettings(convId) {
       content.innerHTML =
         '<div class="csetting-section">EXEMPLE PASSIO</div>' +
         '<div class="csetting-note" style="padding:4px 16px 12px;color:var(--muted);font-size:13px;line-height:1.4;">Cette conversation montre à quoi ressemble la messagerie. Personne ne la lit.</div>' +
-        '<div class="csetting-item csetting-danger" onclick="_deleteConv(\'' + escapeJsArg(convId) + '\')">' +
+        '<div class="csetting-item csetting-danger">' +
           '<div class="csetting-icon">' + picto("supprimer") + '</div><div class="csetting-label">Supprimer cet exemple</div></div>';
+      // Une seule commande sur un exemple : la retirer.
+      var seule = content.querySelector(".csetting-item");
+      if (seule) seule.addEventListener("click", function () { _deleteConv(convId); });
       panel.style.display = ""; panel.style.transform = ""; panel.style.pointerEvents = "";
       panel.classList.add("open");
       return;
@@ -1680,47 +1728,51 @@ function openConvSettings(convId) {
     // 6:1 au lieu de 3,5:1), « Effacer les messages » compris (il était gris).
     var titre = document.getElementById("convSettingsTitre");
     if (titre) titre.textContent = c.isGroup ? (c.groupName || "Groupe") : (c.userName || "Conversation");
+    // Action 09 : `item` reçoit une FONCTION (arguments originaux capturés),
+    // jamais une chaîne de code ; l'écouteur se pose après le rendu.
+    var fermetures = [];
     var item = function (action, icone, libelle, danger) {
-      return '<div class="csetting-item' + (danger ? ' csetting-danger' : '') + '" onclick="' + action + '">' +
+      fermetures.push(action);
+      return '<div class="csetting-item' + (danger ? ' csetting-danger' : '') + '" data-fermeture="' + (fermetures.length - 1) + '">' +
         '<div class="csetting-icon">' + icone + '</div><div class="csetting-label">' + libelle + '</div></div>';
     };
-    var idJs = escapeJsArg(convId);
     var accuses = !((state.user.general || {}).readReceipts === false);
     content.innerHTML =
       '<div class="csetting-section">CONVERSATION</div>' +
-      (isDM ? item("closeConvSettings();openUserProfile('" + escapeJsArg(uid) + "','seed')", picto("profil"), "Voir le profil") : '') +
-      item("_toggleMuteConv('" + idJs + "')", c._muted ? picto("clocheCoupee") : picto("cloche"), c._muted ? 'Activer les notifications' : 'Couper les notifications') +
-      item("_searchConv('" + idJs + "')", picto("recherche"), "Rechercher dans la conversation") +
-      item("openConvFiles()", picto("trombone"), "Pièces jointes & médias") +
-      item("_togglePinConv('" + idJs + "')", picto("epingler"), c.pinned ? 'Désépingler la conversation' : 'Épingler en haut de la liste') +
-      item("_markConvUnread('" + idJs + "')", picto("nonLu"), "Marquer comme non lu") +
-      item("_toggleArchiveConv('" + idJs + "')", picto("archiver"), c.archived ? 'Désarchiver' : 'Archiver la conversation') +
-      item("_openConvBgPicker('" + idJs + "')", picto("palette"), "Fond de conversation") +
-      (c.isGroup ? item("closeConvSettings();pickGroupPhoto('" + idJs + "')", picto("image"), "Changer la photo du groupe") : '') +
-      item("_exportConv('" + idJs + "')", picto("exporter"), "Exporter la conversation") +
+      (isDM ? item(function () { closeConvSettings(); openUserProfile(uid, 'seed'); }, picto("profil"), "Voir le profil") : '') +
+      item(function () { _toggleMuteConv(convId); }, c._muted ? picto("clocheCoupee") : picto("cloche"), c._muted ? 'Activer les notifications' : 'Couper les notifications') +
+      item(function () { _searchConv(convId); }, picto("recherche"), "Rechercher dans la conversation") +
+      item(function () { openConvFiles(); }, picto("trombone"), "Pièces jointes & médias") +
+      item(function () { _togglePinConv(convId); }, picto("epingler"), c.pinned ? 'Désépingler la conversation' : 'Épingler en haut de la liste') +
+      item(function () { _markConvUnread(convId); }, picto("nonLu"), "Marquer comme non lu") +
+      item(function () { _toggleArchiveConv(convId); }, picto("archiver"), c.archived ? 'Désarchiver' : 'Archiver la conversation') +
+      item(function () { _openConvBgPicker(convId); }, picto("palette"), "Fond de conversation") +
+      (c.isGroup ? item(function () { closeConvSettings(); pickGroupPhoto(convId); }, picto("image"), "Changer la photo du groupe") : '') +
+      item(function () { _exportConv(convId); }, picto("exporter"), "Exporter la conversation") +
 
       '<div class="csetting-section">TON COMPTE</div>' +
-      item("_toggleReadReceipts('" + idJs + "')", accuses ? picto("oeil") : picto("masquer"),
+      item(function () { _toggleReadReceipts(convId); }, accuses ? picto("oeil") : picto("masquer"),
         'Accusés de lecture<span style="color:var(--muted);font-weight:600;"> · ' + (accuses ? 'activés' : 'désactivés') + '</span>' +
         '<div class="csetting-aide">Pour toutes tes conversations</div>') +
 
       (isDM ?
         '<div class="csetting-section">CONFIDENTIALITÉ</div>' +
         (blocked
-          ? item("closeConvSettings();unblockUser('" + escapeJsArg(uid) + "','" + escapeJsArg(uname) + "')", picto("debloquer"), "Débloquer " + escapeHtml(c.userName || ''))
-          : item("_blockFromConv('" + idJs + "')", picto("bloquer"), "Bloquer " + escapeHtml(c.userName || ''), true)) +
-        item("closeConvSettings();reportUser('" + escapeJsArg(uid) + "','" + escapeJsArg(uname) + "')", picto("signaler"), "Signaler", true)
+          ? item(function () { closeConvSettings(); unblockUser(uid, uname); }, picto("debloquer"), "Débloquer " + escapeHtml(c.userName || ''))
+          : item(function () { _blockFromConv(convId); }, picto("bloquer"), "Bloquer " + escapeHtml(c.userName || ''), true)) +
+        item(function () { closeConvSettings(); reportUser(uid, uname); }, picto("signaler"), "Signaler", true)
         : '') +
 
       '<div class="csetting-section">EFFACER</div>' +
-      item("_clearConvMessages('" + idJs + "')", picto("supprimer"), "Effacer les messages", true) +
+      item(function () { _clearConvMessages(convId); }, picto("supprimer"), "Effacer les messages", true) +
       // LOT-28 (audit UX/UI du 2026-11-10, MSG-C21) : un groupe n'a qu'UNE sortie,
       // « Quitter le groupe » (l'appartenance part, les messages cessent) — l'ancien
       // « Supprimer » ne retirait que la copie locale, et le prochain message le
       // faisait revenir. En 1:1, la portée est dans le libellé : « pour moi ».
       (c.isGroup
-        ? item("closeConvSettings();leaveGroup('" + idJs + "')", picto("quitter"), "Quitter le groupe", true)
-        : item("_deleteConv('" + idJs + "')", picto("supprimer"), "Supprimer pour moi", true));
+        ? item(function () { closeConvSettings(); leaveGroup(convId); }, picto("quitter"), "Quitter le groupe", true)
+        : item(function () { _deleteConv(convId); }, picto("supprimer"), "Supprimer pour moi", true));
+    _lierFermeturesRendu(content, fermetures);
 
     // 🔑 FIX : openConversation pose des styles inline (display:none, transform,
     // pointer-events) sur ce panneau → ils écrasaient la classe .open et le panneau
@@ -1942,7 +1994,7 @@ function _openConvBgPicker(convId) {
   if (!c) return;
   var swatches = CONV_BGS.map(function(b, i) {
     var sel = fondConvClair(c.bg) === b.css;
-    return '<button type="button" class="conv-fond-choix" aria-pressed="' + (sel ? 'true' : 'false') + '" onclick="_setConvBg(\'' + escapeJsArg(convId) + '\',' + i + ')" style="cursor:pointer;border-radius:14px;overflow:hidden;border:2px solid ' + (sel ? 'var(--accent)' : 'var(--border)') + ';padding:0;background:none;font:inherit;">' +
+    return '<button type="button" class="conv-fond-choix" aria-pressed="' + (sel ? 'true' : 'false') + '" style="cursor:pointer;border-radius:14px;overflow:hidden;border:2px solid ' + (sel ? 'var(--accent)' : 'var(--border)') + ';padding:0;background:none;font:inherit;">' +
       '<div style="height:62px;background:' + b.css + ';"></div>' +
       '<div style="font-size:12px;text-align:center;padding:6px 0;color:var(--text);font-weight:600;">' + b.label + '</div></button>';
   }).join("");
@@ -1950,8 +2002,17 @@ function _openConvBgPicker(convId) {
     '<div class="modal-handle"></div>' +
     '<div class="modal-title">🎨 Fond de conversation</div>' +
     '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:10px;">' + swatches + '</div>' +
-    '<button class="btn primary block" style="margin-top:14px;" onclick="closeModal()">Terminé</button>'
+    '<button class="btn primary block conv-fond-termine" style="margin-top:14px;">Terminé</button>'
   );
+  // Action 09 : un écouteur par pastille de CE rendu, indice capturé ; « Terminé » ferme.
+  var modale = document.getElementById("modalContent");
+  if (!modale) return;
+  var choix = modale.querySelectorAll(".conv-fond-choix");
+  for (var k = 0; k < choix.length && k < CONV_BGS.length; k++) {
+    choix[k].addEventListener("click", (function (idx) { return function () { _setConvBg(convId, idx); }; })(k));
+  }
+  var termine = modale.querySelector(".conv-fond-termine");
+  if (termine) termine.addEventListener("click", function () { closeModal(); });
 }
 
 function _setConvBg(convId, idx) {
