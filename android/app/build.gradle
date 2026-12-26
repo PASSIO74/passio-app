@@ -1,0 +1,58 @@
+plugins {
+    id 'com.android.application'
+}
+
+// L'app du Play Store ouvre le site de production en plein écran (Trusted Web
+// Activity) : aucun écran n'est recopié ici. Voir android/README.md.
+def hote = 'passio-app.netlify.app'
+
+// Signature de publication : lue dans l'environnement, jamais dans le dépôt.
+def cleFichier = System.getenv('PASSIO_ANDROID_KEYSTORE')
+
+android {
+    namespace 'fr.passio.app'
+    compileSdk 36
+
+    defaultConfig {
+        // Définitif dès la première mise en ligne sur le Play Store.
+        applicationId 'fr.passio.app'
+        minSdk 24
+        targetSdk 36
+        // À augmenter de 1 à chaque envoi au Play Store.
+        versionCode 1
+        versionName '1.0.0'
+
+        manifestPlaceholders = [hote: hote]
+        resValue 'string', 'url_depart', "https://${hote}/"
+        resValue 'string', 'asset_statements',
+            "[{\\\"relation\\\":[\\\"delegate_permission/common.handle_all_urls\\\"],\\\"target\\\":{\\\"namespace\\\":\\\"web\\\",\\\"site\\\":\\\"https://${hote}\\\"}}]"
+    }
+
+    signingConfigs {
+        publication {
+            if (cleFichier) {
+                storeFile file(cleFichier)
+                storePassword System.getenv('PASSIO_ANDROID_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('PASSIO_ANDROID_KEY_ALIAS')
+                keyPassword System.getenv('PASSIO_ANDROID_KEY_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+            if (cleFichier) signingConfig signingConfigs.publication
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.8.0'
+}
