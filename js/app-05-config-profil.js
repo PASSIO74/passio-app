@@ -3444,18 +3444,14 @@ function reelMediaHTML(post, differerVisuel = false) {
   // comme celle d'une photo distante. Les attributs data-pmp-* restent sous
   // le contrôle exclusif du chargeur protégé et de sa propre fenêtre.
   const visuel = attr => differerVisuel && (attr === "src" || attr === "poster") ? "data-bobine-visuel" : attr;
-  // ⚠️ Une bobine peut venir de N'IMPORTE QUEL compte : `video`, `poster` et
-  // `fallback` sont des champs libres côté serveur. Trois contextes distincts,
-  // trois helpers — se tromper ici, c'est exécuter le code d'un inconnu :
-  //   src/poster → safeUrlAttr (politique d'URL + sortie d'attribut)
-  //   fallback   → escapeJsArg : il atterrit DANS une chaîne JS simple-quotée à
-  //                l'intérieur d'un attribut onerror ; le HTML décode avant que JS
-  //                ne parse, donc escapeHtml seul ne protège pas.
+  // Les trois URL fournies par le compte restent des données. La vidéo de
+  // secours passe par la même politique que la source principale.
   if (post.type === "video" && post.video) {
     const poster = post.poster ? ` ${visuel(passioMediaProteges.attributPoster(post.poster))}="${safeUrlAttr(post.poster)}"` : "";
     // Sans fallback dédié : placeholder propre si l'appareil ne sait pas décoder
     // la vidéo (ex. ancienne bobine webm lue sur iPhone) au lieu d'un cadre noir.
-    const fallback = post.fallback ? ` onerror="reelVideoFallback(this, '${escapeJsArg(post.fallback)}')"` : ` onerror="_reelVideoError(this)"`;
+    const secours = post.fallback && safeUrlAttr(passioMediaProteges.route(post.fallback, { type: "posts", id: post.id }));
+    const fallback = secours && secours !== "#" ? ` data-bobine-secours="${secours}"` : "";
     return `<video class="reel-media" data-video-public-src="${safeUrlAttr(_reelVideoSrc(post))}"${poster}${fallback} muted playsinline loop preload="none"></video>`;
   }
   // Sinon : utilise la cover photo (existant pour les posts seed) ou la photo uploadée
@@ -3467,7 +3463,7 @@ function reelMediaHTML(post, differerVisuel = false) {
     return `<div class="reel-media" style="background: linear-gradient(135deg, ${COLORS_PASSION_BG[post.passion] || "#4c1d95"}, #7c3aed);"></div>`;
   }
   const vignette = (typeof passioThumb === 'function') ? passioThumb(src, 720) : src;
-  return `<img class="reel-media" ${visuel(passioMediaProteges.attributImage(vignette))}="${safeUrlAttr(vignette)}" alt="" loading="lazy" decoding="async" onerror="this.onerror=null;this.style.visibility='hidden';"/>`;
+  return `<img class="reel-media" ${visuel(passioMediaProteges.attributImage(vignette))}="${safeUrlAttr(vignette)}" alt="" loading="lazy" decoding="async"/>`;
 }
 
 function resolveCoverUrl(cover) {
@@ -3514,7 +3510,7 @@ function boutonSuivreBobineHTML(post) {
   return `<button type="button" class="reel-suivre" data-follow-uid="${escapeHtml(uidAuteur)}"${attrsBoutonSuivi(uidAuteur)}>${escapeHtml(libelleBoutonSuivi(uidAuteur))}</button>`;
 }
 // Le toucher du bouton : écouté sur la liste, en phase de CAPTURE — il ne doit pas
-// remonter jusqu'à `.reel-author`, dont le `onclick` fermerait le lecteur pour
+// remonter jusqu'à `.reel-author`, dont le clic fermerait le lecteur pour
 // ouvrir le profil. Le nom vient de la bobine affichée (`reelsState.items`).
 function _brancherSuivreBobines() {
   const liste = document.getElementById("reelsList");
@@ -3570,17 +3566,17 @@ function renderReelHTML(post, idx) {
   const filtreBobine = (typeof storyFiltreClasse === "function") ? storyFiltreClasse(post.overlays) : "";
   return `
     <div class="reel-item" data-reel-idx="${idx}" data-post-id="${escapeHtml(post.id)}">
-      <div class="reel-media-container${filtreBobine ? " " + filtreBobine : ""}"${post.type === "video" ? ' onclick="basculerLectureBobine(this, event)"' : ""}>
+      <div class="reel-media-container${filtreBobine ? " " + filtreBobine : ""}"${post.type === "video" ? ' tabindex="0" role="button" aria-label="Lecture ou pause"' : ""}>
         ${reelMediaHTML(post, idx > 0)}
         ${(Array.isArray(post.overlays) && post.overlays.length && typeof _storyOverlaysHtml === "function") ? `<div class="reel-overlays-layer">${_storyOverlaysHtml(post.overlays, { bobine: true })}</div>` : ""}
       </div>
       <div class="reel-overlay"></div>
-      ${post.type === "video" ? boutonVideoPubliqueHTML() : ""}
+      ${post.type === "video" ? boutonVideoPubliqueHTML({ ecouteur: true }) : ""}
       ${post.type === "video" ? '<div class="reel-progres" aria-hidden="true"><span></span></div>' : ""}
       ${/* LOT-14 (BOB-C14) : l'étiquette du haut répétait la passion et chevauchait la flèche ; l'envie rejoint la ligne de passion, sous le nom. */ ""}
-      ${post.type === "video" ? `<button class="reel-sound-btn" onclick="toggleReelsSound(event)" aria-label="Activer ou couper le son">${reelsState.soundOn ? "🔊" : "🔇"}</button>` : ""}
+      ${post.type === "video" ? `<button class="reel-sound-btn" aria-label="Activer ou couper le son">${reelsState.soundOn ? "🔊" : "🔇"}</button>` : ""}
       <div class="reel-info">
-        <div class="reel-author" onclick="_openReelAuthor('${escapeJsArg(post.authorId || post.userId || '')}'); return false;" style="cursor:pointer;">
+        <div class="reel-author" data-bobine-auteur="${escapeHtml(post.authorId || post.userId || '')}" tabindex="0" data-clavier="1" style="cursor:pointer;">
           <div class="reel-avatar" style="background:${avatarBg(author)};">${avatarInner(author)}</div>
           <div class="reel-author-meta">
             <div class="reel-author-name">${escapeHtml(author.name)}</div>
@@ -3591,19 +3587,19 @@ function renderReelHTML(post, idx) {
         <div class="reel-caption">${escapeHtml(apercuLegendeBobine(txt))}</div>
       </div>
       <div class="reel-actions">
-        <button class="reel-action-btn" onclick="openReelComments('${escapeJsArg(post.id)}')" aria-label="Répondre">
+        <button class="reel-action-btn" data-bobine-repondre aria-label="Répondre">
           <span class="reel-action-icon">
             <svg viewBox="0 0 24 24"><path d="M21 12 C21 16 16.5 19 12 19 C10.8 19 9.7 18.85 8.7 18.55 L4 20 L5.5 16 C4 14.85 3 13.5 3 12 C3 8 7.5 5 12 5 C16.5 5 21 8 21 12 Z"/></svg>
           </span>
           <span class="reel-action-label">Répondre</span>
         </button>
-        <button class="reel-action-btn" onclick="shareReel('${escapeJsArg(post.id)}')" aria-label="Partager">
+        <button class="reel-action-btn" data-bobine-partager aria-label="Partager">
           <span class="reel-action-icon">
             <svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8 11 L16 7"/><path d="M8 13 L16 17"/></svg>
           </span>
           <span class="reel-action-label">Partager</span>
         </button>
-        <button class="reel-action-btn reel-plus-btn" onclick="openReelMenu('${escapeJsArg(post.id)}')" aria-label="Plus d'actions sur cette bobine">
+        <button class="reel-action-btn reel-plus-btn" aria-label="Plus d'actions sur cette bobine">
           <span class="reel-action-icon">
             <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>
           </span>
@@ -3636,6 +3632,37 @@ function openReelMenu(postId) {
   ouvrirFeuilleConfirmation({ titre: mien ? "Ta bobine" : "Cette bobine", actions: actions });
 }
 
+// La liste remplace tous ses enfants à chaque ouverture. Lier les nouveaux
+// nœuds, y compris les erreurs média qui ne remontent pas par propagation.
+function brancherCommandesBobines(liste) {
+  liste.querySelector("[data-bobine-creer]")?.addEventListener("click", () => startBobineCreation());
+  liste.querySelectorAll(".reel-item").forEach(item => {
+    const id = item.dataset.postId;
+    const auteur = item.querySelector(".reel-author");
+    if (!auteur.querySelector("button")) auteur.setAttribute("role", "button");
+    auteur.addEventListener("click", e => {
+      e.preventDefault();
+      _openReelAuthor(auteur.dataset.bobineAuteur);
+    });
+    item.querySelector("[data-bobine-repondre]").addEventListener("click", () => openReelComments(id));
+    item.querySelector("[data-bobine-partager]").addEventListener("click", () => shareReel(id));
+    item.querySelector(".reel-plus-btn").addEventListener("click", () => openReelMenu(id));
+    item.querySelector("[data-video-public-play]")?.addEventListener("click", e => lireVideoPubliqueBouton(e.currentTarget, e));
+    item.querySelector(".reel-sound-btn")?.addEventListener("click", e => toggleReelsSound(e));
+    item.querySelector("img.reel-media")?.addEventListener("error", e => {
+      e.currentTarget.style.visibility = "hidden";
+    }, { once: true });
+    const video = item.querySelector("video.reel-media");
+    if (!video) return;
+    const zone = item.querySelector(".reel-media-container");
+    zone.addEventListener("click", e => basculerLectureBobine(zone, e));
+    video.addEventListener("error", () => {
+      if (video.dataset.bobineSecours) reelVideoFallback(video, video.dataset.bobineSecours);
+      else _reelVideoError(video);
+    });
+  });
+}
+
 function openReels(pinnedId) {
   // Ajouter à l'historique pour que le bouton back fonctionne. L'entrée est
   // marquée comme nôtre et sera REPRISE par closeReels() si l'utilisateur ferme
@@ -3649,13 +3676,15 @@ function openReels(pinnedId) {
     const v = document.getElementById("reelsViewer");
     v.classList.add("open");
     v.setAttribute("aria-hidden", "false");
-    document.getElementById("reelsList").innerHTML = `
+    const listeVide = document.getElementById("reelsList");
+    listeVide.innerHTML = `
       <div class="reels-empty">
         <div class="reels-empty-emoji">🎬</div>
         <div class="reels-empty-title">Pas encore de bobines</div>
         <div class="reels-empty-text">Filme un moment de ta passion.</div>
-        <button class="btn primary" style="margin-top:14px;" onclick="startBobineCreation()">Créer une bobine</button>
+        <button class="btn primary" style="margin-top:14px;" data-bobine-creer>Créer une bobine</button>
       </div>`;
+    brancherCommandesBobines(listeVide);
     lockBodyScroll("reels");
     reelsState.open = true;
     return;
@@ -3672,8 +3701,9 @@ function openReels(pinnedId) {
       <div class="reels-fin-emoji">🎬</div>
       <div class="reels-fin-titre">Tu as tout vu</div>
       <div class="reels-fin-texte">Reviens plus tard, ou crée la tienne.</div>
-      <button class="btn primary" onclick="startBobineCreation()">Créer une bobine</button>
+      <button class="btn primary" data-bobine-creer>Créer une bobine</button>
     </div>`;
+  brancherCommandesBobines(list);
 
   const v = document.getElementById("reelsViewer");
   v.classList.add("open");
@@ -4097,16 +4127,16 @@ function loadReelComments(postId) {
 
     let commentHTML = `
       <div class="reel-comment-item">
-        <div class="reel-comment-avatar" style="background:${avatarBg(commenter)};" onclick="openUserProfile('${escapeJsArg(c.authorId)}')" title="${escapeHtml(commenter.name)}">${avatarInner(commenter)}</div>
+        <div class="reel-comment-avatar" style="background:${avatarBg(commenter)};" role="button" tabindex="0" data-bobine-profil="${escapeHtml(c.authorId || '')}" aria-label="Profil de ${escapeHtml(commenter.name)}" title="${escapeHtml(commenter.name)}">${avatarInner(commenter)}</div>
         <div class="reel-comment-body">
           <div class="reel-comment-header">
-            <span class="reel-comment-name" onclick="openUserProfile('${escapeJsArg(c.authorId)}')">${escapeHtml(commenter.name)}</span>
+            <span class="reel-comment-name" role="button" tabindex="0" data-bobine-profil="${escapeHtml(c.authorId || '')}">${escapeHtml(commenter.name)}</span>
             <span class="reel-comment-badge">${timeStr}</span>
           </div>
           <div class="reel-comment-text">${_texteApercuCommentaire(c.text || c.content || "")}</div>
           <div class="reel-comment-footer">
-            <button type="button" class="reel-comment-reply" aria-label="Répondre à ${escapeHtml(commenter.name)}" onclick="replyToReelCommentBox('${escapeJsArg(postId)}', ${idx}, '${escapeJsArg(commenter.name)}')">💬 Répondre</button>
-            ${replies.length > 0 ? `<button type="button" class="reel-comment-reply-count" aria-expanded="true" aria-controls="reel-replies-${idx}" onclick="toggleReelCommentReplies(${idx}, this)">Masquer les réponses</button>` : ''}
+            <button type="button" class="reel-comment-reply" aria-label="Répondre à ${escapeHtml(commenter.name)}">💬 Répondre</button>
+            ${replies.length > 0 ? `<button type="button" class="reel-comment-reply-count" aria-expanded="true" aria-controls="reel-replies-${idx}">Masquer les réponses</button>` : ''}
           </div>
         </div>
       </div>
@@ -4122,14 +4152,14 @@ function loadReelComments(postId) {
         if (r.type === "gif_reaction") {
           commentHTML += `
             <div class="reel-reply-item">
-              <span class="reel-reply-author" onclick="openUserProfile('${escapeJsArg(r.authorId)}')">${escapeHtml(replyAuthor.name)}</span>
+              <span class="reel-reply-author" role="button" tabindex="0" data-bobine-profil="${escapeHtml(r.authorId || '')}">${escapeHtml(replyAuthor.name)}</span>
               <img loading="lazy" decoding="async" ${passioMediaProteges.attributImage(r.text || "")}="${safeUrlAttr(r.text || "")}" style="width:100%;max-width:150px;height:auto;border-radius:6px;margin-top:6px;object-fit:cover;" alt="GIF" />
             </div>
           `;
         } else {
           commentHTML += `
             <div class="reel-reply-item">
-              <span class="reel-reply-author" onclick="openUserProfile('${escapeJsArg(r.authorId)}')">${escapeHtml(replyAuthor.name)}</span>
+              <span class="reel-reply-author" role="button" tabindex="0" data-bobine-profil="${escapeHtml(r.authorId || '')}">${escapeHtml(replyAuthor.name)}</span>
               <div class="reel-reply-text">${escapeHtml(r.text)}</div>
             </div>
           `;
@@ -4142,7 +4172,19 @@ function loadReelComments(postId) {
   }).join("")
   // Page suivante en base (pagination serveur du 2026-09-21) : même bouton que
   // la modale du fil, même chargeur.
-  + ((typeof _commentairesSuiteHtml === "function") ? _commentairesSuiteHtml(postId) : "");
+  + ((typeof _commentairesSuiteHtml === "function") ? _commentairesSuiteHtml(postId, { ecouteur: true }) : "");
+
+  // La pagination peut changer chaque indice. Les liaisons suivent le rendu
+  // courant, y compris si la discussion a été ouverte sans le lecteur.
+  commentsList.querySelectorAll("[data-bobine-profil]").forEach(el => {
+    el.addEventListener("click", () => openUserProfile(el.dataset.bobineProfil));
+  });
+  commentsList.querySelectorAll(".reel-comment-item").forEach((item, idx) => {
+    const nom = item.querySelector(".reel-comment-name").textContent;
+    item.querySelector(".reel-comment-reply").addEventListener("click", () => replyToReelCommentBox(postId, idx, nom));
+    item.querySelector(".reel-comment-reply-count")?.addEventListener("click", e => toggleReelCommentReplies(idx, e.currentTarget));
+  });
+  commentsList.querySelector("[data-cmtsuite]")?.addEventListener("click", () => _chargerCommentairesPrecedents(postId));
 }
 
 function autoResizeReelCommentInput() {

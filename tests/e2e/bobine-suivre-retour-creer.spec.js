@@ -99,7 +99,15 @@ test("② un toucher suit le compte : toutes ses bobines se repeignent, le lecte
   expect(r.profil, "le toucher n'ouvre pas le profil").toBe(false);
   expect(r.toasts).toContain("Tu suis Léa Martin");
   // Le nom reste cliquable pour ouvrir le profil (le bouton n'a pas mangé sa ligne).
-  expect(await page.locator('#reelsList .reel-item[data-post-id="reel_lea_1"] .reel-author').getAttribute("onclick")).toContain("_openReelAuthor");
+  const ouvertures = await page.evaluate(() => {
+    const profils = [];
+    const ouvrir = window._openReelAuthor;
+    window._openReelAuthor = id => profils.push(id);
+    try { document.querySelector('#reelsList .reel-item[data-post-id="reel_lea_1"] .reel-author-name').click(); }
+    finally { window._openReelAuthor = ouvrir; }
+    return profils;
+  });
+  expect(ouvertures).toEqual([LEA]);
   // Suivi ACQUIS : l'accusé s'efface de lui-même, sur toutes les bobines de l'auteur.
   await expect(bouton(page, "reel_lea_1")).toHaveCount(0, { timeout: 8000 });
   await expect(bouton(page, "reel_lea_2")).toHaveCount(0);

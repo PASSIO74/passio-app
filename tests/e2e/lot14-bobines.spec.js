@@ -29,7 +29,13 @@ test("① BOB-C14 / C19 / C06 : la ligne de passion porte l'envie, la pause au t
       libelleCmt: item.querySelector(".reel-action-label").textContent.trim(),
       pauseAuToucher: [...document.querySelectorAll("#reelsList .reel-item")].some((it) => {
         const c = it.querySelector(".reel-media-container");
-        return it.querySelector("video") && /basculerLectureBobine/.test(c.getAttribute("onclick") || "");
+        const video = c.querySelector("video");
+        if (!video) return false;
+        let pauses = 0;
+        Object.defineProperty(video, "paused", { configurable: true, value: false });
+        video.pause = () => { pauses++; };
+        video.click();
+        return pauses === 1 && !c.hasAttribute("onclick");
       }),
     };
     closeReels();

@@ -1181,7 +1181,7 @@ function _fusionnerPageCommentaires(post, page) {
     if (Number.isSafeInteger(total)) c.commentsTotal = total;
   });
 }
-function _commentairesSuiteHtml(postId) {
+function _commentairesSuiteHtml(postId, options) {
   var post = (typeof findPostAnywhere === "function") ? findPostAnywhere(postId) : null;
   if (!post || !post._commentsSuite) return "";
   // L'épinglé lu à part (RV-38) n'est pas une page chargée : il ne réduit pas ce qui reste.
@@ -1191,7 +1191,8 @@ function _commentairesSuiteHtml(postId) {
   if (_commentairesEnCours.has(postId)) {
     return '<button class="btn ghost block" style="margin:10px auto 2px;display:block;font-size:12px;" disabled>Chargement…</button>';
   }
-  return '<button class="btn ghost block" data-cmtsuite="' + escapeHtml(postId) + '" style="margin:10px auto 2px;display:block;font-size:12px;" onclick="_chargerCommentairesPrecedents(\'' + escapeJsArg(postId) + '\')">↓ Charger les commentaires précédents'
+  const action = options?.ecouteur ? "" : ' onclick="_chargerCommentairesPrecedents(\'' + escapeJsArg(postId) + '\')"';
+  return '<button class="btn ghost block" data-cmtsuite="' + escapeHtml(postId) + '" style="margin:10px auto 2px;display:block;font-size:12px;"' + action + '>↓ Charger les commentaires précédents'
     + (restants > 0 ? ' · ' + restants + ' restants' : '') + '</button>';
 }
 async function _chargerCommentairesPrecedents(postId) {
