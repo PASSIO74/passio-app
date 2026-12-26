@@ -1061,6 +1061,7 @@
     assurerReferentiel();   // les libellés des spécialités viennent du référentiel plat
     chargerPopulairesVivantes();
     try { openModal(panneauHTML()); } catch (e) { journal("ouverture du panneau", e); return; }
+    try { lierPanneau(); } catch (e) { journal("liaison du panneau", e); }
     // ⚠️ LE FOCUS SEULEMENT AVEC UNE SOURIS (parcours du nouvel inscrit,
     // 2026-11-20). Sur un téléphone, poser le focus dans le champ ouvre le
     // clavier — Chrome Android comme Safari iOS le font encore 60 ms après le
@@ -1102,8 +1103,7 @@
       + '<div class="fr-search-wrap">'
       +   '<input type="search" id="frSearch" class="input fr-search" autocomplete="off"'
       +     ' placeholder="Chercher une passion, une spécialité…"'
-      +     ' aria-label="Chercher une passion ou une spécialité"'
-      +     ' oninput="PassioFirstRun.chercherDansPanneau(this.value)"/>'
+      +     ' aria-label="Chercher une passion ou une spécialité"/>'
       + '</div>'
       + '<div id="frGrid" class="fr-grid">' + grilleHTML() + '</div>'
       + '<details id="frSpecs" class="fr-specs"' + (specialites ? "" : " hidden")
@@ -1113,9 +1113,41 @@
       + '</details>'
       + '<div class="fr-panel-footer">'
       +   '<button type="button" id="frValider" class="btn primary block fr-valider"'
-      +     (nbSelection() ? "" : " disabled") + ' onclick="PassioFirstRun.validerPersonnalisation()">' + libelleValidation() + '</button>'
-      +   '<button type="button" class="btn ghost block fr-revoir" onclick="PassioFirstRun.relancerTour()">Revoir les repères</button>'
+      +     (nbSelection() ? "" : " disabled") + '>' + libelleValidation() + '</button>'
+      +   '<button type="button" class="btn ghost block fr-revoir">Revoir les repères</button>'
       + '</div>';
+  }
+
+  // ⚠️ AUCUN SCRIPT DANS LES ATTRIBUTS DU PANNEAU (CSP, 2026-12-26). Les
+  // commandes sont reliées ici, par des écouteurs FIXES posés sur les nœuds
+  // que `openModal` vient de créer : chaque ouverture remplace `#modalContent`,
+  // donc ses nœuds — les écouteurs de l'ouverture précédente partent avec eux,
+  // jamais doublés. `#frGrid` et `#frSpecsContenu` survivent aux
+  // reconstructions de `rafraichirPanneau` (seul leur `innerHTML` change) :
+  // une délégation sur ces deux conteneurs couvre les tuiles repeintes.
+  // L'identifiant se lit dans `data-fr-passion` / `data-fr-spec` comme une
+  // DONNÉE (échappée par `escapeHtml`), jamais comme du code ni un nom de
+  // fonction.
+  function lierPanneau() {
+    var champ = document.getElementById("frSearch");
+    if (champ) champ.addEventListener("input", function () { chercherDansPanneau(champ.value); });
+    var valider = document.getElementById("frValider");
+    if (valider) valider.addEventListener("click", function () { validerPersonnalisation(); });
+    var revoir = document.querySelector("#modalContent .fr-revoir");
+    if (revoir) revoir.addEventListener("click", function () { relancerTour(); });
+    var grille = document.getElementById("frGrid");
+    if (grille) grille.addEventListener("click", function (e) {
+      var b = e.target && e.target.closest ? e.target.closest("button") : null;
+      if (!b || !grille.contains(b)) return;
+      if (b.hasAttribute("data-fr-passion")) basculerPassion(b.getAttribute("data-fr-passion"));
+      else if (b.classList.contains("fr-tile-more")) voirToutes();
+    });
+    var specs = document.getElementById("frSpecsContenu");
+    if (specs) specs.addEventListener("click", function (e) {
+      var b = e.target && e.target.closest ? e.target.closest("button[data-fr-spec]") : null;
+      if (!b || !specs.contains(b)) return;
+      basculerSpecialite(b.getAttribute("data-fr-spec"));
+    });
   }
 
   // ⚠️ LE COMPTE ANNONCE CE QUI VA RÉELLEMENT ENTRER DANS LE FIL — passions ET
@@ -1316,7 +1348,7 @@
     }
     var html = visibles.map(function (r) { return tuileHTML(r.passion); }).join("");
     if (!_panneauQuery && !_panneauTout) {
-      html += '<button type="button" class="fr-tile fr-tile-more" onclick="PassioFirstRun.voirToutes()">'
+      html += '<button type="button" class="fr-tile fr-tile-more">'
             + '<span class="fr-tile-emoji" aria-hidden="true">➕</span>'
             + '<span class="fr-tile-label">Voir toutes les passions</span></button>';
     }
@@ -1327,8 +1359,7 @@
     var choisie = !!(_selPassions && _selPassions[p.id]);
     return '<button type="button" class="fr-tile' + (choisie ? " is-on" : "") + '"'
       + ' data-fr-passion="' + escapeHtml(p.id) + '"'
-      + ' aria-pressed="' + (choisie ? "true" : "false") + '"'
-      + ' onclick="PassioFirstRun.basculerPassion(\'' + escapeJsArg(p.id) + '\')">'
+      + ' aria-pressed="' + (choisie ? "true" : "false") + '">'
       + '<span class="fr-tile-emoji" aria-hidden="true">' + escapeHtml(p.emoji || "✨") + '</span>'
       + '<span class="fr-tile-label">' + escapeHtml(p.label || "Passion") + '</span>'
       + '</button>';
@@ -1350,8 +1381,7 @@
             var on = !!(_selSpecialites && _selSpecialites[s.id]);
             return '<button type="button" class="fr-chip' + (on ? " is-on" : "") + '"'
               + ' data-fr-spec="' + escapeHtml(s.id) + '"'
-              + ' aria-pressed="' + (on ? "true" : "false") + '"'
-              + ' onclick="PassioFirstRun.basculerSpecialite(\'' + escapeJsArg(s.id) + '\')">'
+              + ' aria-pressed="' + (on ? "true" : "false") + '">'
               + escapeHtml(s.label) + '</button>';
           }).join("")
         + '</div></div>';
