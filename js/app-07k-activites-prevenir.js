@@ -597,15 +597,37 @@ function openEventInvite(eventId) {
     + _blocInviterContacts(eventId)
     + '<div class="ev-invite-contacts-titre">Mes abonnements sur PASSIO</div>'
     + '<input type="search" class="input" id="eventInviteSearch" aria-label="Chercher parmi tes abonnements" placeholder="Chercher parmi tes abonnements…" '
-    + 'oninput="_renderEventInviteList()" style="margin-bottom:10px;"/>'
+    + 'style="margin-bottom:10px;"/>'
     + '<div id="eventInviteList"></div>'
     + (_gererInvitesPrives(ev)
       ? '<div class="event-invite-section">Invités</div><div id="eventInvitesPrivee" class="ev-invites-privee">Chargement…</div>'
-        + '<button type="button" class="btn secondary block event-invite-lien" onclick="_inviterParLienPrive(\'' + escapeJsArg(eventId) + '\', false)">🔒 Copier le lien d\'invitation privé</button>'
-        + '<button type="button" class="btn ghost block ev-lien-renouveler" onclick="_inviterParLienPrive(\'' + escapeJsArg(eventId) + '\', true)">Renouveler le lien (l\'ancien ne marchera plus)</button>'
-      : '<button type="button" class="btn secondary block event-invite-lien" onclick="_inviterParLien(\'' + escapeJsArg(eventId) + '\')">Envoyer le lien à quelqu\'un d\'autre</button>'));
+        + '<button type="button" class="btn secondary block event-invite-lien" data-invite-lien="prive">🔒 Copier le lien d\'invitation privé</button>'
+        + '<button type="button" class="btn ghost block ev-lien-renouveler" data-invite-lien="renouveler">Renouveler le lien (l\'ancien ne marchera plus)</button>'
+      : '<button type="button" class="btn secondary block event-invite-lien" data-invite-lien="public">Envoyer le lien à quelqu\'un d\'autre</button>'));
+  _relierFenetreInvite(eventId);
   _renderEventInviteList();
   if (_gererInvitesPrives(ev)) _renderInvitesPrives(eventId);
+}
+// Action 09 de l'audit de sécurité (2026-12-27) : plus aucun script dans le
+// balisage de la fenêtre. Chaque commande est reliée ici, UNE fois, sur les
+// nœuds que `openModal` vient de poser ; l'identifiant de l'activité vient de
+// la fermeture, jamais d'un attribut. Les appels passent par le nom global au
+// moment du geste, comme le faisait l'attribut.
+function _relierFenetreInvite(eventId) {
+  var contenu = document.getElementById("modalContent");
+  if (!contenu) return;
+  var champ = contenu.querySelector("#eventInviteSearch");
+  if (champ) champ.addEventListener("input", function () { _renderEventInviteList(); });
+  contenu.querySelectorAll("[data-invite-lien]").forEach(function (b) {
+    var quoi = b.getAttribute("data-invite-lien");
+    b.addEventListener("click", function () {
+      if (quoi === "prive") _inviterParLienPrive(eventId, false);
+      else if (quoi === "renouveler") _inviterParLienPrive(eventId, true);
+      else if (quoi === "public") _inviterParLien(eventId);
+    });
+  });
+  var contacts = contenu.querySelector(".ev-invite-contacts-btn");
+  if (contacts) contacts.addEventListener("click", function () { inviterContactsTelephone(eventId); });
 }
 
 // ── Activité privée : gérer ses invités (2026-11-26) ────────────────────────
@@ -968,7 +990,9 @@ function collerInvitation() {
     openModal('<div class="modal-handle"></div><div class="modal-title">Coller une invitation</div>'
       + '<div class="modal-subtitle">Colle ici le message ou le lien que tu as reçu.</div>'
       + '<input type="text" class="input" id="invitationCollee" aria-label="Lien d\'invitation" placeholder="Lien d\'invitation" autocomplete="off"/>'
-      + '<button type="button" class="btn primary block" style="margin-top:12px;" onclick="validerInvitationCollee()">Ouvrir l\'activité</button>');
+      + '<button type="button" class="btn primary block" style="margin-top:12px;" id="invitationColleeOk">Ouvrir l\'activité</button>');
+    var ok = document.getElementById("invitationColleeOk");
+    if (ok) ok.addEventListener("click", function () { validerInvitationCollee(); });
   };
   // iOS n'autorise la lecture que DANS le geste, après son bouton « Coller ».
   var lu;
@@ -1027,7 +1051,7 @@ function _blocInviterContacts(eventId) {
   return '<div class="ev-invite-contacts">'
     + '<div class="ev-invite-contacts-titre">Pas encore sur PASSIO ?</div>'
     + '<div class="ev-invite-contacts-txt">Envoie-leur l\'invitation par SMS ou WhatsApp : le lien ouvre l\'activité et leur propose d\'installer l\'app.</div>'
-    + '<button type="button" class="btn primary block ev-invite-contacts-btn" onclick="inviterContactsTelephone(\'' + escapeJsArg(eventId) + '\')">📱 Inviter mes contacts</button>'
+    + '<button type="button" class="btn primary block ev-invite-contacts-btn">📱 Inviter mes contacts</button>'
     + '<div id="eventInviteContacts" class="ev-invite-contacts-liste"></div>'
     + '</div>';
 }
@@ -1211,8 +1235,8 @@ function _ligneInvite(eventId, id, etat) {
   var bouton = etat === "fait"
     ? '<span class="event-invite-fait" role="status">✓ Invité</span>'
     : etat === "attente"
-      ? '<button type="button" class="btn small ghost event-invite-btn" data-invite="' + escapeHtml(id) + '" onclick="annulerInviteEvent(\'' + escapeJsArg(eventId) + '\',\'' + escapeJsArg(id) + '\')">Annuler</button>'
-      : '<button type="button" class="btn small primary event-invite-btn" data-invite="' + escapeHtml(id) + '" aria-label="Inviter ' + escapeHtml(u.name || "Passionné") + '" onclick="inviteToEvent(\'' + escapeJsArg(eventId) + '\',\'' + escapeJsArg(id) + '\',this)">Inviter</button>';
+      ? '<button type="button" class="btn small ghost event-invite-btn" data-invite="' + escapeHtml(id) + '" data-invite-event="' + escapeHtml(eventId) + '" data-invite-action="annuler">Annuler</button>'
+      : '<button type="button" class="btn small primary event-invite-btn" data-invite="' + escapeHtml(id) + '" data-invite-event="' + escapeHtml(eventId) + '" data-invite-action="inviter" aria-label="Inviter ' + escapeHtml(u.name || "Passionné") + '">Inviter</button>';
   return '<div class="event-invite-row">'
     + '<div class="avatar sm" style="background:' + avatarBg(u) + ';">' + avatarInner(u) + '</div>'
     + '<div class="event-invite-nom">' + escapeHtml(u.name || "Passionné") + '</div>'
@@ -1236,6 +1260,20 @@ function _renderEventInviteList() {
   var ids = _eventInvitables(ev).filter(filtre);
   var faits = _eventInvitesSent(eventId).filter(function (id) { return !enAttente[id] && filtre(id); });
 
+  // Un seul écouteur délégué par liste (la liste est redessinée par innerHTML,
+  // l'écouteur reste) : action fixe + identifiants en DONNÉE inerte.
+  if (!box._inviteDelegue) {
+    box._inviteDelegue = true;
+    box.addEventListener("click", function (e) {
+      var b = e.target && e.target.closest ? e.target.closest("button[data-invite-action]") : null;
+      if (!b || !box.contains(b)) return;
+      var evId = b.getAttribute("data-invite-event"), uid = b.getAttribute("data-invite");
+      if (!evId || !uid) return;
+      var act = b.getAttribute("data-invite-action");
+      if (act === "inviter") inviteToEvent(evId, uid, b);
+      else if (act === "annuler") annulerInviteEvent(evId, uid);
+    });
+  }
   var html = "";
   if (!ids.length && !faits.length) {
     html = '<div style="text-align:center;padding:16px;color:var(--muted);font-size:13px;">'

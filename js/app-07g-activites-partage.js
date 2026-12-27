@@ -417,8 +417,15 @@ function _ouvrirBandeauRappels(ev) {
   b.innerHTML = '<div class="bandeau-rappels-texte"><div class="bandeau-rappels-titre">Un rappel avant d\'y aller ?</div>'
     + '<div class="bandeau-rappels-sous">On te prévient la veille et 2 h avant <b>' + escapeHtml(ev.title || "ton activité")
     + '</b>, même si l\'appli est fermée.</div></div>'
-    + '<div class="bandeau-rappels-actions"><button type="button" class="btn primary" id="_rappelsOuiBtn" onclick="activerRappelsActivite()">Activer les rappels</button>'
-    + '<button type="button" class="btn ghost" onclick="reporterRappelsActivite()">Plus tard</button></div>';
+    + '<div class="bandeau-rappels-actions"><button type="button" class="btn primary" id="_rappelsOuiBtn">Activer les rappels</button>'
+    + '<button type="button" class="btn ghost" data-rappels="plus-tard">Plus tard</button></div>';
+  // Action 09 de l'audit de sécurité (2026-12-27) : boutons reliés par écouteur
+  // sur le bandeau neuf (une fois, il est recréé à chaque ouverture). L'appel
+  // reste DANS le geste, qu'exige `Notification.requestPermission`.
+  var oui = b.querySelector("#_rappelsOuiBtn");
+  if (oui) oui.addEventListener("click", function () { activerRappelsActivite(); });
+  var tard = b.querySelector('[data-rappels="plus-tard"]');
+  if (tard) tard.addEventListener("click", function () { reporterRappelsActivite(); });
   // Fiche ouverte : le bandeau vit DANS la fiche (le dialogue — Tab l'atteint), au-
   // dessus de son pied, dont il suit la hauteur MESURÉE (`--fiche-pied`) : le pied
   // grandit juste après l'inscription. Sinon : au-dessus de la barre du bas.

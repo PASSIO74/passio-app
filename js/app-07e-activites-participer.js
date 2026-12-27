@@ -772,7 +772,7 @@ function openEventRsvpSheet(id) {
   // « ✓ Ta réponse actuelle » et `aria-pressed`.
   const opt = (key, desc) => `
     <button class="btn ghost block rsvp-option${cur === key ? " rsvp-option-actuelle" : ""}" aria-pressed="${cur === key ? "true" : "false"}" style="margin-bottom:8px;text-align:left;"
-      onclick="closeModal();setEventRsvp('${escapeJsArg(id)}', '${escapeJsArg(key)}')">
+      data-rsvp-choix="${escapeHtml(key)}">
       <b>${RSVP_LABELS[key].label}</b>
       <span style="display:block;font-size:11px;opacity:.75;font-weight:500;">${desc}</span>
       ${cur === key ? '<span class="rsvp-actuelle">✓ Ta réponse actuelle</span>' : ""}
@@ -793,8 +793,19 @@ function openEventRsvpSheet(id) {
       ${opt("maybe", "Tu suis l'activité sans bloquer de place")}
       ${opt("declined", "Tu ne participes pas — l'organisateur est fixé")}
     </div>
-    ${cur ? `<button class="btn secondary block" style="margin-top:6px;" onclick="closeModal();setEventRsvp('${escapeJsArg(id)}', null)">Retirer ma réponse</button>` : ""}
+    ${cur ? `<button class="btn secondary block" style="margin-top:6px;" data-rsvp-choix="retirer">Retirer ma réponse</button>` : ""}
   `);
+  // Action 09 de l'audit de sécurité (2026-12-27) : plus de script dans le
+  // balisage. Le choix est une DONNÉE d'une liste fermée, l'activité vient de la
+  // fermeture ; même ordre qu'avant : fermer la feuille, PUIS répondre.
+  const contenu = document.getElementById("modalContent");
+  if (!contenu) return;
+  contenu.querySelectorAll("[data-rsvp-choix]").forEach((b) => {
+    const choix = b.getAttribute("data-rsvp-choix");
+    const valeur = choix === "retirer" ? null : (["going", "waitlist", "maybe", "declined"].indexOf(choix) > -1 ? choix : undefined);
+    if (valeur === undefined) return;
+    b.addEventListener("click", () => { closeModal(); setEventRsvp(id, valeur); });
+  });
 }
 
 // Met à jour la ligne « inscrits » + le bouton d'une carte sans reconstruire la liste.
