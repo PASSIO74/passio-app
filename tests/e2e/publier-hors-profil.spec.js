@@ -144,6 +144,11 @@ test("⑦ une destination hors profil abandonnée ne s'impose pas à la publicat
   await bootOnboarded(page, null, 1);
   await page.evaluate(() => goTo("studio"));
   const propre = await page.locator("#postPassion").inputValue();
+  // Un titre seul est une publication en cours : la destination tient.
+  await choisir(page, "cuisine", "cuisine");
+  await page.evaluate(() => { document.getElementById("postAccroche").value = "Mon titre"; goTo("feed"); ouvrirStudioPublication(); });
+  await expect(page.locator("#postPassion")).toHaveValue("cuisine");
+  await page.evaluate(() => { document.getElementById("postAccroche").value = ""; });
   // Rien d'écrit : « Créer → Publication » repart du profil.
   await choisir(page, "cuisine", "cuisine");
   await page.evaluate(() => { goTo("feed"); ouvrirStudioPublication(); });

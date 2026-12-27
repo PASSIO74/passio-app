@@ -6274,7 +6274,8 @@ $("#photoInput").addEventListener("change", async (e) => {
 function ouvrirStudioPublication() {
   if (studioType !== "bobine") studioType = photoDataUrl ? "photo" : videoDataUrl ? "video" : audioDataUrl ? "audio" : "text";
   // Rien en cours : une destination hors profil abandonnée ne vaut plus.
-  if (!photoDataUrl && !videoDataUrl && !audioDataUrl && !String($("#postText").value || "").trim()) definirPassionStudioHorsProfil(null);
+  if (!photoDataUrl && !videoDataUrl && !audioDataUrl && !String($("#postText").value || "").trim()
+    && !String($("#postAccroche")?.value || "").trim()) definirPassionStudioHorsProfil(null);
   goTo("studio");
   return true;
 }
