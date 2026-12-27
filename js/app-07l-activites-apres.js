@@ -41,8 +41,12 @@ function openEventFeedback(eventId) {
     + 'placeholder="Un mot sur ce moment ? (optionnel)" style="width:100%;resize:vertical;">'
     + escapeHtml(mine.feedback || "") + '</textarea>'
     + '<button class="btn primary block" style="margin-top:12px;" '
-    + 'onclick="submitEventFeedback(\'' + escapeJsArg(eventId) + '\')">Envoyer mon retour</button>'
+    + 'data-ev-apres="envoyer-avis">Envoyer mon retour</button>'
     + (mine.rating ? '<div style="font-size:11px;color:var(--muted);text-align:center;margin-top:8px;">Tu peux modifier ton retour à tout moment.</div>' : ''));
+  const panneau = document.querySelector("#modalBackdrop.active #modalContent");
+  if (!panneau) return;
+  _lierEtoilesActivite(panneau.querySelector("#evRatingStars"));
+  _lierCommandeApres(panneau.querySelector('[data-ev-apres="envoyer-avis"]'), () => submitEventFeedback(eventId));
 }
 
 function _evRatingStarsHtml(n) {
@@ -50,8 +54,7 @@ function _evRatingStarsHtml(n) {
   for (var i = 1; i <= 5; i++) {
     out += '<span class="ev-rating-star' + (i <= n ? " on" : "") + '" role="button" tabindex="0"'
       + ' aria-label="' + i + ' étoile' + (i > 1 ? "s" : "") + '"'
-      + ' onclick="setEventRatingDraft(' + i + ')"'
-      + ' onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();setEventRatingDraft(' + i + ');}">'
+      + ' data-ev-apres="etoile">'
       + (i <= n ? "★" : "☆") + '</span>';
   }
   return out;
@@ -59,9 +62,40 @@ function _evRatingStarsHtml(n) {
 
 function setEventRatingDraft(n) {
   window._ratingDraft = n;
-  var box = document.getElementById("evRatingStars");
-  if (box) box.innerHTML = _evRatingStarsHtml(n);
+  const box = document.querySelector("#modalBackdrop.active #modalContent #evRatingStars");
+  if (!box) return;
+  box.innerHTML = _evRatingStarsHtml(n);
+  _lierEtoilesActivite(box);
 }
+
+// Chaque ouverture relie uniquement ses propres nœuds. Les identifiants sont
+// capturés au rendu. Une copie du balisage ou un panneau fermé reste inerte.
+function _lierCommandeApres(cible, agir, type) {
+  if (!cible) return;
+  const parent = cible.parentElement;
+  cible.addEventListener(type || "click", function (e) {
+    if (cible.parentElement === parent && cible.closest("#modalBackdrop.active #modalContent")) agir(e);
+  });
+}
+
+// Le clavier commun (app-08e) produit déjà un clic pour Entrée et Espace
+// sur les étoiles et les noms de participants portant le rôle bouton.
+function _lierEtoilesActivite(zone) {
+  if (!zone) return;
+  zone.querySelectorAll(":scope > .ev-rating-star").forEach(function (etoile, i) {
+    _lierCommandeApres(etoile, () => setEventRatingDraft(i + 1));
+  });
+}
+
+// Les encarts Noter / Modifier sont insérés par la fiche de la sortie.
+// Seul leur bouton direct ouvre l'avis, y compris après un nouveau rendu.
+function _clicAvisActivite(e) {
+  const bouton = e.target.closest?.('.event-feedback-prompt > button[data-ev-apres="noter"], .event-feedback-done > button[data-ev-apres="noter"]');
+  if (!bouton) return;
+  const id = bouton.getAttribute("data-ev-id");
+  if (id) openEventFeedback(id);
+}
+document.addEventListener("click", _clicAvisActivite);
 
 // LOT-19 (audit UX/UI du 2026-11-10, IRL-C63) : « Merci pour ton retour »
 // partait AVANT `supaRateEvent`, jamais attendu — une note refusée (zéro ligne,
@@ -113,12 +147,12 @@ function _eventFeedbackPromptHtml(ev) {
   if (mine) {
     return '<div class="event-feedback-done">'
       + '<span>Ton retour : ' + "★".repeat(mine.rating) + "☆".repeat(5 - mine.rating) + '</span>'
-      + '<button class="btn small ghost" onclick="openEventFeedback(\'' + escapeJsArg(ev.id) + '\')">Modifier</button>'
+      + '<button class="btn small ghost" data-ev-apres="noter" data-ev-id="' + escapeHtml(ev.id) + '">Modifier</button>'
       + '</div>';
   }
   return '<div class="event-feedback-prompt">'
     + '<div style="flex:1;min-width:0;font-size:12px;font-weight:600;">C\'était comment ?</div>'
-    + '<button class="btn small primary" onclick="openEventFeedback(\'' + escapeJsArg(ev.id) + '\')">Noter</button>'
+    + '<button class="btn small primary" data-ev-apres="noter" data-ev-id="' + escapeHtml(ev.id) + '">Noter</button>'
     + '</div>';
 }
 
@@ -526,7 +560,9 @@ function _rendreCheckinQr(ev, code) {
     + 'son arrivée est pointée automatiquement.</div>'
     + '<div class="accueil-passages" id="accueilPassages" hidden></div>'
     + '<button class="btn ghost block" style="margin-top:12px;" '
-    + 'onclick="_copyCheckinLink(\'' + escapeJsArg(eventId) + '\')">Copier le lien de pointage</button>');
+    + 'data-ev-apres="copier-lien">Copier le lien de pointage</button>');
+  _lierCommandeApres(document.querySelector('#modalBackdrop.active #modalContent [data-ev-apres="copier-lien"]'),
+    () => _copyCheckinLink(eventId));
   if (code) _suivreAccueilDirect(ev);
 }
 
@@ -670,12 +706,18 @@ function openCheckinCodeEntry(eventId) {
     + 'Saisis le code affiché à l\'accueil de « ' + escapeHtml(ev.title || "") + ' ».</div>'
     + '<input type="text" class="input" id="checkinCodeInput" maxlength="6" autocomplete="off" '
     + 'placeholder="ABC123" style="text-transform:uppercase;letter-spacing:4px;text-align:center;font-size:20px;font-weight:800;" '
-    + 'onkeypress="if(event.key===\'Enter\')submitCheckinCode(\'' + escapeJsArg(eventId) + '\')"/>'
+    + 'data-ev-apres-entree="valider-code"/>'
     + '<button class="btn primary block" style="margin-top:12px;" '
-    + 'onclick="submitCheckinCode(\'' + escapeJsArg(eventId) + '\')">Valider</button>');
+    + 'data-ev-apres="valider-code">Valider</button>');
+  const panneau = document.querySelector("#modalBackdrop.active #modalContent");
+  if (!panneau) return;
+  const champ = panneau.querySelector("#checkinCodeInput");
+  _lierCommandeApres(panneau.querySelector('[data-ev-apres="valider-code"]'), () => submitCheckinCode(eventId));
+  _lierCommandeApres(champ, (e) => {
+    if (e.key === "Enter" && !e.isComposing) submitCheckinCode(eventId);
+  }, "keydown");
   setTimeout(function () {
-    var el = document.getElementById("checkinCodeInput");
-    if (el) el.focus();
+    if (champ && champ.closest("#modalBackdrop.active #modalContent")) champ.focus();
   }, 120);
 }
 
@@ -970,13 +1012,13 @@ async function openEventParticipantValidation(id, focusUid, origine) {
     const statut = differe ? "Retrait dans quelques secondes…" : a.valide ? "Validé·e" : (enAttente ? "Demande en attente" : (a.rsvp === "waitlist" ? "Liste d’attente" : "Intéressé·e"));
     return '<div class="ev-valid-row" data-uid="' + escapeHtml(a.user_id) + '" style="display:flex;align-items:center;gap:10px;padding:12px;border-radius:14px;margin-top:8px;'
       + (a.user_id === focusUid ? 'background:rgba(124,58,237,.08);border:1px solid rgba(124,58,237,.35);' : 'border:1px solid var(--border);') + '">'
-      + '<div style="flex:1;min-width:0;cursor:pointer" onclick="closeModal();openUserProfile(' + "'" + escapeJsArg(a.user_id) + "'" + ')">'
+      + '<div style="flex:1;min-width:0;cursor:pointer" role="button" tabindex="0" data-ev-apres="profil">'
       + '<div style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(u.name || "Participant") + '</div>'
       + '<div style="font-size:12px;color:' + (enAttente ? 'var(--accent,#7c3aed)' : 'var(--muted)') + '">' + statut + '</div></div>'
       + (differe
-        ? '<button class="btn small ghost ev-valid-annuler" data-retrait-annuler="' + escapeHtml(a.user_id) + '" onclick="annulerRetraitParticipant(\'' + escapeJsArg(id) + '\',\'' + escapeJsArg(a.user_id) + '\')">Annuler</button>'
-        : (enAttente ? '<button class="btn small primary" onclick="validerEventParticipant(\'' + escapeJsArg(id) + '\',\'' + escapeJsArg(a.user_id) + '\',true)">Valider</button>' : '')
-          + '<button class="btn small ghost" data-retrait="' + escapeHtml(a.user_id) + '" onclick="retirerParticipantDiffere(\'' + escapeJsArg(id) + '\',\'' + escapeJsArg(a.user_id) + '\',' + (enAttente ? 'true' : 'false') + ')">' + (enAttente ? 'Refuser' : 'Retirer') + '</button>')
+        ? '<button class="btn small ghost ev-valid-annuler" data-retrait-annuler="' + escapeHtml(a.user_id) + '" data-ev-apres="annuler-retrait">Annuler</button>'
+        : (enAttente ? '<button class="btn small primary" data-ev-apres="valider-participant">Valider</button>' : '')
+          + '<button class="btn small ghost" data-retrait="' + escapeHtml(a.user_id) + '" data-ev-apres="retirer">' + (enAttente ? 'Refuser' : 'Retirer') + '</button>')
       + '</div>';
   };
   openModal('<div class="modal-handle"></div><div class="modal-title" data-validation-ev="' + escapeHtml(id) + '">Participants</div>'
@@ -984,7 +1026,23 @@ async function openEventParticipantValidation(id, focusUid, origine) {
     + '<div style="font-size:13px;color:var(--muted);margin-top:4px">Valider ouvre l’adresse, le contact et la discussion. Retirer ferme ces accès.</div>'
     + lignes.map(ligneHtml).join("")
     + (lignes.length ? '' : '<p style="color:var(--muted);margin-top:12px">Aucune demande en cours.</p>')
-    + '<button class="btn secondary block" style="margin-top:14px" onclick="closeModal()">Fermer</button>');
+    + '<button class="btn secondary block" style="margin-top:14px" data-ev-apres="fermer">Fermer</button>');
+  const panneau = window.document?.querySelector("#modalBackdrop.active #modalContent");
+  if (!panneau) return;
+  panneau.querySelectorAll(":scope > .ev-valid-row").forEach((ligne, i) => {
+    const a = lignes[i];
+    if (!a) return;
+    const uid = a.user_id;
+    const demande = a.rsvp === "going" && !a.valide;
+    _lierCommandeApres(ligne.querySelector('[data-ev-apres="profil"]'), () => {
+      closeModal();
+      openUserProfile(uid);
+    });
+    _lierCommandeApres(ligne.querySelector('[data-ev-apres="annuler-retrait"]'), () => annulerRetraitParticipant(id, uid));
+    _lierCommandeApres(ligne.querySelector('[data-ev-apres="valider-participant"]'), () => validerEventParticipant(id, uid, true));
+    _lierCommandeApres(ligne.querySelector('[data-ev-apres="retirer"]'), () => retirerParticipantDiffere(id, uid, demande));
+  });
+  _lierCommandeApres(panneau.querySelector('[data-ev-apres="fermer"]'), () => closeModal());
 }
 async function validerEventParticipant(id, uid, accepter, rouvrir) {
   try {
