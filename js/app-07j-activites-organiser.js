@@ -497,6 +497,49 @@ function _evPlacePick(i) {
   toast("Lieu enregistré : " + head);
 }
 
+// ══════════════════════════════════════════════════════════════════════════
+// COMMANDES SANS SCRIPT EN ATTRIBUT (2026-12-27, action 09 du plan de sécurité)
+// ──────────────────────────────────────────────────────────────────────────
+// Gestion, file d'attente et message aux inscrits ne portent plus d'`onclick`.
+// Chaque rendu ouvre UN carnet (`_orgLiaisons`) : le gabarit y inscrit une
+// fermeture (arguments capturés, jamais une commande lue dans le balisage) et
+// reçoit une marque temporaire `data-org-lien` propre à ce rendu (jeton
+// aléatoire + rang). Une fois le fragment dans le DOM, `lier(racine)` relie
+// chaque marque trouvée EXACTEMENT une fois sous cette racine, puis la retire :
+// un fragment rerendu ne se relie jamais deux fois, et la marque d'un autre
+// rendu (ou écrite dans un texte libre) n'est jamais prise pour la sienne.
+// La fermeture reçoit le nœud cliqué en `this`, comme l'ancien attribut.
+// ══════════════════════════════════════════════════════════════════════════
+var _orgLiaisonsRendus = 0;
+function _orgLiaisons() {
+  var alea = "";
+  try {
+    var t = new Uint32Array(2);
+    crypto.getRandomValues(t);
+    alea = t[0].toString(36) + t[1].toString(36);
+  } catch (e) { alea = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2); }
+  _orgLiaisonsRendus++;
+  var jeton = "ol" + _orgLiaisonsRendus + "x" + alea;
+  var entrees = [];
+  return {
+    clic: function (fn) {
+      entrees.push(fn);
+      return ' data-org-lien="' + jeton + '-' + (entrees.length - 1) + '"';
+    },
+    lier: function (racine) {
+      if (!racine || !racine.querySelectorAll) return;
+      entrees.forEach(function (fn, i) {
+        var trouves = racine.querySelectorAll('[data-org-lien="' + jeton + '-' + i + '"]');
+        trouves.forEach(function (n) { n.removeAttribute("data-org-lien"); });
+        if (trouves.length !== 1 || typeof fn !== "function") return;
+        var noeud = trouves[0];
+        noeud.addEventListener("click", function (e) { fn.call(noeud, e); });
+      });
+      entrees = [];
+    }
+  };
+}
+
 // ===== Gestion d'un événement par son organisateur =====
 function openEventManage(id) {
   const ev = _findCanonicalEvent(id) || allEvents().find(e => e.id === id);
@@ -516,32 +559,34 @@ function openEventManage(id) {
   // supprimer. Aucun geste n'est retiré.
   const demandes = demandesAValider(id);
   const over = _eventIsOver(ev);
+  const liens = _orgLiaisons();
   openModal(`
     <div class="modal-handle"></div>
     <div class="modal-title">Gérer l'activité</div>
     <div class="modal-subtitle">${escapeHtml(ev.title || "")} · ${n} inscrit${n > 1 ? "s" : ""} · <span data-presence-total="${escapeHtml(id)}">${checked} sur place</span></div>
     ${ev._nonPubliee ? `<div role="status" style="margin-top:12px;font-size:13px;color:var(--muted);">Cette activité n'existe encore que sur cet appareil : personne d'autre ne la voit.</div>
-    <button class="btn primary block" style="margin-top:8px;" data-republier="1" onclick="republierActivite('${escapeJsArg(id)}')">Publier maintenant</button>` : ""}
-    <button class="btn primary block ev-gerer-demandes" data-gerer-demandes="${escapeHtml(id)}" ${demandes > 0 ? "" : "hidden"} style="margin-top:12px;" onclick="closeModal();openEventParticipantValidation('${escapeJsArg(id)}')">${demandes > 0 ? texteDemandesAValider(demandes) : ""}</button>
+    <button class="btn primary block" style="margin-top:8px;" data-republier="1"${liens.clic(function () { republierActivite(id); })}>Publier maintenant</button>` : ""}
+    <button class="btn primary block ev-gerer-demandes" data-gerer-demandes="${escapeHtml(id)}" ${demandes > 0 ? "" : "hidden"} style="margin-top:12px;"${liens.clic(function () { closeModal(); openEventParticipantValidation(id); })}>${demandes > 0 ? texteDemandesAValider(demandes) : ""}</button>
     <div class="ev-gerer-groupe" role="group" aria-label="Actions principales">
-      <button class="btn secondary block" onclick="closeModal();openCreateEvent('${escapeJsArg(id)}')">Modifier les informations</button>
-      ${cancelled || over ? "" : `<button class="btn secondary block" onclick="closeModal();openEventInvite('${escapeJsArg(id)}')">${activiteEstPrivee(ev) ? "Invités" : "Inviter des personnes"}</button>`}
-      <button class="btn secondary block" onclick="closeModal();openEventParticipantValidation('${escapeJsArg(id)}')">Participants</button>
+      <button class="btn secondary block"${liens.clic(function () { closeModal(); openCreateEvent(id); })}>Modifier les informations</button>
+      ${cancelled || over ? "" : `<button class="btn secondary block"${liens.clic(function () { closeModal(); openEventInvite(id); })}>${activiteEstPrivee(ev) ? "Invités" : "Inviter des personnes"}</button>`}
+      <button class="btn secondary block"${liens.clic(function () { closeModal(); openEventParticipantValidation(id); })}>Participants</button>
     </div>
     <div class="ev-gerer-groupe ev-gerer-secondaire" role="group" aria-label="Autres actions">
-      <button class="btn ghost block" onclick="closeModal();_messageEventAttendees('${escapeJsArg(id)}')">Prévenir les inscrits</button>
-      ${enAttente ? `<button class="btn ghost block" onclick="closeModal();openEventWaitlist('${escapeJsArg(id)}')">Liste d'attente (${enAttente})</button>` : ""}
-      ${cancelled && ev._annulationNonPrevenue ? `<button class="btn ghost block" onclick="closeModal();_reprevenirAnnulation('${escapeJsArg(id)}')">Prévenir les inscrits de l'annulation</button>` : ""}
-      <button class="btn ghost block" onclick="closeModal();openEventCoOrganizers('${escapeJsArg(id)}')">Coorganisation</button>
+      <button class="btn ghost block"${liens.clic(function () { closeModal(); _messageEventAttendees(id); })}>Prévenir les inscrits</button>
+      ${enAttente ? `<button class="btn ghost block"${liens.clic(function () { closeModal(); openEventWaitlist(id); })}>Liste d'attente (${enAttente})</button>` : ""}
+      ${cancelled && ev._annulationNonPrevenue ? `<button class="btn ghost block"${liens.clic(function () { closeModal(); _reprevenirAnnulation(id); })}>Prévenir les inscrits de l'annulation</button>` : ""}
+      <button class="btn ghost block"${liens.clic(function () { closeModal(); openEventCoOrganizers(id); })}>Coorganisation</button>
     </div>
     <div class="ev-gerer-danger" role="group" aria-labelledby="evGererDangerTitre">
       <div class="ev-gerer-danger-titre" id="evGererDangerTitre">Zone sensible</div>
-      <button class="btn ghost block" onclick="toggleCancelEvent('${escapeJsArg(id)}')">${cancelled ? "Réactiver l'activité" : "Annuler l'activité"}</button>
-      ${seriesCount > 1 ? `<button class="btn ghost block" onclick="cancelEventSeries('${escapeJsArg(id)}')">Annuler toute la série (${seriesCount} dates)</button>` : ""}
-      <button class="btn ghost block ev-gerer-supprimer" onclick="deleteEventConfirm('${escapeJsArg(id)}')">Supprimer définitivement</button>
+      <button class="btn ghost block"${liens.clic(function () { toggleCancelEvent(id); })}>${cancelled ? "Réactiver l'activité" : "Annuler l'activité"}</button>
+      ${seriesCount > 1 ? `<button class="btn ghost block"${liens.clic(function () { cancelEventSeries(id); })}>Annuler toute la série (${seriesCount} dates)</button>` : ""}
+      <button class="btn ghost block ev-gerer-supprimer"${liens.clic(function () { deleteEventConfirm(id); })}>Supprimer définitivement</button>
     </div>
-    <button class="btn ghost block" style="margin-top:12px;" onclick="closeModal()">Fermer</button>
+    <button class="btn ghost block" style="margin-top:12px;"${liens.clic(function () { closeModal(); })}>Fermer</button>
   `);
+  liens.lier(document.getElementById("modalContent"));
   // Le nombre de demandes vient de la base : relu à chaque ouverture, le bouton
   // de tête suit sa réponse (`_signalerDemandesAValider`).
   rafraichirDemandesAValider(id, true);
@@ -580,12 +625,14 @@ async function _lireFileOrganisation(id) {
   return lignes;
 }
 
-function _lignesFileOrganisation(id, wl, reservations) {
+// `liens` : le carnet `_orgLiaisons()` du rendu. L'appelant relie le fragment
+// (`liens.lier(panneau)`) dès qu'il est dans le DOM, à chaque réaffichage.
+function _lignesFileOrganisation(id, wl, reservations, liens) {
   return `
     ${reservations.length ? `<div role="status" style="margin-top:12px">
       <strong>En attente de validation</strong>
       ${reservations.map(uid => `<div data-reservation="${escapeHtml(uid)}">${escapeHtml((userById(uid) || {}).name || "Participant")}</div>`).join("")}
-      <button class="btn ghost block" onclick="openEventParticipantValidation('${escapeJsArg(id)}', null, this)">Valider les participants</button>
+      <button class="btn ghost block"${liens.clic(function () { openEventParticipantValidation(id, null, this); })}>Valider les participants</button>
     </div>` : ""}
     <div style="margin-top:12px;max-height:320px;overflow-y:auto;">
       ${wl.map((u, i) => {
@@ -594,7 +641,7 @@ function _lignesFileOrganisation(id, wl, reservations) {
           <span style="font-size:12px;color:var(--muted);width:18px;">${i + 1}</span>
           <div class="avatar sm" style="background:${avatarBg(p)};">${avatarInner(p)}</div>
           <span style="flex:1;font-size:13px;">${escapeHtml(p.name || "Participant")}</span>
-          <button class="btn small primary" onclick="promoteWaitlisted('${escapeJsArg(id)}','${escapeJsArg(u)}',this)">Réserver la place</button>
+          <button class="btn small primary" data-file-promouvoir="${escapeHtml(u)}"${liens.clic(function () { promoteWaitlisted(id, u, this); })}>Réserver la place</button>
         </div>`;
       }).join("") || '<div style="font-size:13px;color:var(--muted);padding:12px 0;">Personne en liste d’attente.</div>'}
     </div>`;
@@ -603,13 +650,15 @@ function _lignesFileOrganisation(id, wl, reservations) {
 async function openEventWaitlist(id) {
   const ev = _findCanonicalEvent(id);
   if (!ev || !_canManageEvent(ev)) return;
+  const liens = _orgLiaisons();
   openModal(`
     <div class="modal-handle"></div>
     <div class="modal-title">Liste d'attente</div>
     <div class="modal-subtitle">${RSVP_LABELS.waitlist.detailOrganisation}</div>
-    <div data-file-sortie="${escapeHtml(id)}" aria-busy="${!!window._supaReal}">${_lignesFileOrganisation(id, ev.waitlist || [], [])}</div>
-    <button class="btn secondary block" style="margin-top:12px;" onclick="closeModal()">Fermer</button>
+    <div data-file-sortie="${escapeHtml(id)}" aria-busy="${!!window._supaReal}">${_lignesFileOrganisation(id, ev.waitlist || [], [], liens)}</div>
+    <button class="btn secondary block" style="margin-top:12px;"${liens.clic(function () { closeModal(); })}>Fermer</button>
   `);
+  liens.lier(document.getElementById("modalContent"));
   // Comme dans Participants, seuls les accords du serveur distinguent les
   // réservations encore à valider de celles qui sont déjà confirmées.
   if (!window._supaReal) return;
@@ -639,10 +688,14 @@ async function openEventWaitlist(id) {
     saveState();
     _patchEventCardJoin(id);
     _refreshEventDetailIfOpen(id);
-    panneau.innerHTML = _lignesFileOrganisation(id, file, demandes);
+    const liensFile = _orgLiaisons();
+    panneau.innerHTML = _lignesFileOrganisation(id, file, demandes, liensFile);
+    liensFile.lier(panneau);
   } catch (e) {
     if (MY_UID === compte && state === etat && panneau === document.querySelector("#modalBackdrop.active [data-file-sortie]")) {
-      panneau.insertAdjacentHTML("beforeend", `<button class="btn ghost block" onclick="openEventWaitlist('${escapeJsArg(id)}')">Actualiser les statuts</button>`);
+      const liensErreur = _orgLiaisons();
+      panneau.insertAdjacentHTML("beforeend", `<button class="btn ghost block"${liensErreur.clic(function () { openEventWaitlist(id); })}>Actualiser les statuts</button>`);
+      liensErreur.lier(panneau);
     }
   } finally { panneau.setAttribute("aria-busy", "false"); }
 }
@@ -924,6 +977,7 @@ function _messageEventAttendees(id) {
   // Le nombre annoncé est celui des personnes RÉELLEMENT prévenues
   // (`_destinatairesActivite`, la seule liste d'envoi) — pas la longueur de
   // `attendees`, qui comptait l'organisation et oubliait « peut-être » et file.
+  const liens = _orgLiaisons();
   openModal(`
     <div class="modal-handle"></div>
     <div class="modal-title">Prévenir les inscrits</div>
@@ -931,8 +985,9 @@ function _messageEventAttendees(id) {
     <label class="field"><span>Message</span>
       <textarea class="textarea" id="evBroadcast" maxlength="200" placeholder="Ex : on se retrouve finalement devant l'entrée nord !"></textarea>
     </label>
-    <button class="btn primary block" onclick="_sendEventBroadcast('${escapeJsArg(id)}')">Envoyer</button>
+    <button class="btn primary block"${liens.clic(function () { _sendEventBroadcast(id); })}>Envoyer</button>
   `);
+  liens.lier(document.getElementById("modalContent"));
 }
 
 // LOT-19 (audit UX/UI du 2026-11-10, IRL-C63) : « Message envoyé aux inscrits »
