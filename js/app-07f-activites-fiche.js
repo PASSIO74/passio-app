@@ -802,6 +802,8 @@ function shareEventExperience(id) {
   setTimeout(() => {
     try { _peindreSouvenirStudio(); } catch (e) {}
     const ta = document.getElementById("postText") || document.querySelector("#screen-studio textarea");
+    const accroche = document.getElementById("postAccroche");
+    if (accroche) accroche.value = ""; // celle d'une autre publication ne part pas avec ce souvenir
     if (ta) { ta.value = prefill; ta.focus(); ta.dispatchEvent(new Event("input", { bubbles: true })); }
     // ⚠️ AFFECTER `select.value` AVEC UNE VALEUR SANS <option> NE LÈVE PAS :
     // le select passe silencieusement à la chaîne vide. Le `try/catch` qui

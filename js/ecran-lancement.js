@@ -155,7 +155,7 @@
           !lecteur || carte !== carteDuFil() || !window.PassioFirstRun || window.PassioFirstRun.estVisiteur() ||
           !document.documentElement.classList.contains("passio-ui-v2") ||
           document.querySelector("#landing.active, #feedSkeleton")) return;
-      var texte = carte.querySelector(".post-body");
+      var texte = carte.querySelector(".post-body, .post-accroche");
       if (texte && texte.textContent.trim() && !carte.querySelector(".post-media, video, audio") &&
           logo === document.getElementById("logoTopbar") && logo.complete && logo.naturalWidth) lever(true);
     });

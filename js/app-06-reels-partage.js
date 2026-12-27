@@ -6790,7 +6790,9 @@ function _brouillonStudioCompte() {
 }
 function enregistrerBrouillonStudio() {
   const ta = document.getElementById("postText");
-  if (!ta) return false;
+  // Un brouillon attend encore sa réponse (Reprendre / Effacer) : écrire ici
+  // l'écraserait, et « Reprendre » rendrait la saisie neuve à sa place.
+  if (!ta || document.getElementById("studioBrouillon")) return false;
   const text = String(ta.value || "");
   const accroche = String((document.getElementById("postAccroche") || {}).value || "").slice(0, ACCROCHE_MAX);
   try {

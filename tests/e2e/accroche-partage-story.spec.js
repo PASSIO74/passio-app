@@ -125,3 +125,42 @@ test("⑦ un contenu hostile reste du texte, un identifiant forgé ne peint rien
   expect(await page.evaluate(() => window.__xss)).toBeUndefined();
   expect(await page.evaluate(() => _storyOverlaysHtml([{ type: "publication", pid: '"><img src=x>' }], { story: true }))).toBe("");
 });
+
+test("⑧ une mention résolue après coup ne répète pas l'accroche et garde l'aperçu court", async ({ page }) => {
+  await bootOnboarded(page);
+  await semer(page, { text: "\u2063Mon accroche\nMerci @Zoe Martin pour hier. " + "On remet ça bientôt. ".repeat(15) });
+  const corps = page.locator('#feedList .post[data-postid="post_accroche"] .post-body');
+  const avant = (await corps.textContent()).length;
+  await page.evaluate(() => { document.querySelector('#feedList .post[data-postid="post_accroche"] .post-body').firstChild.textContent = "@à repeindre "; PassioMentions.repeindre(); });
+  await expect(corps).toContainText("Merci @Zoe Martin");
+  await expect(corps).not.toContainText("Mon accroche");
+  expect((await corps.textContent()).length).toBe(avant);
+});
+
+test("⑨ l'accroche n'écrase pas un brouillon proposé, et ne part pas avec un souvenir", async ({ page }) => {
+  await bootOnboarded(page);
+  await page.evaluate(() => { window.requireAuthentication = () => true; goTo("studio"); });
+  await page.locator("#postText").fill("Mon ancien texte");
+  await page.evaluate(() => { enregistrerBrouillonStudio(); document.getElementById("postText").value = ""; proposerBrouillonStudio(); });
+  await page.locator("#postAccroche").fill("Titre");
+  expect(await page.evaluate(() => { enregistrerBrouillonStudio(); return lireBrouillonStudio().text; })).toBe("Mon ancien texte");
+  await page.evaluate(() => shareEventExperience(allEvents()[0].id));
+  await expect(page.locator("#postAccroche")).toHaveValue("");
+});
+
+test("⑩ story : le temps ne court pas pendant le chargement ; une panne se dit comme telle", async ({ page }) => {
+  await bootOnboarded(page); await semer(page);
+  await page.evaluate(() => { window._supaReal = false; ajouterPublicationAMaStory("post_accroche"); });
+  await page.evaluate(() => {
+    state.supabasePosts = [];
+    const b = { select: () => b, eq: () => b, maybeSingle: () => new Promise((ok) => { window.__repondre = () => ok({ data: null, error: { message: "Failed to fetch" } }); }) };
+    supa = { from: () => b, channel: () => ({ on() { return this; }, subscribe() { return this; } }), removeChannel() {} };
+    window._lienPartageChercherPost = async () => {};
+    window._supaReal = true;
+  });
+  await lireStory(page);
+  await page.waitForTimeout(1200);
+  expect(await page.evaluate(() => parseFloat(document.getElementById("sp-0").style.width) || 0)).toBe(0);
+  await page.evaluate(() => window.__repondre());
+  await expect(page.locator("#storyOverlays .st-publication")).toHaveText("Impossible de charger la publication");
+});

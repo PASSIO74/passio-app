@@ -1319,7 +1319,10 @@ function storyRepondreQuestion(bouton) {
     if (pub) {
       if (b.disabled) return;
       _storyQuitterLecteurs();
-      openPost(pub);
+      // Un rafraîchissement du fil a pu retirer l'original entre la peinture et le toucher.
+      Promise.resolve(findPostAnywhere(pub) ? null : _lienPartageChercherPost(pub)).then(function () {
+        if (findPostAnywhere(pub)) openPost(pub); else toast("Cette publication n'est plus disponible.");
+      });
     } else if (evt) {
       var ev = (typeof allEvents === "function" ? allEvents() : []).find(function (x) { return x && x.id === evt; });
       if (!ev) { toast("Cette activité n'est plus disponible"); return; }
@@ -2131,7 +2134,7 @@ function _storyOverlaysHtml(overlays, opts) {
     }
     if (o.type === "publication" && dansStory && !publicationRendue && ME_ID_STICKER.test(String(o.pid || ""))) {
       publicationRendue = true; // contenu peint par `_storyPublicationPeindre`, jamais lu dans l'overlay
-      return '<button type="button" class="story-ov story-sticker st-publication" style="' + pos + '" data-pub="' + escapeHtml(o.pid) + '" disabled><span class="st-pub-etat">Chargement…</span></button>';
+      return '<button type="button" class="story-ov story-sticker st-publication" style="' + pos + '" data-pub="' + escapeHtml(o.pid) + '" data-attente="1" disabled><span class="st-pub-etat">Chargement…</span></button>';
     }
     if (o.type === "mention" && ME_ID_STICKER.test(String(o.uid || ""))) {
       // Le nom affiché est celui du COMPTE quand on le connaît : un « @Alice »
@@ -2314,7 +2317,7 @@ function playCurrentStory() {
   // Animate current bar
   const bar = document.getElementById("sp-" + storyItemIdx);
   if (bar) {
-    let ecoule = 0, dernierTour = Date.now(), derniereT = 0, vueEntiere = false;
+    let attentePub = 0, ecoule = 0, dernierTour = Date.now(), derniereT = 0, vueEntiere = false;
     storyTimer = setInterval(() => {
       const maintenant = Date.now(), pas = maintenant - dernierTour;
       dernierTour = maintenant;
@@ -2326,6 +2329,8 @@ function playCurrentStory() {
           || !!document.querySelector("#modalBackdrop.active, #feuilleConfirmation");
       try { _storyMusiqueSuivrePause(_enPause); } catch (_e) {}
       if (_enPause || (storyVideo && storyVideo.paused)) return;
+      // Publication partagée encore en chargement : le temps ne court pas (8 s au plus).
+      if (attentePub < 8000 && document.querySelector("#storyOverlays .st-publication[data-attente]")) { attentePub += pas; return; }
       // Une story VIDÉO dure le temps de sa vidéo (bornée à 60 s), et sa barre
       // suit la LECTURE réelle : ni l'attente des métadonnées ni un temps de mise
       // en mémoire ne comptent (réseau lent), et la fin se lit au retour en

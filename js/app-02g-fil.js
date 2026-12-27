@@ -3401,7 +3401,7 @@ function renderPostHTML(p, fil = false) {
       ${_citee ? "" : _moodTagHTML(p.mood)}
     </div>
 
-    ${accrocheHTML(_texteComplet, corps.replace(/ tabindex="0" data-tabulable="1" data-clavier="1"/, "") + ' style="cursor:pointer;"')}
+    ${accrocheHTML(_texteComplet, (fullText ? corps.replace(/ tabindex="0" data-tabulable="1" data-clavier="1"/, "") : corps) + ' style="cursor:pointer;"')}
     ${_citee || (!fullText && _texteComplet) ? "" : `<div class="post-body" ${corps} style="cursor:pointer;">${corpsPublicationHTML(fullText, p, coupe)}${truncated ? "…" : ""}${truncated ? ` <span class="post-lire-suite" role="button" tabindex="0" ${suite} style="color:var(--accent);font-weight:700;white-space:nowrap;cursor:pointer;">Lire la suite</span>` : ""}</div>`}
     ${_citee}
     <div class="post-media-porte" ${porte} style="cursor:pointer;">${media}</div>

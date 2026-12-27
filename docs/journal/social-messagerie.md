@@ -1525,6 +1525,9 @@ pas republier cette publication en story ». Validé par Benjamin sur maquette, 
   repartages de comptes privés (2026-12-11). Chaque spectateur relit l'original avec ses droits.
 - **Refus de l'auteur** (case du Studio) : `overlays` = `{type:"reglage", story:false}`, à la création seulement
   (l'auteur n'a pas le droit d'UPDATE sur `overlays`). Règle d'affichage, PAS une barrière serveur.
+- `PassioMentions.repeindre` réécrit `.post-body` après coup : tout ce qui peint ce nœud passe par `lireAccroche(…).reste`
+  et `limiteApercuTexte` (l'accroche s'affichait deux fois, trouvé en relecture).
+- Une mention écrite DANS l'accroche prévient la personne mais n'est pas un lien : choix assumé.
 - Un client pas encore à jour voit un fond coloré vide à la place de la carte.
 
 Verrou : `tests/e2e/accroche-partage-story.spec.js`.

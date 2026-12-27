@@ -340,21 +340,25 @@ async function _storyPublicationPeindre(s) {
   if (!carte) return;
   const id = carte.getAttribute("data-pub");
   const lecteur = MY_UID;
-  const indisponible = function () {
+  const indisponible = function (libelle) {
     carte.disabled = true;
-    carte.innerHTML = '<span class="st-pub-etat">Publication indisponible</span>';
+    carte.removeAttribute("data-attente");
+    carte.innerHTML = '<span class="st-pub-etat">' + escapeHtml(libelle || "Publication indisponible") + '</span>';
   };
+  let panne = false;
   // La copie en mémoire ne prouve pas que l'original existe encore : on relit.
   if (window._supaReal && typeof supa !== "undefined" && supa) {
     let r = null;
     try { r = await supa.from("posts").select("id").eq("id", id).maybeSingle(); } catch (e) { r = { error: e }; }
     if (!carte.isConnected || lecteur !== MY_UID) return;
-    if (r && !r.error && !r.data) return indisponible();
+    panne = !r || !!r.error;
+    if (!panne && !r.data) return indisponible();
     if (!findPostAnywhere(id)) await _lienPartageChercherPost(id);
   }
   try { await passioMediaProteges.projeterHeritageCartes(allPostCopies(id)); } catch (e) {}
   if (!carte.isConnected || lecteur !== MY_UID) return;
   const trouve = findPostAnywhere(id);
+  if (!trouve && panne) return indisponible("Impossible de charger la publication");
   if (!trouve || trouve.isReel || trouve.sharedReel || trouve.sharedReelData || citationIndisponible({ sharedReel: id })
       || (partageStoryRefuse(trouve) && trouve.authorId !== s.authorId)) return indisponible();
   const post = passioMediaProteges.contextualiser(trouve, { type: "posts", id: id });
@@ -372,6 +376,7 @@ async function _storyPublicationPeindre(s) {
     + (phrase ? '<span class="' + (t.accroche ? "st-pub-accroche" : "st-pub-texte") + '">' + escapeHtml(masquerInterdits(phrase)) + '</span>' : "")
     + (visible ? '<img class="st-pub-media" ' + passioMediaProteges.attributImage(passioThumb(image, 700)) + '="' + safeUrlAttr(passioThumb(image, 700)) + '" alt="" onerror="this.remove()">' : "")
     + '<span class="st-pub-voir">Voir la publication</span>';
+  carte.removeAttribute("data-attente");
   carte.disabled = false;
 }
 
