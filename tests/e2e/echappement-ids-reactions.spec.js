@@ -75,6 +75,8 @@ test.describe("Discussion sans réactions — identifiant hostile", () => {
       const hote = document.createElement("div");
       hote.innerHTML = _renderCommentsList([{ id: "c_id", authorId: "u_a", text: "Essai" }], "p_normal");
       document.body.appendChild(hote);
+      // Plus d'onclick dans le gabarit (action 09) : la liaison suit le rendu.
+      _lierGestesCommentaires(hote);
       let appele = false;
       const vrai = window.replyToComment;
       window.replyToComment = function (id) { appele = id === "p_normal"; };

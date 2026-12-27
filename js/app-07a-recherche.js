@@ -615,6 +615,7 @@ function openPassionExplorer(pid, retourUserId, libelleConnu) {
   // Les commandes de la fiche sont reliées sous `#modalContent`, et seulement
   // les marques de CE rendu.
   liens.lier(document.getElementById("modalContent"));
+  if (typeof _lierGestesCommentaires === "function") _lierGestesCommentaires(document.getElementById("pexPublications"));
   // LOT-11 (REC-C11) : la fiche s'ouvre EN HAUT — ouverte depuis un résultat, elle
   // héritait du défilement de la fiche précédente (scrollTop 1 226 mesuré).
   try { var _mc = document.getElementById("modalContent"); if (_mc) _mc.scrollTop = 0; } catch (e) {}
@@ -659,7 +660,8 @@ function pexRafraichirPublications(pid) {
   var liens = _rechLiaisons();
   hote.innerHTML = _pexPublicationsHTML(pid, label || pid, liens);
   liens.lier(hote);
-  var compte = document.querySelector("#modalContent .pex-compte");
+  if (typeof _lierGestesCommentaires === "function") _lierGestesCommentaires(hote);
+  var compte =document.querySelector("#modalContent .pex-compte");
   if (compte) compte.textContent = _pexCompteTexte(pid);
   return true;
 }

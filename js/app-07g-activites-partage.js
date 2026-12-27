@@ -1058,6 +1058,7 @@ function _renderEventComments(eventId) {
   var bar = "";
   // Renderer unifié : like / répondre / emoji / GIF / menu ⋯, comme le fil.
   box.innerHTML = bar + _renderCommentsList(sorted, eventId);
+  if (typeof _lierGestesCommentaires === "function") _lierGestesCommentaires(box);
 }
 
 async function addEventComment(eventId) {
