@@ -41,7 +41,7 @@ function openEventFeedback(eventId) {
     + 'placeholder="Un mot sur ce moment ? (optionnel)" style="width:100%;resize:vertical;">'
     + escapeHtml(mine.feedback || "") + '</textarea>'
     + '<button class="btn primary block" style="margin-top:12px;" '
-    + 'onclick="submitEventFeedback(\'' + escapeJsArg(eventId) + '\')">Envoyer mon retour</button>'
+    + 'data-ev-apres="envoyer-avis" data-ev-id="' + escapeHtml(eventId) + '">Envoyer mon retour</button>'
     + (mine.rating ? '<div style="font-size:11px;color:var(--muted);text-align:center;margin-top:8px;">Tu peux modifier ton retour à tout moment.</div>' : ''));
 }
 
@@ -50,8 +50,7 @@ function _evRatingStarsHtml(n) {
   for (var i = 1; i <= 5; i++) {
     out += '<span class="ev-rating-star' + (i <= n ? " on" : "") + '" role="button" tabindex="0"'
       + ' aria-label="' + i + ' étoile' + (i > 1 ? "s" : "") + '"'
-      + ' onclick="setEventRatingDraft(' + i + ')"'
-      + ' onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();setEventRatingDraft(' + i + ');}">'
+      + ' data-ev-apres="etoile" data-ev-note="' + i + '">'
       + (i <= n ? "★" : "☆") + '</span>';
   }
   return out;
@@ -62,6 +61,58 @@ function setEventRatingDraft(n) {
   var box = document.getElementById("evRatingStars");
   if (box) box.innerHTML = _evRatingStarsHtml(n);
 }
+
+// Commandes de ce fichier SANS script dans le balisage (CSP, action 09 de
+// l'audit de sécurité) : notation, avis, copie du lien et saisie du code de
+// pointage, liste de validation des participants. Chaque élément porte une
+// action FIXE (`data-ev-apres`, ou `data-ev-apres-entree` pour la touche Entrée
+// du champ de code) et ses arguments en simple DONNÉE (`data-ev-id`,
+// `data-ev-uid`, `data-ev-note`, `data-ev-demande`), échappés par escapeHtml et
+// relus par getAttribute — jamais interpolés dans du code. Un seul écouteur
+// délégué par type d'événement, posé une fois au chargement avec une fonction
+// nommée (addEventListener la déduplique) : un nouveau rendu ne double jamais
+// une action, et chaque clic lit les données de la ligne cliquée MAINTENANT.
+function _clicActivitesApres(e) {
+  var t = e.target;
+  var el = t && t.closest ? t.closest("[data-ev-apres]") : null;
+  if (!el) return;
+  var action = el.getAttribute("data-ev-apres");
+  var id = el.getAttribute("data-ev-id");
+  var uid = el.getAttribute("data-ev-uid");
+  if (action === "etoile") {
+    var n = parseInt(el.getAttribute("data-ev-note"), 10);
+    if (n >= 1 && n <= 5) setEventRatingDraft(n);
+  } else if (action === "envoyer-avis") { if (id !== null) submitEventFeedback(id); }
+  else if (action === "noter") { if (id !== null) openEventFeedback(id); }
+  else if (action === "copier-lien") { if (id !== null) _copyCheckinLink(id); }
+  else if (action === "valider-code") { if (id !== null) submitCheckinCode(id); }
+  else if (action === "profil") { if (uid !== null) { closeModal(); openUserProfile(uid); } }
+  else if (action === "annuler-retrait") { if (id !== null && uid !== null) annulerRetraitParticipant(id, uid); }
+  else if (action === "valider-participant") { if (id !== null && uid !== null) validerEventParticipant(id, uid, true); }
+  else if (action === "retirer") {
+    if (id !== null && uid !== null) retirerParticipantDiffere(id, uid, el.getAttribute("data-ev-demande") === "1");
+  }
+  else if (action === "fermer") closeModal();
+}
+// Clavier : l'étoile (span role=button, tabindex=0) s'active par Entrée ou
+// Espace — un élément non natif ne reçoit aucun clic synthétique, l'action part
+// donc une seule fois ; le champ de code se valide par Entrée.
+function _toucheActivitesApres(e) {
+  var t = e.target;
+  if (!t || !t.getAttribute) return;
+  if (t.getAttribute("data-ev-apres") === "etoile") {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault();
+    var n = parseInt(t.getAttribute("data-ev-note"), 10);
+    if (n >= 1 && n <= 5) setEventRatingDraft(n);
+  } else if (t.getAttribute("data-ev-apres-entree") === "valider-code") {
+    if (e.key !== "Enter" || e.isComposing) return;
+    var id = t.getAttribute("data-ev-id");
+    if (id !== null) submitCheckinCode(id);
+  }
+}
+document.addEventListener("click", _clicActivitesApres);
+document.addEventListener("keydown", _toucheActivitesApres);
 
 // LOT-19 (audit UX/UI du 2026-11-10, IRL-C63) : « Merci pour ton retour »
 // partait AVANT `supaRateEvent`, jamais attendu — une note refusée (zéro ligne,
@@ -113,12 +164,12 @@ function _eventFeedbackPromptHtml(ev) {
   if (mine) {
     return '<div class="event-feedback-done">'
       + '<span>Ton retour : ' + "★".repeat(mine.rating) + "☆".repeat(5 - mine.rating) + '</span>'
-      + '<button class="btn small ghost" onclick="openEventFeedback(\'' + escapeJsArg(ev.id) + '\')">Modifier</button>'
+      + '<button class="btn small ghost" data-ev-apres="noter" data-ev-id="' + escapeHtml(ev.id) + '">Modifier</button>'
       + '</div>';
   }
   return '<div class="event-feedback-prompt">'
     + '<div style="flex:1;min-width:0;font-size:12px;font-weight:600;">C\'était comment ?</div>'
-    + '<button class="btn small primary" onclick="openEventFeedback(\'' + escapeJsArg(ev.id) + '\')">Noter</button>'
+    + '<button class="btn small primary" data-ev-apres="noter" data-ev-id="' + escapeHtml(ev.id) + '">Noter</button>'
     + '</div>';
 }
 
@@ -526,7 +577,7 @@ function _rendreCheckinQr(ev, code) {
     + 'son arrivée est pointée automatiquement.</div>'
     + '<div class="accueil-passages" id="accueilPassages" hidden></div>'
     + '<button class="btn ghost block" style="margin-top:12px;" '
-    + 'onclick="_copyCheckinLink(\'' + escapeJsArg(eventId) + '\')">Copier le lien de pointage</button>');
+    + 'data-ev-apres="copier-lien" data-ev-id="' + escapeHtml(eventId) + '">Copier le lien de pointage</button>');
   if (code) _suivreAccueilDirect(ev);
 }
 
@@ -670,9 +721,9 @@ function openCheckinCodeEntry(eventId) {
     + 'Saisis le code affiché à l\'accueil de « ' + escapeHtml(ev.title || "") + ' ».</div>'
     + '<input type="text" class="input" id="checkinCodeInput" maxlength="6" autocomplete="off" '
     + 'placeholder="ABC123" style="text-transform:uppercase;letter-spacing:4px;text-align:center;font-size:20px;font-weight:800;" '
-    + 'onkeypress="if(event.key===\'Enter\')submitCheckinCode(\'' + escapeJsArg(eventId) + '\')"/>'
+    + 'data-ev-apres-entree="valider-code" data-ev-id="' + escapeHtml(eventId) + '"/>'
     + '<button class="btn primary block" style="margin-top:12px;" '
-    + 'onclick="submitCheckinCode(\'' + escapeJsArg(eventId) + '\')">Valider</button>');
+    + 'data-ev-apres="valider-code" data-ev-id="' + escapeHtml(eventId) + '">Valider</button>');
   setTimeout(function () {
     var el = document.getElementById("checkinCodeInput");
     if (el) el.focus();
@@ -970,13 +1021,13 @@ async function openEventParticipantValidation(id, focusUid, origine) {
     const statut = differe ? "Retrait dans quelques secondes…" : a.valide ? "Validé·e" : (enAttente ? "Demande en attente" : (a.rsvp === "waitlist" ? "Liste d’attente" : "Intéressé·e"));
     return '<div class="ev-valid-row" data-uid="' + escapeHtml(a.user_id) + '" style="display:flex;align-items:center;gap:10px;padding:12px;border-radius:14px;margin-top:8px;'
       + (a.user_id === focusUid ? 'background:rgba(124,58,237,.08);border:1px solid rgba(124,58,237,.35);' : 'border:1px solid var(--border);') + '">'
-      + '<div style="flex:1;min-width:0;cursor:pointer" onclick="closeModal();openUserProfile(' + "'" + escapeJsArg(a.user_id) + "'" + ')">'
+      + '<div style="flex:1;min-width:0;cursor:pointer" data-ev-apres="profil" data-ev-uid="' + escapeHtml(a.user_id) + '">'
       + '<div style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(u.name || "Participant") + '</div>'
       + '<div style="font-size:12px;color:' + (enAttente ? 'var(--accent,#7c3aed)' : 'var(--muted)') + '">' + statut + '</div></div>'
       + (differe
-        ? '<button class="btn small ghost ev-valid-annuler" data-retrait-annuler="' + escapeHtml(a.user_id) + '" onclick="annulerRetraitParticipant(\'' + escapeJsArg(id) + '\',\'' + escapeJsArg(a.user_id) + '\')">Annuler</button>'
-        : (enAttente ? '<button class="btn small primary" onclick="validerEventParticipant(\'' + escapeJsArg(id) + '\',\'' + escapeJsArg(a.user_id) + '\',true)">Valider</button>' : '')
-          + '<button class="btn small ghost" data-retrait="' + escapeHtml(a.user_id) + '" onclick="retirerParticipantDiffere(\'' + escapeJsArg(id) + '\',\'' + escapeJsArg(a.user_id) + '\',' + (enAttente ? 'true' : 'false') + ')">' + (enAttente ? 'Refuser' : 'Retirer') + '</button>')
+        ? '<button class="btn small ghost ev-valid-annuler" data-retrait-annuler="' + escapeHtml(a.user_id) + '" data-ev-apres="annuler-retrait" data-ev-id="' + escapeHtml(id) + '" data-ev-uid="' + escapeHtml(a.user_id) + '">Annuler</button>'
+        : (enAttente ? '<button class="btn small primary" data-ev-apres="valider-participant" data-ev-id="' + escapeHtml(id) + '" data-ev-uid="' + escapeHtml(a.user_id) + '">Valider</button>' : '')
+          + '<button class="btn small ghost" data-retrait="' + escapeHtml(a.user_id) + '" data-ev-apres="retirer" data-ev-id="' + escapeHtml(id) + '" data-ev-uid="' + escapeHtml(a.user_id) + '" data-ev-demande="' + (enAttente ? '1' : '0') + '">' + (enAttente ? 'Refuser' : 'Retirer') + '</button>')
       + '</div>';
   };
   openModal('<div class="modal-handle"></div><div class="modal-title" data-validation-ev="' + escapeHtml(id) + '">Participants</div>'
@@ -984,7 +1035,7 @@ async function openEventParticipantValidation(id, focusUid, origine) {
     + '<div style="font-size:13px;color:var(--muted);margin-top:4px">Valider ouvre l’adresse, le contact et la discussion. Retirer ferme ces accès.</div>'
     + lignes.map(ligneHtml).join("")
     + (lignes.length ? '' : '<p style="color:var(--muted);margin-top:12px">Aucune demande en cours.</p>')
-    + '<button class="btn secondary block" style="margin-top:14px" onclick="closeModal()">Fermer</button>');
+    + '<button class="btn secondary block" style="margin-top:14px" data-ev-apres="fermer">Fermer</button>');
 }
 async function validerEventParticipant(id, uid, accepter, rouvrir) {
   try {
