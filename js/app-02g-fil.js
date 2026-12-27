@@ -1059,6 +1059,33 @@ function repereExemplesFil(visible) {
 // séparateur logé dans le HTML d'une carte disparaîtrait à la première
 // déshydratation. Même position que les modules du lot UI-2 (`insertAfterNthPost`).
 // ⚠️ Rien d'utilisateur dans ce bloc : textes en dur, aucun échappement à oublier.
+//
+// GESTES DU FIL LIÉS EN JS (action 09 de l'audit de sécurité) : le séparateur,
+// le repli d'exploration et la bulle d'aide ne portent plus d'`onclick`. Le
+// bouton porte `data-fil-geste`, simple CLÉ d'une liste FERMÉE — jamais évaluée.
+// Une clé inconnue ne fait rien. L'écouteur est UNE fonction nommée :
+// `addEventListener` ne la pose pas deux fois sur le même bouton.
+var _GESTES_FIL = {
+  studio: function () { goTo("studio"); },
+  explore: function () { goTo("explore"); },
+  passions: function () { ouvrirGestionPassions(); },
+  reessayer: function (btn) { reessayerFilCommunaute(btn); },
+  inviter: function () { inviterDesAmis("fil"); },
+  compris: function () { fermerHint(true); }
+};
+
+function _clicGesteFil() {
+  var cle = this.getAttribute("data-fil-geste");
+  if (!Object.prototype.hasOwnProperty.call(_GESTES_FIL, cle)) return;
+  _GESTES_FIL[cle](this);
+}
+
+function _lierGestesFil(racine) {
+  if (!racine) return;
+  var btns = racine.querySelectorAll("button[data-fil-geste]");
+  for (var i = 0; i < btns.length; i++) btns[i].addEventListener("click", _clicGesteFil);
+}
+
 function poserSeparateurExemples(list, repere) {
   if (!list) return;
   var ancien = list.querySelector(":scope > .feed-exemples-sep");
@@ -1098,13 +1125,13 @@ function poserSeparateurExemples(list, repere) {
   try { visiteur = !!(window.PassioFirstRun && typeof PassioFirstRun.estVisiteur === "function" && PassioFirstRun.estVisiteur()); } catch (e) {}
   if (visiteur) sep.setAttribute("data-visiteur", "1");
   var gestes = (genre === "seul" && !visiteur
-      ? '<button type="button" class="btn small primary feed-exemples-sep-cta" onclick="goTo(\'studio\')">Publier la première</button>'
+      ? '<button type="button" class="btn small primary feed-exemples-sep-cta" data-fil-geste="studio">Publier la première</button>'
       : "")
     + (genre === "panne"
-      ? '<button type="button" class="btn small primary feed-exemples-sep-cta" onclick="reessayerFilCommunaute(this)">Réessayer</button>'
+      ? '<button type="button" class="btn small primary feed-exemples-sep-cta" data-fil-geste="reessayer">Réessayer</button>'
       : "")
     + (invite
-      ? '<button type="button" class="btn small ghost feed-exemples-sep-invite" onclick="inviterDesAmis(\'fil\')">Inviter quelqu\'un</button>'
+      ? '<button type="button" class="btn small ghost feed-exemples-sep-invite" data-fil-geste="inviter">Inviter quelqu\'un</button>'
       : "");
   sep.innerHTML = '<div class="feed-exemples-sep-titre"><span>Exemples PASSIO</span></div>'
     + '<div class="feed-exemples-sep-texte">'
@@ -1118,6 +1145,7 @@ function poserSeparateurExemples(list, repere) {
         : "Pas encore de publication de ta communauté ici : voici des exemples.")
     + '</div>'
     + (gestes ? '<div class="feed-exemples-sep-actions">' + gestes + '</div>' : "");
+  _lierGestesFil(sep);
   cible.parentNode.insertBefore(sep, cible);
 }
 
@@ -1399,9 +1427,9 @@ function renderFeedExplorationFallback(list, absenceConfirmee) {
     // l'utilisateur devant un écran où plus rien n'annonçait l'ajout — trois taps
     // à deviner. Une cible qui déménage emporte tout ce qui la visait, y compris
     // ce qui ne la nommait pas.
-    +   '<button class="btn ghost" onclick="ouvrirGestionPassions()" style="flex:1 1 auto;">Ajouter une passion</button>'
-    +   '<button class="btn ghost" onclick="goTo(\'explore\')" style="flex:1 1 auto;">Découvrir des personnes</button>'
-    +   '<button class="btn primary" onclick="goTo(\'studio\')" style="flex:1 1 100%;">Publier le premier contenu</button>'
+    +   '<button class="btn ghost" data-fil-geste="passions" style="flex:1 1 auto;">Ajouter une passion</button>'
+    +   '<button class="btn ghost" data-fil-geste="explore" style="flex:1 1 auto;">Découvrir des personnes</button>'
+    +   '<button class="btn primary" data-fil-geste="studio" style="flex:1 1 100%;">Publier le premier contenu</button>'
     + '</div>';
 
   if (aExplorer.length) {
@@ -1419,6 +1447,7 @@ function renderFeedExplorationFallback(list, absenceConfirmee) {
   }
 
   list.innerHTML = html;
+  _lierGestesFil(list.querySelector(".feed-repli-actions"));
   _lierCartesFil(list);
 
   // Le guard no-op de renderFeed compare `_feedDomSig` ET exige que la liste
@@ -1571,7 +1600,8 @@ function montrerHint(id, cible) {
     bulle.setAttribute("data-hint", id);
     // Texte statique venu de HINTS — aucune donnée utilisateur n'entre ici.
     bulle.innerHTML = '<span class="passio-hint-texte">' + escapeHtml(texte) + '</span>'
-      + '<button type="button" class="passio-hint-ok" onclick="fermerHint(true)">Compris</button>';
+      + '<button type="button" class="passio-hint-ok" data-fil-geste="compris">Compris</button>';
+    _lierGestesFil(bulle);
 
     // Ancrage sous la cible, borné à la fenêtre pour ne jamais sortir à droite.
     var largeur = Math.min(300, window.innerWidth - 24);

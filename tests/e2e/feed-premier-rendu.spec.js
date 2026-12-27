@@ -220,7 +220,8 @@ test("§7 repli — une passion sans contenu propose l'exploration, étiquetée 
       bandeau: (l.querySelector(".feed-repli-bandeau") || {}).textContent || "",
       cartes: l.querySelectorAll(".feed-repli-carte").length,
       cartesHorsMoto: Array.from(l.querySelectorAll(".feed-repli-carte .post")).length,
-      handlers: Array.from(l.querySelectorAll(".feed-repli-actions button")).map((b) => b.getAttribute("onclick")),
+      handlers: Array.from(l.querySelectorAll(".feed-repli-actions button")).map((b) => b.getAttribute("data-fil-geste")),
+      inline: Array.from(l.querySelectorAll(".feed-repli-actions button")).filter((b) => b.hasAttribute("onclick")).length,
       videAffiche: (document.querySelector("#feedEmpty") || {}).style.display,
     };
   });
@@ -241,7 +242,10 @@ test("§7 repli — une passion sans contenu propose l'exploration, étiquetée 
   // replié par défaut, y déposer quelqu'un qui vient de taper « ➕ Ajouter une
   // passion » laisse trois taps à deviner. `ouvrirGestionPassions()` ouvre
   // l'écran ET le panneau.
-  expect(r.handlers).toEqual(["ouvrirGestionPassions()", "goTo('explore')", "goTo('studio')"]);
+  // Action 09 (audit de sécurité) : plus d'`onclick` ; la clé `data-fil-geste`
+  // désigne `ouvrirGestionPassions()`, `goTo('explore')`, `goTo('studio')`.
+  expect(r.handlers).toEqual(["passions", "explore", "studio"]);
+  expect(r.inline).toBe(0);
 });
 
 // ⚠️ LE HANDLER NE SUFFIT PAS À PROUVER LA PROMESSE. Le cas ci-dessus lit une
@@ -271,19 +275,25 @@ test("§7 repli — « ➕ Ajouter une passion » LIVRE la porte d'ajout", async
   expect(vu.portePeinte, "la porte d'ajout est à l'écran, pas seulement dans le DOM").toBe(true);
 });
 
-test("§7 repli — les onclick pointent vers des fonctions globales existantes", async ({ page }) => {
+test("§7 repli — les gestes pointent vers des fonctions globales existantes", async ({ page }) => {
   await bootVierge(page);
   await viderPassion(page, "moto");
   await terminerOnboarding(page, "moto");
   const ok = await page.evaluate(() => {
     const btns = Array.from(document.querySelectorAll("#feedList .feed-repli-actions button"));
+    const cibles = { passions: "ouvrirGestionPassions", explore: "goTo", studio: "goTo" };
     return btns.map((b) => {
-      const nom = (b.getAttribute("onclick") || "").split("(")[0];
-      return { nom, existe: typeof window[nom] === "function" };
+      const cle = b.getAttribute("data-fil-geste");
+      const nom = cibles[cle];
+      return {
+        cle,
+        geste: Object.prototype.hasOwnProperty.call(_GESTES_FIL, cle) && typeof _GESTES_FIL[cle] === "function",
+        existe: !!nom && typeof window[nom] === "function",
+      };
     });
   });
   expect(ok.length).toBe(3);
-  ok.forEach((h) => expect(h.existe).toBe(true));
+  ok.forEach((h) => { expect(h.geste, h.cle).toBe(true); expect(h.existe, h.cle).toBe(true); });
 });
 
 // Le guard no-op de renderFeed saute la reconstruction quand la signature du
