@@ -915,7 +915,11 @@ function avisLectureSortiesEchec() {
   if (liste.querySelector("#irlAvisLecture")) return;
   liste.insertAdjacentHTML("afterbegin",
     '<div class="irl-avis-exemples" id="irlAvisLecture" role="status"><p>La liste n\'a pas pu être mise à jour.</p>'
-    + '<button type="button" class="btn ghost" onclick="reessayerLectureSorties()">Réessayer</button></div>');
+    + '<button type="button" class="btn ghost" data-irl-reessayer="1">Réessayer</button></div>');
+  // Sans script dans le balisage (CSP) : l'avis est neuf à chaque pose, on relie
+  // son seul bouton ici — un écouteur par avis, jamais de doublon.
+  liste.querySelector("#irlAvisLecture [data-irl-reessayer]")
+    ?.addEventListener("click", function () { reessayerLectureSorties(); });
 }
 
 function retirerAvisSortiesExemples() {
