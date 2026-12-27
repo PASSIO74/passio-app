@@ -10,6 +10,20 @@ const racine = path.resolve(__dirname, "../..");
 const lire = nom => fs.readFileSync(path.join(racine, nom), "utf8");
 const origine = "https://passio.test";
 const politique = lire("_headers").match(/^ +Content-Security-Policy: (.+)$/m)[1].trim();
+const sourcesScripts = politique.match(/(?:^|; *)script-src ([^;]+);/)[1].split(/\s+/).filter(s => s !== "'unsafe-inline'");
+// Action 09 de l'audit de sécurité : la balise de l'accueil compilé se termine par
+// ce suffixe exact, juste après la dernière empreinte. Ces essais précèdent le
+// changement de scripts/build.js (traité à part, après les essais de #1587) : ils
+// sont ROUGES sur la politique actuelle et verts une fois la politique modifiée.
+const SUFFIXE_ATTRIBUTS = "; script-src-attr 'none';";
+
+// Le vrai artefact : dist/ en passe artefact, sinon un build jetable du test.
+function artefactLocal(infos) {
+  if (process.env.PASSIO_CIBLE === "dist") return path.join(racine, "dist/index.html");
+  const artefact = infos.outputPath("site/index.html");
+  execFileSync(process.execPath, ["scripts/build.js", artefact], { cwd: racine, timeout: 120000 });
+  return artefact;
+}
 
 test.use({ serviceWorkers: "block" });
 test.beforeEach(async ({ context, page }) => {
@@ -64,11 +78,7 @@ test("pilotage : les scripts locaux démarrent, les scripts intégrés sont refu
 
 test("site principal : mesurer localement les scripts et attributs intégrés du build", async ({ page }, infos) => {
   test.setTimeout(150000);
-  const artefact = process.env.PASSIO_CIBLE === "dist"
-    ? path.join(racine, "dist/index.html") : infos.outputPath("site/index.html");
-  if (process.env.PASSIO_CIBLE !== "dist") {
-    execFileSync(process.execPath, ["scripts/build.js", artefact], { cwd: racine, timeout: 120000 });
-  }
+  const artefact = artefactLocal(infos);
   // Interdire les ressources sur cette seule copie. Ne transmettre aucun rapport.
   await page.route(origine + "/", route => route.fulfill({
     contentType: "text/html; charset=utf-8", path: artefact,
@@ -86,7 +96,7 @@ test("site principal : mesurer localement les scripts et attributs intégrés du
   // Comparer les textes que le navigateur a réellement analysés, sans
   // réutiliser la lecture de balises du build. Les 48 scripts restent bloqués
   // ici par la politique HTTP indépendante de cette seule page de mesure.
-  const conforme = await page.evaluate(async (sources) => {
+  const conforme = await page.evaluate(async ([sources, SUFFIXE_ATTRIBUTS]) => {
     const metas = document.querySelectorAll('meta[http-equiv="Content-Security-Policy" i]');
     const scripts = [...document.scripts];
     if (metas.length !== 1 || metas[0].parentNode !== document.head || !scripts.length) return false;
@@ -95,8 +105,8 @@ test("site principal : mesurer localement les scripts et attributs intégrés du
       const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s.textContent));
       return "'sha256-" + btoa(String.fromCharCode(...new Uint8Array(digest))) + "'";
     }));
-    return metas[0].content === "script-src-elem " + [...sources, ...sommes].join(" ") + ";";
-  }, politique.match(/(?:^|; *)script-src ([^;]+);/)[1].split(/\s+/).filter(s => s !== "'unsafe-inline'"));
+    return metas[0].content === "script-src-elem " + [...sources, ...sommes].join(" ") + SUFFIXE_ATTRIBUTS;
+  }, [sourcesScripts, SUFFIXE_ATTRIBUTS]);
   expect(conforme).toBe(true);
 
   // La migration peut réduire ces deux plafonds jusqu'à zéro.
@@ -105,4 +115,63 @@ test("site principal : mesurer localement les scripts et attributs intégrés du
   await expect.poll(() => page.evaluate(() =>
     window.scriptsIntegresBloques
   )).toBe(mesures.scriptsIntegres);
+});
+
+// Preuve fonctionnelle : le vrai artefact, servi SANS en-tête de politique, sur
+// l'origine fictive. Seule la balise de la page s'applique : un attribut
+// d'événement inoffensif est refusé (violation script-src-attr sur le bouton même),
+// un écouteur JS ordinaire fonctionne, et les scripts empreintés s'exécutent.
+test("site principal : la balise refuse les attributs d'événement, les écouteurs JS marchent", async ({ page }, infos) => {
+  test.setTimeout(150000);
+  const artefact = artefactLocal(infos);
+  const dossier = path.dirname(artefact);
+  // Aucune sortie réseau : seule l'origine fictive répond, depuis l'artefact ;
+  // tout le reste est refusé par les routes du contexte (beforeEach).
+  const sorties = [];
+  page.on("requestfinished", r => {
+    if (/^(?:https?|wss?):/i.test(r.url()) && !r.url().startsWith(origine + "/")) sorties.push(r.url());
+  });
+  await page.route(origine + "/**", route => {
+    const chemin = decodeURIComponent(new URL(route.request().url()).pathname);
+    if (chemin === "/") return route.fulfill({ contentType: "text/html; charset=utf-8", path: artefact });
+    const fichier = path.resolve(dossier, "." + chemin);
+    if (fichier.startsWith(dossier + path.sep) && fs.existsSync(fichier) && fs.statSync(fichier).isFile()) {
+      return route.fulfill({ path: fichier });
+    }
+    return route.abort();
+  });
+  const reponse = await page.goto(origine + "/");
+  // Pas de faux positif dû à un en-tête de test restrictif : aucun n'est envoyé,
+  // la balise est l'unique politique, et ses scripts empreintés ont tourné.
+  expect(reponse.headers()["content-security-policy"]).toBeUndefined();
+  expect(reponse.headers()["content-security-policy-report-only"]).toBeUndefined();
+  const meta = await page.evaluate(() => [...document.querySelectorAll('meta[http-equiv="Content-Security-Policy" i]')].map(m => m.content));
+  expect(meta).toHaveLength(1);
+  expect(meta[0].startsWith("script-src-elem " + sourcesScripts.join(" ") + " 'sha256-")).toBe(true);
+  expect(meta[0].endsWith("'" + SUFFIXE_ATTRIBUTS)).toBe(true);
+  expect(await page.evaluate(() => typeof window.__gateReady)).toBe("object");
+
+  await page.evaluate(() => {
+    window.attributExecute = false;
+    window.ecouteurExecute = false;
+    window.violationsBouton = [];
+    const bouton = document.createElement("button");
+    bouton.type = "button";
+    bouton.id = "temoinAttributCSP";
+    bouton.setAttribute("onclick", "window.attributExecute = true");
+    bouton.addEventListener("click", () => { window.ecouteurExecute = true; });
+    // La violation d'un attribut d'événement vise l'élément lui-même : une
+    // violation venue d'ailleurs (rendu de l'app, réseau) n'est pas comptée.
+    bouton.addEventListener("securitypolicyviolation", e => {
+      window.violationsBouton.push({ directive: e.effectiveDirective, bloque: e.blockedURI, disposition: e.disposition });
+    });
+    document.body.append(bouton);
+    bouton.click();
+  });
+  await expect.poll(() => page.evaluate(() => window.violationsBouton)).toContainEqual(
+    { directive: "script-src-attr", bloque: "inline", disposition: "enforce" });
+  expect(await page.evaluate(() => window.controlesCSP)).toContain("script-src-attr");
+  expect(await page.evaluate(() => window.ecouteurExecute)).toBe(true);
+  expect(await page.evaluate(() => window.attributExecute)).toBe(false);
+  expect(sorties).toEqual([]);
 });
