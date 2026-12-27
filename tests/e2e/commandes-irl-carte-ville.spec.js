@@ -77,7 +77,7 @@ test.describe("Rencontrer — commandes sans script dans le HTML", () => {
 
     // « Utiliser ma position » au clavier (bouton natif, tabulable). On laisse
     // d'abord passer le focus différé (100 ms) que le sélecteur pose sur le champ.
-    await pause(250);
+    await expect(page.locator("#irlCitySearchInput")).toBeFocused();
     await page.locator(".irl-ville-pos").focus();
     await page.keyboard.press("Enter");
     expect(await appels(page, "useMyPositionForIrl")).toEqual([[]]);
@@ -127,6 +127,10 @@ test.describe("Rencontrer — commandes sans script dans le HTML", () => {
     ]);
     await page.locator('[data-v4a3-onglet="carte"]').click();
     await page.waitForFunction(() => typeof irlMap !== "undefined" && !!irlMap, null, { timeout: 30000 });
+    // Sur le petit écran, la bulle d’adresse peut dépasser la carte repliée.
+    // Agrandir par le bouton de la carte pour viser la suggestion au pointeur.
+    await page.locator("#irlMapExpandBtn").click();
+    await expect(page.locator("#irlMapWrap")).toHaveClass(/\bfullscreen\b/);
     await page.evaluate(() => selectIrlCity("annecy", "Annecy"));
     await page.waitForFunction(() => document.querySelectorAll("#irlMap .passio-marker").length > 1, null, { timeout: 15000 });
     await pause(400);
@@ -192,5 +196,53 @@ test.describe("Rencontrer — commandes sans script dans le HTML", () => {
     await page.locator("#irlAddressInput").fill("place fictive");
     await cliquer('.maplibregl-popup [data-irl-carte-cmd="chercher"]');
     await expect.poll(async () => (await appels(page, "geocodeIrlAddress")).length).toBe(2);
+  });
+
+  test("③ ville récente : Espace garde sa cible pendant le focus différé", async ({ page }) => {
+    await page.clock.install();
+    await boot(page);
+    await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 1000)));
+    await page.evaluate(() => {
+      _memoriserIrlVille("Nantes", 47.22, -1.55);
+      openIrlCitySelector();
+    });
+
+    // Du titre vers la recherche, la position puis la première ville récente.
+    const nantes = page.locator("#irlCityRecents button", { hasText: /^Nantes$/ });
+    for (let i = 0; i < 3; i++) await page.keyboard.press("Tab");
+    await expect(nantes).toBeFocused();
+    await page.keyboard.down("Space");
+    await page.clock.runFor(100);
+    const focusConserve = await nantes.evaluate((b) => document.activeElement === b);
+    await page.keyboard.up("Space");
+    expect(focusConserve).toBe(true);
+    expect(await appels(page, "selectIrlGeoCity")).toEqual([["Nantes", 47.22, -1.55]]);
+    expect(await modaleOuverte(page)).toBe(false);
+  });
+
+  test("④ ville : aucun focus tardif sur un sélecteur fermé ou remplacé", async ({ page }) => {
+    await page.clock.install();
+    await boot(page);
+    await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 1000)));
+    const ouvrir = () => page.evaluate(() => {
+      openIrlCitySelector();
+      // Compter aussi les tentatives sur un champ retiré du document.
+      const champ = document.getElementById("irlCitySearchInput");
+      const focus = champ.focus.bind(champ);
+      window.__focusAncien = 0;
+      champ.focus = (...args) => { window.__focusAncien++; return focus(...args); };
+    });
+
+    await ouvrir();
+    await page.evaluate(() => openIrlCitySelector());
+    await page.clock.runFor(100);
+    expect(await page.evaluate(() => window.__focusAncien)).toBe(0);
+    await expect(page.locator("#irlCitySearchInput")).toBeFocused();
+
+    await ouvrir();
+    await page.keyboard.press("Escape");
+    expect(await modaleOuverte(page)).toBe(false);
+    await page.clock.runFor(100);
+    expect(await page.evaluate(() => window.__focusAncien)).toBe(0);
   });
 });

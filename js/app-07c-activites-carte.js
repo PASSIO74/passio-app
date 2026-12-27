@@ -918,7 +918,14 @@ function openIrlCitySelector() {
       .sort((a, b) => (parseInt(a.style.order || "0", 10) - parseInt(b.style.order || "0", 10)));
     if (visibles[0]) visibles[0].click();
   });
-  setTimeout(() => searchInput.focus(), 100);
+  // Espace active un bouton au relâchement. Garder la cible choisie pendant
+  // l’ouverture, même si les 100 ms expirent alors que la touche est enfoncée.
+  const focusOuverture = document.activeElement;
+  setTimeout(() => {
+    if (document.activeElement !== focusOuverture) return;
+    if (document.querySelector("#modalBackdrop.active #modalContent #irlCitySearchInput") !== searchInput) return;
+    searchInput.focus();
+  }, 100);
 }
 
 // Sélection d'une commune trouvée par géocodage (hors dictionnaire local).
