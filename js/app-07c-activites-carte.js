@@ -753,6 +753,38 @@ function choisirIrlVilleRecente(i) {
   if (v) selectIrlGeoCity(v.name, v.lat, v.lng);
 }
 
+// Commandes du sélecteur de ville, SANS gestionnaire dans le HTML (action 09 de
+// l'audit de sécurité, 2026-12-27). Les boutons ne portent que des DONNÉES
+// inertes (`data-irl-ville-cmd` + identifiant, nom, coordonnées), lues ici par
+// `getAttribute` : un nom ponctué (« L'Haÿ-les-Roses ») ne traverse plus aucun
+// parse JS. La commande est une valeur d'une liste FERMÉE, jamais du code.
+function _irlCommandeVille(e) {
+  const racine = e.currentTarget;
+  const b = e.target && e.target.closest ? e.target.closest("[data-irl-ville-cmd]") : null;
+  if (!b || !racine || !racine.contains(b)) return;
+  const nom = b.getAttribute("data-irl-nom") || "";
+  switch (b.getAttribute("data-irl-ville-cmd")) {
+    case "position": useMyPositionForIrl(); break;
+    case "recente": choisirIrlVilleRecente(parseInt(b.getAttribute("data-irl-recente"), 10)); break;
+    case "ville": selectIrlCity(b.getAttribute("data-irl-ville-id") || "", nom); break;
+    case "commune": selectIrlGeoCity(nom, Number(b.getAttribute("data-irl-lat")), Number(b.getAttribute("data-irl-lng"))); break;
+    case "fermer": closeModal(); break;
+  }
+}
+// `openModal` remplace tout le contenu de `#modalContent` : les racines reliées
+// ici sont NEUVES à chaque ouverture, un écouteur par racine, jamais de doublon.
+// La grille porte UN écouteur délégué, qui sert aussi les communes géocodées
+// injectées plus tard dans `#irlCityRemote` (et le `.click()` d'Entrée).
+function _irlRelierSelecteurVille() {
+  const contenu = document.getElementById("modalContent");
+  if (!contenu) return;
+  contenu.querySelectorAll('.irl-ville-pos, #irlCityRecents, #irlCitiesGrid, [data-irl-ville-cmd="fermer"]').forEach(r => {
+    if (r._irlVilleRelie) return;
+    r._irlVilleRelie = true;
+    r.addEventListener("click", _irlCommandeVille);
+  });
+}
+
 // Sélecteur de ville pour IRL
 function openIrlCitySelector() {
   const citiesList = _irlCityList();
@@ -764,7 +796,7 @@ function openIrlCitySelector() {
     <div class="modal-handle"></div>
     <div class="modal-title">Changer de lieu</div>
     <input type="search" class="input irl-ville-recherche" id="irlCitySearchInput" placeholder="Rechercher une ville ou une commune" autocomplete="off" enterkeyhint="search" aria-label="Rechercher une ville" />
-    <button type="button" class="irl-ville-pos${coche(!irlSelectedCity)}" onclick="useMyPositionForIrl()">
+    <button type="button" class="irl-ville-pos${coche(!irlSelectedCity)}" data-irl-ville-cmd="position">
       ${pin}<span><b>Utiliser ma position</b><small>${irlSelectedCity ? "Autour de moi" : "Lieu actuel"}</small></span>
     </button>
   `;
@@ -772,7 +804,7 @@ function openIrlCitySelector() {
   const recentes = irlVillesRecentes();
   if (recentes.length) {
     html += `<div id="irlCityRecents"><div class="irl-ville-titre">Récentes</div><div class="irl-ville-chips">`
-      + recentes.map((v, i) => `<button type="button" class="pill irl-ville-chip${coche(_normIrlCityName(v.name) === courante)}" onclick="choisirIrlVilleRecente(${i})">${escapeHtml(v.name)}</button>`).join("")
+      + recentes.map((v, i) => `<button type="button" class="pill irl-ville-chip${coche(_normIrlCityName(v.name) === courante)}" data-irl-ville-cmd="recente" data-irl-recente="${i}">${escapeHtml(v.name)}</button>`).join("")
       + `</div></div>`;
   }
 
@@ -781,16 +813,17 @@ function openIrlCitySelector() {
   citiesList.forEach(city => {
     const norm = _normIrlCityName(city.name);
     const pop = IRL_VILLES_POPULAIRES.indexOf(city.id) > -1;
-    html += `<button type="button" class="pill irl-ville-btn${coche(norm === courante)}" data-localcity="1" data-norm="${escapeHtml(norm)}"${pop ? ' data-pop="1"' : ' style="display:none"'} onclick="selectIrlCity('${escapeJsArg(city.id)}', '${escapeJsArg(city.name)}')">${escapeHtml(city.name)}</button>`;
+    html += `<button type="button" class="pill irl-ville-btn${coche(norm === courante)}" data-localcity="1" data-norm="${escapeHtml(norm)}"${pop ? ' data-pop="1"' : ' style="display:none"'} data-irl-ville-cmd="ville" data-irl-ville-id="${escapeHtml(city.id)}" data-irl-nom="${escapeHtml(city.name)}">${escapeHtml(city.name)}</button>`;
   });
   html += `
       <div id="irlCityRemote" style="display:contents;"></div>
     </div>
     <div id="irlCityEmpty" class="irl-ville-vide" style="display:none;"></div>
-    <button class="btn secondary block" style="margin-top:12px;" onclick="closeModal()">Fermer</button>
+    <button class="btn secondary block" style="margin-top:12px;" data-irl-ville-cmd="fermer">Fermer</button>
   `;
 
   openModal(html);
+  _irlRelierSelecteurVille();
 
   // Filtre en temps réel sur le dictionnaire local (instantané), COMPLÉTÉ par une
   // recherche géocodée : le dictionnaire ne contient que ~200 villes, une commune
@@ -868,7 +901,7 @@ function openIrlCitySelector() {
       montrerVide("");
       box.innerHTML = '<div class="irl-ville-titre" style="grid-column:1/-1;order:2;">Autres communes</div>'
         + cities.map(c => `<button type="button" class="pill irl-ville-btn" style="order:2;"
-            onclick="selectIrlGeoCity('${escapeJsArg(c.city)}', ${Number(c.lat)}, ${Number(c.lng)})">${escapeHtml(c.city)}</button>`).join("");
+            data-irl-ville-cmd="commune" data-irl-nom="${escapeHtml(c.city)}" data-irl-lat="${Number(c.lat)}" data-irl-lng="${Number(c.lng)}">${escapeHtml(c.city)}</button>`).join("");
     }, 320);
   });
 
@@ -885,7 +918,14 @@ function openIrlCitySelector() {
       .sort((a, b) => (parseInt(a.style.order || "0", 10) - parseInt(b.style.order || "0", 10)));
     if (visibles[0]) visibles[0].click();
   });
-  setTimeout(() => searchInput.focus(), 100);
+  // Espace active un bouton au relâchement. Garder la cible choisie pendant
+  // l’ouverture, même si les 100 ms expirent alors que la touche est enfoncée.
+  const focusOuverture = document.activeElement;
+  setTimeout(() => {
+    if (document.activeElement !== focusOuverture) return;
+    if (document.querySelector("#modalBackdrop.active #modalContent #irlCitySearchInput") !== searchInput) return;
+    searchInput.focus();
+  }, 100);
 }
 
 // Sélection d'une commune trouvée par géocodage (hors dictionnaire local).
@@ -943,6 +983,53 @@ function clearIrlCitySelection() {
   renderIRL();
 }
 
+// Commandes des bulles de la carte, SANS gestionnaire dans le HTML (action 09
+// de l'audit de sécurité, 2026-12-27). MapLibre pose chaque bulle dans le
+// conteneur de la carte (`#irlMap`), la retire à la fermeture, la réinsère à
+// l'ouverture, et `updateIrlMapMarkers` reconstruit marqueurs et bulles quand
+// la signature change : un écouteur posé sur un nœud de bulle serait perdu ou
+// doublé. Les écouteurs sont donc DÉLÉGUÉS, posés UNE fois sur le conteneur,
+// qui survit à toutes ces recréations. Les éléments ne portent que des données
+// inertes (`data-irl-carte-cmd` d'une liste fermée, identifiant, nom, coordonnées).
+function _irlCommandeCarte(e) {
+  const racine = e.currentTarget;
+  const b = e.target && e.target.closest ? e.target.closest("[data-irl-carte-cmd]") : null;
+  if (!b || !racine || !racine.contains(b)) return;
+  switch (b.getAttribute("data-irl-carte-cmd")) {
+    case "ma-position": resetToUserLocation(); break;
+    case "chercher": geocodeIrlAddress(); break;
+    case "adresse":
+      selectIrlAddressSuggestion(b.getAttribute("data-irl-nom") || "",
+        Number(b.getAttribute("data-irl-lat")), Number(b.getAttribute("data-irl-lng")));
+      break;
+    // Marqueur SEUL (« Voir l'activité ») ou ligne d'un marqueur GROUPÉ : même
+    // fiche, `data-irl-marqueur` ne sert qu'à les distinguer.
+    case "activite": openEventDetails(b.getAttribute("data-irl-event") || ""); break;
+  }
+}
+function _irlRelierCarte(conteneur) {
+  if (!conteneur || conteneur._irlCarteRelie) return;
+  conteneur._irlCarteRelie = true;
+  conteneur.addEventListener("click", _irlCommandeCarte);
+  const champAdresse = (e) => (e.target && e.target.id === "irlAddressInput" && conteneur.contains(e.target)) ? e.target : null;
+  conteneur.addEventListener("input", (e) => {
+    const champ = champAdresse(e);
+    if (champ) searchIrlAddressSuggestions(champ.value);
+  });
+  conteneur.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || !champAdresse(e)) return;
+    e.preventDefault();
+    geocodeIrlAddress();
+  });
+  // Survol d'une suggestion : même effet que les anciens onmouseover/onmouseout.
+  const suggestion = (e) => {
+    const s = e.target && e.target.closest ? e.target.closest('[data-irl-carte-cmd="adresse"]') : null;
+    return s && conteneur.contains(s) ? s : null;
+  };
+  conteneur.addEventListener("mouseover", (e) => { const s = suggestion(e); if (s) s.style.background = "#f5f5f5"; });
+  conteneur.addEventListener("mouseout", (e) => { const s = suggestion(e); if (s) s.style.background = "transparent"; });
+}
+
 let irlMap = null;
 let irlMarkersLayer = null;
 let irlMapInitialized = false;
@@ -997,6 +1084,7 @@ function initIrlMap() {
     maxZoom: 19,
   }).addTo(irlMap);
   irlMarkersLayer = L.layerGroup().addTo(irlMap);
+  _irlRelierCarte(el);
   // LOT-36 (audit UX/UI du 2026-11-10, IRL-C15) : tuiles refusées (réseau
   // faible, service du fond de carte indisponible) → un fond gris uni, sans un
   // mot. La carte le dit, et renvoie à la liste ; le message part dès qu'une
@@ -1057,15 +1145,18 @@ async function searchIrlAddressSuggestions(query) {
     const results = await passioGeoSuggest(query, 8);
     if (!results.length) { suggestionsDiv.style.display = "none"; return; }
 
-    // ⚠️ Les libellés viennent d'un service TIERS : ils doivent être échappés
-    // pour le HTML (escapeHtml) ET pour l'argument JS de l'onclick (escapeJsArg).
-    // Sans ça, un lieu contenant une apostrophe (« Saint-Michel-l'Observatoire »)
-    // cassait le bouton, et une donnée hostile pouvait injecter du markup.
+    // ⚠️ Les libellés viennent d'un service TIERS : ils sont échappés pour le
+    // HTML (escapeHtml), y compris dans les attributs de DONNÉES que lit
+    // l'écouteur délégué de la carte (`_irlCommandeCarte`) — plus d'onclick
+    // (action 09, 2026-12-27). Un lieu ponctué (« Saint-Michel-l'Observatoire »)
+    // revient intact par `getAttribute`, et une donnée hostile reste du texte.
+    // `role` + `tabindex` : la suggestion reste tabulable, et le délégué clavier
+    // d'app-08 l'active à Entrée/Espace (DEV-02), comme quand elle portait onclick.
     suggestionsDiv.innerHTML = results.map(r => {
       const name = r.name || r.label || "";
       const sub = [r.postcode, r.city, r.context].filter(Boolean).join(" · ");
       return `
-        <div onclick="selectIrlAddressSuggestion('${escapeJsArg(name)}', ${Number(r.lat)}, ${Number(r.lng)})" style="padding:8px 10px;border-bottom:1px solid #eee;cursor:pointer;font-size:12px;transition:background 0.2s;" onmouseover="this.style.background='#f5f5f5'" onmouseout="this.style.background='transparent';">
+        <div role="button" tabindex="0" data-irl-carte-cmd="adresse" data-irl-nom="${escapeHtml(name)}" data-irl-lat="${Number(r.lat)}" data-irl-lng="${Number(r.lng)}" style="padding:8px 10px;border-bottom:1px solid #eee;cursor:pointer;font-size:12px;transition:background 0.2s;">
           <div style="font-weight:500;color:#333;">${escapeHtml(name)}</div>
           <div style="font-size:11px;color:#888;">${escapeHtml(sub.slice(0, 60))}</div>
         </div>`;
@@ -1190,22 +1281,23 @@ function updateIrlMapMarkers() {
     userMarker.bindPopup(`
       <div style="min-width:240px;padding:10px;">
         <div style="font-weight:600;text-align:center;margin-bottom:8px;font-size:13px;line-height:1.4;">${escapeHtml(locLabel)}</div>
-        <button onclick="resetToUserLocation()" style="width:100%;padding:4px 8px;border:none;background:transparent;color:#7c3aed;font-size:11px;text-decoration:underline;cursor:pointer;margin-bottom:12px;">
+        <button data-irl-carte-cmd="ma-position" style="width:100%;padding:4px 8px;border:none;background:transparent;color:#7c3aed;font-size:11px;text-decoration:underline;cursor:pointer;margin-bottom:12px;">
           ← Ma position actuelle
         </button>
         <div style="margin-bottom:10px;">
-          <input type="text" id="irlAddressInput" placeholder="Chercher une adresse..." oninput="searchIrlAddressSuggestions(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();geocodeIrlAddress();}" style="width:100%;padding:8px;border-radius:6px;border:1px solid #ddd;font-size:16px;box-sizing:border-box;"/>
+          <input type="text" id="irlAddressInput" placeholder="Chercher une adresse..." style="width:100%;padding:8px;border-radius:6px;border:1px solid #ddd;font-size:16px;box-sizing:border-box;"/>
           <div id="irlAddressSuggestions" style="margin-top:6px;max-height:200px;overflow-y:auto;border:1px solid #eee;border-radius:6px;background:#fff;display:none;"></div>
         </div>
-        <button onclick="geocodeIrlAddress()" style="width:100%;padding:8px;border-radius:6px;border:none;background:#7c3aed;color:#fff;font-size:12px;font-weight:600;cursor:pointer;">
+        <button data-irl-carte-cmd="chercher" style="width:100%;padding:8px;border-radius:6px;border:none;background:#7c3aed;color:#fff;font-size:12px;font-weight:600;cursor:pointer;">
           Chercher
         </button>
       </div>
     `);
-    // ⚠️ Écouteurs EN LIGNE ci-dessus, plus dans un setTimeout (2026-11-27) : la
-    // bulle n'entre dans le document qu'à son ouverture, le champ était
-    // introuvable 100 ms après la construction des marqueurs — ni suggestions ni
-    // Entrée, seul le bouton « Chercher » répondait.
+    // ⚠️ Écouteurs DÉLÉGUÉS sur le conteneur de la carte (`_irlRelierCarte`),
+    // plus dans un setTimeout (2026-11-27) ni dans le HTML (action 09,
+    // 2026-12-27) : la bulle n'entre dans le document qu'à son ouverture, et
+    // MapLibre la retire/réinsère à chaque fois — le champ était introuvable
+    // 100 ms après la construction des marqueurs, ni suggestions ni Entrée.
   }
 
   // Même filtrage que la liste (helper partagé) → carte et liste cohérentes.
@@ -1249,7 +1341,7 @@ function updateIrlMapMarkers() {
         <div class="irl-popup-liste">${evs.map((ev, i) => {
           const dd = fmtEventDate(ev.date);
           const pp = passionById(ev.passion) || { emoji: "📍", label: "" };
-          return `<button type="button" class="irl-popup-ligne" onclick="openEventDetails('${escapeJsArg(ev.id)}')">
+          return `<button type="button" class="irl-popup-ligne" data-irl-carte-cmd="activite" data-irl-marqueur="groupe" data-irl-event="${escapeHtml(ev.id)}">
             <span class="irl-popup-ligne-titre">${escapeHtml(ev.title || "Activité")}</span>
             <span class="irl-popup-ligne-meta">${_exG[i] ? "Exemple · " : ""}${escapeHtml(pp.label || "")} · ${dd.day} ${dd.month} à ${_eventTimeLabel(ev)}</span>
           </button>`;
@@ -1290,7 +1382,7 @@ function updateIrlMapMarkers() {
       ${_exPop ? '<div class="irl-popup-exemple">Activité d\'exemple · pas d\'inscription</div>' : ""}
       <div class="irl-popup-title">${escapeHtml(ev.title || "Activité")}</div>
       <div class="irl-popup-meta">${escapeHtml(passion.emoji || "")} ${escapeHtml(passion.label || "")} · ${escapeHtml(ev.city || "")} · ${d.day} ${d.month} à ${_eventTimeLabel(ev)}${dk != null && dk < 20000 ? " · " + _fmtDistance(dk) : ""}</div>
-      <button class="irl-popup-btn" onclick="openEventDetails('${escapeJsArg(ev.id)}')">Voir l'activité</button>
+      <button class="irl-popup-btn" data-irl-carte-cmd="activite" data-irl-marqueur="seul" data-irl-event="${escapeHtml(ev.id)}">Voir l'activité</button>
     `);
     points.push([lat, lng]);
   });
