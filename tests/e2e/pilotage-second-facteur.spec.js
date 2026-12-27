@@ -243,3 +243,50 @@ test("« Second facteur requis » sans facteur inscrit : les Réglages restent o
   await page.click('[data-tab="reglages"]');
   await expect(page.locator("#secondFacteur")).toContainText("Aucun second facteur");
 });
+
+test("connexion revenue pendant la première lecture : la saisie du code est conservée, la validation relit pilotage et commercial", async ({ page }) => {
+  const etat = { facteurs: [FACTEUR], verifications: [], bonCode: "654321" };
+  const appels = [], commerciaux = [];
+  await poserSession(page, [FACTEUR]);
+  await routerAuth(page, etat);
+  const refus = { status: 403, body: { error: "Second facteur requis." } };
+  // La première lecture reste en attente jusqu'à ce que le test la libère.
+  let signalerPremier, liberer;
+  const premierRecu = new Promise((r) => { signalerPremier = r; });
+  const retenue = new Promise((r) => { liberer = r; });
+  await page.route("**/functions/v1/pilotage", async (route) => {
+    const jeton = (route.request().headers()["authorization"] || "").replace(/^Bearer /, "");
+    let aal = null;
+    try { aal = JSON.parse(Buffer.from(jeton.split(".")[1], "base64url").toString()).aal; } catch (_e) { /* jeton illisible */ }
+    appels.push(aal);
+    if (appels.length === 1) { signalerPremier(); await retenue; }
+    const r = aal === "aal2" ? { status: 200, body: { aFaire: [] } } : refus;
+    await route.fulfill({ status: r.status, contentType: "application/json", body: JSON.stringify(r.body) });
+  });
+  await page.route("**/functions/v1/commercial", (route) => {
+    const verifie = route.request().headers().authorization === "Bearer " + jwt("aal2");
+    commerciaux.push(verifie ? "aal2" : "aal1");
+    return route.fulfill(verifie ? { json: {} } : { status: refus.status, json: refus.body });
+  });
+  await page.goto("/pilotage/#commercial");
+  await premierRecu;
+  // La connexion revient pendant que la première lecture attend : une relecture est demandée.
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  liberer();
+  await expect(page.locator("#ecranSecondFacteur")).toBeVisible();
+  await page.fill("#sfCode", etat.bonCode);
+  // Le formulaire attend : aucune relecture, la saisie reste, les données restent masquées.
+  await expect(page.locator("#sfCode")).toHaveValue(etat.bonCode);
+  await expect(page.locator("#app")).toBeHidden();
+  expect(appels).toEqual(["aal1"]);
+  await page.click("#sfValider");
+  await expect(page.locator("#app")).toBeVisible();
+  await expect(page.locator("#ecranSecondFacteur")).toBeHidden();
+  await expect(page.locator("#commercial")).toBeVisible();
+  await expect(page.locator("#comEtat")).toContainText("Mis à jour");
+  expect(etat.verifications.at(-1)).toEqual({ facteur: FACTEUR.id, code: "654321", defi: "defi-" + FACTEUR.id });
+  await expect.poll(() => appels.length).toBeGreaterThan(1);
+  expect(appels.filter((a) => a === "aal1"), "aucune relecture avant la validation du code").toHaveLength(1);
+  expect(appels.slice(1).every((a) => a === "aal2")).toBe(true);
+  expect(commerciaux).toContain("aal2");
+});
