@@ -5955,6 +5955,8 @@ function onStudioPassionChange() {
     if (pr && pr.id !== state.user.currentProfileId && typeof switchToProfile === "function") {
       switchToProfile(pr.id);
     }
+    // Le brouillon suit la destination, même choisie après la dernière frappe.
+    enregistrerBrouillonStudio();
   } catch (e) {
     if (typeof diagLog === "function") diagLog("studio_passion_change " + (e && e.message));
   }
@@ -6271,6 +6273,8 @@ $("#photoInput").addEventListener("change", async (e) => {
 // avant (« Créer → Audio ») ne restait plus en mémoire pour refuser un texte.
 function ouvrirStudioPublication() {
   if (studioType !== "bobine") studioType = photoDataUrl ? "photo" : videoDataUrl ? "video" : audioDataUrl ? "audio" : "text";
+  // Rien en cours : une destination hors profil abandonnée ne vaut plus.
+  if (!photoDataUrl && !videoDataUrl && !audioDataUrl && !String($("#postText").value || "").trim()) definirPassionStudioHorsProfil(null);
   goTo("studio");
   return true;
 }
@@ -6935,7 +6939,11 @@ function reprendreBrouillonStudio() {
   if (champAccroche) champAccroche.value = String(d.accroche || "").slice(0, ACCROCHE_MAX);
   const sel = document.getElementById("postPassion");
   if (sel && d.passion) {
-    if ([].slice.call(sel.options).some(function (o) { return o.value === d.passion; })) sel.value = d.passion;
+    if ([].slice.call(sel.options).some(function (o) { return o.value === d.passion; })) {
+      // Sans cet oubli, un aller-retour d'écran ramènerait la destination hors profil d'avant.
+      if (passionStudioHorsProfil() !== d.passion) definirPassionStudioHorsProfil(null);
+      sel.value = d.passion;
+    }
     else if (estPassionCanonique(d.passion)) { definirPassionStudioHorsProfil(d.passion); renderStudio(); }
   }
   const b = document.getElementById("studioBrouillon");

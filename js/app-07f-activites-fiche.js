@@ -841,6 +841,7 @@ function shareEventExperience(id) {
   const carteSortieActive = !!(window.PassioUIV3 && typeof PassioUIV3.isEnabled === "function" && PassioUIV3.isEnabled());
   const d = fmtEventDate(ev.date);
   const prefill = carteSortieActive ? "" : `📍 ${ev.title}${ev.city ? " · " + ev.city : ""} (${d.day} ${d.month})\n\n`;
+  definirPassionStudioHorsProfil(null);   // celle d'une publication abandonnée ne classe pas ce souvenir
   goTo("studio");
   setTimeout(() => {
     try { _peindreSouvenirStudio(); } catch (e) {}

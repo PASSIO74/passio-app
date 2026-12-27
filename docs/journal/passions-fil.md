@@ -1318,4 +1318,4 @@ Demande de Benjamin : « il faut pouvoir partager du contenu même si on n'a pas
 - Une passion archivée se publie si elle est choisie exprès ; un `<select>` périmé reste refusé (PRO-05).
 - Fil : une passion hors profil n'a pas de bulle, l'auteur n'aurait pas vu sa publication partir. Elle y entre pendant `FEED_MA_PUBLI_HEURES`, puis vit sur son profil et chez ceux qui ont la passion.
 - Inchangé : « Créer une activité » ne propose que les passions du profil (2026-11-15).
-Verrou : `tests/e2e/publier-hors-profil.spec.js` (6).
+Verrou : `tests/e2e/publier-hors-profil.spec.js` (7).

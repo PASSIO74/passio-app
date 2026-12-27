@@ -9,6 +9,7 @@
 //   ④ une passion archivée se choisit exprès ; un sélecteur périmé reste refusé ;
 //   ⑤ la bobine a la même liberté ;
 //   ⑥ au-delà de la fenêtre « je viens de publier », le Fil redevient le sien.
+//   ⑦ une destination abandonnée ne s'impose pas à la suite.
 // Compte de démonstration local : aucune écriture réseau.
 // ═══════════════════════════════════════════════════════════════════════════
 const { test, expect } = require("@playwright/test");
@@ -137,4 +138,30 @@ test("⑥ passé le délai, la publication hors profil quitte mon Fil et reste s
   await expect(page.locator("#feedList")).not.toContainText("recette_ancienne");
   await page.evaluate(() => goTo("profiles"));
   await expect(page.locator("#myPosts")).toContainText("recette_ancienne");
+});
+
+test("⑦ une destination hors profil abandonnée ne s'impose pas à la publication suivante", async ({ page }) => {
+  await bootOnboarded(page, null, 1);
+  await page.evaluate(() => goTo("studio"));
+  const propre = await page.locator("#postPassion").inputValue();
+  // Rien d'écrit : « Créer → Publication » repart du profil.
+  await choisir(page, "cuisine", "cuisine");
+  await page.evaluate(() => { goTo("feed"); ouvrirStudioPublication(); });
+  await expect(page.locator("#postPassion")).toHaveValue(propre);
+  // Choisie APRÈS le texte : le brouillon la retient.
+  await page.locator("#postText").fill("Texte avant passion");
+  await page.waitForTimeout(900);
+  await choisir(page, "cuisine", "cuisine");
+  expect(await page.evaluate(() => lireBrouillonStudio().passion)).toBe("cuisine");
+  // Reprendre un brouillon du profil oublie la destination hors profil d'avant.
+  await page.evaluate((p) => {
+    const d = lireBrouillonStudio(); d.passion = p;
+    localStorage.setItem(BROUILLON_STUDIO_KEY, JSON.stringify(d));
+    document.getElementById("postText").value = "";
+    publierSurPassion("cuisine");
+    reprendreBrouillonStudio();
+    goTo("feed"); goTo("studio");
+  }, propre);
+  await expect(page.locator("#postPassion")).toHaveValue(propre);
+  await expect(page.locator("#postText")).toHaveValue("Texte avant passion");
 });
