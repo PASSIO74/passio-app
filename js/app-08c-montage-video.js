@@ -2274,7 +2274,9 @@ function playCurrentStory() {
       card.appendChild(sb);
       lancerVideoPublique(sv, false);
     } else if (s.media) {
-      mediaLayer.innerHTML = `<img ${passioMediaProteges.attributImage(s.media)}="${safeUrlAttr(s.media)}" alt="" onerror="this.style.display='none'"/>`;
+      mediaLayer.innerHTML = `<img ${passioMediaProteges.attributImage(s.media)}="${safeUrlAttr(s.media)}" alt=""/>`;
+      // Action 09 : repli sans `onerror` dans le balisage (helper app-08a).
+      _passioRepliImage(mediaLayer.querySelector(":scope > img"), function (img) { img.style.display = "none"; });
     } else { mediaLayer.innerHTML = ""; }
   }
 

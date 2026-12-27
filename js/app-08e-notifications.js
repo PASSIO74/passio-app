@@ -249,17 +249,48 @@ function _notifListHtml(notifs) {
       <div class="empty-title">Tout est calme</div>
       <div class="empty-text">Tu es à jour, profite.</div>
     </div>`;
-  return notifs.map(n => `
-    <div class="notif-row ${n.unread ? "unread" : ""}" ${n.kind === "event_update" && n.refId ? 'data-sortie-modifiee="' + escapeHtml(n.refId) + '" data-compte="' + escapeHtml(MY_UID || "") + '"' : ""} onclick="clickNotif('${escapeJsArg(n.id)}', this.dataset)">
+  // Action 09 : plus d'`onclick` ; la ligne porte son identifiant en donnée
+  // inerte et `_clicNotifLigne` (délégué unique, ci-dessous) l'ouvre. Le
+  // clavier reste celui que DEV-02 posait sur l'ancien `onclick` : tabulable,
+  // `role="button"`, ou `data-clavier` si la ligne contient des boutons.
+  return notifs.map(n => { const demandes = _notifDemandeAbonnementHtml(n) + _notifDemandeParticipationHtml(n); return `
+    <div class="notif-row ${n.unread ? "unread" : ""}" ${n.kind === "event_update" && n.refId ? 'data-sortie-modifiee="' + escapeHtml(n.refId) + '" data-compte="' + escapeHtml(MY_UID || "") + '"' : ""} data-notif-id="${escapeHtml(n.id == null ? "" : n.id)}" tabindex="0" data-tabulable="1" ${demandes.indexOf("<button") >= 0 ? 'data-clavier="1"' : 'role="button"'}>
       ${_notifVisuelHtml(n)}
       <div class="notif-body">
         <div class="notif-text">${n._texteGroupe ? n._texteGroupe : _notifTexteAfficheHtml(n)}</div>
-        ${_notifDemandeAbonnementHtml(n)}${_notifDemandeParticipationHtml(n)}
+        ${demandes}
         <div class="notif-meta">${escapeHtml(fmtNotifHeure(n.createdAt))}</div>
       </div>
       ${n.unread ? '<div class="notif-dot"></div>' : ""}
-    </div>`).join("");
+    </div>`; }).join("");
 }
+
+// Action 09 : UN délégué pour toutes les listes de notifications, où qu'elles
+// soient peintes (panneau, modale, repeint après résolution des noms) — posé
+// une seule fois au chargement, donc jamais en double après une actualisation.
+// Un bouton de demande agit SEUL : la ligne n'est pas ouverte, et le clic ne
+// remonte pas plus haut (l'ancien `event.stopPropagation()`). Les arguments
+// viennent d'attributs de données inertes ; l'action est choisie ici.
+var _NOTIF_DEMANDES = {
+  accepter: function (d) { return accepterDemandeAbonnement(d.de, d.notif); },
+  refuser: function (d) { return refuserDemandeAbonnement(d.de, d.notif); },
+  valider: function (d) { return repondreDemandeParticipation(d.ev, d.de, d.notif, true); },
+  decliner: function (d) { return repondreDemandeParticipation(d.ev, d.de, d.notif, false); },
+};
+function _clicNotifLigne(e) {
+  const cible = e.target && e.target.closest ? e.target : null;
+  if (!cible) return;
+  const bouton = cible.closest(".notif-row[data-notif-id] .notif-demande-actions > button[data-notif-demande]");
+  if (bouton) {
+    e.stopPropagation();
+    const agir = Object.prototype.hasOwnProperty.call(_NOTIF_DEMANDES, bouton.dataset.notifDemande) ? _NOTIF_DEMANDES[bouton.dataset.notifDemande] : null;
+    if (agir) agir(bouton.dataset);
+    return;
+  }
+  const ligne = cible.closest(".notif-row[data-notif-id]");
+  if (ligne) clickNotif(ligne.dataset.notifId, ligne.dataset);
+}
+document.addEventListener("click", _clicNotifLigne);
 
 // PHOTO DE L'ÉMETTEUR (2026-12-16, demande de Benjamin) : une notification qui
 // vient d'une PERSONNE (commentaire, abonnement, message, activité…)
@@ -355,8 +386,8 @@ function _notifDemandeAbonnementHtml(n) {
   var verdict = _verdictDemandeAbonnement(n);
   if (verdict) return '<div class="notif-demande-verdict" style="font-size:12px;color:var(--muted);margin-top:4px;">Demande ' + escapeHtml(verdict) + '</div>';
   return '<div class="notif-demande-actions" style="display:flex;gap:8px;margin-top:8px;">'
-    + '<button class="btn small primary" onclick="event.stopPropagation();accepterDemandeAbonnement(\'' + escapeJsArg(n.fromId) + '\',\'' + escapeJsArg(n.id) + '\')">Accepter</button>'
-    + '<button class="btn small ghost" onclick="event.stopPropagation();refuserDemandeAbonnement(\'' + escapeJsArg(n.fromId) + '\',\'' + escapeJsArg(n.id) + '\')">Refuser</button>'
+    + '<button class="btn small primary" data-notif-demande="accepter" data-de="' + escapeHtml(n.fromId) + '" data-notif="' + escapeHtml(n.id == null ? "" : n.id) + '">Accepter</button>'
+    + '<button class="btn small ghost" data-notif-demande="refuser" data-de="' + escapeHtml(n.fromId) + '" data-notif="' + escapeHtml(n.id == null ? "" : n.id) + '">Refuser</button>'
     + '</div>';
 }
 
@@ -414,8 +445,8 @@ function _notifDemandeParticipationHtml(n) {
   var ev = _notifEvenement(n);
   if (ev && typeof _canManageEvent === "function" && !_canManageEvent(ev)) return "";
   return '<div class="notif-demande-actions" style="display:flex;gap:8px;margin-top:8px;">'
-    + '<button class="btn small primary" onclick="event.stopPropagation();repondreDemandeParticipation(\'' + escapeJsArg(n.refId) + '\',\'' + escapeJsArg(n.fromId) + '\',\'' + escapeJsArg(n.id) + '\',true)">Valider</button>'
-    + '<button class="btn small ghost" onclick="event.stopPropagation();repondreDemandeParticipation(\'' + escapeJsArg(n.refId) + '\',\'' + escapeJsArg(n.fromId) + '\',\'' + escapeJsArg(n.id) + '\',false)">Refuser</button>'
+    + '<button class="btn small primary" data-notif-demande="valider" data-ev="' + escapeHtml(n.refId) + '" data-de="' + escapeHtml(n.fromId) + '" data-notif="' + escapeHtml(n.id == null ? "" : n.id) + '">Valider</button>'
+    + '<button class="btn small ghost" data-notif-demande="decliner" data-ev="' + escapeHtml(n.refId) + '" data-de="' + escapeHtml(n.fromId) + '" data-notif="' + escapeHtml(n.id == null ? "" : n.id) + '">Refuser</button>'
     + '</div>';
 }
 async function repondreDemandeParticipation(eventId, uid, notifId, accepter) {
@@ -634,13 +665,15 @@ function openNotifications() {
       ${_notifListHtml(notifs)}
     </div>
     ${_etatPermissionNotifHtml()}
-    <div style="display:flex;gap:8px;margin-top:14px;">
-      <button class="btn primary block" onclick="closeModal()">Fermer</button>
+    <div class="notif-pied" style="display:flex;gap:8px;margin-top:14px;">
+      <button class="btn primary block" data-notif-fermer="1">Fermer</button>
     </div>
   `;
   // LOT-21 (TRA-C13) : « Tout marquer lu » n'avait plus rien à faire — ouvrir le
   // panneau marque déjà tout lu (`_resetNotifBadge`). Un seul bouton : « Fermer ».
   openModal(html);
+  // Action 09 : écouteur fixe (`_lierCommandeModale`, app-02e), sans `onclick`.
+  _lierCommandeModale('#modalContent > .notif-pied > [data-notif-fermer="1"]', function () { closeModal(); });
   // Rafraîchir depuis Supabase à l'ouverture : garantit l'affichage des notifs
   // reçues même si le realtime ne les a pas livrées. La liste se met à jour en
   // place via mergeSupaNotifs (pas de réouverture de modal). Puis on remet le
