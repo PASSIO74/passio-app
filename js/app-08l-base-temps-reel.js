@@ -1217,6 +1217,7 @@ async function _rtCommentaireRecu(r) {
       try {
         if (window._openCommentsPostId === r.post_id && document.getElementById("commentsBox") && typeof _renderCommentsList === "function") {
           document.getElementById("commentsBox").innerHTML = _renderCommentsList(post.comments, r.post_id);
+          if (typeof _lierGestesCommentaires === "function") _lierGestesCommentaires(document.getElementById("commentsBox"));
         }
       } catch(e) {}
       // Page détail (#postDetailComments) + autres surfaces via le refresh unifié.

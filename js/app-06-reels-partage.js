@@ -2040,6 +2040,8 @@ function renderProfileContent() {
       ? mine.map(function(p){return renderPostHTML(Object.assign({},p,{_source:"me"}));}).join("")
       : guidedEmpty("🎨","Publie ta première création","Montre ton processus, pas juste le résultat.");
   }
+  // Réponses dépliables des aperçus de commentaires (app-04).
+  if (typeof _lierGestesCommentaires === "function") _lierGestesCommentaires(myPostsDiv);
 }
 
 // ── La rangée de formats (Tout · Photos · Vidéos · Bobines · Audio) est

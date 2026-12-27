@@ -3169,6 +3169,8 @@ function _lierSuiteFil(racine) {
 }
 function _lierCartesFil(racine) {
   _lierSuiteFil(racine);
+  // Aperçus des commentaires : réponses dépliables et profils (app-04).
+  if (typeof _lierGestesCommentaires === "function") _lierGestesCommentaires(racine);
   // Réutiliser la même fonction évite de doubler un clic quand la liste s'allonge.
   racine.querySelectorAll("[data-carte-clic]").forEach(function (el) {
     // Même règle que le délégué clavier de app-08e. Un groupe qui contient déjà
@@ -3489,6 +3491,7 @@ async function openPost(id) {
     </div>
     <div style="height:20px;"></div>
   `;
+  if (typeof _lierGestesCommentaires === "function") _lierGestesCommentaires(document.getElementById("postDetailComments"));
 
   // ⚠️ UNE MODALE OUVERTE PASSE DEVANT LA PAGE (2026-12-02). `#modalBackdrop`
   // est en z-index 10001, `#postDetailPage` en 200 : toucher « Lire la suite »

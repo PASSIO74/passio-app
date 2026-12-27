@@ -848,6 +848,10 @@ test("carte du fil : « ▼ Voir les réponses » déplie les réponses sur plac
     const hote = document.createElement("div"); hote.id = "__hoteCarte";
     hote.innerHTML = renderPostHTML(findPostAnywhere("fil_00"));
     document.body.appendChild(hote);
+    // Comme dans le fil, relier les commandes après insertion du HTML.
+    _lierCartesFil(hote);
+    const premierLien = hote.querySelector(".comment-reply-count");
+    if (!premierLien || premierLien.hasAttribute("onclick")) throw new Error("Lien de réponse sans écouteur dédié");
     const cmt = () => hote.querySelector('.comment[data-commentid="c_044"]');
     const etat = () => ({
       lien: cmt().querySelector(".comment-reply-count").textContent,

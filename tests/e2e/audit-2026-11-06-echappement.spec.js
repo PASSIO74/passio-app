@@ -85,14 +85,22 @@ test.describe("Audit 2026-11-06 — champs libres d'autrui rendus en HTML", () =
     ];
     const r = await page.evaluate((listeNoms) => {
       window._cmtKnownNames = () => listeNoms;
+      const profils = [];
+      state.seed.users = listeNoms.map((name, i) => ({ id: "profil-fictif-" + i, name }));
+      window.openUserProfile = (id, source) => profils.push([id, source]);
+      window.closeModal = () => {};
       const analyse = (texte) => {
         const t = document.createElement("template");
         t.innerHTML = _commentBodyHtml(texte);
         const elements = [...t.content.querySelectorAll("*")];
+        _lierGestesCommentaires(t.content);
+        const mention = t.content.querySelector(".cmt-mention");
+        if (mention) mention.click();
         return {
           balises: elements.map((e) => e.tagName + (e.className ? "." + e.className : "")),
           attributs: elements.flatMap((e) => [...e.attributes].map((a) => a.name)),
-          onclick: elements.map((e) => e.getAttribute("onclick")).filter(Boolean),
+          scripts: elements.flatMap((e) => e.getAttributeNames().filter((a) => /^on/i.test(a))),
+          profils: profils.splice(0),
           texte: t.content.textContent,
         };
       };
@@ -111,12 +119,14 @@ test.describe("Audit 2026-11-06 — champs libres d'autrui rendus en HTML", () =
     }, noms);
 
     // Un seul élément : la mention. Aucun attribut hors de ce que le rendu pose.
-    for (const cas of [r.url, r.dieze]) {
+    for (const [i, cas] of [r.url, r.dieze].entries()) {
       expect(cas.balises).toEqual(["SPAN.cmt-mention"]);
-      expect(cas.attributs.sort()).toEqual(["class", "onclick"]);
-      expect(cas.onclick[0]).toMatch(/^return _openMentionProfile\('.*', event\)$/);
+      expect(cas.attributs.sort()).toEqual(["class", "data-cmt-geste", "data-nom", "data-tabulable", "role", "tabindex"]);
+      expect(cas.scripts).toEqual([]);
+      expect(cas.profils).toEqual([["profil-fictif-" + i, "seed"]]);
+      expect(cas.texte).toBe("@" + noms[i] + " fin");
     }
-    expect(r.url.texte).toBe("@" + noms[0] + " fin");
+    expect(r.mixte.scripts).toEqual([]);
 
     // Le comportement ordinaire tient : mention, mot-dièse et lien dans le même texte.
     expect(r.mixte.balises).toEqual(["SPAN.cmt-mention", "SPAN.cmt-hashtag", "A.cmt-link"]);

@@ -514,7 +514,7 @@ function _mentionEn(safe, i) {
   if (!matched) { var tk = (after.match(/^[A-Za-zÀ-ÿ0-9_'’-]+/) || [""])[0]; if (tk) matched = { raw: tk, esc: tk }; }
   if (!matched) return null;
   return {
-    html: '<span class="cmt-mention" onclick="return _openMentionProfile(\'' + escapeJsArg(matched.raw) + '\', event)">@' + matched.esc + '</span>',
+    html: '<span class="cmt-mention" ' + _CMT_TABULABLE + ' data-cmt-geste="mention" data-nom="' + escapeHtml(matched.raw) + '">@' + matched.esc + '</span>',
     lus: 1 + matched.esc.length,
   };
 }
@@ -538,7 +538,7 @@ function _linkifyText(safe) {
       if (men) { out += men.html; i += men.lus; continue; }
     } else if (ch === "#" && (i === 0 || bordMot.test(avant)) && (m = dieze.exec(safe.slice(i, i + 40)))) {
       var tag = m[0].slice(1);
-      out += '<span class="cmt-hashtag" onclick="return _openHashtag(\'' + escapeJsArg(tag) + '\', event)">#' + tag + '</span>';
+      out += '<span class="cmt-hashtag" ' + _CMT_TABULABLE + ' data-cmt-geste="mot-diese" data-cmt-tag="' + escapeHtml(tag) + '">#' + tag + '</span>';
       i += m[0].length; continue;
     } else if (ch === "h" && (i === 0 || bordLien.test(avant)) && (m = adresse.exec(safe.slice(i)))) {
       var clean = m[0].replace(/[.,;!?)]+$/, ""); // ponctuation finale hors du lien
@@ -885,7 +885,9 @@ function _retryComment(threadId, nodeId) {
 // Statut d'envoi affiché dans la méta d'un commentaire/réponse.
 function _cmtStatusHtml(threadId, node) {
   if (!node) return "";
-  if (node._failed) return ' · <span class="cmt-status failed" onclick="event.stopPropagation();return _retryComment(\'' + escapeJsArg(threadId) + '\',\'' + escapeJsArg(node.id) + '\')">Non envoyé · Réessayer</span>';
+  if (node._failed) return ' · <span class="cmt-status failed" ' + _CMT_TABULABLE
+    + ' data-cmt-geste="reessayer" data-cmt-fil="' + escapeHtml(threadId) + '" data-cmt-id="' + escapeHtml(node.id)
+    + '">Non envoyé · Réessayer</span>';
   if (node._pending) return ' · <span class="cmt-status pending">Envoi…</span>';
   return "";
 }
@@ -942,6 +944,59 @@ function majCompteurCommentaire(champ) {
   } catch (e) {}
 }
 
+// ── Gestes de la discussion sans gestionnaire dans le HTML (action 09 de
+// l'audit de sécurité). Les fabriques ci-dessous n'émettent qu'une action d'une
+// liste FERMÉE (`data-cmt-geste`) et des données inertes, échappées par
+// escapeHtml ; aucun nom de fonction ni code ne vient du DOM. Chaque rendu est
+// suivi de `_lierGestesCommentaires(racine)`, qui pose l'écouteur sur la
+// commande elle-même (même `this`/currentTarget, même stopPropagation que
+// l'ancien attribut) et une seule fois par nœud.
+// Les éléments non natifs reçoivent ce que la règle DEV-02 (app-08e) leur
+// donnait quand ils portaient un `onclick` : rien ne change au clavier.
+var _CMT_TABULABLE = 'tabindex="0" data-tabulable="1" role="button"';
+function _cmtProfilAttrs(auteur, source) {
+  return 'data-cmt-geste="profil" data-auteur="' + escapeHtml(auteur == null ? "" : String(auteur)) + '" data-source="' + escapeHtml(source == null ? "" : String(source)) + '"';
+}
+var _gestesCommentairesLies = new WeakSet();
+function _gesteCommentaire(ev) {
+  var el = this;
+  var fil = el.getAttribute("data-cmt-fil") || "";
+  var id = el.getAttribute("data-cmt-id") || "";
+  var r;
+  switch (el.getAttribute("data-cmt-geste")) {
+    case "mention": r = _openMentionProfile(el.getAttribute("data-nom") || "", ev); break;
+    case "mot-diese": r = _openHashtag(el.getAttribute("data-cmt-tag") || "", ev); break;
+    case "reessayer":
+      ev.stopPropagation();
+      r = _retryComment(fil, id);
+      break;
+    case "tri": r = _setCmtSort(fil, el.getAttribute("data-cmt-mode") === "top" ? "top" : "recent"); break;
+    case "plus": _showMoreComments(fil); break;
+    case "suite": _chargerCommentairesPrecedents(el.getAttribute("data-cmtsuite") || ""); break;
+    case "profil":
+      ev.stopPropagation();
+      closeModal();
+      openUserProfile(el.getAttribute("data-auteur") || "", el.getAttribute("data-source") || "");
+      break;
+    case "options":
+      ev.stopPropagation();
+      r = openCommentOptions(fil, id, el.getAttribute("data-cmt-mien") === "1" ? 1 : 0, ev);
+      break;
+    case "repondre": r = replyToComment(fil, id, el.getAttribute("data-nom") || "", ev); break;
+    case "reponses": r = toggleCommentReplies(id, ev); break;
+  }
+  // Un ancien `return false` d'attribut annulait l'action par défaut.
+  if (r === false) ev.preventDefault();
+}
+function _lierGestesCommentaires(racine) {
+  if (!racine || !racine.querySelectorAll) return;
+  racine.querySelectorAll("[data-cmt-geste]").forEach(function (el) {
+    if (_gestesCommentairesLies.has(el)) return;
+    _gestesCommentairesLies.add(el);
+    el.addEventListener("click", _gesteCommentaire);
+  });
+}
+
 function _renderCommentsList(allComments, postId) {
   // Masquer les commentaires des utilisateurs bloqués (modération) et ceux que
   // j'ai masqués (FIL-C07).
@@ -964,8 +1019,8 @@ function _renderCommentsList(allComments, postId) {
   }
   var _sortBar = _visible.length >= 2
     ? '<div class="cmt-sortbar">'
-      + '<button class="cmt-sort' + (_sortMode === "top" ? " active" : "") + '" onclick="return _setCmtSort(\'' + escapeJsArg(postId) + '\',\'top\')">Pertinents</button>'
-      + '<button class="cmt-sort' + (_sortMode !== "top" ? " active" : "") + '" onclick="return _setCmtSort(\'' + escapeJsArg(postId) + '\',\'recent\')">Récents</button>'
+      + '<button class="cmt-sort' + (_sortMode === "top" ? " active" : "") + '" data-cmt-geste="tri" data-cmt-fil="' + escapeHtml(postId) + '" data-cmt-mode="top">Pertinents</button>'
+      + '<button class="cmt-sort' + (_sortMode !== "top" ? " active" : "") + '" data-cmt-geste="tri" data-cmt-fil="' + escapeHtml(postId) + '" data-cmt-mode="recent">Récents</button>'
       + '</div>'
     : "";
   // Pagination : injecter 80+ commentaires d'un coup coûtait ~130ms de DOM
@@ -985,7 +1040,7 @@ function _renderCommentsList(allComments, postId) {
   if (_visible.length > _shown) {
     var _remaining = _visible.length - _shown;
     var _next = Math.min(_LIMIT, _remaining);
-    _olderBtn = '<button class="btn ghost block" style="margin:10px auto 2px;display:block;font-size:12px;" onclick="_showMoreComments(\'' + escapeJsArg(postId) + '\')">↓ Voir ' + _next + ' commentaires de plus'
+    _olderBtn = '<button class="btn ghost block" style="margin:10px auto 2px;display:block;font-size:12px;" data-cmt-geste="plus" data-cmt-fil="' + escapeHtml(postId) + '">↓ Voir ' + _next + ' commentaires de plus'
       + (_remaining > _next ? ' · ' + _remaining + ' restants' : '') + '</button>';
     _visible = _visible.slice(0, _shown);
   }
@@ -1020,16 +1075,16 @@ function _renderCommentsList(allComments, postId) {
     const cMine = (authorId === "me" || (typeof MY_UID !== "undefined" && authorId === MY_UID));
     const cEpingle = _estEpingle(postId, c);
     return `<div class="comment${cEpingle ? " pinned" : ""}" data-commentid="${escapeHtml(c.id)}">
-      <div class="avatar sm" role="link" aria-label="Profil de ${escapeHtml(name)}" style="background:${avatarBg(_cAv)};cursor:pointer;" onclick="event.stopPropagation();closeModal();openUserProfile('${escapeJsArg(authorId)}','${escapeJsArg(cSrc)}')">${avatarInner(_cAv)}</div>
-      <button class="comment-menu-btn" title="Options" aria-label="Options du commentaire" onclick="event.stopPropagation();return openCommentOptions('${escapeJsArg(postId)}','${escapeJsArg(c.id)}',${cMine ? 1 : 0}, event);"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button>
+      <div class="avatar sm" role="link" aria-label="Profil de ${escapeHtml(name)}" style="background:${avatarBg(_cAv)};cursor:pointer;" ${_cmtProfilAttrs(authorId, cSrc)}>${avatarInner(_cAv)}</div>
+      <button class="comment-menu-btn" title="Options" aria-label="Options du commentaire" data-cmt-geste="options" data-cmt-fil="${escapeHtml(postId)}" data-cmt-id="${escapeHtml(c.id)}" data-cmt-mien="${cMine ? 1 : 0}"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button>
       <div class="comment-body">
         ${cEpingle ? '<div class="cmt-pinned-badge">Épinglé</div>' : ""}
-        <div class="comment-author" style="cursor:pointer;" onclick="event.stopPropagation();closeModal();openUserProfile('${escapeJsArg(authorId)}','${escapeJsArg(cSrc)}')">${escapeHtml(name)}</div>
+        <div class="comment-author" style="cursor:pointer;" ${_CMT_TABULABLE} ${_cmtProfilAttrs(authorId, cSrc)}>${escapeHtml(name)}</div>
         <div class="comment-text">${_commentBodyHtml(c.text || c.content || "")}</div>
         <div class="comment-meta">${fmtTime(c.createdAt || c.at)}${c.edited ? " · modifié" : ""}${typeof _cmtStatusHtml === "function" ? _cmtStatusHtml(postId, c) : ""}</div>
         <div class="comment-actions">
-          <button type="button" class="comment-action" style="border:0;background:transparent;color:var(--accent-2);font-weight:700;font-size:13px;" aria-label="Répondre" onclick="return replyToComment('${escapeJsArg(postId)}','${escapeJsArg(c.id)}','${escapeJsArg(name)}', event);" title="Répondre">Répondre</button>
-          ${cReplies.length > 0 ? `<span class="comment-reply-count" onclick="return toggleCommentReplies('${escapeJsArg(c.id)}', event);">${cRepOpen ? "▲ Masquer les réponses" : ("⌵ Voir " + cReplies.length + " réponse" + (cReplies.length > 1 ? "s" : ""))}</span>` : ""}
+          <button type="button" class="comment-action" style="border:0;background:transparent;color:var(--accent-2);font-weight:700;font-size:13px;" aria-label="Répondre" data-cmt-geste="repondre" data-cmt-fil="${escapeHtml(postId)}" data-cmt-id="${escapeHtml(c.id)}" data-nom="${escapeHtml(name)}" title="Répondre">Répondre</button>
+          ${cReplies.length > 0 ? `<span class="comment-reply-count" ${_CMT_TABULABLE} data-cmt-geste="reponses" data-cmt-id="${escapeHtml(c.id)}">${cRepOpen ? "▲ Masquer les réponses" : ("⌵ Voir " + cReplies.length + " réponse" + (cReplies.length > 1 ? "s" : ""))}</span>` : ""}
         </div>
         ${cReplies.length > 0 ? `<div class="comment-replies" id="replies-${escapeHtml(c.id)}" style="display:${cRepOpen ? "block" : "none"};">${cReplies.map(r => _reponseLigneHtml(postId, r)).join("")}</div>` : ""}
       </div>
@@ -1052,16 +1107,16 @@ function _reponseLigneHtml(postId, r) {
       ? `<img loading="lazy" decoding="async" ${passioMediaProteges.attributImage(r.text)}="${safeUrlAttr(r.text)}" style="width:90px;height:90px;border-radius:8px;margin-top:4px;object-fit:cover;" alt="GIF" />`
       : `<span style="font-size:14px;">${escapeHtml(r.text || "")}</span>`;
     return `<div class="comment-reply" style="display:flex;align-items:flex-start;gap:6px;padding:4px 0;">
-      <div class="avatar xs" style="background:${avatarBg(_rAv)};flex-shrink:0;cursor:pointer;" onclick="event.stopPropagation();closeModal();openUserProfile('${escapeJsArg(r.authorId)}','${escapeJsArg(rSrc)}')">${avatarInner(_rAv)}</div>
-      <div><span style="font-size:11px;color:var(--text);font-weight:600;cursor:pointer;" onclick="event.stopPropagation();closeModal();openUserProfile('${escapeJsArg(r.authorId)}','${escapeJsArg(rSrc)}')">${escapeHtml(ru.name)}</span><br/>
+      <div class="avatar xs" style="background:${avatarBg(_rAv)};flex-shrink:0;cursor:pointer;" ${_CMT_TABULABLE} ${_cmtProfilAttrs(r.authorId, rSrc)}>${avatarInner(_rAv)}</div>
+      <div><span style="font-size:11px;color:var(--text);font-weight:600;cursor:pointer;" ${_CMT_TABULABLE} ${_cmtProfilAttrs(r.authorId, rSrc)}>${escapeHtml(ru.name)}</span><br/>
       ${_gifHtml}</div>
     </div>`;
   }
 
   const _rAvT = { avatar: ru.avatar || "#64748b", profileEmoji: ru.profileEmoji || "👤", name: ru.name, photoUrl: ru.photoUrl || null };
   return `<div class="comment-reply" data-replyid="${escapeHtml(r.id)}" style="display:flex;align-items:flex-start;gap:6px;padding:4px 0;">
-    <div class="avatar xs" style="background:${avatarBg(_rAvT)};flex-shrink:0;cursor:pointer;" onclick="event.stopPropagation();closeModal();openUserProfile('${escapeJsArg(r.authorId)}','${escapeJsArg(rSrc)}')">${avatarInner(_rAvT)}</div>
-    <div style="flex:1;min-width:0;"><span class="comment-reply-author" style="font-size:11px;font-weight:600;cursor:pointer;" onclick="event.stopPropagation();closeModal();openUserProfile('${escapeJsArg(r.authorId)}','${escapeJsArg(rSrc)}')">${escapeHtml(ru.name)}</span> ${_commentBodyHtml(r.text)}
+    <div class="avatar xs" style="background:${avatarBg(_rAvT)};flex-shrink:0;cursor:pointer;" ${_CMT_TABULABLE} ${_cmtProfilAttrs(r.authorId, rSrc)}>${avatarInner(_rAvT)}</div>
+    <div style="flex:1;min-width:0;"><span class="comment-reply-author" style="font-size:11px;font-weight:600;cursor:pointer;" ${_CMT_TABULABLE} ${_cmtProfilAttrs(r.authorId, rSrc)}>${escapeHtml(ru.name)}</span> ${_commentBodyHtml(r.text)}
     <div class="comment-reply-actions" style="display:flex;align-items:center;gap:10px;margin-top:2px;">
       <span style="font-size:10px;color:var(--muted);">${fmtTime(r.createdAt)}${typeof _cmtStatusHtml === "function" ? _cmtStatusHtml(postId, r) : ""}</span>
     </div></div>
@@ -1078,7 +1133,7 @@ function _apercuReponsesHtml(postId, c, selfIds) {
   if (!c || !reps.length) return { lien: "", bloc: "" };
   var ouvert = !!(window._repliesExpanded && window._repliesExpanded[c.id]);
   var lien = '<span class="comment-reply-count" data-apercu-lien="' + escapeHtml(c.id) + '" role="button" aria-expanded="' + (ouvert ? "true" : "false") + '"'
-    + ' onclick="return toggleCommentReplies(\'' + escapeJsArg(c.id) + '\', event);">'
+    + ' data-cmt-geste="reponses" data-cmt-id="' + escapeHtml(c.id) + '">'
     + (ouvert ? "▲ Masquer les réponses" : _libelleApercuReponses(reps.length)) + '</span>';
   var bloc = '<div class="comment-replies" data-apercu-reps="' + escapeHtml(c.id) + '" id="replies-' + escapeHtml(c.id) + '" style="display:' + (ouvert ? "block" : "none") + ';">'
     + reps.map(function (r) { return _reponseLigneHtml(postId, r); }).join("") + '</div>';
@@ -1105,6 +1160,7 @@ function _rafraichirApercusCarte(threadId, comments) {
         var apres = el.querySelector(".comment-reply-input") || actions;
         if (apres) apres.insertAdjacentHTML("afterend", parts.bloc);
       }
+      _lierGestesCommentaires(el);
     });
   });
 }
@@ -1229,7 +1285,9 @@ function _commentairesSuiteHtml(postId, options) {
   if (_commentairesEnCours.has(postId)) {
     return '<button class="btn ghost block" style="margin:10px auto 2px;display:block;font-size:12px;" disabled>Chargement…</button>';
   }
-  const action = options?.ecouteur ? "" : ' onclick="_chargerCommentairesPrecedents(\'' + escapeJsArg(postId) + '\')"';
+  // Avec `ecouteur`, l'appelant (bobines, app-05) lie lui-même le bouton ;
+  // sinon `_lierGestesCommentaires` le fait après le rendu. Jamais les deux.
+  const action = options?.ecouteur ? "" : ' data-cmt-geste="suite"';
   return '<button class="btn ghost block" data-cmtsuite="' + escapeHtml(postId) + '" style="margin:10px auto 2px;display:block;font-size:12px;"' + action + '>↓ Charger les commentaires précédents'
     + (restants > 0 ? ' · ' + restants + ' restants' : '') + '</button>';
 }
@@ -1447,6 +1505,7 @@ async function openComments(postId) {
     ${saisie}
   `);
   proposerDepuisDiscussion(postId);
+  _lierGestesCommentaires(document.getElementById("commentsBox"));
   // Bouton d'envoi désactivé tant que le champ est vide (état initial).
   var _nc = document.getElementById("newComment");
   _poserAmorcesCommentaire(_nc, post);
@@ -2486,6 +2545,7 @@ function _setThreadHtml(el, html) {
     save = { id: active.id, val: active.value, s: active.selectionStart, e: active.selectionEnd };
   }
   el.innerHTML = html;
+  _lierGestesCommentaires(el);
   el._dernierHtmlFil = html;
   el._dernierNoeudFil = el.firstChild;
   el.scrollTop = sc;
@@ -3284,6 +3344,7 @@ function openCommentSheet(threadId, title) {
   );
   // Le sujet privé de cette discussion (`fil:<id>`, app-08).
   try { if (typeof _filsRtReconcilier === "function") _filsRtReconcilier(); } catch (e) {}
+  _lierGestesCommentaires(document.getElementById("cmtThreadList"));
   // Hydrate / charge les commentaires distants selon le contexte.
   if (thread.kind === "event" && typeof _loadEventComments === "function") {
     _loadEventComments(threadId); // écrit dans #cmtThreadList (cf. _renderEventComments)
@@ -5695,6 +5756,7 @@ function _renderVisitedContent() {
     el.innerHTML = posts.length
       ? posts.map(renderPostHTML).join("")
       : _vEmpty("Aucune publication");
+    _lierGestesCommentaires(el);
   }
 }
 
