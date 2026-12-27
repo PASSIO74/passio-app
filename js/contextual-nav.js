@@ -22,7 +22,7 @@
          { title: "Filtres", items: [
              { icon:"🎯", label:"…", sub:"…", badge:3, active:false,
                data:{ irlfilter:"mine" },     // → délégation existante
-               onClick:"closeCtxTools();openIrlFiltersPanel()" }
+               action:"filtres" }
          ]}
        ]
      }
@@ -109,15 +109,14 @@
         }
       }
     }
-    // onClick : chaîne JS de confiance (produite par nos builders). data-driven
-    // items s'appuient sur la délégation existante → pas de onclick.
-    var onclick = it.onClick ? ' onclick="' + it.onClick.replace(/"/g, "&quot;") + '"' : "";
+    var action = it.action === "ville" || it.action === "filtres"
+      ? ' data-ctx-action="' + it.action + '"' : "";
     var badge = (it.badge !== undefined && it.badge !== null && it.badge !== "" && it.badge !== 0)
       ? '<span class="ctx-item-badge">' + esc(it.badge) + '</span>' : "";
     var sub = it.sub ? '<span class="ctx-item-sub">' + esc(it.sub) + '</span>' : "";
     var chevron = it.data ? "" : '<span class="ctx-item-go" aria-hidden="true">›</span>';
     var aria = it.data ? ' role="button" aria-pressed="' + (it.active ? "true" : "false") + '"' : "";
-    return '<button type="button" class="' + escapeHtml(cls) + '"' + attrs + onclick + aria + '>' +
+    return '<button type="button" class="' + escapeHtml(cls) + '"' + attrs + action + aria + '>' +
       '<span class="ctx-item-ico" aria-hidden="true">' + (it.icon || "") + '</span>' +
       '<span class="ctx-item-body"><span class="ctx-item-label">' + esc(it.label) + '</span>' + sub + '</span>' +
       badge + chevron +
@@ -140,12 +139,21 @@
     return html;
   }
 
+  function lierOutils(hote) {
+    hote.querySelectorAll(":scope > .ctx-section > .ctx-section-items > button.ctx-item[data-ctx-action]").forEach(function (b) {
+      var ouvrir = b.dataset.ctxAction === "ville" ? function () { openIrlCitySelector(); }
+        : b.dataset.ctxAction === "filtres" ? function () { openIrlFiltersPanel(); } : null;
+      if (ouvrir) b.addEventListener("click", function () { close(); ouvrir(); });
+    });
+  }
+
   function render(config) {
     var body = document.getElementById("ctxToolsBody");
     var titleEl = document.getElementById("ctxToolsTitle");
     if (titleEl) titleEl.textContent = (config && config.title) || "Outils";
     if (!body) return;
     body.innerHTML = sectionsHtml(config) || '<div class="ctx-empty">Aucun outil ici.</div>';
+    lierOutils(body);
   }
 
   // Rend une configuration (déjà construite par l'appelant, qui peut donc en
@@ -155,6 +163,7 @@
     if (!host) return false;
     try {
       host.innerHTML = sectionsHtml(config);
+      lierOutils(host);
       return true;
     } catch (err) {
       if (window.console && console.error) console.error("[ctx] renderInto :", err);
@@ -262,6 +271,6 @@
     // Écran sur lequel le panneau est ouvert (« irl »…), ou null.
     pageType: function () { return currentType; }
   };
-  // Raccourci pour les onClick inline des items (« closeCtxTools();openX() »).
+  // Raccourci conservé pour les autres commandes de navigation.
   window.closeCtxTools = close;
 })();

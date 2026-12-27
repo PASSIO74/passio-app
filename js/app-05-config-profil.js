@@ -3671,7 +3671,7 @@ function renderReelHTML(post, idx) {
         ${(Array.isArray(post.overlays) && post.overlays.length && typeof _storyOverlaysHtml === "function") ? `<div class="reel-overlays-layer">${_storyOverlaysHtml(post.overlays, { bobine: true })}</div>` : ""}
       </div>
       <div class="reel-overlay"></div>
-      ${post.type === "video" ? boutonVideoPubliqueHTML({ ecouteur: true }) : ""}
+      ${post.type === "video" ? boutonVideoPubliqueHTML() : ""}
       ${post.type === "video" ? '<div class="reel-progres" aria-hidden="true"><span></span></div>' : ""}
       ${/* LOT-14 (BOB-C14) : l'étiquette du haut répétait la passion et chevauchait la flèche ; l'envie rejoint la ligne de passion, sous le nom. */ ""}
       ${post.type === "video" ? `<button class="reel-sound-btn" aria-label="Activer ou couper le son">${reelsState.soundOn ? "🔊" : "🔇"}</button>` : ""}

@@ -243,9 +243,20 @@ function videoPubliqueAutoplay() {
   return prefs.autoplay && !prefs.dataEco && !document.hidden && !reduit;
 }
 
-function boutonVideoPubliqueHTML(options) {
-  const action = options?.ecouteur ? "" : ' onclick="lireVideoPubliqueBouton(this,event)"';
-  return '<button type="button" data-video-public-play' + action + ' aria-label="Lire la vidéo" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:4;min-width:48px;min-height:48px;border:1px solid #fff8;border-radius:999px;padding:12px 18px;background:#111c;color:#fff;cursor:pointer;">▶ Lire</button>';
+function _clicLecturePublique(e) {
+  lireVideoPubliqueBouton(e.currentTarget, e);
+}
+
+// Chaque appel se limite aux commandes du lecteur rendu. Les bobines ont leur
+// propre liaison. La fonction nommée évite le double clic au réaffichage.
+function lierLecteursPublication(racine) {
+  racine.querySelectorAll("[data-video-public-shell] > button[data-video-public-play]").forEach(function (b) {
+    b.addEventListener("click", _clicLecturePublique);
+  });
+}
+
+function boutonVideoPubliqueHTML() {
+  return '<button type="button" data-video-public-play aria-label="Lire la vidéo" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:4;min-width:48px;min-height:48px;border:1px solid #fff8;border-radius:999px;padding:12px 18px;background:#111c;color:#fff;cursor:pointer;">▶ Lire</button>';
 }
 
 function videoPubliqueBouton(video, visible) {

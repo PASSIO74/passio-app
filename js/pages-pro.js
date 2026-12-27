@@ -460,7 +460,7 @@
         try { return renderPostHTML(p); } catch (e) { fail("carte", e); return ""; }
       }).join("");
       balayer(zone);
-      if (typeof _lierGestesCommentaires === "function") _lierGestesCommentaires(zone);
+      if (typeof _lierCartesFil === "function") _lierCartesFil(zone);
     }).catch(function (e) {
       fail("publications", e);
       var zone = document.querySelector('[data-page-ouverte="' + CSS.escape(pageId) + '"] .page-pro-publications');

@@ -969,10 +969,10 @@ function carteCiteeHTML(p) {
   const visuel = original ? mediaPublicationFilHTML(original, passion) : "";
   const image = !visuel && (original ? original.poster || original.photo || original.coverPhotoUrl : copie.media);
   const media = visuel || (image && !heritage.candidat(image) && !/^data:/i.test(image) ? '<div class="post-media"><img class="post-citee-media" '
-    + passioMediaProteges.attributImage(image) + '="' + safeUrlAttr(image) + '" alt="" loading="lazy" decoding="async" onerror="imageFilIndisponible(this)"></div>' : "");
+    + passioMediaProteges.attributImage(image) + '="' + safeUrlAttr(image) + '" alt="" loading="lazy" decoding="async" data-carte-media="photo"></div>' : "");
   return '<div class="post-citee' + (activite ? ' post-citee--activite' : '') + '" data-citee="' + escapeHtml(id) + '" data-bobine="' + (bobine ? "1" : "0") + '"'
-    + ' onclick="event.stopPropagation();if(!event.target.closest(\'button,a,audio,video,[role=button]\'))ouvrirPublicationCitee(this)">'
-    + '<button type="button" class="post-citee-entete" onclick="event.stopPropagation();ouvrirPublicationCitee(this.parentElement)">'
+    + ' data-carte-clic="citation" tabindex="0" data-clavier="1">'
+    + '<button type="button" class="post-citee-entete" data-carte-clic="entete-citation">'
     + '<span class="avatar" style="background:' + avatarBg(profil) + '">' + avatarInner(profil) + '</span>'
     + '<span><strong class="post-citee-auteur">' + escapeHtml(auteur) + '</strong>'
     + '<span class="post-citee-passion">' + (passion?.id ? escapeHtml(passion.emoji || "") + " " + escapeHtml(passion.label) : "")
@@ -2769,7 +2769,7 @@ const COVER_FALLBACK_EMOJI = {
   dance: "💃", book: "📚", trail: "🥾", sunrise: "🌄",
 };
 
-function renderPostCover(p, passion, fil) {
+function renderPostCover(p, passion) {
   const coverKey = (typeof p.cover === "string" && COVER_PHOTOS[p.cover]) ? p.cover : null;
   const photoId = coverKey ? COVER_PHOTOS[coverKey] : null;
   const passionLabel = passion.label || "";
@@ -2783,14 +2783,12 @@ function renderPostCover(p, passion, fil) {
     // que la photo charge, et l'image n'a plus de parent. Vu en production le 10/11 (iPhone, navigateur
     // intégré d'Instagram) : une TypeError sur la lecture de la classe du parent. D'où `p&&`.
     // Verrou : tests/e2e/couverture-image-detachee.spec.js.
-    const chargement = fil ? 'data-carte-media="couverture"'
-      : `onload="var p=this.parentNode;if(p)p.classList.add('cover-ok');" onerror="this.style.display='none'"`;
     return `<div class="post-media post-cover-photo" style="
       background:
         radial-gradient(circle at 30% 30%, ${pc}55, transparent 55%),
         linear-gradient(135deg, ${pc}33 0%, #2a2450 60%, #1c1938 100%);
     ">
-      <img class="post-cover-img" ${passioMediaProteges.attributImage(primary)}="${safeUrlAttr(primary)}" alt="${escapeHtml(passionLabel)}" loading="lazy" ${chargement} />
+      <img class="post-cover-img" ${passioMediaProteges.attributImage(primary)}="${safeUrlAttr(primary)}" alt="${escapeHtml(passionLabel)}" loading="lazy" data-carte-media="couverture" />
       <div class="post-cover-overlay"></div>
       <div class="post-cover-caption">${passionEmoji} ${escapeHtml(passionLabel)}</div>
     </div>`;
@@ -2821,7 +2819,7 @@ function sortComments(list) {
 // malforme (tableau attendu = undefined, .map/.includes sur du vide) est saute
 // au lieu de vider #feedList entier (TypeError qui remontait jusqu'a renderFeed).
 function _renderPostHTMLSafe(p) {
-  try { return renderPostHTML(p, true); }
+  try { return renderPostHTML(p); }
   catch (e) { try { if (typeof diagLog === "function") diagLog("renderPostHTML fail", (p && p.id) || "?", e && e.message); } catch (_) {} return ""; }
 }
 // Compteurs volatils relus sur l'objet CANONIQUE, sans toucher au classement.
@@ -2911,9 +2909,9 @@ function carteActiviteFilHTML(p) {
     quand += " · " + heure;
   }
   const img = photo
-    ? `<img class="post-activite-photo" ${passioMediaProteges.attributImage(passioThumb(typeof urlMediaDirecte === "function" ? urlMediaDirecte(photo) : photo, 700))}="${safeUrlAttr(passioThumb(typeof urlMediaDirecte === "function" ? urlMediaDirecte(photo) : photo, 700))}" alt="" loading="lazy" decoding="async" onerror="this.remove()"/>`
+    ? `<img class="post-activite-photo" ${passioMediaProteges.attributImage(passioThumb(typeof urlMediaDirecte === "function" ? urlMediaDirecte(photo) : photo, 700))}="${safeUrlAttr(passioThumb(typeof urlMediaDirecte === "function" ? urlMediaDirecte(photo) : photo, 700))}" alt="" loading="lazy" decoding="async" data-carte-media="activite"/>`
     : "";
-  return `<div class="post-vlog-card post-activite" role="button" tabindex="0" aria-label="Voir la sortie ${escapeHtml(titre)}" onclick="event.stopPropagation();openEventDetails('${escapeJsArg(se.id)}')">${img}
+  return `<div class="post-vlog-card post-activite" role="button" tabindex="0" aria-label="Voir la sortie ${escapeHtml(titre)}" data-carte-clic="activite" data-sortie="${escapeHtml(se.id ?? "")}">${img}
       <div class="post-activite-titre">${escapeHtml(titre)}</div>
       ${desc ? `<div class="post-activite-desc">${escapeHtml(desc)}</div>` : ""}
       <div class="post-activite-rdv">
@@ -3070,13 +3068,12 @@ function coupureTextePost(texte, n) {
 // ⚠️ Toute fonction appelée ici l'est aussi par `openPost`, que la fixture
 // `tests/e2e/medias-proteges-local.cjs` extrait avec ses dépendances NOMMÉES.
 function _lienPassionPost(pid, passion) { return !!(pid && passion && passion.id); }
-function _passionTagPostHTML(pid, passion, authorId, fil) {
+function _passionTagPostHTML(pid, passion, authorId) {
   const txt = escapeHtml(passion.emoji) + " " + escapeHtml(passion.label);
   if (!_lienPassionPost(pid, passion)) return '<span class="post-passion-tag">' + txt + '</span>';
   return '<span class="post-passion-tag" role="button" tabindex="0" data-passion-id="' + escapeHtml(pid) + '"'
     + ' aria-label="Voir la passion ' + escapeHtml(passion.label) + '"'
-    + (fil ? ` data-carte-clic="passion" data-libelle="${escapeHtml(passion.label)}" data-auteur="${escapeHtml(authorId || "")}"`
-      : ' onclick="_ouvrirPassionDepuisPost(event,\'' + escapeJsArg(pid) + '\',\'' + escapeJsArg(passion.label) + '\',\'' + escapeJsArg(authorId || "") + '\')"')
+    + ` data-carte-clic="passion" data-libelle="${escapeHtml(passion.label)}" data-auteur="${escapeHtml(authorId || "")}"`
     + '>' + txt + '</span>';
 }
 // ⚠️ UN BOUTON NE CONTIENT PAS DE BOUTON (ARIA). Quand la mention est cliquable,
@@ -3105,7 +3102,7 @@ function _ouvrirPassionDepuisPost(ev, pid, label, authorId) {
   openPassionExplorer(pid, retour, label);
 }
 
-function mediaPublicationFilHTML(p, passion, fil) {
+function mediaPublicationFilHTML(p, passion) {
   let media = "";
   // ⚠️ La carte « Carnet de voyage » du fil a été RETIRÉE (§6). Les
   // publications de type `vlog` n'entrent plus dans aucun fil (`allFeedPosts`),
@@ -3127,12 +3124,12 @@ function mediaPublicationFilHTML(p, passion, fil) {
           ${passioMediaProteges.attributImage(passioThumb(p.image, 700))}="${safeUrlAttr(passioThumb(p.image, 700))}"
           alt="Image de la publication"
           loading="lazy" decoding="async"
-          ${fil ? 'data-carte-media="photo"' : 'onerror="imageFilIndisponible(this)"'}
+          data-carte-media="photo"
           style="width:100%;display:block;background:var(--accent-tile, #f5f3ff);"
         />
       </div>`;
     } else {
-      media = renderPostCover(p, passion, fil);
+      media = renderPostCover(p, passion);
     }
   }
   if (p.type === "audio") {
@@ -3142,7 +3139,7 @@ function mediaPublicationFilHTML(p, passion, fil) {
         🎙 <audio
           controls
           ${passioMediaProteges.local(p.audio)?"data-video-public-src":"src"}="${safeUrlAttr(p.audio)}"
-          ${fil ? 'data-carte-media="audio"' : `onerror="this.setAttribute('aria-label','Audio indisponible')"`}
+          data-carte-media="audio"
           style="width:100%;"
         ></audio>
       </div>`;
@@ -3186,21 +3183,33 @@ function _texteApercuCommentaire(txt) {
   return escapeHtml(txt || "");
 }
 
-// Les cartes de profil et de page sont montées ailleurs. Seul le fil appelle
-// _lierCartesFil après chaque insertion, y compris au retour d'une carte fenêtrée.
+// Le fil, les profils, les pages et le détail appellent _lierCartesFil après
+// chaque insertion, y compris au retour d'une carte fenêtrée.
 // Les écouteurs sont posés sur la commande elle-même pour garder currentTarget,
 // le geste des enfants et stopPropagation. Aucun nom de fonction ne vient du DOM.
 function _clicCarteFil(ev) {
-  const carte = this.closest("article.post[data-postid]");
+  const carte = this.closest("article.post[data-postid], #postDetailContent > .post[data-postid]");
   if (!carte) return;
   const id = carte.getAttribute("data-postid");
   const action = this.getAttribute("data-carte-clic");
   switch (action) {
-    case "auteur":
+    case "auteur": case "auteur-detail":
       // pages-pro.js peut confier le profil à une page après la peinture.
       if (this.onclick) return;
-      _contexteDepuisPublication(id);
+      if (action === "auteur") _contexteDepuisPublication(id);
       openUserProfile(this.getAttribute("data-auteur"), this.getAttribute("data-source"));
+      break;
+    case "activite":
+      ev.stopPropagation();
+      openEventDetails(this.getAttribute("data-sortie"));
+      break;
+    case "entete-citation":
+      ev.stopPropagation();
+      ouvrirPublicationCitee(this.parentElement);
+      break;
+    case "citation":
+      ev.stopPropagation();
+      if (!ev.target.closest("button,a,audio,video,[role=button]")) ouvrirPublicationCitee(this);
       break;
     case "passion":
       _ouvrirPassionDepuisPost(ev, this.getAttribute("data-passion-id"), this.getAttribute("data-libelle"), this.getAttribute("data-auteur"));
@@ -3229,7 +3238,8 @@ function _chargementCarteFil(ev) {
     if (this.parentElement) this.parentElement.classList.add("cover-ok");
   } else if (this.getAttribute("data-carte-media") === "couverture") this.style.display = "none";
   else if (this.getAttribute("data-carte-media") === "photo") imageFilIndisponible(this);
-  else this.setAttribute("aria-label", "Audio indisponible");
+  else if (this.getAttribute("data-carte-media") === "activite") this.remove();
+  else if (this.getAttribute("data-carte-media") === "audio") this.setAttribute("aria-label", "Audio indisponible");
 }
 function _chargerSuiteFil() { loadMoreFeedPosts(); }
 function _lierSuiteFil(racine) {
@@ -3237,7 +3247,11 @@ function _lierSuiteFil(racine) {
   if (suite) suite.addEventListener("click", _chargerSuiteFil);
 }
 function _lierCartesFil(racine) {
-  _lierSuiteFil(racine);
+  if (!racine) return;
+  if (racine.id === "feedList") _lierSuiteFil(racine);
+  if (typeof _lierOptionsPost === "function") _lierOptionsPost(racine);
+  if (typeof lierLecteursPublication === "function") lierLecteursPublication(racine);
+  window.PassioMentions?.lier?.(racine);
   // Aperçus des commentaires : réponses dépliables et profils (app-04).
   if (typeof _lierGestesCommentaires === "function") _lierGestesCommentaires(racine);
   // Réutiliser la même fonction évite de doubler un clic quand la liste s'allonge.
@@ -3256,10 +3270,7 @@ function _lierCartesFil(racine) {
   });
 }
 
-function renderPostHTML(p, fil = false) {
-  // La recherche et les pages passent directement cette fonction à Array.map.
-  // Son deuxième argument est alors un index, jamais une demande de rendu du fil.
-  fil = fil === true;
+function renderPostHTML(p) {
   p = passioMediaProteges.contextualiser(p,{type:"posts",id:p.id});
   // ✅ AFFICHER TOUJOURS LE VRAI NOM DU PROFIL!
   let authorName = p.authorName;
@@ -3296,7 +3307,7 @@ function renderPostHTML(p, fil = false) {
   };
   const passion = passionById(p.passion);
 
-  const media = mediaPublicationFilHTML(p, passion, fil);
+  const media = mediaPublicationFilHTML(p, passion);
 
   const commentsPreview = (p.comments || []).slice(0, 2).map(c => {
     // Le pseudo que le serveur a rendu avec le commentaire (`authorName`) prime,
@@ -3320,17 +3331,13 @@ function renderPostHTML(p, fil = false) {
     // commentaire (`_apercuReponsesHtml`, app-04 — même rendu de ligne que la
     // discussion).
     const cRep = (typeof _apercuReponsesHtml === "function") ? _apercuReponsesHtml(p.id, c, _cSelfIds) : { lien: "", bloc: "" };
-    const profil = fil
-      ? `data-carte-clic="profil-commentaire" data-auteur="${escapeHtml(c.authorId ?? "")}" data-source="${cSrc}" tabindex="0"`
-      : `onclick="event.stopPropagation();openUserProfile('${escapeJsArg(c.authorId)}','${escapeJsArg(cSrc)}')"`;
-    const repondre = fil
-      ? `data-carte-clic="repondre" data-nom="${escapeHtml(cu.name ?? "")}"`
-      : `onclick="return replyToComment('${escapeJsArg(p.id)}','${escapeJsArg(c.id)}','${escapeJsArg(cu.name)}', event);"`;
+    const profil = `data-carte-clic="profil-commentaire" data-auteur="${escapeHtml(c.authorId ?? "")}" data-source="${cSrc}" tabindex="0"`;
+    const repondre = `data-carte-clic="repondre" data-nom="${escapeHtml(cu.name ?? "")}"`;
 
     return `<div class="comment" data-commentid="${escapeHtml(c.id)}">
-      <div class="avatar sm" role="link" aria-label="Profil de ${escapeHtml(cu.name)}" style="background:${avatarBg(cu)};cursor:pointer;" ${fil ? 'data-clavier="1" ' : ""}${profil}>${avatarInner(cu)}</div>
+      <div class="avatar sm" role="link" aria-label="Profil de ${escapeHtml(cu.name)}" style="background:${avatarBg(cu)};cursor:pointer;" data-clavier="1" ${profil}>${avatarInner(cu)}</div>
       <div class="comment-body">
-        <div class="comment-author" style="cursor:pointer;" ${fil ? 'role="button" ' : ""}${profil}>${escapeHtml(cu.name)}</div>
+        <div class="comment-author" style="cursor:pointer;" role="button" ${profil}>${escapeHtml(cu.name)}</div>
         <div class="comment-text">${_texteApercuCommentaire(c.text)}</div>
         <div class="comment-meta">${fmtTime(c.createdAt)}</div>
         <div class="comment-actions">
@@ -3358,20 +3365,14 @@ function renderPostHTML(p, fil = false) {
   const truncated = !_deplie && fullText.length > _limite;
   // La coupe ne tombe jamais dans une mention (`coupureTextePost`) ; le « … » suit.
   const coupe = truncated ? coupureTextePost(fullText, _limite) : fullText.length;
-  const FEED_POST_OPEN_FN = feedIntentsEnabled() ? "openFeedPost" : "openPost";
-  const auteur = fil
-    ? `data-carte-clic="auteur" data-auteur="${escapeHtml(p.authorId ?? "")}" data-source="${escapeHtml(p._source ?? "")}"`
-    : `onclick="_contexteDepuisPublication('${escapeJsArg(p.id)}');openUserProfile('${escapeJsArg(p.authorId)}','${escapeJsArg(p._source)}')"`;
-  const corps = fil
-    ? `data-carte-clic="${FEED_POST_OPEN_FN === "openFeedPost" ? "intention" : "publication"}" tabindex="0" data-tabulable="1" data-clavier="1"`
-    : `onclick="${FEED_POST_OPEN_FN}('${escapeJsArg(p.id)}')"`;
-  const suite = fil ? 'data-carte-clic="suite"' : `onclick="return deplierTextePost(event, '${escapeJsArg(p.id)}', this);"`;
-  const porte = fil
-    ? `data-carte-clic="${FEED_POST_OPEN_FN === "openFeedPost" ? "media-intention" : "media"}" tabindex="0" data-tabulable="1" data-clavier="1"`
-    : `onclick="ouvrirMediaFilPleinEcran(event,'${escapeJsArg(p.id)}','${FEED_POST_OPEN_FN}')"`;
-  const commentaires = fil ? 'data-carte-clic="commentaires"' : `onclick="openComments('${escapeJsArg(p.id)}')"`;
-  const partager = fil ? 'data-carte-clic="partager"' : `onclick="event.stopPropagation();sharePost('${escapeJsArg(p.id)}')"`;
-  const apercu = fil ? 'data-carte-clic="publication" tabindex="0" data-clavier="1"' : `onclick="openPost('${escapeJsArg(p.id)}')"`;
+  const intention = feedIntentsEnabled();
+  const auteur = `data-carte-clic="auteur" data-auteur="${escapeHtml(p.authorId ?? "")}" data-source="${escapeHtml(p._source ?? "")}"`;
+  const corps = `data-carte-clic="${intention ? "intention" : "publication"}" tabindex="0" data-tabulable="1" data-clavier="1"`;
+  const suite = 'data-carte-clic="suite"';
+  const porte = `data-carte-clic="${intention ? "media-intention" : "media"}" tabindex="0" data-tabulable="1" data-clavier="1"`;
+  const commentaires = 'data-carte-clic="commentaires"';
+  const partager = 'data-carte-clic="partager"';
+  const apercu = 'data-carte-clic="publication" tabindex="0" data-clavier="1"';
 
   // ⚠️ L'en-tête de la carte NE PORTE PAS la ligne d'identité
   // (identitePassionsHTML), et c'est une décision de Benjamin du 2026-09-02,
@@ -3417,7 +3418,7 @@ function renderPostHTML(p, fil = false) {
       <div class="post-author" ${_roleAuteurPost(p.passion, passion)} tabindex="0" style="cursor:pointer;" ${auteur}>
         <div class="post-author-name">${escapeHtml(author.name || "Moi")}${_citee ? " a partagé" : ""}</div>
         <div class="post-author-meta">
-          ${_citee ? "" : _passionTagPostHTML(p.passion, passion, p.authorId, fil) + " · "}${fmtTime(p.createdAt)}${p.editedAt ? ' · <span class="post-modifie">modifié</span>' : ""}
+          ${_citee ? "" : _passionTagPostHTML(p.passion, passion, p.authorId) + " · "}${fmtTime(p.createdAt)}${p.editedAt ? ' · <span class="post-modifie">modifié</span>' : ""}
           ${p._source === "me" && p.syncStatus ? `
             ${/* LOT-1 (CRE-C04) : 12 px et couleurs AA sur blanc (#0f5c3d 7,8:1, #7a4c05 7,3:1, #8f1d18 8,9:1) — l'ancien vert #22c55e en 10 px tombait à 2,3:1. */ ""}
             ${p.syncStatus === "syncing" ? '<span class="post-sync" style="margin-left:8px;font-size:12px;color:var(--muted);">Envoi…</span>' : ""}
@@ -3466,7 +3467,10 @@ function deplierTextePost(ev, id, el) {
   // Le prochain rendu complet relit `_postsDeplies` : il rend la même chose.
   const html = corpsPublicationHTML(texte, p);
   document.querySelectorAll('.post[data-postid="' + CSS.escape(id) + '"] .post-body').forEach(function (b) {
-    if (b.querySelector(".post-lire-suite")) b.innerHTML = html;
+    if (b.querySelector(".post-lire-suite")) {
+      b.innerHTML = html;
+      window.PassioMentions?.lier?.(b);
+    }
   });
   // Le span focalisé vient de partir : le clavier garde sa place sur la carte.
   try { corps.setAttribute("tabindex", "-1"); corps.focus({ preventScroll: true }); } catch (e) {}
@@ -3537,12 +3541,13 @@ async function openPost(id) {
   const allComments = (post.comments && post.comments.length)
     ? _renderCommentsList(post.comments, id) : "";
 
+  const profilAuteur = `data-carte-clic="auteur-detail" data-auteur="${escapeHtml(post.authorId ?? "")}" data-source="${escapeHtml(post._source || "seed")}"`;
   const citation = post.sharedReel ? carteCiteeHTML(post) : "";
   content.innerHTML = `
     <div class="post" data-postid="${escapeHtml(id)}" style="cursor:default;">
       <div class="post-header">
-        <div class="avatar" role="button" tabindex="0" aria-label="Profil de ${escapeHtml(author.name || "Utilisateur")}" style="background:${avatarBg(author)};cursor:pointer;" onclick="openUserProfile('${escapeJsArg(post.authorId)}','${escapeJsArg(post._source || "seed")}')">${avatarInner(author)}</div>
-        <div class="post-author" ${_roleAuteurPost(post.passion, passion)} tabindex="0" style="cursor:pointer;" onclick="openUserProfile('${escapeJsArg(post.authorId)}','${escapeJsArg(post._source || "seed")}')">
+        <div class="avatar" role="button" tabindex="0" aria-label="Profil de ${escapeHtml(author.name || "Utilisateur")}" style="background:${avatarBg(author)};cursor:pointer;" ${profilAuteur}>${avatarInner(author)}</div>
+        <div class="post-author" ${_roleAuteurPost(post.passion, passion)} tabindex="0" style="cursor:pointer;" ${profilAuteur}>
           <div class="post-author-name">${escapeHtml(author.name || "Utilisateur")}${citation ? " a partagé" : ""}</div>
           <div class="post-author-meta">${citation ? "" : _passionTagPostHTML(post.passion, passion, post.authorId) + " · "}${fmtTime(post.createdAt)}${post.editedAt ? ' · <span class="post-modifie">modifié</span>' : ""}</div>
         </div>
@@ -3553,18 +3558,20 @@ async function openPost(id) {
       ${citation || `<div class="post-body" style="white-space:pre-wrap;">${typeof corpsPublicationHTML === "function" ? corpsPublicationHTML(typeof lireAccroche === "function" ? lireAccroche(post.text || "").reste : (post.text || ""), post) : escapeHtml(post.text || "")}</div>`}
       ${media ? `<div class="post-detail-media">${media}</div>` : ""}
       <div class="post-actions post-echange">
-        <button type="button" class="post-action" data-cmtcount="${escapeHtml(id)}"${attrsCommentairesPost()} onclick="openComments('${escapeJsArg(id)}')">${contenuCommentairesPost()}</button>
-        <button type="button" class="post-action" onclick="event.stopPropagation();sharePost('${escapeJsArg(id)}')" aria-label="Partager">${shareIconSvg(18)} Partager</button>
+        <button type="button" class="post-action" data-cmtcount="${escapeHtml(id)}"${attrsCommentairesPost()} data-carte-clic="commentaires">${contenuCommentairesPost()}</button>
+        <button type="button" class="post-action" data-carte-clic="partager" aria-label="Partager">${shareIconSvg(18)} Partager</button>
       </div>
     </div>
     <div style="margin-top:8px;">
       <div class="post-page-intertitre">Discussion</div>
       <div id="postDetailComments" data-thread="${escapeHtml(id)}">${allComments || '<div class="post-page-vide">Aucun commentaire — sois le premier 💬</div>'}</div>
-      <button type="button" class="btn primary post-page-ecrire" onclick="openComments('${escapeJsArg(id)}')">Écrire un commentaire</button>
+      <button type="button" class="btn primary post-page-ecrire">Écrire un commentaire</button>
     </div>
     <div style="height:20px;"></div>
   `;
-  if (typeof _lierGestesCommentaires === "function") _lierGestesCommentaires(document.getElementById("postDetailComments"));
+  _lierCartesFil(content);
+  // Le bouton d’écriture est à côté de la carte. Garder l’identifiant du rendu.
+  content.querySelector(".post-page-ecrire").addEventListener("click", () => openComments(id));
 
   // ⚠️ UNE MODALE OUVERTE PASSE DEVANT LA PAGE (2026-12-02). `#modalBackdrop`
   // est en z-index 10001, `#postDetailPage` en 200 : toucher « Lire la suite »
@@ -3785,10 +3792,15 @@ function ouvrirVraiNom(obligatoire) {
     '<label class="field"><span>Nom</span><input type="text" class="input" id="vraiNom" maxlength="30" autocomplete="family-name" style="font-size:16px;" value="' + escapeHtml(pre.nom) + '"/></label>' +
     '<p style="font-size:11px;color:var(--muted);margin:2px 0 8px;line-height:1.4;">Ton nom pourra être confirmé plus tard par une pièce d’identité. Un faux nom peut entraîner la suspension du compte.</p>' +
     '<div id="vraiNomMsg" role="alert" style="font-size:12px;color:#ef4444;min-height:16px;margin-top:4px;"></div>' +
-    '<button class="btn primary block vrai-nom-btn" onclick="enregistrerVraiNom(' + (obligatoire ? 'true' : 'false') + ')">Enregistrer mon vrai nom</button>' +
-    (obligatoire ? '<button class="btn ghost block vrai-nom-btn" onclick="quitterVraiNom()">Me déconnecter</button>' : '')
+    '<button class="btn primary block vrai-nom-btn">Enregistrer mon vrai nom</button>' +
+    (obligatoire ? '<button class="btn ghost block vrai-nom-btn">Me déconnecter</button>' : '')
   );
-  if (obligatoire) { var _croix = document.querySelector("#modalContent > .modal-close"); if (_croix) _croix.remove(); }
+  const modale = document.getElementById("modalContent");
+  modale.querySelector(".vrai-nom-btn.primary").addEventListener("click", () => enregistrerVraiNom(!!obligatoire));
+  if (obligatoire) {
+    modale.querySelector(".vrai-nom-btn.ghost").addEventListener("click", () => quitterVraiNom());
+    modale.querySelector(":scope > .modal-close")?.remove();
+  }
 }
 async function enregistrerVraiNom(obligatoire) {
   var msg = document.getElementById("vraiNomMsg");

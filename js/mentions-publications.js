@@ -225,7 +225,7 @@
       if (m.fin > lim) return;
       out += escapeHtml(t.slice(pos, m.debut))
         + '<span class="post-mention" role="button" tabindex="0" data-mention="' + escapeHtml(m.id) + '"'
-        + ' onclick="return ouvrirMentionPublication(event, this)">' + escapeHtml(t.slice(m.debut, m.fin)) + '</span>';
+        + '>' + escapeHtml(t.slice(m.debut, m.fin)) + '</span>';
       pos = m.fin;
     });
     out += escapeHtml(t.slice(pos, lim));
@@ -405,10 +405,22 @@
         } else {
           corps.innerHTML = temoin.innerHTML;
         }
+        lier(corps);
       });
       // Le lot UI-3B ré-enveloppe la ligne 📍 d'un souvenir (texte repeint sur place).
       if (window.PassioUIV3) { window.PassioUIV3.decorateFeed(); window.PassioUIV3.decorateOpenPost(); }
     } catch (e) { fail("repeindre", e); }
+  }
+
+  // Même écouteur après une insertion, un dépliage ou une résolution tardive.
+  // Une mention ne doit agir que dans le texte d'une carte ou de sa citation.
+  function clicMention(ev) {
+    window.ouvrirMentionPublication(ev, this);
+  }
+  function lier(racine) {
+    racine.querySelectorAll(".post-body > .post-mention[data-mention]").forEach(function (el) {
+      el.addEventListener("click", clicMention);
+    });
   }
 
   // ── OUVRIR LE PROFIL D'UNE MENTION ────────────────────────────────────────
@@ -750,6 +762,7 @@
     actif: actif,
     analyser: analyser,
     corpsHTML: corpsHTML,
+    lier: lier,
     coupure: coupure,
     idsMentionnes: idsMentionnes,
     apresPublication: apresPublication,

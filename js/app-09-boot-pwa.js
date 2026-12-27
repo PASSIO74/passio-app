@@ -2239,6 +2239,7 @@ function openFullVideo(src, depart, declencheur) {
       boutonVideoPubliqueHTML() +
     '</div>' +
     '<button type="button" id="_fvv_close" aria-label="Fermer la vidéo" style="position:absolute;top:max(16px,env(safe-area-inset-top));right:16px;z-index:5;width:44px;height:44px;border-radius:50%;border:none;background:rgba(255,255,255,0.16);color:#fff;font-size:20px;cursor:pointer;">✕</button>';
+  lierLecteursPublication(v);
   document.body.appendChild(v);
   if (declencheur) v.declencheur = declencheur;
   // Une entrée d'historique, comme la visionneuse d'image : le retour système

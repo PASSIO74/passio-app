@@ -188,7 +188,7 @@ test.describe("Audit 2026-11 — signaler un message (E-08) et identifiants éch
         const B = window.__banc, out = {};
         out.ouvert = B.ouvrirMenu(mid);
         out.libelles = B.libelles();
-        out.reactions = document.querySelectorAll('#modalContent [onclick^="_reactAndClose"]').length;
+        out.reactions = document.querySelectorAll('#modalContent [data-msg-reaction]').length;
 
         out.cliqueRepondre = B.cliquer("Répondre");
         out.reponse = window._replyTo ? { convId: window._replyTo.convId, id: window._replyTo.id } : null;
@@ -210,7 +210,7 @@ test.describe("Audit 2026-11 — signaler un message (E-08) et identifiants éch
 
         window.__reactions = [];
         B.ouvrirMenu(mid);
-        const coeur = document.querySelector('#modalContent [onclick^="_reactAndClose"]');
+        const coeur = document.querySelector('#modalContent [data-msg-reaction]');
         if (coeur) coeur.click();
         out.reaction = window.__reactions.slice();
         out.maReaction = !!((B.msg(mid) || {}).myReact || {})["❤️"];
@@ -497,7 +497,7 @@ test.describe("Audit 2026-11 — signaler un message (E-08) et identifiants éch
       try { _setMsgStatus(cid, mMoi, "failed"); out.statutErreur = null; } catch (e) { out.statutErreur = String(e && e.message); }
       out.memeNoeud = holder() === h0;
       out.texteEchec = h0 ? h0.textContent.trim() : "";
-      const relancer = h0 && h0.querySelector("span[onclick]");
+      const relancer = h0 && h0.querySelector("span.msg-st-echec");
       if (relancer) relancer.click();
       out.relances = window.__relances.slice();
       try { _setMsgStatus(cid, mMoi, "sending"); } catch (e) { out.statutErreur = out.statutErreur || String(e && e.message); }

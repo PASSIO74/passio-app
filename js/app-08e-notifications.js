@@ -250,7 +250,7 @@ function _notifListHtml(notifs) {
       <div class="empty-text">Tu es à jour, profite.</div>
     </div>`;
   // Action 09 : plus d'`onclick` ; la ligne porte son identifiant en donnée
-  // inerte et `_clicNotifLigne` (délégué unique, ci-dessous) l'ouvre. Le
+  // inerte et `_clicNotifLigne` (délégué sur la liste) l'ouvre. Le
   // clavier reste celui que DEV-02 posait sur l'ancien `onclick` : tabulable,
   // `role="button"`, ou `data-clavier` si la ligne contient des boutons.
   return notifs.map(n => { const demandes = _notifDemandeAbonnementHtml(n) + _notifDemandeParticipationHtml(n); return `
@@ -265,9 +265,8 @@ function _notifListHtml(notifs) {
     </div>`; }).join("");
 }
 
-// Action 09 : UN délégué pour toutes les listes de notifications, où qu'elles
-// soient peintes (panneau, modale, repeint après résolution des noms) — posé
-// une seule fois au chargement, donc jamais en double après une actualisation.
+// On relie uniquement la liste créée par openNotifications. Le conteneur
+// persiste quand son contenu est actualisé après résolution des noms.
 // Un bouton de demande agit SEUL : la ligne n'est pas ouverte, et le clic ne
 // remonte pas plus haut (l'ancien `event.stopPropagation()`). Les arguments
 // viennent d'attributs de données inertes ; l'action est choisie ici.
@@ -280,17 +279,17 @@ var _NOTIF_DEMANDES = {
 function _clicNotifLigne(e) {
   const cible = e.target && e.target.closest ? e.target : null;
   if (!cible) return;
-  const bouton = cible.closest(".notif-row[data-notif-id] .notif-demande-actions > button[data-notif-demande]");
+  const ligne = cible.closest(".notif-row[data-notif-id]");
+  if (!ligne || ligne.parentElement !== e.currentTarget) return;
+  const bouton = cible.closest(".notif-demande-actions > button[data-notif-demande]");
   if (bouton) {
     e.stopPropagation();
     const agir = Object.prototype.hasOwnProperty.call(_NOTIF_DEMANDES, bouton.dataset.notifDemande) ? _NOTIF_DEMANDES[bouton.dataset.notifDemande] : null;
     if (agir) agir(bouton.dataset);
     return;
   }
-  const ligne = cible.closest(".notif-row[data-notif-id]");
-  if (ligne) clickNotif(ligne.dataset.notifId, ligne.dataset);
+  clickNotif(ligne.dataset.notifId, ligne.dataset);
 }
-document.addEventListener("click", _clicNotifLigne);
 
 // PHOTO DE L'ÉMETTEUR (2026-12-16, demande de Benjamin) : une notification qui
 // vient d'une PERSONNE (commentaire, abonnement, message, activité…)
@@ -672,6 +671,8 @@ function openNotifications() {
   // LOT-21 (TRA-C13) : « Tout marquer lu » n'avait plus rien à faire — ouvrir le
   // panneau marque déjà tout lu (`_resetNotifBadge`). Un seul bouton : « Fermer ».
   openModal(html);
+  const liste = document.querySelector("#modalContent > .notif-list");
+  if (liste) liste.addEventListener("click", _clicNotifLigne);
   // Action 09 : écouteur fixe (`_lierCommandeModale`, app-02e), sans `onclick`.
   _lierCommandeModale('#modalContent > .notif-pied > [data-notif-fermer="1"]', function () { closeModal(); });
   // Rafraîchir depuis Supabase à l'ouverture : garantit l'affichage des notifs

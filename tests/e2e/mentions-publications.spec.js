@@ -69,9 +69,21 @@ async function rendrePost(page, post) {
     box = document.createElement("div");
     box.id = "__mp";
     box.innerHTML = renderPostHTML(post);
+    _lierCartesFil(box);
     document.body.prepend(box);
     return box.querySelector(".post-body").innerHTML;
   }, post);
+}
+
+async function verifierMention(page, lien, id) {
+  await page.evaluate(() => {
+    window.__gestesMention = [];
+    window.openUserProfile = (...args) => window.__gestesMention.push(["profil", ...args]);
+    window.openFeedPost = window.openPost = () => window.__gestesMention.push(["publication"]);
+  });
+  await expect(lien).not.toHaveAttribute("onclick", /.+/);
+  await lien.press("Space");
+  expect(await page.evaluate(() => window.__gestesMention)).toEqual([["profil", id, "mention"]]);
 }
 
 const POST = (texte, extra) => Object.assign({
@@ -178,6 +190,9 @@ test.describe("Mentions @ dans les publications", () => {
     await bootOnboarded(page);
     await poserComptes(page);
     await page.evaluate((ines) => {
+      // Le démarrage lit aussi les photos des passions après 3 s via .or().
+      // Isoler ce lecteur dans ce test. Tous les filtres restent comptabilisés.
+      window.PASSIO_PHOTO_PASSION_PARTAGEE = false;
       window.__filtres = [];
       window._supaReal = true;
       // Toute requête rend une page vide, sauf la recherche de noms (`or`) sur `profiles`.
@@ -205,13 +220,13 @@ test.describe("Mentions @ dans les publications", () => {
     await expect(page.locator("#__mp .post-mention")).toHaveText(["@Inès Martin"]);
     await expect(page.locator("#__mp .post-mention")).toHaveAttribute("data-mention", INES);
     const filtres = await page.evaluate(() => window.__filtres);
-    expect(filtres.length).toBe(1);
-    expect(filtres[0].table).toBe("profiles");
-    expect(filtres[0].filtre).toContain('username.ilike."inès martin"');
+    expect(filtres).toEqual([{ table: "profiles", filtre: expect.stringContaining('username.ilike."inès martin"') }]);
+    // Le lien qui vient de remplacer le texte est déjà actif, sans ouvrir la publication.
+    await verifierMention(page, page.locator("#__mp .post-mention"), INES);
     // Un second rendu ne redemande rien : le compte est connu.
     await rendrePost(page, post);
     await page.waitForTimeout(400);
-    expect(await page.evaluate(() => window.__filtres.length)).toBe(1);
+    expect(await page.evaluate(() => window.__filtres)).toEqual(filtres);
   });
 
   test("⑥ « Lire la suite » ne coupe pas une mention, et le dépliage la garde", async ({ page }) => {
@@ -228,6 +243,8 @@ test.describe("Mentions @ dans les publications", () => {
     await corps.locator(".post-lire-suite").click();
     await expect(corps.locator(".post-mention")).toHaveText(["@Léa Vulliet"]);
     expect(await corps.textContent()).toBe(texte);
+    await expect(corps).toBeFocused();
+    await verifierMention(page, corps.locator(".post-mention"), LEA);
   });
 
   test("⑦ une publication d'exemple n'a pas de lien ; la coupure rend le texte d'avant", async ({ page }) => {
@@ -517,6 +534,7 @@ test.describe("Mentions @ — prévenir les comptes nommés", () => {
       const box = document.createElement("div");
       box.id = "__mp_moi";
       box.innerHTML = renderPostHTML(p);
+      _lierCartesFil(box);
       document.body.prepend(box);
       await new Promise((r) => setTimeout(r, 1500));
       return { lectures: window.__lecturesNoms, lien: (box.querySelector(".post-mention") || {}).outerHTML || "" };

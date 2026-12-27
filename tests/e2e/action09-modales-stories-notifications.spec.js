@@ -80,7 +80,7 @@ test.describe("Modales, stories et notifications sans script dans le HTML", () =
     await lien.click();
     expect(await appels(page)).toEqual(["confidentialite"]);
 
-    await page.getByRole("button", { name: "Compris" }).click();
+    await page.locator("#modalContent").getByRole("button", { name: "Compris", exact: true }).click();
     await expect(page.locator("#modalBackdrop")).not.toHaveClass(/active/);
   });
 
@@ -140,7 +140,14 @@ test.describe("Modales, stories et notifications sans script dans le HTML", () =
         { id: "fx-n3", kind: "comment", fromId: "system", text: "Simple", createdAt: Date.now(), unread: false },
       ];
       openNotifications();
+      // Un fragment de même apparence hors de la liste reste sans effet.
+      const copie = document.querySelector("#modalContent > .notif-list").cloneNode(true);
+      document.body.appendChild(copie);
+      copie.querySelector(".notif-text").click();
+      copie.querySelector("button[data-notif-demande]").click();
+      copie.remove();
     }, { de: DE, nid: NID, ev: EV });
+    expect(await appels(page)).toEqual([]);
     expect(await scriptsSous(page, "#modalContent")).toEqual([]);
 
     for (let i = 0; i < 2; i++) {

@@ -283,7 +283,7 @@ function ouvrirFeuillePartage(o) {
   var html = '<div class="modal-handle"></div>'
     + '<div class="modal-title">' + shareIconSvg(20) + " " + escapeHtml(titres[quoi] || "Partager") + '</div>'
     + '<div class="partage-apercu">'
-    +   (vignette ? '<img class="partage-apercu-media" ' + passioMediaProteges.attributImage(vignette) + '="' + safeUrlAttr(vignette) + '" alt="" onerror="this.remove()">' : "")
+    +   (vignette ? '<img class="partage-apercu-media" ' + passioMediaProteges.attributImage(vignette) + '="' + safeUrlAttr(vignette) + '" alt="">' : "")
     +   '<div class="partage-apercu-texte">'
     +     (o.titre ? '<div class="partage-apercu-titre">' + escapeHtml(o.titre) + '</div>' : "")
     +     (o.auteur ? '<div class="partage-apercu-auteur">' + escapeHtml(o.auteur) + '</div>' : "")
@@ -299,6 +299,11 @@ function ouvrirFeuillePartage(o) {
     + (typeof o.republier === "function" ? '<button type="button" class="btn secondary block partage-btn" id="' + escapeHtml(o.idRepublier || "_partageRepublier") + '">Republier dans mon fil</button>' : "")
     + (typeof o.inviter === "function" ? '<button type="button" class="btn secondary block partage-btn" id="_partageInviter">Inviter mes abonnements</button>' : "");
   openModal(html);
+  var image = document.querySelector("#modalContent .partage-apercu > img.partage-apercu-media");
+  if (image) {
+    image.addEventListener("error", function () { image.remove(); }, { once: true });
+    if (image.hasAttribute("src") && image.complete && !image.naturalWidth) image.remove();
+  }
   var brancher = function (id, fn) { var b = document.getElementById(id); if (b) b.addEventListener("click", fn); };
   brancher(o.idEnvoyer || "_partageEnvoyer", function () {
     partagerOuCopier({ title: o.titre || "PASSIO", text: o.message || "", url: o.url }, "Message et lien copiés");

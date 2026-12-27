@@ -2260,6 +2260,7 @@ function playCurrentStory() {
       mediaLayer.appendChild(sv);
       storyVideo = sv;
       card.insertAdjacentHTML("beforeend", boutonVideoPubliqueHTML());
+      card.lastElementChild.addEventListener("click", _clicLecturePublique);
       const sb = document.createElement("button");
       sb.type = "button"; sb.id = "storySoundBtn"; sb.className = "story-sound-btn";
       sb.setAttribute("aria-label", "Activer ou couper le son");

@@ -55,6 +55,7 @@ test.describe('medias visibles · une lecture reseau par video demandee',()=>{
   async function poserCartes(page,chemins){
     await page.evaluate(liste=>{
       document.querySelector('#content').innerHTML=liste.map(c=>'<article class="post">'+videoPubliqueHTML(location.origin+c)+'</article>').join('');
+      lierLecteursPublication(document.getElementById('content'));
     },chemins);
     return page.locator('[data-video-public-play]');
   }

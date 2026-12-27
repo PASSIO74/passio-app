@@ -22,6 +22,7 @@ async function rendre(page, post) {
     box = document.createElement("div");
     box.id = "__pcp";
     box.innerHTML = renderPostHTML(post);
+    _lierCartesFil(box);
     document.body.prepend(box);
     window.__appels = [];
     window.openPassionExplorer = function () { window.__appels.push(["passion"].concat([].slice.call(arguments))); };
@@ -79,6 +80,7 @@ test("la vraie page de la passion s'ouvre depuis la carte", async ({ page }) => 
     const box = document.createElement("div");
     box.id = "__pcp";
     box.innerHTML = renderPostHTML(post);
+    _lierCartesFil(box);
     document.body.prepend(box);
   }, POST);
   await page.locator("#__pcp .post-passion-tag").click();
@@ -123,6 +125,7 @@ test("⑤ depuis le profil visité, la page de la passion ramène au profil", as
     const d = document.createElement("div");
     d.id = "__pcp_v";
     d.innerHTML = renderPostHTML(Object.assign({}, post, { id: "p_pcp_v", authorId: "u_lea" }));
+    _lierCartesFil(d);
     c.prepend(d);
   }, POST);
   await page.locator("#__pcp_v .post-passion-tag").click();
@@ -140,6 +143,7 @@ test("⑤ bis depuis le fil, la page de la passion n'invente pas de retour", asy
     const box = document.createElement("div");
     box.id = "__pcp";
     box.innerHTML = renderPostHTML(post);
+    _lierCartesFil(box);
     document.body.prepend(box);
   }, POST);
   await page.locator("#__pcp .post-passion-tag").click();
