@@ -36,6 +36,8 @@ function sharePost(id) {
     message: "Regarde ce qu'a partagé " + auteur + " sur PASSIO 👀",
     idEnvoyer: "_shareOutBtn", idRepublier: "_shareInFeedBtn",
     republier: function () { sharePostInFeed(id); },
+    maStory: (typeof publicationPartageableEnStory === "function" && publicationPartageableEnStory(post))
+      ? function () { ajouterPublicationAMaStory(id); } : null,
   });
 }
 

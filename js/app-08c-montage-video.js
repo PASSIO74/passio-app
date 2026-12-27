@@ -1311,11 +1311,16 @@ function storyRepondreQuestion(bouton) {
 }
 (function _storyStickersBrancher() {
   document.addEventListener("click", function (e) {
-    var b = e.target && e.target.closest && e.target.closest(".story-sticker[data-evt], .story-sticker[data-uid], .st-q-rep, .st-sd-opt, .st-musique");
+    var b = e.target && e.target.closest && e.target.closest(".story-sticker[data-evt], .story-sticker[data-uid], .story-sticker[data-pub], .st-q-rep, .st-sd-opt, .st-musique");
     if (!b || b.closest("#mediaEditor")) return;
     e.preventDefault(); e.stopPropagation();
     var evt = b.getAttribute("data-evt"), u = b.getAttribute("data-uid");
-    if (evt) {
+    var pub = b.getAttribute("data-pub");
+    if (pub) {
+      if (b.disabled) return;
+      _storyQuitterLecteurs();
+      openPost(pub);
+    } else if (evt) {
       var ev = (typeof allEvents === "function" ? allEvents() : []).find(function (x) { return x && x.id === evt; });
       if (!ev) { toast("Cette activité n'est plus disponible"); return; }
       _storyQuitterLecteurs();
@@ -2099,6 +2104,7 @@ function meEchelleMax(o) { return o && o.type === "sondage" ? ME_SONDAGE_ECHELLE
 function _storyOverlaysHtml(overlays, opts) {
   var dansStory = !!(opts && opts.story);
   var dansBobine = !!(opts && opts.bobine);
+  var publicationRendue = false;
   var sondageRendu = false; // un seul sondage rendu : un seul vote par story (ou par bobine) en base
   // ⚠️ `overlays` arrive TEL QUEL d'une story Supabase (app-08 : `overlays:
   // r.overlays`), donc d'un autre compte : position, échelle, rotation, taille et
@@ -2122,6 +2128,10 @@ function _storyOverlaysHtml(overlays, opts) {
     if (o.type === "dessin") return _storyDessinHtml(o);
     if (o.type === "evenement" && ME_ID_STICKER.test(String(o.eid || ""))) {
       return '<button type="button" class="story-ov story-sticker st-evt" style="' + pos + '" data-evt="' + escapeHtml(o.eid) + '"><b>📍 ' + escapeHtml(String(o.titre || "Activité").slice(0, 80)) + '</b>' + (o.quand ? '<span>' + escapeHtml(String(o.quand).slice(0, 40)) + '</span>' : '') + '</button>';
+    }
+    if (o.type === "publication" && dansStory && !publicationRendue && ME_ID_STICKER.test(String(o.pid || ""))) {
+      publicationRendue = true; // contenu peint par `_storyPublicationPeindre`, jamais lu dans l'overlay
+      return '<button type="button" class="story-ov story-sticker st-publication" style="' + pos + '" data-pub="' + escapeHtml(o.pid) + '" disabled><span class="st-pub-etat">Chargement…</span></button>';
     }
     if (o.type === "mention" && ME_ID_STICKER.test(String(o.uid || ""))) {
       // Le nom affiché est celui du COMPTE quand on le connaît : un « @Alice »
@@ -2270,6 +2280,7 @@ function playCurrentStory() {
   const overlays = Array.isArray(s.overlays) ? s.overlays : [];
   if (ovLayer) ovLayer.innerHTML = _storyOverlaysHtml(overlays, { story: true });
   try { if (overlays.some(function (o) { return o && o.type === "sondage"; })) _storySondagePeindre(s); } catch (e) {}
+  try { if (overlays.some(function (o) { return o && o.type === "publication"; })) _storyPublicationPeindre(s); } catch (e) {}
   try { _storyMusiqueJouer(s); } catch (e) {}
 
   if (overlays.length) {

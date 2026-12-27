@@ -293,6 +293,7 @@ function ouvrirFeuillePartage(o) {
     + '<p class="partage-qui-voit">' + escapeHtml(o.voit || "La personne qui reçoit le lien l'ouvre dans PASSIO, même sans compte.") + '</p>'
     + (signe ? '<p class="partage-signe">Le lien porte ton nom : si la personne s\'inscrit, elle te suivra.</p>' : "")
     + '<button type="button" class="btn primary block partage-btn" id="' + escapeHtml(o.idEnvoyer || "_partageEnvoyer") + '">' + shareIconSvg(16) + " Envoyer à quelqu'un</button>"
+    + (typeof o.maStory === "function" ? '<button type="button" class="btn secondary block partage-btn" id="_partageMaStory" data-tel="partage_ma_story">Ajouter à ma story</button>' : "")
     + (typeof o.story === "function" ? '<button type="button" class="btn secondary block partage-btn partage-btn-story" id="_partageStory" data-tel="partage_story">📸 Partager en story (image)</button>' : "")
     + '<button type="button" class="btn secondary block partage-btn" id="_partageCopier">Copier le lien</button>'
     + (typeof o.republier === "function" ? '<button type="button" class="btn secondary block partage-btn" id="' + escapeHtml(o.idRepublier || "_partageRepublier") + '">Republier dans mon fil</button>' : "")
@@ -317,6 +318,7 @@ function ouvrirFeuillePartage(o) {
     o.republier();
   });
   if (typeof o.inviter === "function") brancher("_partageInviter", function () { o.inviter(); });
+  if (typeof o.maStory === "function") brancher("_partageMaStory", function () { this.disabled = true; o.maStory(); });
   if (typeof o.story === "function") brancher("_partageStory", function () { o.story(); });
 }
 

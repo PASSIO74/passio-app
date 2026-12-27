@@ -295,6 +295,86 @@ async function _publierStoryAvecVerdict(story) {
   return false;
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// UNE PUBLICATION DANS MA STORY (2026-12-27, remarque de Marc : « on ne peut pas
+// republier cette publication en story »). La story ne porte QUE l'identifiant
+// (overlay `{type:"publication", pid}`) : ni texte, ni nom, ni image recopiés.
+// Chaque spectateur relit l'original AVEC SES DROITS (RLS) : supprimé, masqué,
+// auteur bloqué ou compte privé non suivi → « Publication indisponible ».
+// Le refus de l'auteur (`overlays` : `{type:"reglage", story:false}`) est une
+// règle d'AFFICHAGE, vérifiée au bouton ET dans le lecteur, pas une barrière serveur.
+// ═══════════════════════════════════════════════════════════════════════════
+function partageStoryRefuse(p) {
+  return !!(p && Array.isArray(p.overlays) && p.overlays.some(function (o) { return o && o.type === "reglage" && o.story === false; }));
+}
+function publicationPartageableEnStory(p) {
+  if (!p || p._source === "seed" || p.type === "vlog" || p.isReel || p.sharedReel || p.sharedReelData) return false;
+  if (!ME_ID_STICKER.test(String(p.id || ""))) return false;
+  if (typeof postSupprime === "function" && postSupprime(p.id)) return false;
+  // Pas encore sur le serveur : les autres n'y verraient rien.
+  if (!p.fromSupabase && p.syncStatus !== "synced") return false;
+  if (p.authorId === MY_UID) return true;
+  return !p.authorPrive && !partageStoryRefuse(p);
+}
+function ajouterPublicationAMaStory(id) {
+  if (window.requireAuthentication && !requireAuthentication("publier")) return false;
+  const post = findPostAnywhere(id);
+  if (!publicationPartageableEnStory(post)) { closeModal(); toast("Cette publication ne peut pas être partagée en story."); return false; }
+  const p = (typeof currentProfile === "function" && currentProfile()) || {};
+  const story = {
+    id: "story_" + uid(), authorId: MY_UID || "me",
+    authorName: p.name || state.user.name || "Moi", authorEmoji: p.emoji || "✨", authorColor: p.color || "#8b5cf6",
+    text: "A partagé une publication", content: "A partagé une publication", media: null, mediaType: null,
+    overlays: [{ type: "publication", pid: String(id), x: 50, y: 50 }, { type: "bg", i: 0 }],
+    emoji: p.emoji || "✨", passion: post.passion || null, createdAt: Date.now(), fromSupabase: false,
+  };
+  state.seed.stories = state.seed.stories || [];
+  state.seed.stories.unshift(story);
+  saveState();
+  closeModal();
+  try { renderStories(); } catch (e) {}
+  return _publierStoryAvecVerdict(story);
+}
+async function _storyPublicationPeindre(s) {
+  const carte = document.querySelector("#storyOverlays .st-publication");
+  if (!carte) return;
+  const id = carte.getAttribute("data-pub");
+  const lecteur = MY_UID;
+  const indisponible = function () {
+    carte.disabled = true;
+    carte.innerHTML = '<span class="st-pub-etat">Publication indisponible</span>';
+  };
+  // La copie en mémoire ne prouve pas que l'original existe encore : on relit.
+  if (window._supaReal && typeof supa !== "undefined" && supa) {
+    let r = null;
+    try { r = await supa.from("posts").select("id").eq("id", id).maybeSingle(); } catch (e) { r = { error: e }; }
+    if (!carte.isConnected || lecteur !== MY_UID) return;
+    if (r && !r.error && !r.data) return indisponible();
+    if (!findPostAnywhere(id)) await _lienPartageChercherPost(id);
+  }
+  try { await passioMediaProteges.projeterHeritageCartes(allPostCopies(id)); } catch (e) {}
+  if (!carte.isConnected || lecteur !== MY_UID) return;
+  const trouve = findPostAnywhere(id);
+  if (!trouve || trouve.isReel || trouve.sharedReel || trouve.sharedReelData || citationIndisponible({ sharedReel: id })
+      || (partageStoryRefuse(trouve) && trouve.authorId !== s.authorId)) return indisponible();
+  const post = passioMediaProteges.contextualiser(trouve, { type: "posts", id: id });
+  const cu = userById(post.authorId) || {};
+  const nom = post.authorName || cu.name || "Passionné";
+  const auteur = { id: post.authorId, name: nom, photoUrl: cu.photoUrl || post.authorAvatar || null,
+    profileEmoji: post.authorEmoji || cu.profileEmoji || "✨", avatar: post.authorColor || cu.avatar || "#8b5cf6" };
+  const passion = passionById(post.passion) || {};
+  const image = post.image || post.photo || post.poster || post.coverPhotoUrl || "";
+  const visible = image && !projectionHeritageLecture().candidat(image);
+  const t = lireAccroche(post.text || post.caption || "");
+  const phrase = t.accroche || (t.reste.length > 120 ? _truncU16Safe(t.reste, 120) + "…" : t.reste);
+  carte.innerHTML = '<span class="st-pub-entete"><span class="avatar sm" style="background:' + avatarBg(auteur) + '">' + avatarInner(auteur) + '</span>'
+    + '<span class="st-pub-qui"><b>' + escapeHtml(nom) + '</b><span>' + escapeHtml(passion.id ? passion.label : "") + '</span></span></span>'
+    + (phrase ? '<span class="' + (t.accroche ? "st-pub-accroche" : "st-pub-texte") + '">' + escapeHtml(masquerInterdits(phrase)) + '</span>' : "")
+    + (visible ? '<img class="st-pub-media" ' + passioMediaProteges.attributImage(passioThumb(image, 700)) + '="' + safeUrlAttr(passioThumb(image, 700)) + '" alt="" onerror="this.remove()">' : "")
+    + '<span class="st-pub-voir">Voir la publication</span>';
+  carte.disabled = false;
+}
+
 // Conservé pour compat : redirige vers l'éditeur média.
 function openStudioAsStory() { meOpen("story"); }
 
