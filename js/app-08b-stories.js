@@ -212,7 +212,7 @@ let _storyBg = STORY_BGS[0];
 function openStoryComposer() {
   _storyBg = STORY_BGS[0];
   const swatches = STORY_BGS.map((bg, i) =>
-    `<button class="story-bg-swatch ${i === 0 ? "active" : ""}" data-bg="${escapeHtml(bg)}" style="background:${bg};" onclick="selectStoryBg(this)" aria-label="Fond ${i + 1}"></button>`
+    `<button class="story-bg-swatch ${i === 0 ? "active" : ""}" data-bg="${escapeHtml(bg)}" style="background:${bg};" aria-label="Fond ${i + 1}"></button>`
   ).join("");
   openModal(`
     <div class="modal-handle"></div>
@@ -222,9 +222,17 @@ function openStoryComposer() {
       <div id="storyPreviewText">Ton texte ici…</div>
     </div>
     <div class="story-bg-row">${swatches}</div>
-    <textarea class="textarea" id="storyComposeText" maxlength="180" placeholder="Quoi de neuf dans ta passion ?" oninput="_onStoryComposeInput(this)" style="margin-top:10px;min-height:64px;"></textarea>
-    <button class="btn primary block" style="margin-top:12px;" onclick="publishStoryFromComposer()">Publier ma story</button>
+    <textarea class="textarea" id="storyComposeText" maxlength="180" placeholder="Quoi de neuf dans ta passion ?" style="margin-top:10px;min-height:64px;"></textarea>
+    <button class="btn primary block" id="storyComposePublier" style="margin-top:12px;">Publier ma story</button>
   `);
+  // Action 09 : écouteurs fixes sur les nœuds de cette ouverture, sans
+  // gestionnaire dans le balisage ; le fond est relu sur le bouton cliqué.
+  document.querySelectorAll("#modalContent > .story-bg-row > .story-bg-swatch").forEach(function (b) {
+    b.addEventListener("click", function () { selectStoryBg(b); });
+  });
+  const champ = document.querySelector("#modalContent > #storyComposeText");
+  if (champ) champ.addEventListener("input", function () { _onStoryComposeInput(champ); });
+  _lierCommandeModale("#modalContent > #storyComposePublier", function () { publishStoryFromComposer(); });
 }
 
 function _onStoryComposeInput(ta) {
@@ -374,8 +382,9 @@ async function _storyPublicationPeindre(s) {
   carte.innerHTML = '<span class="st-pub-entete"><span class="avatar sm" style="background:' + avatarBg(auteur) + '">' + avatarInner(auteur) + '</span>'
     + '<span class="st-pub-qui"><b>' + escapeHtml(nom) + '</b><span>' + escapeHtml(passion.id ? passion.label : "") + '</span></span></span>'
     + (phrase ? '<span class="' + (t.accroche ? "st-pub-accroche" : "st-pub-texte") + '">' + escapeHtml(masquerInterdits(phrase)) + '</span>' : "")
-    + (visible ? '<img class="st-pub-media" ' + passioMediaProteges.attributImage(passioThumb(image, 700)) + '="' + safeUrlAttr(passioThumb(image, 700)) + '" alt="" onerror="this.remove()">' : "")
+    + (visible ? '<img class="st-pub-media" ' + passioMediaProteges.attributImage(passioThumb(image, 700)) + '="' + safeUrlAttr(passioThumb(image, 700)) + '" alt="">' : "")
     + '<span class="st-pub-voir">Voir la publication</span>';
+  _passioRepliImage(carte.querySelector(":scope > img.st-pub-media"), function (img) { img.remove(); });
   carte.removeAttribute("data-attente");
   carte.disabled = false;
 }

@@ -31,6 +31,7 @@ async function monterCarte(page, champs) {
     // La carte lit le post par identifiant (findPostAnywhere) : on la range dans userPosts.
     state.userPosts = (state.userPosts || []).filter((x) => x.id !== p.id).concat([p]);
     box.innerHTML = renderPostHTML(p);
+    _lierCartesFil(box);
     document.body.appendChild(box);
   }, { champs });
 }

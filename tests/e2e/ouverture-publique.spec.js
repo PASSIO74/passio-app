@@ -347,15 +347,23 @@ test.describe("⑦ compte privé : abonnement sur demande", () => {
       const n = { id: "n_req_1", kind: "follow_request", fromId: "u_dem", text: "Camille souhaite s'abonner à ton compte privé", createdAt: Date.now(), unread: true, fromSupabase: true };
       state.notifications = [n];
       const avant = _notifListHtml([n]);
+      const clics = [];
+      window.clickNotif = () => clics.push(["ligne"]);
+      window.accepterDemandeAbonnement = (de, id) => clics.push(["accepter", de, id]);
+      window.refuserDemandeAbonnement = (de, id) => clics.push(["refuser", de, id]);
+      openNotifications();
+      const contenu = document.getElementById("modalContent");
+      contenu.addEventListener("click", () => clics.push(["remontée"]));
+      const boutons = contenu.querySelectorAll(".notif-list > .notif-row .notif-demande-actions > button");
+      for (const bouton of boutons) bouton.click();
       _demandeAbonnementTraitee("n_req_1", "acceptée");
       const apres = _notifListHtml(state.notifications);
-      return { avant, apres, emoji: _notifEmoji("follow_request"), unread: state.notifications[0].unread, memo: state.user.demandesAbonnementTraitees };
+      return { avant, apres, clics, emoji: _notifEmoji("follow_request"), unread: state.notifications[0].unread, memo: state.user.demandesAbonnementTraitees };
     });
     expect(r.avant).toContain("Accepter");
     expect(r.avant).toContain("Refuser");
-    expect(r.avant).toMatch(/accepterDemandeAbonnement\('u_dem','n_req_1'\)/);
-    expect(r.avant).toMatch(/refuserDemandeAbonnement\('u_dem','n_req_1'\)/);
-    expect(r.avant).toMatch(/event\.stopPropagation\(\)/);
+    expect(r.avant).not.toMatch(/\sonclick\s*=/i);
+    expect(r.clics).toEqual([["accepter", "u_dem", "n_req_1"], ["refuser", "u_dem", "n_req_1"]]);
     expect(r.apres).not.toContain("Accepter");
     expect(r.apres).toContain("Demande acceptée");
     expect(r.emoji).toBe("🔒");
@@ -744,7 +752,8 @@ test.describe("⑨ bis relecture audit-passio : ce que le lot avait mal câblé"
     });
     expect(r.memoObjet).toBe(true);
     expect(r.apresRefus).toContain("Demande refusée");
-    expect(r.nouvelleDemande, "une demande plus récente que le verdict rend les DEUX boutons").toContain("accepterDemandeAbonnement");
+    expect(r.nouvelleDemande).toContain('data-notif-demande="accepter"');
+    expect(r.nouvelleDemande).toContain('data-notif-demande="refuser"');
     expect(r.memoApresFusion, "et la fusion périme le verdict").toBeUndefined();
   });
 

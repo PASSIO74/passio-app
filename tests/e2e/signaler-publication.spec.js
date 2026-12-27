@@ -38,25 +38,16 @@ async function preparer(page) {
 test.describe("MOD-02 — signaler une publication", () => {
   test("① le ⋯ existe sur la publication d'un compte réel, la mienne, jamais la démo", async ({ page }) => {
     await preparer(page);
-    const r = await page.evaluate((lea) => {
-      const lea_ = document.querySelector('[data-post-id="p_lea"], #post-p_lea, .post-card[data-id="p_lea"]');
-      const html = document.getElementById("feedList").innerHTML;
-      return {
-        autrui: /openPostOptionsAutrui\('p_lea'\)/.test(html),
-        moi: /openPostOptions\('p_moi'\)/.test(html),
-        demo: (html.match(/openPostOptionsAutrui\('/g) || []).length,
-        demoAuteurs: /openPostOptionsAutrui\('[^']*'\)[^<]*<\/button>/.test(html),
-      };
-    }, UID_LEA);
-    // RÉINJECTION : sur le code d'avant, `openPostOptionsAutrui` n'existe nulle part.
-    expect(r.autrui, "la publication de Léa porte le ⋯ « signaler ou bloquer »").toBe(true);
-    expect(r.moi, "la mienne garde son ⋯ de suppression").toBe(true);
-    expect(r.demo, "une seule publication d'autrui réelle : la démo (auteurs u_…) n'a pas de ⋯").toBe(1);
+    const fil = page.locator("#feedList");
+    await expect(fil.locator('[data-postid="p_lea"] button[data-options-post="autrui"]')).toHaveCount(1);
+    await expect(fil.locator('[data-postid="p_moi"] button[data-options-post="auteur"]')).toHaveCount(1);
+    await expect(fil.locator('[data-options-post="autrui"]')).toHaveCount(1);
+    await expect(fil.locator('.post-menu-btn[onclick]')).toHaveCount(0);
   });
 
   test("② le ⋯ d'autrui ouvre « Signaler » et « Bloquer Léa »", async ({ page }) => {
     await preparer(page);
-    await page.evaluate(() => openPostOptionsAutrui("p_lea"));
+    await page.locator('#feedList [data-postid="p_lea"] button[data-options-post="autrui"]').click();
     const feuille = page.locator("#modalBackdrop.active .post-options-sheet");
     await expect(feuille).toBeVisible();
     await expect(feuille).toContainText("Signaler cette publication");
@@ -79,12 +70,11 @@ test.describe("MOD-02 — signaler une publication", () => {
 
   test("④ la vue détail d'une publication d'autrui porte le même ⋯", async ({ page }) => {
     await preparer(page);
-    const r = await page.evaluate(async () => {
-      await openPost("p_lea");
-      const html = (document.getElementById("postDetailContent") || {}).innerHTML || "";
-      return { autrui: /openPostOptionsAutrui\('p_lea'\)/.test(html) };
-    });
-    expect(r.autrui).toBe(true);
+    await page.evaluate(() => openPost("p_lea"));
+    const bouton = page.locator('#postDetailContent [data-postid="p_lea"] button[data-options-post="autrui"]');
+    await expect(bouton).toHaveCount(1);
+    await bouton.click();
+    await expect(page.locator("#modalBackdrop.active .post-options-sheet")).toContainText("Bloquer Léa");
   });
 
   test("⑤ à la SOURCE : un seul constructeur, appelé par le fil et le détail", () => {

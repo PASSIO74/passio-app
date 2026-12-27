@@ -245,6 +245,7 @@ test("une republication existante retrouve la carte orange de sa source hors pag
     state.seed.posts = []; state.userPosts = []; state.supabasePosts = [];
     const posts = await supaLoadPosts(0);
     document.getElementById("feedList").innerHTML = posts.map(renderPostHTML).join("");
+    _lierCartesFil(document.getElementById("feedList"));
     window.openEventDetails = id => { window.__sortieOuverte = id; };
     return posts.map(p => p.id);
   });

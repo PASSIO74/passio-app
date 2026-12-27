@@ -259,8 +259,10 @@ async function peindreStoriesUne(hote, uid) {
     var couv = g.stories[g.stories.length - 1];
     cercle.style.background = _storyFondCss(couv);
     var img = couv && couv.media && couv.mediaType !== "video";
-    if (img) cercle.innerHTML = '<img loading="lazy" decoding="async" ' + passioMediaProteges.attributImage(passioMediaProteges.route(couv.media, { type: "stories", id: couv.id })) + '="' + safeUrlAttr(passioMediaProteges.route(couv.media, { type: "stories", id: couv.id })) + '" alt="" onerror="this.style.display=\'none\'"/>';
+    // Action 09 : repli d'image par écouteur (helper app-08a), sans `onerror`.
+    if (img) cercle.innerHTML = '<img loading="lazy" decoding="async" ' + passioMediaProteges.attributImage(passioMediaProteges.route(couv.media, { type: "stories", id: couv.id })) + '="' + safeUrlAttr(passioMediaProteges.route(couv.media, { type: "stories", id: couv.id })) + '" alt=""/>';
     else cercle.textContent = (couv && couv.emoji) || "✨";
+    if (img) _passioRepliImage(cercle.querySelector(":scope > img"), function (el) { el.style.display = "none"; });
     var t = document.createElement("span"); t.className = "une-titre"; t.textContent = g.titre;
     b.appendChild(cercle); b.appendChild(t);
     b.setAttribute("aria-label", "Voir « " + g.titre + " »");

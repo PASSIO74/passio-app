@@ -211,12 +211,20 @@ test.describe("Fil — Envie du moment (UI-2 active par défaut)", () => {
     await seedFeed(page, true);
     const cartes = await page.evaluate(() => {
       const posts = ["premiere", "seconde", "troisieme"].map(id => ({ ...state.userPosts[0], id }));
-      return posts.map(renderPostHTML).map((html, i) => {
-        const boite = document.createElement("section");
-        boite.innerHTML = html;
-        return html === renderPostHTML(posts[i]) && !!boite.querySelector(".post-body[onclick]")
-          && !boite.querySelector("[data-carte-clic]");
-      });
+      const appels = [];
+      const ouvrir = window.openFeedPost;
+      window.openFeedPost = id => appels.push(id);
+      try {
+        return posts.map(renderPostHTML).map((html, i) => {
+          const boite = document.createElement("section");
+          boite.innerHTML = html;
+          _lierCartesFil(boite);
+          const corps = boite.querySelector('.post-body[data-carte-clic="intention"]');
+          corps.click();
+          return html === renderPostHTML(posts[i]) && !corps.hasAttribute("onclick")
+            && appels.length === i + 1 && appels[i] === posts[i].id;
+        });
+      } finally { window.openFeedPost = ouvrir; }
     });
     expect(cartes).toEqual([true, true, true]);
   });

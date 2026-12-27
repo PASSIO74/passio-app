@@ -71,7 +71,7 @@ test.describe("ContextualTools — aucune fonctionnalité perdue", () => {
     await expect(body).toContainText("Je participe");
 
     // Le lanceur « Filtres » ouvre bien le panneau de filtres existant.
-    await body.locator('[onclick*="openIrlFiltersPanel"]').click();
+    await body.locator('[data-ctx-action="filtres"]').click();
     await expect(page.locator("#irlFiltersPanel")).toBeVisible();
     expect(await page.evaluate(() => ContextualTools.isOpen())).toBe(false);
     await page.evaluate(() => closeIrlFiltersPanel());

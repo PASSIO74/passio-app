@@ -32,7 +32,7 @@ async function ouvrirMessages(page) {
 }
 
 const REEL = "11111111-2222-4333-8444-555555555555";
-const carte = (page, id) => page.locator(`#messageList .msg-card[onclick*="${id}"]`);
+const carte = (page, id) => page.locator(`#messageList .msg-card[data-conv-id="${id}"]`);
 
 test.describe("Messagerie — le nom suit le pseudo", () => {
   test("① ② la liste et la conversation prennent le nouveau pseudo", async ({ page }) => {

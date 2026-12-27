@@ -62,7 +62,7 @@ async function ouvrirMessages(page) {
   await page.waitForTimeout(250);
 }
 
-const carte = (page, id) => page.locator(`#messageList .msg-card[onclick*="${id}"]`);
+const carte = (page, id) => page.locator(`#messageList .msg-card[data-conv-id="${id}"]`);
 
 test.describe("UI-6A — inbox Messages", () => {
   test("URL normale : « Messages », un « + », la recherche dessous", async ({ page }) => {

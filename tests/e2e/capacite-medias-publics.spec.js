@@ -210,6 +210,7 @@ test("Fil et détail : lire reste un geste explicite, même avec autoplay activ�
   await page.evaluate(() => {
     const p = { ...state.userPosts[0], isReel: false };
     document.getElementById("feedList").innerHTML = renderPostHTML(p);
+    _lierCartesFil(document.getElementById("feedList"));
   });
   expect(await page.locator("#feedList video[src]").count()).toBe(0);
   await page.locator('#feedList [data-video-public-play]').click();
