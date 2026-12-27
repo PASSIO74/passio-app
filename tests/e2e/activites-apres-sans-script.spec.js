@@ -5,14 +5,22 @@
 // notation (clic + clavier), « Envoyer mon retour », « Noter » / « Modifier »,
 // « Copier le lien de pointage », saisie du code (Entrée + « Valider »), et la
 // liste de validation des participants (nom, Valider, Refuser/Retirer, Annuler,
-// Fermer). Ils portent désormais une action FIXE (`data-ev-apres`) et leurs
-// arguments en DONNÉE, lus par un écouteur délégué unique.
+// Fermer). Les commandes sont reliées au rendu de leur panneau. Seuls
+// les boutons « Noter » et « Modifier » dépendent des encarts de la fiche.
 //
 // Données fictives uniquement : aucune vraie invitation, validation ni écriture
 // — les fonctions d'action sont remplacées par des enregistreurs, la lecture
 // `participants_validation` par une réponse locale.
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
+
+test.use({ serviceWorkers: "block" });
+test.beforeEach(async ({ page }) => {
+  await page.context().route("**/*", (route) => {
+    const h = new URL(route.request().url()).hostname;
+    return ["localhost", "127.0.0.1", "[::1]"].includes(h) ? route.fallback() : route.abort();
+  });
+});
 
 const EV = `ev'fx"<b>&\\1`;
 const A = `fx-a'1"&<i>`;
@@ -26,6 +34,10 @@ const scriptsSous = (page, sel) => page.evaluate((s) => [...document.querySelect
 
 async function preparer(page) {
   await page.evaluate(({ ev }) => {
+    const csp = document.createElement("meta");
+    csp.httpEquiv = "Content-Security-Policy";
+    csp.content = "script-src-attr 'none'";
+    document.head.append(csp);
     window.__appels = [];
     window._findCanonicalEvent = (id) => (id === ev ? { id: ev, title: "Sortie fictive", attendees: [], checkedIn: [] } : null);
   }, { ev: EV });
@@ -124,6 +136,44 @@ test.describe("Sorties : avis, pointage, validation sans script dans le HTML", (
     expect(await appels(page)).toEqual([["code", EV]]);
   });
 
+  test("des marques hors panneau, sous le mauvais encart ou recopiées ne commandent rien", async ({ page }) => {
+    await bootOnboarded(page);
+    await preparer(page);
+    await page.evaluate(({ ev, uid }) => {
+      for (const nom of ["submitEventFeedback", "openEventFeedback", "_copyCheckinLink", "submitCheckinCode",
+        "openUserProfile", "validerEventParticipant", "retirerParticipantDiffere", "annulerRetraitParticipant",
+        "setEventRatingDraft", "closeModal"]) {
+        window[nom] = () => window.__appels.push([nom]);
+      }
+      openCheckinCodeEntry(ev);
+      const modal = document.getElementById("modalContent");
+      const hors = document.createElement("div");
+      document.body.append(hors);
+      const encart = document.createElement("div");
+      encart.className = "event-feedback-prompt";
+      hors.append(encart);
+      for (const action of ["etoile", "envoyer-avis", "noter", "copier-lien", "valider-code", "profil",
+        "annuler-retrait", "valider-participant", "retirer", "fermer"]) {
+        for (const cible of [hors, modal, encart]) {
+          if (cible === encart && action === "noter") continue;
+          const bouton = document.createElement("button");
+          Object.assign(bouton.dataset, { evApres: action, evId: ev, evUid: uid, evNote: "4" });
+          cible.append(bouton);
+          bouton.click();
+          bouton.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+          bouton.remove();
+        }
+      }
+      const champ = modal.querySelector("#checkinCodeInput");
+      const copie = champ.cloneNode(true);
+      hors.append(copie);
+      copie.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      champ.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }));
+      hors.remove();
+    }, { ev: EV, uid: A });
+    expect(await appels(page)).toEqual([]);
+  });
+
   test("validation des participants : noms ponctués, action au bon participant après un nouveau rendu, fermeture", async ({ page }) => {
     await bootOnboarded(page);
     await preparer(page);
@@ -175,6 +225,18 @@ test.describe("Sorties : avis, pointage, validation sans script dans le HTML", (
     await ligne(NOM_A).getByRole("button", { name: "Annuler" }).click();
     expect(await appels(page)).toEqual([["annuler", EV, A]]);
     await page.evaluate(({ ev, a }) => { delete window._retraitsParticipantsEnAttente[ev + "|" + a]; }, { ev: EV, a: A });
+
+    // Le clavier commun et la ligne doivent produire une seule ouverture.
+    for (const [touche, nom, uid] of [["Enter", NOM_A, A], ["Space", NOM_B, B]]) {
+      await ouvrir(B);
+      const profil = ligne(nom).getByRole("button", { name: nom });
+      await expect(profil).toHaveAttribute("tabindex", "0");
+      await profil.press("a");
+      expect(await appels(page)).toEqual([]);
+      await profil.press(touche);
+      expect(await appels(page)).toEqual([["fermer"], ["profil", uid]]);
+      await expect(page.locator("#modalBackdrop.active")).toHaveCount(0);
+    }
 
     // Le nom ouvre le profil de la bonne personne après avoir fermé la fenêtre.
     await ouvrir(undefined);
