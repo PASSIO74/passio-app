@@ -108,13 +108,13 @@ function feedIrlBridgeCtaHtml(p) {
 function _clicPontEtAdmission(ev) {
   var t = ev.target;
   if (!t || !t.closest) return;
-  var pont = t.closest("[data-feed-irl-pont]");
+  var pont = t.closest(".feed-irl-bridge > button.feed-irl-cta[data-feed-irl-pont]");
   if (pont) {
     ev.stopPropagation();
     feedIrlBridgeOpen(pont.getAttribute("data-feed-irl-pont") || "");
     return;
   }
-  var el = t.closest("[data-admission-geste]");
+  var el = t.closest("#modalBackdrop.active > #modalContent > .onb-footer > button[data-admission-geste]");
   if (!el) return;
   var geste = el.getAttribute("data-admission-geste");
   if (geste === "valider") admissionValiderAnnee(el.getAttribute("data-admission-ctx") || "");

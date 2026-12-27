@@ -768,14 +768,21 @@ function carteActiviteMessage(texte, c, isMe) {
 // appelle `click()` : ils arrivent ici aussi.
 function _clicCarteActivite(ev) {
   var t = ev.target;
-  var el = t && t.closest ? t.closest("[data-mca-geste]") : null;
+  if (!t || !t.closest) return;
+  // Le corps de la carte ouvre la fiche. Les autres gestes appartiennent
+  // uniquement aux boutons de la rangée d'actions de cette carte.
+  var el = t.closest(
+    '#convFpThread .msg-carte-activite[data-ev] > div.mca-carte[data-mca-geste="voir"], ' +
+    "#convFpThread .msg-carte-activite[data-ev] > .mca-actions > button.mca-btn[data-mca-geste]"
+  );
   if (!el) return;
   var carte = el.closest(".msg-carte-activite");
   if (!carte) return;
   var geste = el.getAttribute("data-mca-geste");
   if (geste !== "inviter" && geste !== "going" && geste !== "maybe" && geste !== "voir") return;
+  var id = carte.getAttribute("data-ev");
+  if (!id) return;
   ev.stopPropagation();
-  var id = carte.getAttribute("data-ev") || "";
   if (geste === "inviter") inviterAutresActivite(id);
   else if (geste === "voir") voirCarteActivite(id);
   else repondreCarteActivite(id, geste);

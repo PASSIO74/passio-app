@@ -113,6 +113,58 @@ test.describe("Commandes des cartes d'invitation et de l'admission sans script e
     expect(await page.evaluate(() => window.__remontees)).toBe(0);
   });
 
+  test("les marques isolées ou hors de leur emplacement ne déclenchent aucune commande", async ({ page }) => {
+    await bootOnboarded(page);
+    const bilan = await page.evaluate(() => {
+      const appels = [];
+      const pose = (parent, html) => {
+        parent.insertAdjacentHTML("beforeend", html);
+        return parent.lastElementChild;
+      };
+      // Un geste ignoré doit aussi laisser la cible recevoir son clic.
+      let essais = 0, recus = 0;
+      const essayer = (el) => {
+        essais++;
+        el.addEventListener("click", () => { recus++; }, { once: true });
+        el.click();
+      };
+      for (const nom of ["feedIrlBridgeOpen", "admissionValiderAnnee", "closeModal",
+        "inviterAutresActivite", "voirCarteActivite", "repondreCarteActivite"]) {
+        window[nom] = (...args) => appels.push([nom, ...args]);
+      }
+      const zone = pose(document.body, "<div></div>");
+      essayer(pose(zone, '<button class="feed-irl-cta" data-feed-irl-pont="post_fictif"></button>'));
+      const pont = pose(zone, '<div class="feed-irl-bridge"></div>');
+      essayer(pose(pont, '<span class="feed-irl-cta" data-feed-irl-pont="post_fictif"></span>'));
+      essayer(pose(pont, '<button data-feed-irl-pont="post_fictif"></button>'));
+      const pied = '<div class="onb-footer"><button data-admission-geste="compris"></button></div>';
+      essayer(pose(zone, pied).firstElementChild);
+      const fil = document.getElementById("convFpThread");
+      const base = '<div class="msg-carte-activite" data-ev="ev_fictif"><div class="mca-actions"></div></div>';
+      const bouton = '<button class="mca-btn" data-mca-geste="going"></button>';
+      essayer(pose(pose(zone, base).firstElementChild, bouton));
+      const carte = pose(fil, base);
+      const actions = carte.firstElementChild;
+      essayer(pose(carte, bouton));
+      essayer(pose(carte, '<div class="mca-carte" data-mca-geste="inviter"></div>'));
+      essayer(pose(actions, '<span class="mca-btn" data-mca-geste="maybe"></span>'));
+      essayer(pose(actions, '<button data-mca-geste="voir"></button>'));
+      essayer(pose(actions, '<button class="mca-btn" data-mca-geste="autre"></button>'));
+      carte.removeAttribute("data-ev");
+      essayer(pose(actions, bouton));
+      carte.remove();
+      zone.remove();
+      const contenu = document.getElementById("modalContent");
+      essayer(pose(contenu, pied).firstElementChild);
+      openModal(pied);
+      essayer(pose(contenu, '<button data-admission-geste="valider"></button>'));
+      essayer(pose(contenu.querySelector(".onb-footer"), '<span data-admission-geste="compris"></span>'));
+      return { appels, essais, recus };
+    });
+    expect(bilan.appels).toEqual([]);
+    expect(bilan.recus).toBe(bilan.essais);
+  });
+
   test("admission : « Valider » reçoit le contexte exact, « J'ai compris » ferme, un appel par geste", async ({ page }) => {
     await bootOnboarded(page);
     await page.evaluate(() => {
