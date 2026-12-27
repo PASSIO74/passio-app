@@ -105,7 +105,7 @@ function servir() {
     const f = path.join(etat.dossier, rel);
     // Le bloc app : les 9 scripts de dist/app/ (un seul app.js avant le 2026-11-09).
     const scriptApp = rel.startsWith("app/");
-    if ((etat.sansApp && scriptApp) || !f.startsWith(etat.dossier) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) {
+    if ((etat.sansApp && scriptApp && etat.dossier === artefacts.a) || !f.startsWith(etat.dossier) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) {
       res.writeHead(scriptApp ? 503 : 404);
       res.end();
       return;
@@ -466,9 +466,38 @@ test.describe("PWA — le rechargement d'une mise à jour attend la fin de ce qu
     await page.waitForTimeout(3000);
     expect((await lireSonde(page)).docs, "visible : pas de rechargement dans la foulée").toBe(avant.docs);
     expect(await page.evaluate(() => window.__memeDocument), "même document").toBe(true);
-    const bornes = await page.evaluate(() => [passioDelaiMiseAJour(true, 0), passioDelaiMiseAJour(true, 1), passioDelaiMiseAJour(false, 0), passioDelaiMiseAJour(false, 1), passioDelaiMiseAJour(true, NaN)]);
-    expect(bornes).toEqual([600000, 1800000, 0, 60000, 1200000]);
+    const bornes = await page.evaluate(() => [passioDelaiMiseAJour(0), passioDelaiMiseAJour(1), passioDelaiMiseAJour(NaN)]);
+    expect(bornes).toEqual([600000, 1800000, 1200000]);
   });
+
+  // 2026-12-27, téléphone Android : rechargée en arrière-plan, la page redémarrait pendant que
+  // le système coupait son réseau (20 à 27 requêtes en échec), et on la retrouvait bloquée.
+  const masquer = (page, masquee) => page.evaluate((m) => {
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => m });
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (m ? "hidden" : "visible") });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, masquee);
+  for (const ordre of ["masquée puis mise à jour", "mise à jour puis masquée"]) {
+    test("① ter " + ordre + " : jamais de rechargement en arrière-plan ni au retour d'une courte absence, il vient après une longue", async ({ page }) => {
+      await page.addInitScript(() => { window.__passioMajImmediate = false; });
+      await ouvrirInstallee(page);
+      const { docs } = await lireSonde(page);
+      await page.evaluate(() => { Math.random = () => 0; }); // le délai le plus court
+      if (ordre.startsWith("masquée")) await masquer(page, true);
+      await deployerB(page);
+      await workerBAuxCommandes(page);
+      if (!ordre.startsWith("masquée")) await masquer(page, true);
+      await page.waitForTimeout(2000);
+      await restePourLinstant(page, docs);
+      await masquer(page, false);
+      await page.waitForTimeout(1000);
+      await restePourLinstant(page, docs);
+      await masquer(page, true);
+      await page.evaluate(() => { const d = Date.now.bind(Date); Date.now = () => d() + 7 * 3600 * 1000; });
+      await masquer(page, false);
+      await rechargeSurB(page, docs);
+    });
+  }
 
   test("② appel connecté : l'appel continue, pas d'invitation à recharger, et la page recharge après", async ({ page }) => {
     await ouvrirInstallee(page);

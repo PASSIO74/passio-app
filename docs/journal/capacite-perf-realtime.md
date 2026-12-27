@@ -48,6 +48,7 @@
 - 🫨 LES À-COUPS DE LA BASE — DIX MINUTES LENTES EN 24 H : CE QUI EST MESURÉ, ET CE QUI NE L'EST PAS (2026-12-23)
 - 🔤 CHAQUE NOM UTILISÉ PAR L'APP EXISTE — L'AUDIT DES NOMS (2026-12-24)
 - 🛡️ REVUE AUDIT-PASSIO DE LA PR 1471 — CSP DES ÉLÉMENTS SCRIPT DE L'ACCUEIL, SECONDE LECTURE (2026-12-25)
+- 📵 UNE MISE À JOUR NE RECHARGE PLUS JAMAIS LA PAGE EN ARRIÈRE-PLAN, ET UNE INSTALLATION COUPÉE GARDE L'ANCIENNE VERSION (2026-12-27)
 
 ---
 
@@ -3930,3 +3931,23 @@ lancée, aucun service consulté.
   `href="javascript:…"` cesserait de fonctionner.
 - Un script inline inséré à l'exécution (`createElement("script")` avec du texte) serait refusé. Aucun
   n'existe aujourd'hui dans `js/`, puisque les quatre insertions utilisent toutes `src`.
+
+## 📵 UNE MISE À JOUR NE RECHARGE PLUS JAMAIS LA PAGE EN ARRIÈRE-PLAN, ET UNE INSTALLATION COUPÉE GARDE L'ANCIENNE VERSION (2026-12-27)
+
+Benjamin, Android : « Je n'arrive pas à ouvrir l'app, ça bloque sur le logo, ça arrive souvent ».
+
+**Mesuré** (`telemetry_events`, son téléphone, 26/12) : trois démarrages (12:00, 16:56, 17:28 UTC) suivent de
+moins de 0,05 s la fin de la page précédente, déjà masquée : c'est le rechargement de mise à jour, tiré sur
+0–60 s après le départ (lot 4 du 15/11). Android coupait alors le réseau de l'appli quittée : TTFB de 1,52 s (la
+borne de `sw.js`), 23 à 27 requêtes en échec, serveur sain. Un quatrième (27/12, 14:14) a gardé son réseau.
+
+**Règles**
+- `js/pwa-detect.js` : jamais de rechargement page masquée. Visible : 10–30 min. Retour après
+  6 h d'absence : aussitôt. Un lancement à froid prend de toute façon la nouvelle version.
+- `sw.js` : si la page ou un fichier de la version manque, l'installation ÉCHOUE tant qu'une ancienne version
+  existe (sinon `activate` effaçait la seule copie complète). Première installation : tolérante, comme avant.
+
+**Non prouvé** : le blocage du 27/12 à 15:40 (heure de Paris) n'a laissé aucune trace. Il ne suit pas un
+rechargement de mise à jour. S'il revient, regarder le lancement à froid avant l'exécution de la page.
+
+Tests : `pwa-maj-pendant-appel` ① ter (2), `sw-page-revalidee` « installation incomplète » (2), rouges avant.

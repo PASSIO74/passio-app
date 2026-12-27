@@ -48,9 +48,15 @@ test.beforeAll(async () => {
     const u = new URL(req.url, "http://banc");
     if (u.pathname === "/sw.js") {
       res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8", "Cache-Control": "no-cache" });
-      res.end(SOURCE_SW);
+      res.end(etat.sw || SOURCE_SW);
       return;
     }
+    if (u.pathname === "/app/banc.js" && etat.script) {
+      res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store" });
+      res.end("/* banc */");
+      return;
+    }
+    if (u.pathname === "/index.html" && etat.pageEnPanne) { req.socket.destroy(); return; }
     if (u.pathname === "/" || u.pathname === "/index.html") {
       const inm = req.headers["if-none-match"] || null;
       const egal = inm === etagCourant();
@@ -224,3 +230,41 @@ test("lancement sans copie et réseau muet : proposer de recharger, puis récup�
     etat.suspendre = null;
   }
 });
+
+// 2026-12-27 : une installation coupée en route (Android ferme le réseau d'une appli quittée)
+// activait quand même le nouveau worker, qui effaçait l'ancienne version : plus aucune copie.
+for (const manque of ["la page", "un script de la version"]) {
+  test("installation incomplète (" + manque + ") : l'ancienne version reste, puis l'installation reprend", async ({ page }) => {
+    etat.version = 20; etat.decalage = 0;
+    const nommer = (nom) => SOURCE_SW.replace(/^const CACHE = .*$/m, 'const CACHE = "passio-v' + nom + '";')
+      .replace(/^const FICHIERS_VERSION = .*$/m, 'const FICHIERS_VERSION = ["./app/banc.js?v=abcdef0123"];');
+    etat.sw = nommer("ancien"); etat.script = true; etat.pageEnPanne = false;
+    try {
+      await pageControlee(page);
+      expect(await page.evaluate(() => caches.keys())).toEqual(["passio-vancien"]);
+      etat.sw = nommer("neuf");
+      if (manque === "la page") etat.pageEnPanne = true;
+      else {
+        etat.script = false;
+        // Le script de la nouvelle version n'est pas celui que l'ancienne avait déjà.
+        etat.sw = etat.sw.replace("abcdef0123", "abcdef9999");
+      }
+      const maj = () => page.evaluate(async () => {
+        const r = await navigator.serviceWorker.getRegistration();
+        const w = await new Promise((ok) => {
+          r.addEventListener("updatefound", () => ok(r.installing), { once: true });
+          r.update().catch(() => {});
+        });
+        return new Promise((ok) => {
+          const lire = () => { if (w.state === "activated" || w.state === "redundant") ok(w.state); };
+          w.addEventListener("statechange", lire); lire();
+        });
+      });
+      expect(await maj()).toBe("redundant");
+      expect(await page.evaluate(() => caches.keys()), "l'ancienne version est intacte").toEqual(["passio-vancien"]);
+      etat.pageEnPanne = false; etat.script = true;
+      expect(await maj()).toBe("activated");
+      expect(await page.evaluate(() => caches.keys())).toEqual(["passio-vneuf"]);
+    } finally { etat.sw = null; etat.script = false; etat.pageEnPanne = false; }
+  });
+}
