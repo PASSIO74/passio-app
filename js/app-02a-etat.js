@@ -2898,12 +2898,18 @@ var passioMediaProteges = (function () {
   // Seul un 403/404 du courtier retire CETTE entrée (Blob révoqué, copies effacées, cache
   // de l'appareil oublié) ; un 401, une panne ou un silence ne prouvent rien. Bornes : une
   // passe à la fois, 10 s au moins entre deux, 24 entrées, 2 de front, 5 s par lecture,
-  // 20 s par passe, aucune relance. Le chemin refusé ne repart pas aussitôt par le
-  // chargement ordinaire (`rcRefuse`) : une nouvelle époque (`relireAutorisations`,
-  // changement de compte) le rend à nouveau lisible. Aucune vidéo, aucun envoi touché.
+  // 20 s par passe. Les retours rapprochés réservent une seule prochaine passe.
+  // Une photo refusée ne repart pas au remontage qui suit le retrait. Une nouvelle
+  // demande après la temporisation pourra à nouveau consulter le courtier.
   var RC_MAX = 24, RC_DE_FRONT = 2, RC_DELAI = 5000, RC_DUREE = 20000, RC_ESPACE = 10000, RC_ATTENTE = 800;
-  var rcPasse = false, rcDernier = -Infinity, rcRefus = { epoch: -1, chemins: new Set() };
-  function rcRefuse(path) { return rcRefus.epoch === epoch && rcRefus.chemins.has(path); }
+  var rcPasse = false, rcMinuterie = null, rcEncore = false, rcDernier = -Infinity;
+  var rcRefus = { epoch: -1, chemins: new Map() };
+  function rcRefuse(path) {
+    if (rcRefus.epoch !== epoch || !rcRefus.chemins.has(path)) return false;
+    if (performance.now() - rcRefus.chemins.get(path) < RC_ESPACE) return true;
+    rcRefus.chemins.delete(path);
+    return false;
+  }
   function effacerCopies(url) {
     try {
       document.querySelectorAll("img, a, video, source").forEach(function (el) {
@@ -2915,9 +2921,9 @@ var passioMediaProteges = (function () {
     } catch (_) {}
   }
   function rcRetirer(path, entry) {
-    if (rcRefus.epoch !== epoch) rcRefus = { epoch: epoch, chemins: new Set() };
-    if (rcRefus.chemins.size >= 64) rcRefus.chemins.delete(rcRefus.chemins.values().next().value);
-    rcRefus.chemins.add(path); // avant l'effacement : le remontage qu'il déclenche ne relit pas
+    if (rcRefus.epoch !== epoch) rcRefus = { epoch: epoch, chemins: new Map() };
+    if (rcRefus.chemins.size >= 64) rcRefus.chemins.delete(rcRefus.chemins.keys().next().value);
+    rcRefus.chemins.set(path, performance.now()); // avant l'effacement : le remontage qu'il déclenche ne relit pas
     images.delete(path); imageOctets -= entry.bytes;
     cpSans.add(path); if (cpVoulu() && cpAdmissible(path)) cpOublier(path);
     effacerCopies(entry.url); URL.revokeObjectURL(entry.url);
@@ -2956,10 +2962,19 @@ var passioMediaProteges = (function () {
     await Promise.all(tous); auth = null;
   }
   function rcDemander() {
-    if (rcPasse || document.hidden || navigator.onLine === false || !images.size) return;
-    var maintenant = Date.now(); if (maintenant - rcDernier < RC_ESPACE) return;
-    rcPasse = true; rcDernier = maintenant;
-    setTimeout(function () { rcPasser().catch(function () {}).finally(function () { rcPasse = false; }); }, RC_ATTENTE);
+    if (document.hidden || navigator.onLine === false || !images.size || rcMinuterie !== null) return;
+    if (rcPasse) { rcEncore = true; return; }
+    var delai = Math.max(RC_ATTENTE, RC_ESPACE - (performance.now() - rcDernier));
+    rcMinuterie = setTimeout(function () {
+      rcMinuterie = null;
+      if (document.hidden || navigator.onLine === false || !images.size) return;
+      rcPasse = true;
+      rcDernier = performance.now();
+      rcPasser().catch(function () {}).finally(function () {
+        rcPasse = false;
+        if (rcEncore) { rcEncore = false; rcDemander(); }
+      });
+    }, delai);
   }
   function cpConfirmer(path, entry, capture, auth) {
     if (capture !== epoch || entry.regle) return; // autre compte, déconnexion, échéance passée : rien ne part

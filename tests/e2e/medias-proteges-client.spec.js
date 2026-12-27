@@ -614,6 +614,38 @@ test.describe('medias proteges client synthetique',()=>{
       expect(srv.events.filter(e=>e.kind==='bytes')).toEqual([]);
     });
 
+    test('un second retour dans les dix secondes reporte le controle et un droit retabli permet une nouvelle lecture',async({page})=>{
+      const chemin=retire(srv.A);
+      const avant=await afficher(page,[['retire',chemin]]);
+      await page.clock.install();
+      let statut=206,sondes=0;
+      await page.route('**'+chemin,route=>{
+        if(!route.request().headers().range)return route.continue();
+        sondes++;
+        if(statut===206)return route.continue();
+        return route.fulfill({status:statut,headers:NO_STORE,body:''});
+      });
+      const reprise=()=>page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+      const fin=page.waitForResponse(r=>new URL(r.url()).pathname===chemin&&r.status()===206);
+      await reprise();
+      await fin;
+      expect(sondes).toBe(1);
+      expect(await sources(page,['retire'])).toEqual(avant);
+      statut=404;
+      await page.clock.fastForward(2500);
+      await page.evaluate(()=>{for(let i=0;i<4;i++)window.dispatchEvent(new Event('online'));});
+      await page.clock.fastForward(1500);
+      expect(sondes).toBe(1);
+      await page.clock.fastForward(10000);
+      await expect.poll(()=>sondes,{timeout:5000}).toBe(2);
+      await expect.poll(async()=>String(await page.locator('#retire').getAttribute('src'))).not.toMatch(/^blob:/);
+      await page.clock.fastForward(12000);
+      expect(sondes).toBe(2);
+      statut=206;
+      await reprise();
+      await page.waitForFunction(old=>{const el=document.getElementById('retire');return el.src.startsWith('blob:')&&el.src!==old&&el.naturalWidth===1;},avant.retire);
+    });
+
     test('reponse tardive : un refus en vol pendant une nouvelle epoque ne retire pas la photo relue',async({page})=>{
       const avant=await afficher(page,[['retire',retire(srv.A)]]);
       let lacher,tenue=0;const porte=new Promise(r=>lacher=r);
