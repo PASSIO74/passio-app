@@ -33,6 +33,7 @@
 - 🧪 UN TEST NE POSE JAMAIS `#feedList` À LA MAIN — LE FIL SE REPEINT ET EMPORTE LA CARTE (2026-12-24)
 - 🔎 REVUE DE LA PR 1460 — COMMANDES DES CARTES SANS `onclick` (2026-12-25)
 - 🔎 REVUE FINALE DE LA PR 1486 — BOBINES SANS ATTRIBUT DE SCRIPT, CLAVIER CORRIGÉ (2026-12-26)
+- ✍️ PUBLIER DANS UNE PASSION QU'ON N'A PAS SUR SON PROFIL (2026-12-27)
 
 ---
 
@@ -1307,3 +1308,14 @@ base `2703216e75e504d41ea51f0053938a810b29cec8`. Le diff vient de l'issue #1491.
 
 **À surveiller après fusion.** Repli vidéo d'une bobine à média protégé sur iPhone ; Espace et Entrée au
 lecteur d'écran sur une bobine à sondage ; profil ouvert depuis l'auteur puis retour (`_bobineRetourProfil`).
+
+## ✍️ PUBLIER DANS UNE PASSION QU'ON N'A PAS SUR SON PROFIL (2026-12-27)
+
+Demande de Benjamin : « il faut pouvoir partager du contenu même si on n'a pas la passion dans son profil ». 🔁 Revirement sur le 2026-11-14 (« ne propose de partager que dans mes passions sélectionnées sur mon profil »). Rien à changer en base : les policies de `posts` ne regardent que l'auteur.
+- Le sélecteur du Studio et de la bobine (`ouvrirChoixPassion`) montre les passions du profil d'abord (`miennes`), puis cherche dans tout le référentiel. La liste fermée `parmi` est retirée. `estPassionCanonique` reste la seule autorité de publication.
+- **Choisir n'acquiert rien** : ni passion ajoutée, ni passion active changée, ni bulle au Fil. « Publier » sur la page d'une passion (`publierSurPassion`) suit la même règle, il n'ajoute plus la passion au compte.
+- `renderStudio` reconstruit `#postPassion` depuis le profil : la destination hors profil est gardée par `definirPassionStudioHorsProfil` (mémoire seule, liée au compte), sinon un aller-retour d'écran changeait la passion de la publication en cours sans le dire. Rendue après publication et dès qu'une passion du profil est choisie.
+- Une passion archivée se publie si elle est choisie exprès ; un `<select>` périmé reste refusé (PRO-05).
+- Fil : une passion hors profil n'a pas de bulle, l'auteur n'aurait pas vu sa publication partir. Elle y entre pendant `FEED_MA_PUBLI_HEURES`, puis vit sur son profil et chez ceux qui ont la passion.
+- Inchangé : « Créer une activité » ne propose que les passions du profil (2026-11-15).
+Verrou : `tests/e2e/publier-hors-profil.spec.js` (6).

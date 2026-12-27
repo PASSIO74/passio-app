@@ -157,7 +157,7 @@ test("le message dit la VRAIE cause, et oriente vers le catalogue", async ({ pag
   // jamais rien donné, et le post restait invisible de tous. Il nomme désormais
   // la vraie cause et dit quoi faire.
   expect(vu, "le message ne doit plus accuser le réseau").not.toContain("Post en local");
-  expect(vu).toContain("Ajoute une passion du catalogue");
+  expect(vu).toContain("Choisis une passion du catalogue");
   // ⚠️ Il ne rouvre AUCUNE porte fermée par la sortie A : il oriente vers une
   // passion existante du catalogue, jamais vers la création d'une passion perso.
   expect(vu.toLowerCase()).not.toContain("crée ta passion");

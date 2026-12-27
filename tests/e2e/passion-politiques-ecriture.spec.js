@@ -420,7 +420,7 @@ test("impasse ⑭ aucune passion publiable : AUCUN post local orphelin n'est cr�
   expect(vu.posts, "et rien n'est envoyé non plus").toBe(0);
   // Et le message nomme la SORTIE, au lieu de demander de choisir dans un vide.
   const m = vu.toasts.join(" | ");
-  expect(m).toContain("Ajoute une passion du catalogue");
+  expect(m).toContain("Choisis une passion du catalogue");
 });
 
 test("impasse ⑮ le Studio nomme la sortie, et propose la porte", async ({ page }) => {
@@ -433,7 +433,7 @@ test("impasse ⑮ le Studio nomme la sortie, et propose la porte", async ({ page
   });
 
   expect(vu.visible).toBe(true);
-  expect(vu.texte).toContain("Ajoute une passion du catalogue");
+  expect(vu.texte).toContain("Choisis une passion du catalogue");
   expect(vu.lien, "une impasse doit offrir la porte, pas seulement la décrire").toBe(true);
 });
 
@@ -453,6 +453,6 @@ test("impasse ⑯ une passion publiable existe : le message reste l'information,
     return { texte: n.textContent || "", lien: !!n.querySelector("a") };
   });
 
-  expect(vu.texte).not.toContain("Ajoute une passion du catalogue");
+  expect(vu.texte).not.toContain("Choisis une passion du catalogue");
   expect(vu.lien).toBe(false);
 });

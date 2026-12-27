@@ -673,8 +673,8 @@ function pexRafraichirPublications(pid) {
 // n'avait aucun bouton de partage, et « Publier » n'y apparaissait que VIDE.
 // Deux gestes en tête de page, pour TOUS — compte ou visiteur :
 //   · « Publier » : le Studio sur cette passion, par le moteur existant de la
-//     fiche vide (`publierSurPassion` : ajout au compte sous les mêmes
-//     garde-fous que « Ajouter à mes passions »). Un VISITEUR passe d'abord par
+//     fiche vide (`publierSurPassion`, sans rien ajouter au profil depuis le
+//     2026-12-27). Un VISITEUR passe d'abord par
 //     la porte de compte (`requireAuthentication("publier")`), qui mémorise
 //     CETTE page (`data-pex-page`) et la rouvre une fois le compte créé — rien
 //     n'est rejoué : la personne retrouve la page et touche « Publier » ;
@@ -910,15 +910,13 @@ function _pexPeindreLiees(pid) {
 // dupliquer, et synchronise. Deux moteurs pour un même geste divergent toujours
 // au premier correctif — la leçon de `sharePostInFeed` / `shareReelInFeed`.
 // LOT-11 (REC-C17) : depuis la fiche VIDE d'une passion, « Publier sur … » ouvre
-// le Studio avec cette passion choisie (ajoutée au compte si besoin, sous les
-// mêmes garde-fous que « Ajouter à mes passions »).
+// le Studio avec cette passion choisie. Depuis le 2026-12-27, une passion absente
+// du profil n'y est plus ajoutée : elle est la destination de CETTE publication.
 function publierSurPassion(pid) {
-  var vivante = function () { return (state.user.profiles || []).find(function (x) { return x.passion === pid && !x.archived && !x._parDefaut; }); };
-  if (!vivante() && typeof ajouterPassionAuCompte === "function") ajouterPassionAuCompte(pid, "");
-  var v = vivante();
-  if (!v) return;   // refusé (plafond, passion non publiable) : la fenêtre l'a déjà dit
-  state.user.currentProfileId = v.id;
-  saveState();
+  if (publicationRefuseeFautePassion(pid)) return;
+  var v = (state.user.profiles || []).find(function (x) { return x.passion === pid && !x.archived && !x._parDefaut; });
+  definirPassionStudioHorsProfil(v ? null : pid);
+  if (v) { state.user.currentProfileId = v.id; saveState(); }
   goTo("studio");
   try { renderStudio(); } catch (e) {}
 }

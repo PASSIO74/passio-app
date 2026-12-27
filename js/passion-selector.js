@@ -90,15 +90,12 @@
       onChoisir: null,
       onValider: null,
       onChangement: null,
-      // LISTE FERMÉE (2026-11-14, demande de Benjamin : « ne propose de
-      // partager que dans mes passions sélectionnées sur mon profil »). Un
-      // tableau d'identifiants = le sélecteur ne montre, ne cherche et ne
-      // laisse choisir QUE ceux-là — ni « Récemment utilisées », ni
-      // « Quelques idées » tirées du référentiel. `null` = le référentiel
-      // entier, comme avant. `vide` = le HTML affiché quand la liste est vide.
-      parmi: null,
-      titreParmi: "Tes passions",
-      vide: "",
+      // MES PASSIONS D'ABORD (2026-12-27) : un tableau d'identifiants montré au
+      // repos, avant les récentes et les idées. Il n'enferme rien : la frappe
+      // cherche dans TOUT le référentiel. Il a remplacé la liste fermée
+      // `parmi` du 2026-11-14 (« on ne publie que dans ses passions »).
+      miennes: null,
+      titreMiennes: "Tes passions",
     }, config || {});
     this.selection = (this.cfg.selection || []).slice();
     this.frappe = "";
@@ -172,17 +169,13 @@
       if (action === "retirer" && id) { self.retirer(id); return; }
       if (action === "ajouter") { self.creer(); return; }
       if (action === "valider") { self.valider(); return; }
-      if (action === "gerer" && typeof self.cfg.onGerer === "function") {
-        try { self.cfg.onGerer(); } catch (x) { journal("onGerer", x); }
-        return;
-      }
     });
 
     this.rendreChoisies();
     this.zoneListe.innerHTML = '<p class="psel-vide">Chargement des passions…</p>';
     var m = moteur();
     if (!m) {
-      if (Array.isArray(this.cfg.parmi)) { this.chercher(); return; }
+      if (this.mesPassions().length) { this.rendreListe(); return; }
       this.zoneListe.innerHTML = '<p class="psel-vide">Recherche indisponible.</p>'; return;
     }
     // ⚠️ REPEINDRE LES PUCES APRÈS LE CHARGEMENT, pas seulement à la sélection.
@@ -194,6 +187,8 @@
     // que peinte, jamais persistée.
     m.charger().then(function () { self.rendreChoisies(); self.chercher(); }).catch(function (e) {
       journal("charger", e);
+      // Référentiel injoignable : les passions du profil restent choisissables.
+      if (self.mesPassions().length) { self.rendreListe(); return; }
       self.zoneListe.innerHTML = '<p class="psel-vide">Recherche indisponible pour le moment.</p>';
     });
   };
@@ -209,41 +204,19 @@
     this.minuteur = setTimeout(function () { self.chercher(); }, DEBOUNCE_MS);
   };
 
-  // Recherche DANS la liste fermée : locale, synchrone, sur le libellé et les
-  // alias — quelques passions au plus, le serveur n'a rien à y ajouter.
-  Selecteur.prototype.chercherParmi = function () {
-    var m = moteur();
-    var q = String(this.frappe || "").trim();
-    var n = function (x) {
-      try { if (m && typeof m.norme === "function") return m.norme(x); } catch (e) {}
-      return String(x || "").toLowerCase();
-    };
-    var nq = n(q);
-    var vus = {};
-    this.resultats = (this.cfg.parmi || []).map(function (id) {
-      if (typeof id !== "string" || !id || vus[id]) return null;
-      vus[id] = 1;
-      var p = m && m.parId(id);
-      if (!p) { try { p = typeof passionById === "function" ? passionById(id) : null; } catch (e) { p = null; } }
-      return { id: id, label: (p && p.label) || id, emoji: (p && p.emoji) || "✨", aliases: (p && p.aliases) || [] };
-    }).filter(function (p) {
-      if (!p) return false;
-      if (!nq) return true;
-      if (n(p.label).indexOf(nq) > -1) return true;
-      return (p.aliases || []).some(function (a) { return n(a).indexOf(nq) > -1; });
-    });
-    this.frappeRendue = this.frappe;
-    this.rendreListe();
+  Selecteur.prototype.mesPassions = function () {
+    return Array.isArray(this.cfg.miennes) ? this.cfg.miennes : [];
   };
 
   Selecteur.prototype.chercher = function () {
     var self = this;
-    if (Array.isArray(this.cfg.parmi)) { this.jeton++; return this.chercherParmi(); }
     var m = moteur();
     if (!m) return;
     var mien = ++this.jeton;
     var q = this.frappe;
-    m.chercherAsync(q, { limite: LIMITE, exclure: this.selection, serveur: true })
+    // Quand mes passions sont listées, la destination courante reste trouvable
+    // (cochée ✓) : l'exclure ferait répondre « aucune » à qui tape son nom.
+    m.chercherAsync(q, { limite: LIMITE, exclure: Array.isArray(this.cfg.miennes) ? [] : this.selection, serveur: true })
       .then(function (r) {
         if (mien !== self.jeton) return;      // une frappe plus récente a gagné
         self.resultats = r || [];
@@ -295,36 +268,39 @@
     var q = String(this.frappe || "").trim();
     var html = "";
 
-    if (Array.isArray(this.cfg.parmi)) {
-      var vide = !this.cfg.parmi.length;
-      // Rien à chercher ni à valider dans une liste vide : seule la sortie reste.
-      try { var champ = this.hote.querySelector(".psel-champ"); if (champ) champ.style.display = vide ? "none" : ""; } catch (e) {}
-      if (vide) html = this.cfg.vide || '<p class="psel-vide">Aucune passion disponible.</p>';
-      else {
-        if (!q) html += '<p class="psel-section">' + ech(this.cfg.titreParmi || "Tes passions") + "</p>";
-        html += this.resultats.length
-          ? this.resultats.map(this.ligneHTML, this).join("")
-          : '<p class="psel-vide">Aucune de tes passions ne correspond.</p>';
-      }
-      this.zoneListe.innerHTML = html;
-      this.rendrePied();
-      return;
-    }
+    var miennes = this.mesPassions();
+    var resultats = this.resultats;
 
     if (!q) {
-      var rec = (m ? m.recentes() : []).filter(function (r) { return this.selection.indexOf(r.id) < 0; }, this);
+      if (miennes.length) {
+        html += '<p class="psel-section">' + ech(this.cfg.titreMiennes) + "</p>";
+        html += miennes.map(function (id) {
+          var p = m && m.parId(id);
+          if (!p) { try { p = typeof passionById === "function" ? passionById(id) : null; } catch (e) { p = null; } }
+          return this.ligneHTML({ id: id, label: (p && p.label) || id, emoji: (p && p.emoji) || "✨" });
+        }, this).join("");
+      }
+      var rec = (m ? m.recentes() : []).filter(function (r) {
+        return this.selection.indexOf(r.id) < 0 && miennes.indexOf(r.id) < 0;
+      }, this).slice(0, 6);
+      // Une passion ne se lit qu'une fois : ni mienne ET idée, ni récente ET idée.
+      if (miennes.length) {
+        resultats = resultats.filter(function (p) {
+          return miennes.indexOf(p.id) < 0 && !rec.some(function (r) { return r.id === p.id; });
+        });
+      }
       if (rec.length) {
         html += '<p class="psel-section">Récemment utilisées</p>';
-        html += rec.slice(0, 6).map(function (r) {
+        html += rec.map(function (r) {
           var p = (m && m.parId(r.id)) || r;
           return this.ligneHTML(p);
         }, this).join("");
       }
-      html += '<p class="psel-section">Quelques idées</p>';
+      if (resultats.length || !miennes.length) html += '<p class="psel-section">Quelques idées</p>';
     }
 
-    if (this.resultats.length) {
-      html += this.resultats.map(this.ligneHTML, this).join("");
+    if (resultats.length) {
+      html += resultats.map(this.ligneHTML, this).join("");
     } else if (q) {
       html += '<p class="psel-vide">Aucune passion ne correspond.</p>';
     }
@@ -392,7 +368,7 @@
           + ' value="' + ech(this.alias || "") + '">';
       }
     }
-    if (this.cfg.valider && !(Array.isArray(this.cfg.parmi) && !this.cfg.parmi.length)) {
+    if (this.cfg.valider) {
       var n = this.selection.length;
       var refus = this.motifRefus();
       if (refus) html += '<p class="psel-refus" role="status">' + ech(refus) + "</p>";
@@ -455,9 +431,6 @@
   // ── Sélection ────────────────────────────────────────────────────────────
   Selecteur.prototype.basculer = function (id) {
     var m = moteur();
-    // Liste fermée : un identifiant hors liste (touche Entrée, appel
-    // programmatique) ne se sélectionne pas.
-    if (Array.isArray(this.cfg.parmi) && this.cfg.parmi.indexOf(id) < 0) return;
     if (this.cfg.mode === "unique") {
       this.selection = [id];
       if (m) m.noterUtilisation(id);

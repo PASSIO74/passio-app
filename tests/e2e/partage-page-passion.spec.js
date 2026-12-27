@@ -227,9 +227,12 @@ test.describe("Partage de la page d'une passion", () => {
     }, null, { timeout: 10000 });
     const r = await page.evaluate(() => {
       const cur = (state.user.profiles || []).find((p) => p.id === state.user.currentProfileId);
-      return { passion: cur && cur.passion, modale: document.getElementById("modalBackdrop").classList.contains("active") };
+      return { active: cur && cur.passion, passion: document.getElementById("postPassion").value, possedees: passionsPossedeesIds(), modale: document.getElementById("modalBackdrop").classList.contains("active") };
     });
     expect(r.passion).toBe("cuisine");
+    // 2026-12-27 : la destination de cette publication, rien d'ajouté au profil.
+    expect(r.possedees).not.toContain("cuisine");
+    expect(r.active).not.toBe("cuisine");
     expect(r.modale).toBe(false);
   });
 
