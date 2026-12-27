@@ -65,11 +65,10 @@ test.describe("profil visité : la valeur reçue n'atteint jamais un attribut", 
 
   test("① ouvert par un pseudo hostile : aucun attribut venu du pseudo, le bouton Suivre garde son geste", async ({ page }) => {
     await page.evaluate((v) => openUserProfile(v), PSEUDO_HOSTILE);
-    const bouton = page.locator('#visitedProfileActions button[onclick*="toggleFollowUser"]');
+    const bouton = page.locator('#visitedProfileActions button[data-follow-uid]');
     await expect(bouton, "le bouton Suivre est celui de l'application").toHaveCount(1);
-    // Aucun attribut `on*` de la fiche n'a pour CODE celui du pseudo. (Le pseudo, lui, figure
-    // bien dans trois gestionnaires — menu, message, suivi — mais comme ARGUMENT de chaîne,
-    // posé par `escapeJsArg` : `[onclick*="__xss"]` les compterait à tort.)
+    // Le pseudo reste du texte. Le compte résolu est capturé par le gestionnaire.
+    expect(await bouton.getAttribute("onclick")).toBeNull();
     expect(await page.evaluate(() => Array.from(document.querySelectorAll("#modalContent *")).reduce((n, el) =>
       n + Array.from(el.attributes).filter((a) => /^on/i.test(a.name) && /^\s*window\.__xss/.test(a.value)).length, 0)),
     "aucun gestionnaire écrit par le pseudo").toBe(0);
@@ -84,7 +83,7 @@ test.describe("profil visité : la valeur reçue n'atteint jamais un attribut", 
 
   test("② une fois le compte retrouvé par pseudo, c'est son identifiant qui sert partout", async ({ page }) => {
     await page.evaluate((v) => openUserProfile(v), PSEUDO_HOSTILE);
-    const bouton = page.locator('#visitedProfileActions button[onclick*="toggleFollowUser"]');
+    const bouton = page.locator('#visitedProfileActions button[data-follow-uid]');
     await expect(bouton).toHaveCount(1);
     expect(await bouton.getAttribute("id"), "l'identifiant du bouton est celui du COMPTE").toBe("followBtn_" + UUID_HOSTILE);
     expect(await page.evaluate(() => window._visited && window._visited.authorId), "le profil visité est le compte résolu").toBe(UUID_HOSTILE);

@@ -93,6 +93,7 @@ test("⑥ PAR-C06 : un repartage montre l'originale (vignette, auteur) et y mèn
     const rep = { id: "pa_rep", authorId: MY_UID, authorName: "Moi", passion: "musique", type: "text", text: "📤 A partagé un post\n\n🎸 Léa Fontaine – Musique\n\n\"Le concert…\"", sharedReel: "pa_orig", sharedReelData: { id: "pa_orig", authorName: "Léa Fontaine", authorEmoji: "🎸", passion: "musique", text: "Le concert de samedi était incroyable" }, createdAt: Date.now(), likes: 0, comments: [] };
     const div = document.createElement("div");
     div.innerHTML = renderPostHTML(rep);
+    _lierCartesFil(div);
     document.body.appendChild(div);
     const c = div.querySelector(".post-citee");
     window.__ouvert = null;

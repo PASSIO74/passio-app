@@ -107,6 +107,7 @@ test.describe("Contrôle général 2026-11-10", () => {
       scene.innerHTML = passionTileHTML({ emoji: "🎸", label: "Guitare", photoUrl: o + "/ctrl-introuvable-a.png" })
         + passionTileHTML({ emoji: "🏋️", label: "Sport", photoUrl: o + "/ctrl-introuvable-b.png", fallbackUrl: o + "/ctrl-introuvable-c.png" });
       document.body.appendChild(scene);
+      lierTuilesPassion(scene);
       const imgs = [...scene.querySelectorAll("img.profile-tile-photo")];
       imgs.forEach((i) => { i.loading = "eager"; });
       await attendre(() => imgs.every((i) => getComputedStyle(i).visibility === "hidden"));

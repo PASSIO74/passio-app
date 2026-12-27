@@ -131,12 +131,13 @@ test("④ SOURCE : avatars et couvertures demandent tous une taille", () => {
 
 test("⑤ SOURCE : le moteur IA est asynchrone ET son unique appelant l'attend", () => {
   expect(lire("app-06-reels-partage.js"), "aiGenerateResponse n'est plus asynchrone")
-    .toContain("async function aiGenerateResponse(query)");
+    .toContain("async function aiGenerateResponse(query, liens = _rechLiaisons())");
   // ⚠️ Sans le `.then`, `_aiRenderResult` recevrait la PROMESSE et peindrait
   // « [object Promise] » — un défaut qui s'affiche en toutes lettres et qu'aucune
   // gate statique ne voit. C'est le CÂBLAGE qu'on mesure, pas la fonction.
   expect(lire("app-07-ia-explore-irl.js"), "l'appelant ne l'attend pas")
-    .toMatch(/aiGenerateResponse\(query\)\.then\(/);
+    .toMatch(/aiGenerateResponse\(query, liensLocaux\)\.then\(/);
+  expect(lire("app-07-ia-explore-irl.js")).toContain("liensLocaux.lier(resultContent);");
 });
 
 test("⑥ le moteur IA trouve une passion HORS socle", async ({ page }) => {

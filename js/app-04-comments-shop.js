@@ -4636,21 +4636,46 @@ function renderMessageFilters() {
   readRow.innerHTML = "";
 }
 
+// Chaque rendu remplace ses nœuds. On lie seulement ses commandes, sans
+// interpréter les données des comptes ni confier les gestes au document.
+function _lierClicsMsg(racine, selecteur, activer) {
+  if (!racine) return;
+  racine.querySelectorAll(selecteur).forEach(function (el) {
+    el.addEventListener("click", function (event) {
+      if (!el.isConnected || !racine.contains(el)) return;
+      var fond = el.closest("#modalBackdrop");
+      if (fond && !fond.classList.contains("active")) return;
+      activer(el, event);
+    });
+  });
+}
+
 function openNewMessage() {
   var html = `
     
     <div style="font-weight:800;font-size:16px;margin-bottom:14px;">Nouveau message</div>
     <div style="position:relative;">
       <input id="_nmSearch" type="text" class="input" placeholder="Nom ou @identifiant…" aria-label="Chercher une personne à qui écrire" enterkeyhint="search" autocomplete="off"
-        style="width:100%;box-sizing:border-box;padding-right:40px;"
-        oninput="_nmDoSearch(this.value)" />
+        style="width:100%;box-sizing:border-box;padding-right:40px;" />
     </div>
     <div id="_nmResults" style="margin-top:8px;max-height:320px;overflow-y:auto;"></div>
   `;
   openModal(html);
+  var inp = document.getElementById("_nmSearch");
+  if (inp) inp.addEventListener("input", function () {
+    if (inp.isConnected && inp.closest("#modalBackdrop.active")) _nmDoSearch(inp.value);
+  });
+  var box = document.getElementById("_nmResults");
+  // Les résultats, eux, sont remplacés à chaque frappe et à la réponse du serveur.
+  if (box) box.addEventListener("click", function (event) {
+    var row = event.target.closest("._nm-row");
+    if (!row || row.parentElement !== box || !box.isConnected || !box.closest("#modalBackdrop.active")) return;
+    closeModal();
+    startDirectMessage(row.dataset.uid, row.dataset.name, row.dataset.emoji, row.dataset.color, row.dataset.photo || null);
+  });
   setTimeout(function() {
-    var inp = document.getElementById("_nmSearch");
-    if (inp) inp.focus();
+    if (!inp || !inp.isConnected || !inp.closest("#modalBackdrop.active")) return;
+    inp.focus();
     _nmDoSearch(""); // afficher les contacts récents immédiatement
   }, 80);
 }
@@ -4753,29 +4778,14 @@ function _nmMessage(texte, etat) {
 function _nmUserRow(id, name, emoji, color, photoUrl, handle) {
   var esc = escapeHtml(name || "Passionné");
   var _u = { avatar: color, profileEmoji: emoji, photoUrl: photoUrl || null };
-  // data-* attributes pour éviter les problèmes de quotes dans onclick
-  return `<div class="_nm-row" data-uid="${escapeHtml(id)}" data-name="${escapeHtml(esc)}" data-emoji="${escapeHtml(emoji)}" data-color="${escapeHtml(color)}" data-photo="${escapeHtml(photoUrl || '')}"
+  // Le DOM décode les entités une fois pour retrouver le nom d'origine.
+  return `<div class="_nm-row" role="button" tabindex="0" data-uid="${escapeHtml(id)}" data-name="${esc}" data-emoji="${escapeHtml(emoji)}" data-color="${escapeHtml(color)}" data-photo="${escapeHtml(photoUrl || '')}"
     style="display:flex;align-items:center;gap:12px;padding:11px 4px;cursor:pointer;border-bottom:1px solid var(--border);">
     <div style="width:40px;height:40px;border-radius:14px;background:${avatarBg(_u)};display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0;">${avatarInner(_u)}</div>
     <div style="font-weight:700;font-size:14px;color:var(--text);flex:1;">${esc}${identifiantHTML(handle)}</div>
     <div style="font-size:12px;color:var(--accent);font-weight:700;">Message →</div>
   </div>`;
 }
-
-// Délégation sur le modal pour les lignes utilisateur
-document.addEventListener("click", function(e) {
-  var row = e.target.closest("._nm-row");
-  if (row) {
-    closeModal();
-    startDirectMessage(
-      row.getAttribute("data-uid"),
-      row.getAttribute("data-name"),
-      row.getAttribute("data-emoji"),
-      row.getAttribute("data-color"),
-      row.getAttribute("data-photo") || null
-    );
-  }
-});
 
 function searchUsers(query) {
   var results = document.getElementById("msgUserResults");
@@ -4839,7 +4849,7 @@ function searchUsers(query) {
       // une valeur du type `' onmouseover='…` refermait l'attribut et ouvrait un
       // gestionnaire d'événement. Tout ce qui entre ici doit être échappé, y compris
       // l'identifiant.
-      return "<div class='msg-user-result-row' data-uid='" + escapeHtml(u.id || "") + "' data-name='" + nameEsc + "' data-emoji='" + escapeHtml(emoji) + "' data-avatar='" + escapeHtml(u.avatar||"#8b5cf6") + "' data-photo='" + escapeHtml(u.photoUrl || '') + "' onclick='_pickMsgUser(this)' style='display:flex;align-items:center;gap:10px;padding:10px 14px;cursor:pointer;border-bottom:1px solid var(--border);'>" +
+      return "<div class='msg-user-result-row' data-uid='" + escapeHtml(u.id || "") + "' data-name='" + nameEsc + "' data-emoji='" + escapeHtml(emoji) + "' data-avatar='" + escapeHtml(u.avatar||"#8b5cf6") + "' data-photo='" + escapeHtml(u.photoUrl || '') + "' role='button' tabindex='0' style='display:flex;align-items:center;gap:10px;padding:10px 14px;cursor:pointer;border-bottom:1px solid var(--border);'>" +
         // ⚠️ ATTRIBUT EN GUILLEMETS, PAS EN APOSTROPHES : `avatarBg` émet ses propres
         // apostrophes (`url('…')`), et un attribut délimité par `'` se refermait
         // donc sur la première d'entre elles — balise cassée dès qu'un compte de
@@ -4854,6 +4864,7 @@ function searchUsers(query) {
       "</div>";
     }).join("") +
     "<div style='padding:8px 14px;font-size:10px;color:var(--muted);text-align:center;'>Tap pour démarrer une conversation</div>";
+    _lierClicsMsg(results, ":scope > .msg-user-result-row", function (el) { _pickMsgUser(el); });
   });
 }
 
@@ -5115,8 +5126,9 @@ async function openUserProfile(authorId, source) {
       <div class="modal-handle"></div>
       <div class="modal-title">Ce profil n'est pas disponible</div>
       <div class="modal-subtitle">Il a peut-être été supprimé, ou n'est pas visible pour toi.</div>
-      <button class="btn primary block" onclick="closeModal()">Fermer</button>
+      <button class="btn primary block" data-profil-indisponible>Fermer</button>
     `);
+    _lierClicsMsg(document.getElementById("modalContent"), "button[data-profil-indisponible]", function () { closeModal(); });
     return;
   }
 
@@ -5404,7 +5416,7 @@ async function openUserProfile(authorId, source) {
   var tabsHTML = canSeeContent
     ? '<div class="profile-tabs" id="visitedTabs" role="group" aria-label="Filtrer par format de contenu">'
       + ((typeof PROFILE_TAB_KEYS !== "undefined") ? PROFILE_TAB_KEYS : ["posts","photos","videos","bobines","audio"]).map(function(k) {
-          return '<button class="profile-tab" data-vtab="' + escapeHtml(k) + '" aria-pressed="false" onclick="switchVisitedTab(\'' + escapeJsArg(k) + '\')" title="' + escapeHtml(_VTAB_TITLES[k]) + '" aria-label="' + escapeHtml(_VTAB_TITLES[k]) + '">' + _VTAB_SVGS[k] + '<span class="profile-tab-lbl">' + escapeHtml(_VTAB_TITLES[k]) + '</span></button>';
+          return '<button class="profile-tab" data-vtab="' + escapeHtml(k) + '" aria-pressed="false" title="' + escapeHtml(_VTAB_TITLES[k]) + '" aria-label="' + escapeHtml(_VTAB_TITLES[k]) + '">' + _VTAB_SVGS[k] + '<span class="profile-tab-lbl">' + escapeHtml(_VTAB_TITLES[k]) + '</span></button>';
         }).join("")
       + '</div>'
     : '';
@@ -5416,8 +5428,8 @@ async function openUserProfile(authorId, source) {
   // même modèle.
   var sectionsHTML = canSeeContent
     ? '<div class="v7-tabs" id="visitedSections" role="tablist" aria-label="Sections du profil">'
-      + '<button type="button" class="v7-tab" role="tab" data-v9-vtab="publications" aria-selected="true" onclick="switchVisitedSection(\'publications\')">Publications</button>'
-      + '<button type="button" class="v7-tab" role="tab" data-v9-vtab="activite" aria-selected="false" onclick="switchVisitedSection(\'activite\')">Activité</button>'
+      + '<button type="button" class="v7-tab" role="tab" data-v9-vtab="publications" aria-selected="true">Publications</button>'
+      + '<button type="button" class="v7-tab" role="tab" data-v9-vtab="activite" aria-selected="false">Activité</button>'
       + '</div>'
     : '';
 
@@ -5440,7 +5452,7 @@ async function openUserProfile(authorId, source) {
   function boutonPhotoProfil(src, label) {
     if (!src || !_cssUrl(src)) return "";
     return '<button type="button" class="profile-photo-open" aria-label="' + label
-      + '" data-photo="' + safeUrlAttr(src) + '" onclick="openFullImg(this.dataset.photo, this)"></button>';
+      + '" data-photo="' + safeUrlAttr(src) + '"></button>';
   }
   var coverStyle = _coverSure
     ? "background:url('" + _coverSure + "') center/cover;"
@@ -5459,13 +5471,13 @@ async function openUserProfile(authorId, source) {
   var _srcListe = String(source || "").split("|");
   var _proprio = _srcListe[1] || "";
   var _retourListe = _srcListe[0] === "liste-abonnes"
-    ? '<button type="button" class="profil-retour-liste" onclick="openFollowersList(\'' + escapeJsArg(_proprio) + '\')">← Abonnés</button>'
+    ? '<button type="button" class="profil-retour-liste">← Abonnés</button>'
     : _srcListe[0] === "liste-abonnements"
-      ? '<button type="button" class="profil-retour-liste" onclick="openFollowingList(\'' + escapeJsArg(_proprio) + '\')">← Abonnements</button>'
+      ? '<button type="button" class="profil-retour-liste">← Abonnements</button>'
       : '';
   var html = _retourListe + '\
     <!-- OPTIONS DU PROFIL VISITE : voir openVisitedProfileMenu ci-dessus. -->\
-    <button class="profile-dots-btn on-cover" style="right:56px;z-index:20;" onclick="openVisitedProfileMenu(event,\'' + escapeJsArg(authorId) + '\',\'' + escapeJsArg(user.name || "") + '\')" title="Options" aria-label="Options du profil" aria-haspopup="menu">⋯</button>\
+    <button class="profile-dots-btn on-cover" style="right:56px;z-index:20;" title="Options" aria-label="Options du profil" aria-haspopup="menu">⋯</button>\
     \
     <!-- CARTE PROFIL (même structure que #mainProfileCard) -->\
     <div class="main-profile-card" style="margin:0 -18px 4px;border-radius:0;border-left:0;border-right:0;border-top:0;">\
@@ -5479,8 +5491,8 @@ async function openUserProfile(authorId, source) {
         ' + (rsLinks.length ? '<div class="main-profile-rs">' + rsLinks.map(function(l) { return '<a class="main-profile-rs-link" href="' + safeUrlAttr(l.url || "") + '" target="_blank" rel="noopener">' + (RS_ICONS[l.platform] || "🔗") + ' ' + escapeHtml(l.platform || "lien") + '</a>'; }).join("") + '</div>' : '') + '\
         <div class="main-profile-stats">\
           <div class="main-profile-stat"><span>' + postCount + '</span><span>publication' + (postCount > 1 ? "s" : "") + '</span></div>\
-          <div class="main-profile-stat stat-liste" role="button" tabindex="0" aria-label="Voir les abonnés" onclick="openFollowersList(\'' + escapeJsArg(authorId) + '\')" style="cursor:pointer;"><span data-abonnes-visite="' + followerCount + '" data-suivi-initial="' + ((typeof etatSuivi === "function" && etatSuivi(authorId) === "suivi") ? 1 : 0) + '">' + followerCount + '</span><span>abonnés</span></div>\
-          <div class="main-profile-stat stat-liste" role="button" tabindex="0" aria-label="Voir les abonnements" onclick="openFollowingList(\'' + escapeJsArg(authorId) + '\')" style="cursor:pointer;"><span>' + followingCount + '</span><span>abonnements</span></div>\
+          <div class="main-profile-stat stat-liste" role="button" tabindex="0" aria-label="Voir les abonnés" data-visite-liste="abonnes" style="cursor:pointer;"><span data-abonnes-visite="' + followerCount + '" data-suivi-initial="' + ((typeof etatSuivi === "function" && etatSuivi(authorId) === "suivi") ? 1 : 0) + '">' + followerCount + '</span><span>abonnés</span></div>\
+          <div class="main-profile-stat stat-liste" role="button" tabindex="0" aria-label="Voir les abonnements" data-visite-liste="abonnements" style="cursor:pointer;"><span>' + followingCount + '</span><span>abonnements</span></div>\
         </div>\
         <div class="stories-une" id="visitedStoriesUne" hidden></div>\
       </div>\
@@ -5489,11 +5501,11 @@ async function openUserProfile(authorId, source) {
     <!-- BOUTONS -->\
     ' + (_bloqueParMoi
       ? '<div id="visitedProfileActions" class="profil-bloque" role="status"><span>Tu as bloqué ce compte.</span>'
-        + '<button type="button" class="btn ghost profil-action" onclick="unblockUser(\'' + escapeJsArg(authorId) + '\',\'' + escapeJsArg(user.name || "") + '\');closeModal();">Débloquer</button></div>'
+        + '<button type="button" class="btn ghost profil-action" data-visite-debloquer>Débloquer</button></div>'
       : '') + '\
     <div id="' + (_bloqueParMoi ? 'visitedProfileActionsMasquees" hidden' : 'visitedProfileActions"') + ' style="display:flex;gap:8px;justify-content:center;margin:14px 0 4px;">\
-      <button class="btn primary profil-action" onclick="closeModal();_convOrigineProfil(\'' + escapeJsArg(authorId) + '\');startDirectMessage(\'' + escapeJsArg(authorId) + '\',\'' + escapeJsArg(user.name || "Passionné") + '\',\'' + escapeJsArg(user.profileEmoji || "✨") + '\',\'' + escapeJsArg(user.avatar || "#8b5cf6") + '\',\'' + escapeJsArg(user.photoUrl || "") + '\')" style="flex:1;border-radius:14px;">Message</button>\
-      <button class="btn ghost profil-action" id="followBtn_' + escapeHtml(authorId) + '" data-follow-uid="' + escapeHtml(authorId) + '"' + (estPersonneExemple(authorId) ? ' disabled aria-disabled="true" data-exemple="1"' : '') + ' onclick="toggleFollowUser(\'' + escapeJsArg(authorId) + '\',\'' + escapeJsArg(user.name || "") + '\')" title="' + escapeHtml(aideBoutonSuivi(authorId)) + '" aria-label="' + escapeHtml(aideBoutonSuivi(authorId)) + '"' + (etatSuivi(authorId) === "attente" ? ' data-suivi-attente="1"' : '') + ' style="flex:1;border-radius:14px;' + (isFollowing ? 'background:rgba(124, 58, 237, 0.1);color:var(--accent);border-color:var(--accent);' : (etatSuivi(authorId) === "attente" ? 'color:var(--accent);border-color:var(--accent);' : '')) + '">' + libelleBoutonSuivi(authorId) + '</button>\
+      <button class="btn primary profil-action" data-visite-message style="flex:1;border-radius:14px;">Message</button>\
+      <button class="btn ghost profil-action" id="followBtn_' + escapeHtml(authorId) + '" data-follow-uid="' + escapeHtml(authorId) + '"' + (estPersonneExemple(authorId) ? ' disabled aria-disabled="true" data-exemple="1"' : '') + ' title="' + escapeHtml(aideBoutonSuivi(authorId)) + '" aria-label="' + escapeHtml(aideBoutonSuivi(authorId)) + '"' + (etatSuivi(authorId) === "attente" ? ' data-suivi-attente="1"' : '') + ' style="flex:1;border-radius:14px;' + (isFollowing ? 'background:rgba(124, 58, 237, 0.1);color:var(--accent);border-color:var(--accent);' : (etatSuivi(authorId) === "attente" ? 'color:var(--accent);border-color:var(--accent);' : '')) + '">' + libelleBoutonSuivi(authorId) + '</button>\
     </div>\
     </div>\
     \
@@ -5503,6 +5515,32 @@ async function openUserProfile(authorId, source) {
     <div class="v7-pan" data-v9-vpan="activite" hidden><div id="visitedEvents"></div></div>\
   ';
   openModal(html);
+  var contenu = document.getElementById("modalContent");
+  var rail = contenu && contenu.querySelector("#visitedPassions");
+  if (rail && typeof lierTuilesPassion === "function") lierTuilesPassion(rail);
+  var nomVisite = user.name || "";
+  _lierClicsMsg(contenu, "button.profil-retour-liste", function () {
+    if (_srcListe[0] === "liste-abonnes") openFollowersList(_proprio);
+    else openFollowingList(_proprio);
+  });
+  _lierClicsMsg(contenu, "button.profile-dots-btn", function (el, event) {
+    openVisitedProfileMenu(event, authorId, nomVisite);
+  });
+  _lierClicsMsg(contenu, ".main-profile-card button.profile-photo-open", function (el) { openFullImg(el.dataset.photo, el); });
+  _lierClicsMsg(contenu, '[data-visite-liste="abonnes"]', function () { openFollowersList(authorId); });
+  _lierClicsMsg(contenu, '[data-visite-liste="abonnements"]', function () { openFollowingList(authorId); });
+  _lierClicsMsg(contenu, "#visitedProfileActions button[data-visite-debloquer]", function () {
+    unblockUser(authorId, nomVisite);
+    closeModal();
+  });
+  _lierClicsMsg(contenu, "#visitedProfileActions button[data-visite-message]", function () {
+    closeModal();
+    _convOrigineProfil(authorId);
+    startDirectMessage(authorId, nomVisite || "Passionné", user.profileEmoji || "✨", user.avatar || "#8b5cf6", user.photoUrl || "");
+  });
+  _lierClicsMsg(contenu, "#visitedProfileActions button[data-follow-uid]", function () { toggleFollowUser(authorId, nomVisite); });
+  _lierClicsMsg(contenu, "#visitedSections button[data-v9-vtab]", function (el) { switchVisitedSection(el.dataset.v9Vtab); });
+  _lierClicsMsg(contenu, "button.profile-tab[data-vtab]", function (el) { switchVisitedTab(el.dataset.vtab); });
   // Passer en plein écran
   var modalEl = document.querySelector(".modal");
   if (modalEl) modalEl.classList.add("modal-fullscreen");
@@ -5668,12 +5706,12 @@ function _renderVisitedEvents() {
     var emoji = e.emoji || "📍";
     try { if (!e.emoji && typeof passionById === "function") emoji = (passionById(e.passion) || {}).emoji || "📍"; } catch (x) {}
     var vignette = e.coverUrl
-      ? '<img loading="lazy" decoding="async" ' + passioMediaProteges.attributImage(urlMediaDirecte(e.coverUrl)) + '="' + safeUrlAttr(urlMediaDirecte(e.coverUrl)) + '" alt="" style="width:100%;height:100%;object-fit:cover;display:block;" onerror="this.style.display=\'none\'"/>'
+      ? '<img loading="lazy" decoding="async" ' + passioMediaProteges.attributImage(urlMediaDirecte(e.coverUrl)) + '="' + safeUrlAttr(urlMediaDirecte(e.coverUrl)) + '" alt="" style="width:100%;height:100%;object-fit:cover;display:block;" data-visite-couverture/>'
       : '<span style="font-size:20px;">' + escapeHtml(String(emoji)) + '</span>';
     var quand = "";
     try { quand = new Date(e.date).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" }); } catch (x) {}
     var bas = [quand, e.city ? String(e.city) : ""].filter(Boolean).join(" · ");
-    return '<div onclick="closeModal();openEventDetails(\'' + escapeJsArg(String(e.id)) + '\')"'
+    return '<div role="button" tabindex="0" data-visite-activite="' + escapeHtml(e.id) + '"'
       + ' style="display:flex;align-items:center;gap:10px;padding:8px 10px;background:var(--bg-card);'
       + 'border:1px solid var(--border);border-radius:12px;margin-bottom:6px;cursor:pointer;">'
       + '<div style="width:44px;height:44px;flex:0 0 44px;border-radius:10px;overflow:hidden;'
@@ -5684,6 +5722,13 @@ function _renderVisitedEvents() {
       + '<div style="font-size:12px;color:var(--muted);">' + escapeHtml(bas) + '</div>'
       + '</div></div>';
   }).join("");
+  _lierClicsMsg(box, ":scope > [data-visite-activite]", function (el) {
+    closeModal();
+    openEventDetails(el.dataset.visiteActivite);
+  });
+  box.querySelectorAll("img[data-visite-couverture]").forEach(function (img) {
+    img.addEventListener("error", function () { img.style.display = "none"; });
+  });
 }
 
 // Conservée : d'anciens liens ou un handler encore en vol pourraient l'appeler.
@@ -5806,14 +5851,15 @@ function _renderVisitedContent() {
           p=passioMediaProteges.contextualiser(p,{type:"posts",id:p.id});
           var poster = p.image || p.poster || "";
           var thumb = miniatureVideoPubliqueHTML(poster, p.video);
-          return '<div onclick="ouvrirBobineDepuisProfil(\'' + escapeJsArg(p.id) + '\')" style="aspect-ratio:9/16;border-radius:8px;overflow:hidden;position:relative;cursor:pointer;">' + thumb + '<span style="position:absolute;left:6px;bottom:6px;font-size:14px;filter:drop-shadow(0 1px 2px rgba(0,0,0,0.6));">🎞️</span></div>';
+          return '<div role="button" tabindex="0" data-visite-bobine="' + escapeHtml(p.id) + '" style="aspect-ratio:9/16;border-radius:8px;overflow:hidden;position:relative;cursor:pointer;">' + thumb + '<span style="position:absolute;left:6px;bottom:6px;font-size:14px;filter:drop-shadow(0 1px 2px rgba(0,0,0,0.6));">🎞️</span></div>';
         }).join("") + '</div>'
       : _vEmpty("Aucune bobine");
+    _lierClicsMsg(el, "[data-visite-bobine]", function (tuile) { ouvrirBobineDepuisProfil(tuile.dataset.visiteBobine); });
   } else {
     el.innerHTML = posts.length
       ? posts.map(renderPostHTML).join("")
       : _vEmpty("Aucune publication");
-    _lierGestesCommentaires(el);
+    _lierCartesFil(el);
   }
 }
 
@@ -6349,10 +6395,13 @@ function _demanderMotifSignalement(quoi) {
         + '<label class="field"><span>Motif</span>'
         + '<textarea class="textarea" id="signalementMotif" placeholder="Ce qui te pose problème…"></textarea></label>'
         + '<div class="onb-footer">'
-        + '<button type="button" class="btn primary block" onclick="_signalementValider()">Envoyer le signalement</button>'
-        + '<button type="button" class="btn ghost block" onclick="_signalementAnnuler()">Annuler</button>'
+        + '<button type="button" class="btn primary block" data-signalement-valider>Envoyer le signalement</button>'
+        + '<button type="button" class="btn ghost block" data-signalement-annuler>Annuler</button>'
         + '</div>');
       var champ = document.getElementById("signalementMotif");
+      var pied = document.querySelector("#modalContent > .onb-footer");
+      _lierClicsMsg(pied, "button[data-signalement-valider]", window._signalementValider);
+      _lierClicsMsg(pied, "button[data-signalement-annuler]", window._signalementAnnuler);
       if (champ) champ.focus();
 
       // ⚠️ LA FENÊTRE SE FERME PAR QUATRE AUTRES CHEMINS QUE NOS DEUX BOUTONS :
@@ -6461,14 +6510,16 @@ function _blockedListHtml() {
     return `<div style="display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border);">
       <div class="avatar sm" style="background:${avatarBg(u)};">${avatarInner(u)}</div>
       <div style="flex:1;font-weight:700;font-size:13px;color:var(--text);">${escapeHtml(name)}</div>
-      <button class="btn ghost bloque-debloquer" onclick="unblockUser('${escapeJsArg(id)}','${escapeJsArg(name)}')">Débloquer</button>
+      <button class="btn ghost bloque-debloquer" data-bloque-id="${escapeHtml(id)}" data-bloque-nom="${escapeHtml(name)}">Débloquer</button>
     </div>`;
   }).join("");
 }
 
 function renderBlockedList() {
   const box = document.getElementById("blockedListBox");
-  if (box) box.innerHTML = _blockedListHtml();
+  if (!box) return;
+  box.innerHTML = _blockedListHtml();
+  _lierClicsMsg(box, "button.bloque-debloquer", function (el) { unblockUser(el.dataset.bloqueId, el.dataset.bloqueNom); });
 }
 
 function openBlockedList() {
@@ -6476,9 +6527,11 @@ function openBlockedList() {
     <div class="modal-handle"></div>
     <div class="modal-title">Comptes bloqués</div>
     <div class="modal-subtitle">Leurs publications, commentaires et messages te sont masqués. Débloquer les rétablit, sans réabonnement automatique.</div>
-    <div id="blockedListBox" style="max-height:320px;overflow-y:auto;margin-top:8px;">${_blockedListHtml()}</div>
-    <button class="btn primary block" style="margin-top:12px;" onclick="closeModal()">OK</button>
+    <div id="blockedListBox" style="max-height:320px;overflow-y:auto;margin-top:8px;"></div>
+    <button class="btn primary block" style="margin-top:12px;" data-bloques-fermer>OK</button>
   `);
+  renderBlockedList();
+  _lierClicsMsg(document.getElementById("modalContent"), "button[data-bloques-fermer]", function () { closeModal(); });
   // LOT-17 (audit UX/UI du 2026-11-10, TRA-C09) : un compte absent du cache
   // local s'affichait « ? Utilisateur » — on relit son nom et sa photo sur
   // `profiles` (lecture publique, aucun droit nouveau), puis on repeint.
@@ -6546,14 +6599,15 @@ function renderMessages() {
   const archRow = document.getElementById("archivedToggleRow");
   if (archRow) {
     if (_q) archRow.innerHTML = "";
-    else if (_showArch) archRow.innerHTML = `<button class="btn ghost block" onclick="_toggleArchivedView()" style="font-size:13px;">← Retour aux conversations</button>`;
+    else if (_showArch) archRow.innerHTML = `<button class="btn ghost block" data-msg-archives style="font-size:13px;">← Retour aux conversations</button>`;
     // LOT-24 (MSG-C14) : les non-lus d'une conversation archivée font compter
     // l'onglet ; la rangée « Archivées » les dit, sinon on ne les trouve pas.
     else if (archivedCount) {
       const _nlArch = filtered.filter(c => c.archived && (c.unread || 0) > 0).reduce((t, c) => t + (c.unread || 0), 0);
-      archRow.innerHTML = `<button class="btn ghost block${_nlArch ? " archives-non-lues" : ""}" onclick="_toggleArchivedView()" style="font-size:13px;">Archivées (${archivedCount})${_nlArch ? ` · <span class="archives-pastille">${_nlArch} non lu${_nlArch > 1 ? "s" : ""}</span>` : ""}</button>`;
+      archRow.innerHTML = `<button class="btn ghost block${_nlArch ? " archives-non-lues" : ""}" data-msg-archives style="font-size:13px;">Archivées (${archivedCount})${_nlArch ? ` · <span class="archives-pastille">${_nlArch} non lu${_nlArch > 1 ? "s" : ""}</span>` : ""}</button>`;
     }
     else archRow.innerHTML = "";
+    _lierClicsMsg(archRow, "button[data-msg-archives]", function () { _toggleArchivedView(); });
   }
 
   if (_q) {
@@ -6628,7 +6682,7 @@ function renderMessages() {
   const shown = Math.min(window._convListLimit, total);
   const visible = filtered.slice(0, shown);
   const moreBtn = total > shown
-    ? `<button class="btn ghost block" style="margin:10px auto;display:block;" onclick="_loadMoreConvs()">Voir les conversations plus anciennes (${total - shown})</button>`
+    ? `<button class="btn ghost block" style="margin:10px auto;display:block;" data-msg-suite>Voir les conversations plus anciennes (${total - shown})</button>`
     : "";
 
   let _identiteAlignee = false;
@@ -6684,9 +6738,9 @@ function renderMessages() {
     const _demo = _estConvDemo(c);
     const _nonLus = _demo ? 0 : (c.unread || 0);
     const avatarCarte = !c.isGroup && c.userId
-      ? `<button type="button" class="msg-avatar" style="${avatarStyle}" aria-label="Voir le profil de ${escapeHtml(displayName)}" onclick="event.stopPropagation();openUserProfile('${escapeJsArg(c.userId)}','seed')">${_convAvInner}</button>`
+      ? `<button type="button" class="msg-avatar" style="${avatarStyle}" aria-label="Voir le profil de ${escapeHtml(displayName)}" data-msg-profil="${escapeHtml(c.userId)}">${_convAvInner}</button>`
       : `<div class="msg-avatar" style="${avatarStyle}">${_convAvInner}</div>`;
-    return `<div class="msg-card ${_nonLus > 0 ? "unread" : ""}" data-conv-id="${escapeHtml(c.id)}" ${_demo ? 'data-conv-demo="1"' : ""} onclick="openConversation('${escapeJsArg(c.id)}')">
+    return `<div class="msg-card ${_nonLus > 0 ? "unread" : ""}" data-conv-id="${escapeHtml(c.id)}" ${_demo ? 'data-conv-demo="1"' : ""} tabindex="0" ${!c.isGroup && c.userId ? 'data-clavier="1"' : 'role="button"'}>
       ${avatarCarte}
       <div class="msg-body">
         <div class="msg-head">
@@ -6700,6 +6754,12 @@ function renderMessages() {
       ${_nonLus > 0 ? `<div class="msg-badge">${_nonLus}</div>` : ""}
     </div>`;
   }).join("") + moreBtn;
+  _lierClicsMsg(list, ":scope > .msg-card[data-conv-id]", function (el) { openConversation(el.dataset.convId); });
+  _lierClicsMsg(list, ".msg-card > button.msg-avatar", function (el, event) {
+    event.stopPropagation();
+    openUserProfile(el.dataset.msgProfil, "seed");
+  });
+  _lierClicsMsg(list, ":scope > button[data-msg-suite]", function () { _loadMoreConvs(); });
 }
 
 // Pagination de la liste de conversations : afficher 30 fils de plus.
@@ -6742,16 +6802,24 @@ function _toggleArchivedView() {
 function _actionsListeConv(convId) {
   var c = getConversations().find(function (x) { return x && x.id === convId; });
   if (!c || (typeof _estConvDemo === "function" && _estConvDemo(c))) return;
-  var id = escapeJsArg(convId);
-  var ligne = function (ic, lib, fn) {
-    return '<div class="csetting-item" role="button" tabindex="0" onclick="closeModal();' + fn + '"><div class="csetting-icon">' + ic + '</div><div class="csetting-label">' + lib + '</div></div>';
+  var ligne = function (ic, lib, action) {
+    return '<div class="csetting-item" role="button" tabindex="0" data-conv-liste="' + action + '"><div class="csetting-icon">' + ic + '</div><div class="csetting-label">' + lib + '</div></div>';
   };
   var nom = c.isGroup ? (c.groupName || "Groupe") : (c.userName || "Conversation");
   openModal('<div class="modal-handle"></div><div class="modal-title">' + escapeHtml(nom) + '</div>' +
-    ligne(picto("epingler"), c.pinned ? "Désépingler" : "Épingler en haut de la liste", "_togglePinConv('" + id + "')") +
-    ligne(picto("nonLu"), "Marquer comme non lu", "_markConvUnread('" + id + "')") +
-    ligne(c._muted ? picto("cloche") : picto("clocheCoupee"), c._muted ? "Activer les notifications" : "Couper les notifications", "_sourdineDepuisListe('" + id + "')") +
-    ligne(picto("archiver"), c.archived ? "Désarchiver" : "Archiver la conversation", "_toggleArchiveConv('" + id + "')"));
+    ligne(picto("epingler"), c.pinned ? "Désépingler" : "Épingler en haut de la liste", "epingler") +
+    ligne(picto("nonLu"), "Marquer comme non lu", "non-lu") +
+    ligne(c._muted ? picto("cloche") : picto("clocheCoupee"), c._muted ? "Activer les notifications" : "Couper les notifications", "sourdine") +
+    ligne(picto("archiver"), c.archived ? "Désarchiver" : "Archiver la conversation", "archiver"));
+  _lierClicsMsg(document.getElementById("modalContent"), ".csetting-item[data-conv-liste]", function (el) {
+    closeModal();
+    switch (el.dataset.convListe) {
+      case "epingler": _togglePinConv(convId); break;
+      case "non-lu": _markConvUnread(convId); break;
+      case "sourdine": _sourdineDepuisListe(convId); break;
+      case "archiver": _toggleArchiveConv(convId); break;
+    }
+  });
 }
 function _sourdineDepuisListe(convId) {
   var c = getConversations().find(function (x) { return x && x.id === convId; });
@@ -6896,21 +6964,21 @@ async function openConversation(convId) {
     // ⚠️ La photo de groupe est posée par N'IMPORTE QUEL membre : elle entrait
     // brute dans un url() CSS, où une parenthèse ou un guillemet suffisait à sortir
     // de la déclaration puis de l'attribut. _cssUrl pourcent-encode les deux.
-    avatarHtml = `<div onclick="pickGroupPhoto('${escapeJsArg(convId)}')" style="position:relative;flex-shrink:0;cursor:pointer;">
+    avatarHtml = `<div role="button" tabindex="0" data-conv-photo style="position:relative;flex-shrink:0;cursor:pointer;">
       <div class="conv-fp-head-avatar" style="background:url('${_cssUrl(passioThumb(c.groupPhoto, 192)) || ""}') center/cover;font-size:0;"></div>
       <div style="position:absolute;bottom:-1px;right:-1px;width:14px;height:14px;border-radius:50%;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:8px;border:1.5px solid var(--bg-soft);">📷</div>
     </div>`;
   } else if (c.isGroup && photoActiviteConv(c)) {
     // 2026-11-15 : discussion d'activité sans photo de groupe → la photo de
     // l'activité ; le cercle ouvre l'activité, comme « Voir l'activité ».
-    avatarHtml = `<div class="conv-fp-head-avatar conv-fp-head-avatar-activite" role="button" aria-label="Voir l'activité" style="background:var(--accent) url('${photoActiviteConv(c)}') center/cover;font-size:0;" onclick="openEventDetails('${escapeJsArg(String(convId).slice(6))}')"></div>`;
+    avatarHtml = `<div class="conv-fp-head-avatar conv-fp-head-avatar-activite" role="button" aria-label="Voir l'activité" style="background:var(--accent) url('${photoActiviteConv(c)}') center/cover;font-size:0;" tabindex="0" data-conv-activite></div>`;
   } else {
     // LOT-29 (MSG-C20) : un groupe sans photo montrait la photo de son premier
     // membre — la liste, elle, montre 👥. L'avatar d'un groupe ouvre sa fenêtre.
     const _hu = c.isGroup
       ? { avatar: displayAvatar, profileEmoji: displayEmoji, photoUrl: null }
       : { avatar: displayAvatar, profileEmoji: displayEmoji, photoUrl: (userById(c.userId) || {}).photoUrl || c.userPhoto || u.photoUrl || null };
-    avatarHtml = `<div class="conv-fp-head-avatar" style="background:${avatarBg(_hu)};" onclick="${c.isGroup ? `showGroupMembers('${escapeJsArg(convId)}')` : `openUserProfile('${escapeJsArg(c.userId)}','seed')`}">${avatarInner(_hu)}</div>`;
+    avatarHtml = `<div class="conv-fp-head-avatar" style="background:${avatarBg(_hu)};" role="button" tabindex="0" data-conv-identite>${avatarInner(_hu)}</div>`;
   }
   // LOT-29 (MSG-C20) : la discussion d'une activité (`evgrp_<id>`) mène à
   // l'activité — seulement si elle est connue ici (jamais un lien mort).
@@ -6918,35 +6986,50 @@ async function openConversation(convId) {
   var _evConnue = !!(_evIdConv && typeof allEvents === "function" && (allEvents() || []).some(function (e) { return e && e.id === _evIdConv; }));
   var _ligneGroupe = c.isGroup
     ? (_evConnue
-        ? `<span class="conv-fp-lien-activite" data-ev="${escapeHtml(_evIdConv)}" onclick="event.stopPropagation();openEventDetails('${escapeJsArg(_evIdConv)}')">${convActiviteAnnulee(convId) ? TEXTE_CONV_ACTIVITE_ANNULEE + " · voir ›" : "Voir l'activité ›"}</span>`
+        ? `<span class="conv-fp-lien-activite" data-ev="${escapeHtml(_evIdConv)}" role="button" tabindex="0">${convActiviteAnnulee(convId) ? TEXTE_CONV_ACTIVITE_ANNULEE + " · voir ›" : "Voir l'activité ›"}</span>`
         : `👥 ${nbMembresGroupe(c)} membres`)
     : (_estConvDemo(c) ? 'Exemple PASSIO' : 'Voir le profil');
 
   // ── Header ──
   const headEl = document.getElementById("convFpHead");
   if (headEl) headEl.innerHTML = `
-    <button class="conv-fp-back" onclick="closeConversation()" aria-label="Retour">
+    <button class="conv-fp-back" aria-label="Retour">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
     </button>
     ${avatarHtml}
-    <div class="conv-fp-head-info" onclick="${c.isGroup ? `showGroupMembers('${escapeJsArg(convId)}')` : `openUserProfile('${escapeJsArg(c.userId)}','seed')`}">
+    <div class="conv-fp-head-info" data-conv-identite tabindex="0" ${_evConnue ? 'data-clavier="1"' : 'role="button"'}>
       <div class="conv-fp-name">${escapeHtml(displayName)}</div>
       <div class="conv-fp-passion">${_ligneGroupe}</div>
     </div>
     <div class="conv-actions">
-      ${c.isGroup ? `<button class="conv-action-btn" onclick="showGroupMembers('${escapeJsArg(convId)}')" title="Membres" aria-label="Membres du groupe">
+      ${c.isGroup ? `<button class="conv-action-btn" data-conv-membres title="Membres" aria-label="Membres du groupe">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
       </button>` : ''}
-      ${(c.isGroup || (typeof appelsDisponibles === "function" && !appelsDisponibles())) ? '' : `<button class="conv-action-btn" onclick="startCall('${escapeJsArg(convId)}','voice')" title="Appel audio" aria-label="Appel audio">
+      ${(c.isGroup || (typeof appelsDisponibles === "function" && !appelsDisponibles())) ? '' : `<button class="conv-action-btn" data-conv-appel="voice" title="Appel audio" aria-label="Appel audio">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07A19.5 19.5 0 0 1 4.69 12 19.79 19.79 0 0 1 1.62 3.38 2 2 0 0 1 3.6 1.2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L7.91 9a16 16 0 0 0 6 6l.92-.92a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
       </button>
-      <button class="conv-action-btn" onclick="startCall('${escapeJsArg(convId)}','video')" title="Appel vidéo" aria-label="Appel vidéo">
+      <button class="conv-action-btn" data-conv-appel="video" title="Appel vidéo" aria-label="Appel vidéo">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
       </button>`}
-      <button class="conv-action-btn" onclick="openConvSettings('${escapeJsArg(convId)}')" title="Paramètres" aria-label="Paramètres de la conversation">
+      <button class="conv-action-btn" data-conv-reglages title="Paramètres" aria-label="Paramètres de la conversation">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
       </button>
     </div>`;
+  _lierClicsMsg(headEl, "button.conv-fp-back", function () { closeConversation(); });
+  _lierClicsMsg(headEl, "[data-conv-photo]", function () { pickGroupPhoto(convId); });
+  _lierClicsMsg(headEl, "[data-conv-activite]", function () { openEventDetails(_evIdConv); });
+  _lierClicsMsg(headEl, "[data-conv-identite]", function () {
+    if (c.isGroup) showGroupMembers(convId);
+    else openUserProfile(c.userId, "seed");
+  });
+  _lierClicsMsg(headEl, ".conv-fp-lien-activite", function (el, event) {
+    event.stopPropagation();
+    openEventDetails(_evIdConv);
+  });
+  _lierClicsMsg(headEl, "button[data-conv-membres]", function () { showGroupMembers(convId); });
+  _lierClicsMsg(headEl, 'button[data-conv-appel="voice"]', function () { startCall(convId, "voice"); });
+  _lierClicsMsg(headEl, 'button[data-conv-appel="video"]', function () { startCall(convId, "video"); });
+  _lierClicsMsg(headEl, "button[data-conv-reglages]", function () { openConvSettings(convId); });
 
   // ── Champ de saisie (textarea) ──
   const inp = document.getElementById("convFpInput");
@@ -7238,7 +7321,7 @@ function renderConvFpThread(c, displayName) {
     var senderLine = "";
     if (!isMe && c.isGroup && isNewSender && m.fromName) {
       senderLine = m.from && m.from !== "them"
-        ? `<button type="button" class="conv-sender-name" aria-label="Voir le profil de ${escapeHtml(m.fromName)}" onclick="openUserProfile('${escapeJsArg(m.from)}','seed')">${escapeHtml(m.fromName)}</button>`
+        ? `<button type="button" class="conv-sender-name" aria-label="Voir le profil de ${escapeHtml(m.fromName)}" data-msg-profil="${escapeHtml(m.from)}">${escapeHtml(m.fromName)}</button>`
         : `<span class="conv-sender-name">${escapeHtml(m.fromName)}</span>`;
     }
 
@@ -7322,7 +7405,7 @@ function renderConvFpThread(c, displayName) {
       content = '<video ' + attrMediaSrc(m.video) + ' style="max-width:200px;max-height:200px;border-radius:12px;display:block;cursor:pointer;" controls playsinline preload="none"></video>';
     } else if (m.img) {
       isMedia = true; isVisuel = true;
-      content = '<img alt="Photo envoyée par ' + _altAuteur + '" loading="lazy" decoding="async" ' + attrMediaSrc(m.img) + ' style="max-width:200px;max-height:200px;border-radius:12px;display:block;cursor:pointer;" onclick="openFullImg(this.src)"/>';
+      content = '<img alt="Photo envoyée par ' + _altAuteur + '" loading="lazy" decoding="async" ' + attrMediaSrc(m.img) + ' style="max-width:200px;max-height:200px;border-radius:12px;display:block;cursor:pointer;" role="button" tabindex="0" data-msg-photo/>';
     } else if (m.fileUrl) {
       isMedia = true;
       var ftype = (m.fileType || 'file').toLowerCase();
@@ -7353,10 +7436,10 @@ function renderConvFpThread(c, displayName) {
       var waveBg = isMe ? 'rgba(255,255,255,0.2)' : 'rgba(139,92,246,0.12)';
       var waveFill = isMe ? 'rgba(255,255,255,0.6)' : 'var(--accent)';
       content = '<div style="display:flex;align-items:center;gap:8px;min-width:180px;max-width:240px;">' +
-        '<button style="width:34px;height:34px;border-radius:50%;background:' + (isMe?'rgba(255,255,255,0.2)':'rgba(139,92,246,0.12)') + ';border:none;color:' + (isMe?'#fff':'var(--accent)') + ';cursor:pointer;font-size:15px;display:flex;align-items:center;justify-content:center;flex-shrink:0;" class="voice-play-btn" aria-label="Lire le message vocal" onclick="_playVoiceById(\'' + escapeJsArg(aid) + '\')" id="pb_' + escapeHtml(aid) + '">▶</button>' +
-        '<div style="flex:1;height:28px;background:' + waveBg + ';border-radius:8px;overflow:hidden;cursor:pointer;" onclick="_playVoiceById(\'' + escapeJsArg(aid) + '\')"><div id="wf_' + aid + '" style="height:100%;background:' + waveFill + ';border-radius:8px;width:0%;transition:width 0.15s;"></div></div>' +
+        '<button style="width:34px;height:34px;border-radius:50%;background:' + (isMe?'rgba(255,255,255,0.2)':'rgba(139,92,246,0.12)') + ';border:none;color:' + (isMe?'#fff':'var(--accent)') + ';cursor:pointer;font-size:15px;display:flex;align-items:center;justify-content:center;flex-shrink:0;" class="voice-play-btn" aria-label="Lire le message vocal" data-msg-vocal="' + escapeHtml(aid) + '" id="pb_' + escapeHtml(aid) + '">▶</button>' +
+        '<div style="flex:1;height:28px;background:' + waveBg + ';border-radius:8px;overflow:hidden;cursor:pointer;" role="button" tabindex="0" aria-label="Lecture du vocal" data-msg-vocal="' + escapeHtml(aid) + '"><div id="wf_' + aid + '" style="height:100%;background:' + waveFill + ';border-radius:8px;width:0%;transition:width 0.15s;"></div></div>' +
         '<span id="dur_' + aid + '" style="font-size:11px;opacity:0.75;flex-shrink:0;min-width:30px;text-align:right;">' + vDurStr + '</span>' +
-        '<button class="voice-speed-btn" aria-label="Vitesse de lecture : ' + _libelleVitesseVocal(window._voiceSpeed || 1) + '" onclick="_cycleVoiceSpeed()" style="flex-shrink:0;background:' + (isMe?'rgba(255,255,255,0.18)':'rgba(139,92,246,0.12)') + ';border:none;color:' + (isMe?'#fff':'var(--accent)') + ';font-size:10px;font-weight:800;border-radius:8px;padding:2px 6px;cursor:pointer;">' + (((window._voiceSpeed||1) % 1 === 0) ? (window._voiceSpeed||1) : String(window._voiceSpeed).replace(".",",")) + '×</button>' +
+        '<button class="voice-speed-btn" aria-label="Vitesse de lecture : ' + _libelleVitesseVocal(window._voiceSpeed || 1) + '" style="flex-shrink:0;background:' + (isMe?'rgba(255,255,255,0.18)':'rgba(139,92,246,0.12)') + ';border:none;color:' + (isMe?'#fff':'var(--accent)') + ';font-size:10px;font-weight:800;border-radius:8px;padding:2px 6px;cursor:pointer;">' + (((window._voiceSpeed||1) % 1 === 0) ? (window._voiceSpeed||1) : String(window._voiceSpeed).replace(".",",")) + '×</button>' +
         '</div>';
     } else if (m.voiceData && m.isFile) {
       // LOT-20 (MSG-C51) : ma copie LOCALE d'un fichier audio envoyé était une
@@ -7375,7 +7458,7 @@ function renderConvFpThread(c, displayName) {
       var fname = escapeHtml(m.fileName || 'Fichier');
       var docBg = isMe ? 'rgba(255,255,255,0.12)' : 'var(--bg-soft)';
       var docBorder = isMe ? 'rgba(255,255,255,0.2)' : 'var(--border)';
-      content = '<div style="display:flex;align-items:center;gap:10px;padding:4px 0;cursor:pointer;" onclick="_docDownload(\'' + escapeJsArg((m.id||i)) + '\')">' +
+      content = '<div style="display:flex;align-items:center;gap:10px;padding:4px 0;cursor:pointer;" role="button" tabindex="0" data-msg-document="' + escapeHtml(m.id || i) + '">' +
         '<div style="width:36px;height:36px;border-radius:10px;background:' + docBg + ';border:1px solid ' + docBorder + ';display:flex;align-items:center;justify-content:center;font-size:18px;flex-shrink:0;">📄</div>' +
         '<div style="min-width:0;"><div class="msg-fichier-nom" title="' + fname + '">' + fname + '</div>' +
         '<div style="font-size:10px;opacity:0.6;">' + escapeHtml((m.fileType||'') + (m.fileSize ? ' · '+m.fileSize : '')) + '</div></div></div>';
@@ -7419,7 +7502,7 @@ function renderConvFpThread(c, displayName) {
     // Bloc citation (réponse à un message)
     var replyHtml = "";
     if (m.replyTo && (m.replyTo.t || m.replyTo.n)) {
-      replyHtml = '<div class="conv-reply-quote" onclick="_jumpToMsg(\'' + escapeJsArg((m.replyTo.id||'')) + '\')">' +
+      replyHtml = '<div class="conv-reply-quote" role="button" tabindex="0" data-msg-citation="' + escapeHtml(m.replyTo.id || "") + '">' +
         '<span class="conv-reply-name">' + escapeHtml(m.replyTo.n || '') + '</span>' +
         '<span class="conv-reply-text">' + escapeHtml((m.replyTo.t || 'Pièce jointe').slice(0,80)) + '</span></div>';
     }
@@ -7467,6 +7550,13 @@ function renderConvFpThread(c, displayName) {
   thread.innerHTML = parts.join('');
   // ⚠️ APRÈS le innerHTML, jamais avant : les nœuds `data-pj` viennent d'être créés.
   if (typeof signerPiecesJointes === "function") signerPiecesJointes(thread);
+  _lierClicsMsg(thread, "button.conv-sender-name", function (el) { openUserProfile(el.dataset.msgProfil, "seed"); });
+  _lierClicsMsg(thread, "img[data-msg-photo]", function (el) { openFullImg(el.src); });
+  _lierClicsMsg(thread, "[data-msg-vocal]", function (el) { _playVoiceById(el.dataset.msgVocal); });
+  _lierClicsMsg(thread, "button.voice-speed-btn", function () { _cycleVoiceSpeed(); });
+  _lierClicsMsg(thread, "[data-msg-document]", function (el) { _docDownload(el.dataset.msgDocument); });
+  _lierClicsMsg(thread, ".conv-reply-quote", function (el) { _jumpToMsg(el.dataset.msgCitation); });
+  _lierRelancesMsg(thread, c.id);
   if (!c._loadingOlder) thread.scrollTop = thread.scrollHeight; // pas de saut en bas pendant le chargement d'historique
   _wireMsgActions(thread, c.id);
   _wireConvScroll(thread, c.id);
@@ -7688,11 +7778,14 @@ function _wireConvScroll(thread, convId) {
 // Attache (une fois par fil) l'ouverture du menu d'actions sur appui long / clic droit
 // d'une bulle. Délégué sur le conteneur → robuste au re-render.
 function _wireMsgActions(thread, convId) {
-  if (!thread || thread._msgActionsWired === convId) {
-    if (thread) thread._curConvId = convId;
+  if (!thread) return;
+  // Le fil est conservé en changeant de conversation. Les écouteurs déjà
+  // posés lisent _curConvId, les réinstaller doublerait le prochain appui.
+  if (thread._msgActionsWired) {
+    thread._curConvId = convId;
     return;
   }
-  thread._msgActionsWired = convId;
+  thread._msgActionsWired = true;
   thread._curConvId = convId;
   var pressTimer = null, moved = false;
   function bubbleMid(t) { var w = t && t.closest ? t.closest(".conv-bubble-wrap") : null; return w ? w.getAttribute("data-mid") : null; }
@@ -7707,7 +7800,13 @@ function _wireMsgActions(thread, convId) {
   thread.addEventListener("touchstart", function(e) {
     var mid = bubbleMid(e.target); if (!mid) return;
     moved = false;
-    pressTimer = setTimeout(function(){ if (!moved) { window._msgActionsOuvertA = Date.now(); _openMsgActions(thread._curConvId, mid); } }, 480);
+    clearTimeout(pressTimer);
+    var cible = e.target, fil = thread._curConvId;
+    pressTimer = setTimeout(function () {
+      if (moved || thread._curConvId !== fil || !thread.contains(cible)) return;
+      window._msgActionsOuvertA = Date.now();
+      _openMsgActions(fil, mid);
+    }, 480);
   }, { passive: true });
   thread.addEventListener("touchmove", function(){ moved = true; clearTimeout(pressTimer); }, { passive: true });
   thread.addEventListener("touchend", function(e){
@@ -7865,21 +7964,16 @@ function _openMsgActions(convId, msgId) {
   var m = r.m, isMe = (m.from === "me");
   var reacts = ["❤️","😂","👍","😮","😢","🔥"];
   var reactRow = '<div style="display:flex;justify-content:space-around;padding:6px 4px 12px;">' +
-    reacts.map(function(e){ return '<span onclick="_reactAndClose(\'' + escapeJsArg(convId) + '\',\'' + escapeJsArg(msgId) + '\',\'' + escapeJsArg(e) + '\')" style="font-size:26px;cursor:pointer;">' + e + '</span>'; }).join('') + '</div>';
-  function item(icon, label, fn, danger) {
+    reacts.map(function(e){ return '<span role="button" tabindex="0" data-msg-reaction="' + escapeHtml(e) + '" style="font-size:26px;cursor:pointer;">' + e + '</span>'; }).join('') + '</div>';
+  function item(icon, label, action, danger) {
     // LOT-39 (MSG-C82) : pictogramme au trait, rouge lisible (.csetting-danger).
-    return '<div class="csetting-item' + (danger ? ' csetting-danger' : '') + '" onclick="' + fn + '"><div class="csetting-icon">' + icon + '</div>' +
+    return '<div class="csetting-item' + (danger ? ' csetting-danger' : '') + '" role="button" tabindex="0" data-msg-action="' + action + '"><div class="csetting-icon">' + icon + '</div>' +
       '<div class="csetting-label">' + label + '</div></div>';
   }
   // MSG-C66 : « Copier le texte » seulement pour un message de TEXTE.
   var canCopy = _msgEstTexte(m);
-  // ⚠️ LES IDENTIFIANTS SONT ÉCRITS PAR D'AUTRES COMPTES (audit 2026-11-03) :
-  // `conv_messages.id` et `conversations.id` sont posés par l'EXPÉDITEUR, sans
-  // forme imposée par le serveur. Concaténés tels quels dans un onclick, un
-  // identifiant forgé (`x'),alert(1),('`) s'exécutait chez quiconque appuyait
-  // longuement sur le message — XSS stockée, même famille que B-01. Le rendu
-  // des bulles les échappait (`data-mid`, escapeHtml) ; ce menu, non.
-  var cj = escapeJsArg(convId), mj = escapeJsArg(msgId);
+  // Les identifiants sont fournis par les expéditeurs. Ils restent dans la
+  // fermeture du menu, jamais dans du code ni dans les libellés de commande.
   // LOT-41 (MSG-C77) : l'heure n'est plus écrite sous chaque bulle ; elle est ici.
   var _heure = "";
   if (m.at) {
@@ -7892,17 +7986,30 @@ function _openMsgActions(convId, msgId) {
   }
   openModal(
     '<div class="modal-handle"></div>' + _heure + reactRow +
-    item(picto("repondre"), 'Répondre', "_setReplyTo('" + cj + "','" + mj + "')") +
-    (canCopy ? item(picto("copier"), 'Copier le texte', "_copyMsg('" + cj + "','" + mj + "')") : '') +
-    item(picto("transferer"), 'Transférer', "_forwardPick('" + cj + "','" + mj + "')") +
+    item(picto("repondre"), 'Répondre', "repondre") +
+    (canCopy ? item(picto("copier"), 'Copier le texte', "copier") : '') +
+    item(picto("transferer"), 'Transférer', "transferer") +
     // Signaler CE message (E-08, DSA : un contenu se signale, pas seulement son
     // auteur) — jamais pour les miens ni pour les messages système.
-    (!isMe && m.from ? item(picto("signaler"), 'Signaler ce message', "reportMessage('" + cj + "','" + mj + "')") : '') +
+    (!isMe && m.from ? item(picto("signaler"), 'Signaler ce message', "signaler") : '') +
     // LOT-4 (MSG-C58) : une seule entrée, séparée des autres ; la portée se choisit
     // dans la confirmation (« pour moi » / « pour tout le monde »).
     '<div style="height:1px;background:var(--border);margin:6px 0;"></div>' +
-    item(picto("supprimer"), 'Supprimer…', "_demanderSuppressionMsg('" + cj + "','" + mj + "')", true)
+    item(picto("supprimer"), 'Supprimer…', "supprimer", true)
   );
+  var contenu = document.getElementById("modalContent");
+  _lierClicsMsg(contenu, "span[data-msg-reaction]", function (el) {
+    _reactAndClose(convId, msgId, el.dataset.msgReaction);
+  });
+  _lierClicsMsg(contenu, ".csetting-item[data-msg-action]", function (el) {
+    switch (el.dataset.msgAction) {
+      case "repondre": _setReplyTo(convId, msgId); break;
+      case "copier": _copyMsg(convId, msgId); break;
+      case "transferer": _forwardPick(convId, msgId); break;
+      case "signaler": reportMessage(convId, msgId); break;
+      case "supprimer": _demanderSuppressionMsg(convId, msgId); break;
+    }
+  });
 }
 
 // Signaler un MESSAGE (E-08). Même contrat que les autres portes de signalement :
@@ -7964,7 +8071,8 @@ function _renderReplyBar() {
   bar.innerHTML = '<div style="display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--bg-soft);border-left:3px solid var(--accent);border-radius:8px;margin:0 8px 6px;">' +
     '<div style="flex:1;min-width:0;"><div style="font-size:11px;font-weight:800;color:var(--accent);">Réponse à ' + escapeHtml(rt.n) + '</div>' +
     '<div style="font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escapeHtml(rt.t) + '</div></div>' +
-    '<button type="button" class="conv-reply-annuler" onclick="_cancelReply()" aria-label="Annuler la réponse" style="font-size:18px;cursor:pointer;color:var(--muted);background:none;border:0;min-width:44px;min-height:44px;margin:-10px -8px -10px 0;">✕</button></div>';
+    '<button type="button" class="conv-reply-annuler" aria-label="Annuler la réponse" style="font-size:18px;cursor:pointer;color:var(--muted);background:none;border:0;min-width:44px;min-height:44px;margin:-10px -8px -10px 0;">✕</button></div>';
+  _lierClicsMsg(bar, "button.conv-reply-annuler", function () { _cancelReply(); });
   if (enBas && fil) fil.scrollTop = fil.scrollHeight;
 }
 
@@ -8343,11 +8451,14 @@ function _forwardPick(convId, msgId) {
   }).sort(function(a,b){ return (b.lastAt||0)-(a.lastAt||0); }).slice(0, 30);
   var rows = convs.map(function(c){
     var name = c.isGroup ? (c.groupName || "Groupe") : (c.userName || "Conversation");
-    return '<div class="csetting-item" role="button" tabindex="0" onclick="_forwardConfirmer(\'' + escapeJsArg(c.id) + '\')"><div class="csetting-icon">' + (c.isGroup?'👥':'💬') + '</div>' +
+    return '<div class="csetting-item" role="button" tabindex="0" data-msg-destinataire="' + escapeHtml(c.id) + '"><div class="csetting-icon">' + (c.isGroup?'👥':'💬') + '</div>' +
       '<div class="csetting-label">' + escapeHtml(name) + '</div></div>';
   }).join("");
   openModal('<div class="modal-handle"></div><div class="modal-title">Transférer vers…</div>' +
     '<div style="max-height:340px;overflow-y:auto;margin-top:8px;">' + (rows || '<div style="padding:20px;text-align:center;color:var(--muted);">Aucune conversation</div>') + '</div>');
+  _lierClicsMsg(document.getElementById("modalContent"), ".csetting-item[data-msg-destinataire]", function (el) {
+    _forwardConfirmer(el.dataset.msgDestinataire);
+  });
 }
 
 // Le conteneur RÉEL d'un enregistrement audio (vocal ou fichier joint). La copie
@@ -8380,9 +8491,13 @@ function _forwardConfirmer(targetConvId) {
   openModal('<div class="modal-handle"></div>' +
     '<div class="modal-title">Transférer à ' + escapeHtml(nom) + ' ?</div>' +
     '<div style="display:flex;gap:8px;margin-top:12px;">' +
-      '<button type="button" class="btn ghost block" onclick="_forwardPick(\'' + escapeJsArg((window._forwardSrc || {}).convId || "") + '\',\'' + escapeJsArg((window._forwardSrc || {}).msgId || "") + '\')">Changer</button>' +
-      '<button type="button" class="btn primary block" onclick="_forwardTo(\'' + escapeJsArg(targetConvId) + '\')">Transférer</button>' +
+      '<button type="button" class="btn ghost block" data-msg-changer>Changer</button>' +
+      '<button type="button" class="btn primary block" data-msg-transferer>Transférer</button>' +
     '</div>');
+  var contenu = document.getElementById("modalContent");
+  var source = window._forwardSrc || {};
+  _lierClicsMsg(contenu, "button[data-msg-changer]", function () { _forwardPick(source.convId || "", source.msgId || ""); });
+  _lierClicsMsg(contenu, "button[data-msg-transferer]", function () { _forwardTo(targetConvId); });
 }
 
 async function _forwardTo(targetConvId) {
@@ -9078,8 +9193,16 @@ function _msgStatusIndHtml(convId, msgId, status) {
     var horsLigne = (typeof navigator !== "undefined" && navigator.onLine === false);
     return ' <span class="msg-st msg-st-envoi">🕓 ' + (horsLigne ? "En attente du réseau" : "Envoi…") + '</span>';
   }
-  if (status === "failed") return ' <span class="msg-st msg-st-echec" role="button" tabindex="0" aria-label="Message non envoyé — réessayer" onclick="_retryMsg(\'' + escapeJsArg(convId) + '\',\'' + escapeJsArg(msgId) + '\')" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();this.click();}">Non envoyé · réessayer</span>';
+  if (status === "failed") return ' <span class="msg-st msg-st-echec" role="button" tabindex="0" aria-label="Message non envoyé — réessayer">Non envoyé · réessayer</span>';
   return '';
+}
+
+function _lierRelancesMsg(racine, convId) {
+  // Le délégué clavier commun active ce role=button une seule fois.
+  _lierClicsMsg(racine, ".msg-st-echec", function (el) {
+    var holder = el.closest("[data-msgst]");
+    if (holder) _retryMsg(convId, holder.dataset.msgst);
+  });
 }
 
 // Met à jour le statut d'un message local. Patch EN PLACE de l'indicateur via le
@@ -9093,7 +9216,11 @@ function _setMsgStatus(convId, msgId, status) {
   saveConversations();
   if (window._openedConvId !== convId) return;
   var holder = document.querySelector('#convFpThread [data-msgst="' + (window.CSS && CSS.escape ? CSS.escape(msgId) : msgId) + '"]');
-  if (holder) { holder.innerHTML = _msgStatusIndHtml(convId, msgId, status); return; }
+  if (holder) {
+    holder.innerHTML = _msgStatusIndHtml(convId, msgId, status);
+    _lierRelancesMsg(holder, convId);
+    return;
+  }
   // Holder absent (message hors page affichée) : repli sur le re-render complet.
   try { var fp = document.getElementById("conv-fullpage"); renderConvFpThread(c, fp ? fp.getAttribute("data-display-name") : (c.userName||"")); } catch(e) {}
 }

@@ -1482,7 +1482,7 @@ function renderMainProfile() {
   // les moteurs existants — `allEvents()`, `_isMyEvent()`, `myRsvp()` — sans en
   // créer aucun, et chaque ligne porte une miniature, une date et une ville.
   var eventsEl = document.getElementById("profileEvents");
-  if (eventsEl) eventsEl.innerHTML = _myProfileEventsHTML();
+  if (eventsEl) _peindreActivitesProfil(eventsEl);
   // Refonte multi-passion (§1) : UN SEUL sélecteur, en haut, au-dessus des
   // onglets — il remplace la ligne « Passion active » (UI-8) et les deux
   // rangées de puces jumelles (Publications / Activités), qui disaient trois
@@ -1542,11 +1542,15 @@ function openMyPostsTab() {
 // est un vrai bouton (rôle, clavier) ; le profil ouvert depuis une LISTE sait
 // y revenir (« ← Abonnés »), au lieu de ramener à mon profil.
 // 2026-11-13 (Benjamin) : plus de ligne de passions sous le pseudo, ici non plus.
-function _personRowHTML(id, u, liste, proprio) {
+// Chaque ouverture conserve son propre carnet de liaisons (app-07a). Les
+// identifiants sont capturés au rendu, sans commande à lire dans les attributs.
+function _personRowHTML(id, u, liste, proprio, liens) {
   // 2026-12-01 : la liste d'un AUTRE compte porte son propriétaire dans la
   // source (« liste-abonnes|<uid> »), pour que « ← Abonnés » ramène à SA liste.
   var src = liste ? "liste-" + liste + (proprio ? "|" + proprio : "") : "";
-  return '<div class="personne-ligne" role="button" tabindex="0" onclick="closeModal();openUserProfile(\'' + escapeJsArg(id) + '\',\'' + escapeJsArg(src) + '\')" style="display:flex;align-items:center;gap:10px;padding:8px;border:1px solid var(--border);border-radius:12px;cursor:pointer;">'
+  var uid = String(id);
+  var clic = liens ? liens.clic(function () { closeModal(); openUserProfile(uid, src); }) : "";
+  return '<div class="personne-ligne" role="button" tabindex="0"' + clic + ' style="display:flex;align-items:center;gap:10px;padding:8px;border:1px solid var(--border);border-radius:12px;cursor:pointer;">'
     + '<div style="width:40px;height:40px;border-radius:50%;background:' + avatarBg(u) + ';display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0;">' + avatarInner(u) + '</div>'
     + '<div style="min-width:0;"><div style="font-weight:700;font-size:14px;color:var(--text);">' + escapeHtml(u.name || 'Utilisateur') + '</div>'
     + '</div></div>';
@@ -1554,20 +1558,21 @@ function _personRowHTML(id, u, liste, proprio) {
 function _peopleEmpty(msg) {
   return '<div style="text-align:center;padding:24px;color:var(--muted);font-size:13px;">' + escapeHtml(msg) + '</div>';
 }
-function _peopleModal(title, bodyHTML, proprio) {
+function _peopleModal(title, bodyHTML, proprio, liens = _rechLiaisons()) {
   // LOT-16 (PRO-C09) : une seule croix — celle d'`openModal`.
   // Liste d'un autre compte : un retour vers SON profil (openModal remplace le profil).
   var retour = proprio
-    ? '<button type="button" class="profil-retour-liste personnes-retour-profil" onclick="openUserProfile(\'' + escapeJsArg(proprio) + '\')">← Profil</button>'
+    ? '<button type="button" class="profil-retour-liste personnes-retour-profil"' + liens.clic(() => openUserProfile(String(proprio))) + '>← Profil</button>'
     : '';
   openModal(retour + '<div class="modal-title">' + escapeHtml(title) + '</div>'
     + '<div id="peopleListBody" style="display:flex;flex-direction:column;gap:8px;margin-top:8px;max-height:60vh;overflow-y:auto;">' + bodyHTML + '</div>');
+  liens.lier(document.getElementById("modalContent"));
 }
 function _estMaListe(uid) {
   return !uid || (typeof MY_UID !== "undefined" && MY_UID && uid === MY_UID);
 }
 // Lignes de personnes à partir d'identifiants, profils lus en base.
-async function _rangeesPersonnes(ids, liste, proprio) {
+async function _rangeesPersonnes(ids, liste, proprio, liens) {
   const { data: profs, error } = await supa.from("profiles").select("id,username,emoji,color,passions,avatar_url").in("id", ids);
   if (error) throw error;
   var map = {}; (profs || []).forEach(function(p){ map[p.id] = p; });
@@ -1576,7 +1581,7 @@ async function _rangeesPersonnes(ids, liste, proprio) {
     var connu = userById(id) || {};
     var u = { name: p.username || connu.name || "Utilisateur", profileEmoji: p.emoji || "👤", avatar: p.color || "#64748b",
       photoUrl: p.avatar_url || connu.photoUrl || null, passions: Array.isArray(p.passions) ? p.passions : (connu.passions || []) };
-    return _personRowHTML(id, u, liste, proprio);
+    return _personRowHTML(id, u, liste, proprio, liens);
   }).join("");
 }
 // Liste d'un AUTRE compte (abonnés ou abonnements), lue en base. La RLS de
@@ -1604,13 +1609,15 @@ async function _openListeAutreCompte(uid, sens) {
     var ids = (rels || []).map(function(r){ return r[autre]; }).filter(Boolean);
     var vide = sens === "abonnes" ? "Personne ne suit ce compte pour l'instant." : "Ce compte ne suit personne pour l'instant.";
     if (!ids.length) { if (body) body.innerHTML = _peopleEmpty(vide); return; }
-    var rows = await _rangeesPersonnes(ids, sens, uid);
-    body = document.getElementById("peopleListBody");
-    if (body) body.innerHTML = rows || _peopleEmpty(vide);
+    var liens = _rechLiaisons();
+    var rows = await _rangeesPersonnes(ids, sens, uid, liens);
+    // Une liste ouverte pendant la requête garde son contenu et ses propres commandes.
+    if (!body || !body.isConnected) return;
+    body.innerHTML = rows || _peopleEmpty(vide);
+    liens.lier(body);
   } catch (e) {
     console.warn("[_openListeAutreCompte]", e);
-    body = document.getElementById("peopleListBody");
-    if (body) body.innerHTML = _peopleEmpty("Impossible de charger la liste.");
+    if (body && body.isConnected) body.innerHTML = _peopleEmpty("Impossible de charger la liste.");
   }
 }
 
@@ -1619,11 +1626,12 @@ async function _openListeAutreCompte(uid, sens) {
 function openFollowingList(uid) {
   if (!_estMaListe(uid)) return _openListeAutreCompte(uid, "abonnements");
   var ids = state.user.following || [];
+  var liens = _rechLiaisons();
   var rows = ids.map(function(id){
     var u = userById(id) || { name: "Utilisateur", profileEmoji: "👤", avatar: "#64748b" };
-    return _personRowHTML(id, u, "abonnements");
+    return _personRowHTML(id, u, "abonnements", null, liens);
   }).join("");
-  _peopleModal("Abonnements", ids.length ? rows : _peopleEmpty("Tu ne suis personne pour l'instant."));
+  _peopleModal("Abonnements", ids.length ? rows : _peopleEmpty("Tu ne suis personne pour l'instant."), null, liens);
 }
 
 // Clic « abonnés » : liste réelle depuis Supabase (follows + profiles)
@@ -1640,8 +1648,11 @@ async function openFollowersList(uid) {
     var ids = (rels || []).map(function(r){ return r.follower_id; }).filter(Boolean);
     if (!ids.length) { if (body) body.innerHTML = _peopleEmpty("Personne ne te suit encore."); return; }
     // LOT-16 (PRO-C09) : la photo et les passions, comme dans « Abonnements ».
-    var rows = await _rangeesPersonnes(ids, "abonnes");
-    if (body) body.innerHTML = rows || _peopleEmpty("Personne ne te suit encore.");
+    var liens = _rechLiaisons();
+    var rows = await _rangeesPersonnes(ids, "abonnes", null, liens);
+    if (!body || !body.isConnected) return;
+    body.innerHTML = rows || _peopleEmpty("Personne ne te suit encore.");
+    liens.lier(body);
   } catch (e) {
     if (body) body.innerHTML = _peopleEmpty("Impossible de charger les abonnés.");
   }
@@ -1724,14 +1735,14 @@ async function relirePriveesProfil() {
   lecturePriveesProfil = lecture;
   const box = document.getElementById("profileEvents");
   if (!box) return;
-  box.innerHTML = _myProfileEventsHTML();
+  _peindreActivitesProfil(box);
   if (!window._supaReal || !_compteAuthReel()) return;
   try {
     const evs = await supaLoadEvents(null, null, true, null, true);
     if (lecture !== lecturePriveesProfil || state !== lecture.etat || MY_UID !== lecture.compte) return;
     fusionnerEvenementsServeur(evs);
     lecture.ids = new Set(evs.filter(activiteEstPrivee).map(e => e.id));
-    box.innerHTML = _myProfileEventsHTML();
+    _peindreActivitesProfil(box);
   } catch (e) {
     if (typeof diagLog === "function") diagLog("profil_activites_privees " + (e && e.message));
   }
@@ -1781,7 +1792,13 @@ function _myProfileEvents(limit) {
 // Une ligne = miniature + titre + « date · ville ». Tout contenu d'activité
 // passe par escapeHtml (titre, ville), l'identifiant par escapeJsArg (argument
 // JS d'un onclick) et la couverture par safeUrlAttr (URL posée par autrui).
-function _myProfileEventsHTML() {
+function _peindreActivitesProfil(box) {
+  const liens = _rechLiaisons();
+  box.innerHTML = _myProfileEventsHTML(liens);
+  liens.lier(box);
+}
+
+function _myProfileEventsHTML(liens) {
   var evs = _myProfileEvents(passionsUnifieesActives() ? 8 : 4);
   if (!evs.length) {
     var _f = "";
@@ -1799,7 +1816,7 @@ function _myProfileEventsHTML() {
     var vignette = e.coverUrl
       ? '<img loading="lazy" decoding="async" ' + passioMediaProteges.attributImage(urlMediaDirecte(e.coverUrl)) + '="' + safeUrlAttr(urlMediaDirecte(e.coverUrl)) + '" alt="" '
         + 'style="width:100%;height:100%;object-fit:cover;display:block;" '
-        + 'onerror="this.style.display=\'none\'"/>'
+        + liens.erreur(_rechMasquerImage) + '/>'
       : '<span style="font-size:20px;">' + escapeHtml(String(emoji)) + '</span>';
     var quand = "";
     try {
@@ -1808,8 +1825,9 @@ function _myProfileEventsHTML() {
     var bas = [quand, e.city ? String(e.city) : ""].filter(Boolean).join(" · ");
     var role = ((typeof _isMyEvent === "function") && _isMyEvent(e)) ? "Tu organises" : "";
     if (!role && activiteEstPrivee(e) && !myRsvp(e.id)) role = "Sur invitation";
+    var id = String(e.id);
     return '<div data-profile-event="' + escapeHtml(String(e.id)) + '" '
-      + 'onclick="openEventDetails(\'' + escapeJsArg(String(e.id)) + '\')" '
+      + 'role="button" tabindex="0"' + liens.clic(() => openEventDetails(id)) + ' '
       + 'style="display:flex;align-items:center;gap:10px;padding:8px 10px;background:var(--bg-card);'
       + 'border:1px solid var(--border);border-radius:12px;margin-bottom:6px;cursor:pointer;">'
       + '<div style="width:44px;height:44px;flex:0 0 44px;border-radius:10px;overflow:hidden;'
@@ -1999,6 +2017,7 @@ function renderProfileContent() {
     }
   } catch (e) { _v8Echec("etat_vide", e); }
 
+  var liens = _rechLiaisons();
   function guidedEmpty(emoji, title, text) {
     if (_filtreNom) {
       title = "Rien en " + _filtreNom;
@@ -2009,7 +2028,7 @@ function renderProfileContent() {
       + '<div class="empty-icon">'+emoji+'</div>'
       + '<div class="empty-title">'+title+'</div>'
       + '<div class="empty-text">'+text+'</div>'
-      + '<button class="btn primary" onclick="goTo(\'studio\')">Créer une publication</button>'
+      + '<button class="btn primary"' + liens.clic(() => goTo("studio")) + '>Créer une publication</button>'
       + '</div>';
   }
 
@@ -2027,7 +2046,8 @@ function renderProfileContent() {
           p=passioMediaProteges.contextualiser(p,{type:"posts",id:p.id});
           var poster = p.image || p.poster || "";
           var thumb = miniatureVideoPubliqueHTML(poster, p.video);
-          return '<div onclick="openReelById(\''+escapeJsArg(p.id)+'\')" style="aspect-ratio:9/16;border-radius:8px;overflow:hidden;position:relative;cursor:pointer;">'+thumb+'<span style="position:absolute;left:6px;bottom:6px;font-size:14px;filter:drop-shadow(0 1px 2px rgba(0,0,0,0.6));">🎞️</span></div>';
+          var id = String(p.id);
+          return '<div role="button" tabindex="0"' + liens.clic(() => openReelById(id)) + ' style="aspect-ratio:9/16;border-radius:8px;overflow:hidden;position:relative;cursor:pointer;">'+thumb+'<span style="position:absolute;left:6px;bottom:6px;font-size:14px;filter:drop-shadow(0 1px 2px rgba(0,0,0,0.6));">🎞️</span></div>';
         }).join("")+'</div>'
       // ⚠️ `emptyBlock` n'a jamais existé → ReferenceError en prod (8× le 20/07)
       // pour tout profil sans bobine ouvrant cet onglet. guidedEmpty est le
@@ -2041,7 +2061,8 @@ function renderProfileContent() {
       : guidedEmpty("🎨","Publie ta première création","Montre ton processus, pas juste le résultat.");
   }
   // Réponses dépliables des aperçus de commentaires (app-04).
-  if (typeof _lierGestesCommentaires === "function") _lierGestesCommentaires(myPostsDiv);
+  liens.lier(myPostsDiv);
+  if (typeof _lierCartesFil === "function") _lierCartesFil(myPostsDiv);
 }
 
 // ── La rangée de formats (Tout · Photos · Vidéos · Bobines · Audio) est
@@ -2581,6 +2602,7 @@ function openEditMainProfile() {
         if (v === null || v === undefined) return;
         if (window._privacyTouched === true) return;
         var el = document.getElementById("editIsPrivate");
+        if (el !== confidentialite) return;
         if (el) el.checked = !!v;
       }).catch(function () {});
     } catch (e) {}
@@ -2589,6 +2611,7 @@ function openEditMainProfile() {
   const RS_LIST = ["instagram","tiktok","facebook","youtube","twitter","linkedin","snapchat","autre"];
   const links = g.rsLinks || [];
 
+  const liens = _rechLiaisons();
   const html = `
     <div class="modal-handle"></div>
     <div class="modal-title">Modifier mon profil</div>
@@ -2599,7 +2622,7 @@ function openEditMainProfile() {
       <span>Photo de couverture</span>
       <div style="display:flex;gap:8px;align-items:center;">
         <div id="editCoverPreview" style="flex:1;height:64px;border-radius:12px;border:1px solid var(--border);background:${g.coverPhoto && _cssUrl(passioThumb(g.coverPhoto, 880)) ? "url('" + _cssUrl(passioThumb(g.coverPhoto, 880)) + "') center/cover" : "linear-gradient(135deg,#8b5cf6,#6d28d9)"};"></div>
-        <button class="btn ghost" style="white-space:nowrap;" onclick="editCoverFromModal()">Changer</button>
+        <button class="btn ghost" style="white-space:nowrap;"${liens.clic(() => editCoverFromModal())}>Changer</button>
       </div>
     </div>
 
@@ -2609,7 +2632,7 @@ function openEditMainProfile() {
            serveur. Il se corrige par « Mon vrai nom », jamais en champ libre. -->
       <input type="text" class="input" id="editUsername" value="${escapeHtml(g.username || state.user.name || "")}" maxlength="40" readonly aria-readonly="true" aria-describedby="editUsernameErreur"/>
       <span class="champ-erreur" id="editUsernameErreur" role="alert" hidden></span>
-      ${_compteAuthReel() && g.identiteStatut !== "verifie" ? `<button type="button" class="btn ghost" style="margin-top:6px;align-self:flex-start;" onclick="ouvrirVraiNom(false)">Corriger mon prénom ou mon nom</button>` : ""}
+      ${_compteAuthReel() && g.identiteStatut !== "verifie" ? `<button type="button" class="btn ghost" style="margin-top:6px;align-self:flex-start;"${liens.clic(() => ouvrirVraiNom(false))}>Corriger mon prénom ou mon nom</button>` : ""}
     </label>
 
     ${_compteAuthReel() ? `<label class="field">
@@ -2630,7 +2653,7 @@ function openEditMainProfile() {
     <div class="field">
       <span>Confidentialité</span>
       <label style="display:flex;align-items:flex-start;gap:10px;padding:12px;border:1px solid var(--border);border-radius:12px;cursor:pointer;">
-        <input type="checkbox" id="editIsPrivate" ${g.isPrivate ? "checked" : ""} onchange="marquerConfidentialiteTouchee()" style="width:20px;height:20px;flex-shrink:0;margin-top:1px;accent-color:var(--accent);"/>
+        <input type="checkbox" id="editIsPrivate" ${g.isPrivate ? "checked" : ""} style="width:20px;height:20px;flex-shrink:0;margin-top:1px;accent-color:var(--accent);"/>
         <span style="flex:1;">
           <span style="display:block;font-weight:700;font-size:13px;color:var(--text);">Compte privé</span>
           <span style="display:block;font-size:11px;color:var(--muted);line-height:1.45;margin-top:3px;">Seuls les abonnés que tu as <b>acceptés</b> voient tes publications, photos et bobines : chaque demande d'abonnement t'est soumise dans tes notifications. Ton prénom et ton nom, ton identifiant, ton avatar, ta photo de couverture et tes passions restent visibles pour que l'on puisse te trouver. Les nouveaux médias de tes publications et stories sont protégés : leur accès dépend des droits. Les fichiers publics (avatar, couverture) restent ouvrables par lien direct. Un ancien lien peut encore fonctionner si le fichier reste public. Une copie déjà obtenue peut subsister.</span>
@@ -2656,19 +2679,28 @@ function openEditMainProfile() {
             style="flex:1;font-size:16px;padding:8px 12px;"/>
         </div>`;
       }).join("")}
-      ${RS_LIST.some(p => !links.find(l => l.platform === p && l.url)) ? `<button type="button" class="btn ghost rs-ajouter" onclick="this.parentNode.querySelectorAll('.rs-ligne[hidden]').forEach(function(r){r.hidden=false;});this.remove();">＋ Ajouter un réseau</button>` : ""}
+      ${RS_LIST.some(p => !links.find(l => l.platform === p && l.url)) ? `<button type="button" class="btn ghost rs-ajouter">＋ Ajouter un réseau</button>` : ""}
     </div>
 
     <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border);">
-      <button class="btn ghost" onclick="closeModal();setTimeout(openConfigurator,200);" style="width:100%;font-size:13px;padding:12px;">Affichage</button>
+      <button class="btn ghost"${liens.clic(() => { closeModal(); setTimeout(openConfigurator, 200); })} style="width:100%;font-size:13px;padding:12px;">Affichage</button>
     </div>
 
     <div class="edit-profil-actions" style="display:flex;gap:8px;margin-top:12px;">
-      <button class="btn ghost" onclick="closeModal()">Annuler</button>
-      <button class="btn primary" style="flex:1;" onclick="saveMainProfile()">Sauvegarder</button>
+      <button class="btn ghost"${liens.clic(() => closeModal())}>Annuler</button>
+      <button class="btn primary" style="flex:1;"${liens.clic(() => saveMainProfile())}>Sauvegarder</button>
     </div>`;
 
   openModal(html);
+  const modale = document.getElementById("modalContent");
+  liens.lier(modale);
+  const confidentialite = modale.querySelector("#editIsPrivate");
+  confidentialite.addEventListener("change", () => marquerConfidentialiteTouchee());
+  const ajouterReseau = modale.querySelector(".rs-ajouter");
+  if (ajouterReseau) ajouterReseau.addEventListener("click", () => {
+    ajouterReseau.parentNode.querySelectorAll(".rs-ligne[hidden]").forEach(r => { r.hidden = false; });
+    ajouterReseau.remove();
+  });
   afficherIdentifiantPersonnel();
   const bioTa = document.getElementById("editBio");
   const bioCount = document.getElementById("bioCount");
@@ -3170,7 +3202,7 @@ function _appliquerPassionsProfil(ids) {
   try { renderProfileContent(); } catch (e) { _v8Echec("rail_posts", e); }
   try {
     var box = document.getElementById("profileEvents");
-    if (box) box.innerHTML = _myProfileEventsHTML();
+    if (box) _peindreActivitesProfil(box);
   } catch (e) { _v8Echec("rail_events", e); }
 }
 
@@ -5219,6 +5251,7 @@ function openPassionPaywall(opts) {
   // L'échange n'a de sens que si le quota le permet ENCORE : proposer de ranger
   // une passion à un compte qui n'a plus de changement serait lui ouvrir une
   // porte qui se refermerait sur lui au clic suivant.
+  const liens = _rechLiaisons();
   let echange = "";
   if (cible && !quotaEpuise) {
     const etC = _passionEtiquette(cible);
@@ -5229,17 +5262,19 @@ function openPassionPaywall(opts) {
     // butait sur le plafond et se reprenait : « rien n'a changé ». Une sortie
     // proposée qui ne sort de nulle part est pire qu'une absence de sortie.
     const vivantes = passionsVivantes().filter(function (p) { return !_estRemplissagePassion(p); });
+    const aRestaurer = String(cible.id);
     echange = '<div style="font-weight:800;font-size:13px;color:var(--text);margin:2px 0 8px;">'
       + "Ou échange : range une passion pour reprendre " + escapeHtml(etC.emoji + " " + etC.label)
       + "</div>"
       + '<div class="v8-switch-list" style="margin-bottom:14px;">'
       + vivantes.map(function (p) {
           const et = _passionEtiquette(p);
+          const aRanger = String(p.id);
           return '<div class="v8-switch-row" data-passion-echange="' + escapeHtml(String(p.id)) + '">'
             + '<span class="v8-switch-emoji" aria-hidden="true">' + escapeHtml(et.emoji) + "</span>"
             + '<span class="v8-switch-name">' + escapeHtml(et.label) + "</span>"
-            + '<button type="button" class="v8-switch-go" onclick="echangerPassion(\''
-            + escapeJsArg(String(cible.id)) + "', '" + escapeJsArg(String(p.id)) + '\')">Ranger</button>'
+            + '<button type="button" class="v8-switch-go"'
+            + liens.clic(() => echangerPassion(aRestaurer, aRanger)) + '>Ranger</button>'
             + "</div>";
         }).join("")
       + "</div>";
@@ -5290,10 +5325,11 @@ function openPassionPaywall(opts) {
     <div style="font-size:12.5px;color:var(--muted);line-height:1.6;margin-bottom:14px;">${suite}</div>
     ${echange}
     ${_paywallCacheGerer() ? "" : `<button type="button" class="btn primary block" data-tel="passion_paywall_gerer"
-      onclick="ouvrirGestionPassions()">Gérer mes passions</button>`}
+     ${liens.clic(() => ouvrirGestionPassions())}>Gérer mes passions</button>`}
     <button type="button" class="btn ${_paywallCacheGerer() ? "primary" : ""} block" style="${_paywallCacheGerer() ? "" : "margin-top:8px;"}"
-      data-tel="passion_paywall_compris" onclick="closeModal()">J'ai compris</button>
+      data-tel="passion_paywall_compris"${liens.clic(() => closeModal())}>J'ai compris</button>
   `);
+  liens.lier(document.getElementById("modalContent"));
 }
 
 // ⚠️ « MUR → PANNEAU → MUR », LA BOUCLE ROUVERTE PAR LE DÉMÉNAGEMENT DU
@@ -5713,7 +5749,7 @@ function openCreateProfile() {
     </div>
     <div class="passion-grid new-profile-passion-grid" id="newProfileGrid">
       ${pool.map(p => `
-        <div class="passion-tile ${p.custom ? 'passion-custom' : ''}" data-passion="${escapeHtml(p.id)}" onclick="selectNewProfilePassion('${escapeJsArg(p.id)}')">
+        <div class="passion-tile ${p.custom ? 'passion-custom' : ''}" role="button" tabindex="0" data-passion="${escapeHtml(p.id)}">
           <div class="passion-tile-emoji">${escapeHtml(p.emoji)}</div>
           <div class="passion-tile-label">${escapeHtml(p.label)}</div>
           ${p.custom ? '<div class="passion-custom-badge">Perso</div>' : ''}
@@ -5726,8 +5762,17 @@ function openCreateProfile() {
       <span>Bio courte <span style="font-weight:400;color:var(--muted);">(optionnel)</span></span>
       <input type="text" class="input" id="newProfileBio" placeholder="Ex : Photographe amateur · Paris" maxlength="80" />
     </label>
-    <button class="btn primary block" id="confirmNewPassionBtn" style="margin-top:12px;" onclick="confirmCreateProfile()">Ajouter cette passion</button>
+    <button class="btn primary block" id="confirmNewPassionBtn" style="margin-top:12px;">Ajouter cette passion</button>
   `);
+  // Le catalogue peut être long. Un seul parcours relie les tuiles
+  // au tableau qui vient de les produire, sans relire un identifiant du DOM.
+  const contenu = document.getElementById("modalContent");
+  const tuiles = contenu.querySelectorAll("#newProfileGrid > .passion-tile");
+  tuiles.forEach((tuile, i) => {
+    const id = String(pool[i].id);
+    tuile.addEventListener("click", () => selectNewProfilePassion(id));
+  });
+  contenu.querySelector("#confirmNewPassionBtn").addEventListener("click", () => confirmCreateProfile());
   window._newProfilePassion = null;
 }
 
@@ -5944,7 +5989,11 @@ function renderStudio() {
   if (_noteP) {
     if (!_pool.length && _horsCat) {
       _noteP.innerHTML = "Tes passions n'existent que chez toi : elles rangent ton fil, mais on ne peut pas encore y publier. "
-        + '<a href="#" onclick="event.preventDefault();openCreateProfile();" style="color:var(--accent);font-weight:700;">Ajoute une passion du catalogue</a> pour publier.';
+        + '<a href="#" style="color:var(--accent);font-weight:700;">Ajoute une passion du catalogue</a> pour publier.';
+      _noteP.querySelector("a").addEventListener("click", (e) => {
+        e.preventDefault();
+        openCreateProfile();
+      });
       _noteP.style.display = "block";
     } else if (_horsCat) {
       _noteP.textContent = "Tes passions personnelles rangent ton fil, mais on ne peut pas encore y publier.";
@@ -6209,8 +6258,9 @@ function renderPhotoPreview() {
   if (!photoDataUrl) { box.innerHTML = ""; return; }
   box.innerHTML = `<div class="photo-preview">
     <img loading="lazy" decoding="async" ${passioMediaProteges.attributImage(photoDataUrl)}="${safeUrlAttr(photoDataUrl)}" alt="preview"/>
-    <button type="button" class="photo-clear" onclick="clearPhoto()" aria-label="Retirer la photo">✕</button>
+    <button type="button" class="photo-clear" aria-label="Retirer la photo">✕</button>
   </div>`;
+  box.querySelector(".photo-clear").addEventListener("click", () => clearPhoto());
 }
 
 // LOT-15 (CRE-C01) : retirer le média rend le Studio au texte.
@@ -6257,8 +6307,9 @@ function renderVideoPreview() {
   if (!videoDataUrl) { box.innerHTML = ""; return; }
   box.innerHTML = `<div class="photo-preview">
     <video ${passioMediaProteges.local(passioMediaProteges.route(videoDataUrl))?"data-video-public-src":"src"}="${safeUrlAttr(videoDataUrl)}" controls playsinline style="width:100%;max-height:360px;border-radius:14px;display:block;background:#000;"></video>
-    <button type="button" class="photo-clear" onclick="clearVideo()" aria-label="Retirer la vidéo">✕</button>
+    <button type="button" class="photo-clear" aria-label="Retirer la vidéo">✕</button>
   </div>`;
+  box.querySelector(".photo-clear").addEventListener("click", () => clearVideo());
 }
 
 function clearVideo() { videoDataUrl = null; if (studioType === "video") studioType = "text"; renderVideoPreview(); }
@@ -6372,8 +6423,10 @@ async function toggleRecording() {
         $("#studioVideo").style.display = "none";
         $("#studioAudio").style.display = "block";
         $("#recStatus").textContent = "Enregistrement prêt à publier";
-        $("#recPlayback").innerHTML = `<audio controls ${passioMediaProteges.local(passioMediaProteges.route(audioDataUrl))?"data-video-public-src":"src"}="${safeUrlAttr(audioDataUrl)}" style="width:100%;margin-top:6px;"></audio>
-          <button class="btn small ghost" style="margin-top:6px;" onclick="clearAudio()">Supprimer</button>`;
+        const lecture = $("#recPlayback");
+        lecture.innerHTML = `<audio controls ${passioMediaProteges.local(passioMediaProteges.route(audioDataUrl))?"data-video-public-src":"src"}="${safeUrlAttr(audioDataUrl)}" style="width:100%;margin-top:6px;"></audio>
+          <button class="btn small ghost" style="margin-top:6px;">Supprimer</button>`;
+        lecture.querySelector("button").addEventListener("click", () => clearAudio());
       };
       reader.readAsDataURL(blob);
       stream.getTracks().forEach(t => t.stop());
@@ -6837,8 +6890,10 @@ function proposerBrouillonStudio() {
   const apercu = d.text.trim() || String(d.accroche || "").trim();
   const extrait = apercu.slice(0, 60) + (apercu.length > 60 ? "…" : "");
   b.innerHTML = '<span class="studio-brouillon-texte">Un brouillon t’attend : « ' + escapeHtml(extrait) + ' »</span>'
-    + '<button type="button" class="btn small primary" onclick="reprendreBrouillonStudio()">Reprendre</button>'
-    + '<button type="button" class="btn small ghost" onclick="effacerBrouillonStudio()">Effacer</button>';
+    + '<button type="button" class="btn small primary">Reprendre</button>'
+    + '<button type="button" class="btn small ghost">Effacer</button>';
+  b.querySelector(".primary").addEventListener("click", () => reprendreBrouillonStudio());
+  b.querySelector(".ghost").addEventListener("click", () => effacerBrouillonStudio());
   ta.parentNode.insertBefore(b, ta);
   rafraichirQuestionStudio();
   return true;
@@ -6915,14 +6970,17 @@ function renderExplorer() {
     var actives = (typeof passionsAvecPublications === "function") ? passionsAvecPublications().slice(0, 6) : [];
     var titre = document.getElementById("trendingTitle");
     if (titre) titre.textContent = actives.length ? "Passions actives" : "Pour commencer";
+    var liens = _rechLiaisons();
     if (actives.length) {
       cible.innerHTML = actives.map(function (p) {
-        return '<div class="trending-tile" onclick="openPassionExplorer(\'' + escapeJsArg(p.id) + '\')">'
+        const id = String(p.id);
+        return '<div class="trending-tile" role="button" tabindex="0"' + liens.clic(() => openPassionExplorer(id)) + '>'
           + '<div class="trending-emoji">' + escapeHtml(p.emoji) + '</div>'
           + '<div class="trending-name">' + escapeHtml(p.label) + '</div>'
           + '<div class="trending-stat">' + p.count + ' publication' + (p.count > 1 ? "s" : "") + '</div>'
           + '</div>';
       }).join("");
+      liens.lier(cible);
       return;
     }
     var counts = {};
@@ -6946,12 +7004,14 @@ function renderExplorer() {
       })
       .slice(0, 6);
     cible.innerHTML = ranked.map(function (p) {
-      return '<div class="trending-tile" onclick="openPassionExplorer(\'' + escapeJsArg(p.id) + '\')">'
+      const id = String(p.id);
+      return '<div class="trending-tile" role="button" tabindex="0"' + liens.clic(() => openPassionExplorer(id)) + '>'
         + '<div class="trending-emoji">' + escapeHtml(p.emoji) + '</div>'
         + '<div class="trending-name">' + escapeHtml(p.label) + '</div>'
         + (p.count > 0 ? '<div class="trending-stat">' + p.count + ' post' + (p.count > 1 ? "s" : "") + '</div>' : "")
         + '</div>';
     }).join("");
+    liens.lier(cible);
   }
 
   // ── TOUTES LES PASSIONS ──────────────────────────────────────────────────
@@ -6996,20 +7056,23 @@ function renderExplorer() {
     // serveur, donc l'offrir comme centre d'intérêt créerait un filtre sans
     // contenu. Les passions DÉJÀ créées restent affichées ci-dessus : rien
     // n'est supprimé.
+    var liens = _rechLiaisons();
     var createCta = (typeof passionsPersoSuspendues === "function" && passionsPersoSuspendues()) ? "" : ''
-      + '<div class="passion-tile passion-tile-create" onclick="openCreateCustomPassionFromExplorer()">'
+      + '<div class="passion-tile passion-tile-create" role="button" tabindex="0"' + liens.clic(() => openCreateCustomPassionFromExplorer()) + '>'
       +   '<div class="passion-tile-emoji">＋</div>'
       +   '<div class="passion-tile-label">Créer une passion</div>'
       + '</div>';
 
     cible.innerHTML = liste.map(function (p) {
+      const id = String(p.id);
       return '<div class="passion-tile ' + (p.custom ? "passion-custom" : "") + '"'
-        + ' onclick="openPassionExplorer(\'' + escapeJsArg(p.id) + '\')">'
+        + ' role="button" tabindex="0"' + liens.clic(() => openPassionExplorer(id)) + '>'
         + '<div class="passion-tile-emoji">' + escapeHtml(p.emoji || "✨") + '</div>'
         + '<div class="passion-tile-label">' + escapeHtml(p.label || p.id) + '</div>'
         + (p.custom ? '<div class="passion-custom-badge">Perso</div>' : '')
         + '</div>';
     }).join("") + createCta;
+    liens.lier(cible);
 
     // ⚠️ LE NOMBRE VIENT DU RÉFÉRENTIEL, JAMAIS D'UNE CONSTANTE. Tant qu'il n'a
     // pas répondu, on se tait : annoncer un ordre de grandeur inventé est
@@ -7063,36 +7126,40 @@ function renderExplorer() {
   try { (state.user.profiles || []).forEach(function (p) { if (p && !p.archived && !p._parDefaut && p.passion) _mesPassions[p.passion] = 1; }); } catch (e) {}
   function _aSuivre(id) { return id && (typeof etatSuivi !== "function" || etatSuivi(id) === "aucun") && !(typeof isBlocked === "function" && isBlocked(id)); }
   function _parAffinite(a, b) { return (_mesPassions[b.passion || b.passion_id] ? 1 : 0) - (_mesPassions[a.passion || a.passion_id] ? 1 : 0); }
-  function ligneCreateur(u) {
+  function ligneCreateur(u, liens) {
   // LOT-6 (audit UX/UI du 2026-11-10, REC-C03) : une personne qu'on a BLOQUÉE ne revient
   // pas comme suggestion ni comme résultat. Les garde-fous serveur restent inchangés.
     if (typeof isBlocked === "function" && isBlocked(u.id)) return "";
-    var suivi = ((state.user.following || []).indexOf(u.id) >= 0);
-    return '<div class="list-row" onclick="openUserProfile(\'' + escapeJsArg(u.id) + '\')">'
+    var uid = String(u.id), nom = String(u.name || "");
+    return '<div class="list-row" tabindex="0" data-clavier="1"' + liens.clic(() => openUserProfile(uid)) + '>'
       + '<div class="avatar" style="background:' + avatarBg(u) + ';">' + avatarInner(u) + '</div>'
       + '<div class="list-row-body">'
       +   '<div class="list-row-title">' + escapeHtml(u.name || "Passionné") + '</div>'
       +   '<div class="list-row-meta">' + escapeHtml(u.meta || "") + '</div>'
       + '</div>'
       + '<button class="btn small" id="followBtn_' + escapeHtml(u.id) + '" data-follow-uid="' + escapeHtml(u.id) + '"' + attrsBoutonSuivi(u.id)
-      +   ' onclick="event.stopPropagation();toggleFollowUser(\'' + escapeJsArg(u.id) + '\',\'' + escapeJsArg(u.name || "") + '\')">'
+      +   liens.clic((e) => { e.stopPropagation(); toggleFollowUser(uid, nom); }) + '>'
       +   libelleBoutonSuivi(u.id) + '</button>'
       + '</div>';
   }
 
-  function createursSeed() {
+  function createursSeed(liens) {
     return (state.seed.users || []).filter(function (u) { return _aSuivre(u.id); }).slice().sort(_parAffinite).slice(0, 4).map(function (u) {
       var p = passionById(u.passion);
       return ligneCreateur({
         id: u.id, name: u.name, avatar: u.avatar, profileEmoji: u.profileEmoji,
         photoUrl: u.photoUrl, emoji: u.emoji, color: u.color,
         meta: p.emoji + " " + p.label + (u.bio ? " · " + u.bio : ""),
-      });
+      }, liens);
     }).join("");
   }
 
   var boite = document.getElementById("suggestedCreators");
-  if (boite) boite.innerHTML = createursSeed();
+  if (boite) {
+    var liensSeed = _rechLiaisons();
+    boite.innerHTML = createursSeed(liensSeed);
+    liensSeed.lier(boite);
+  }
 
   // Charger les vrais profils Supabase en async et les mettre EN TÊTE
   if (typeof supa !== "undefined" && supa) {
@@ -7107,6 +7174,7 @@ function renderExplorer() {
         if (!el) return;
         var others = data.filter(function (u) { return u.id !== MY_UID && u.username && _aSuivre(u.id); }).sort(_parAffinite);
         if (!others.length) return;
+        var liens = _rechLiaisons();
         var supaHtml = others.map(function (u) {
           var p = passionById(u.passion_id);
           var bio = String(u.bio || "");
@@ -7117,9 +7185,10 @@ function renderExplorer() {
             profileEmoji: u.emoji || "✨",
             photoUrl: u.avatar_url || null,
             meta: p.emoji + " " + p.label + (bio ? " · " + bio.slice(0, 40) : ""),
-          });
+          }, liens);
         }).join("");
-        el.innerHTML = supaHtml + createursSeed();
+        el.innerHTML = supaHtml + createursSeed(liens);
+        liens.lier(el);
       })
       .catch(function () {});
   }
@@ -7287,7 +7356,7 @@ function aiDetectIntent(q) {
 // ⚠️ Ce n'est PAS un blocage produit : ce moteur est le REPLI de l'Edge Function
 // Claude, qui répond en temps normal. On corrige une surface dégradée, pas le
 // chemin principal.
-async function aiGenerateResponse(query) {
+async function aiGenerateResponse(query, liens = _rechLiaisons()) {
   var ql = query.toLowerCase();
   var intent = aiDetectIntent(query);
 
@@ -7300,7 +7369,7 @@ async function aiGenerateResponse(query) {
     }).slice(0, 5);
     var cardsHTML = matched.length ? matched.map(function(e) {
       var p = passionById(e.passion) || { emoji:"📍", label: e.passion };
-      return '<div class="ai-card" onclick="navigateTo(\'irl\')">' +
+      return '<div class="ai-card" role="button" tabindex="0"' + liens.clic(() => navigateTo("irl")) + '>' +
         '<div class="ai-card-title">' + escapeHtml(p.emoji) + ' ' + escapeHtml(e.title || "Activité") + '</div>' +
         '<div class="ai-card-meta">📍 ' + escapeHtml(e.city || "France") + ' · ' + escapeHtml(e.date || "Bientôt") + '</div>' +
       '</div>';
@@ -7324,7 +7393,8 @@ async function aiGenerateResponse(query) {
     filtered = filtered.slice(0, 5);
     var uCards = filtered.map(function(u) {
       var p = passionById(u.passion) || { emoji:"✨", label:"" };
-      return '<div class="ai-card" onclick="openUserProfile(\'' + escapeJsArg(u.id) + '\')">' +
+      const id = String(u.id);
+      return '<div class="ai-card" role="button" tabindex="0"' + liens.clic(() => openUserProfile(id)) + '>' +
         '<div style="display:flex;align-items:center;gap:8px;">' +
           '<div style="width:32px;height:32px;border-radius:50%;background:' + avatarBg(u) + ';display:flex;align-items:center;justify-content:center;font-size:15px;flex-shrink:0;">' + avatarInner(u) + '</div>' +
           '<div><div class="ai-card-title" style="margin:0;">' + escapeHtml(u.name) + '</div><div class="ai-card-meta">' + escapeHtml(p.emoji) + ' ' + escapeHtml(p.label) + '</div></div>' +
@@ -7410,7 +7480,8 @@ async function aiGenerateResponse(query) {
     if (passionCreators.length) {
       html += '<div class="ai-section-label" style="margin-top:10px;">👤 Créateurs sur PASSIO</div>';
       passionCreators.forEach(function(u) {
-        html += '<div class="ai-card" onclick="openUserProfile(\'' + escapeJsArg(u.id) + '\')">' +
+        const id = String(u.id);
+        html += '<div class="ai-card" role="button" tabindex="0"' + liens.clic(() => openUserProfile(id)) + '>' +
           '<div style="display:flex;align-items:center;gap:8px;">' +
             '<div style="width:30px;height:30px;border-radius:50%;background:' + avatarBg(u) + ';display:flex;align-items:center;justify-content:center;font-size:14px;">' + avatarInner(u) + '</div>' +
             '<div><div class="ai-card-title" style="margin:0;">' + escapeHtml(u.name) + '</div><div class="ai-card-meta">' + escapeHtml(u.bio || "") + '</div></div>' +
@@ -7422,7 +7493,7 @@ async function aiGenerateResponse(query) {
     if (passionEvents.length) {
       html += '<div class="ai-section-label" style="margin-top:10px;">📍 Events IRL</div>';
       passionEvents.forEach(function(e) {
-        html += '<div class="ai-card" onclick="navigateTo(\'irl\')">' +
+        html += '<div class="ai-card" role="button" tabindex="0"' + liens.clic(() => navigateTo("irl")) + '>' +
           '<div class="ai-card-title">' + escapeHtml(e.title || "Activité") + '</div>' +
           '<div class="ai-card-meta">📍 ' + escapeHtml(e.city || "France") + ' · ' + escapeHtml(e.date || "") + '</div>' +
         '</div>';
@@ -7478,7 +7549,8 @@ async function aiGenerateResponse(query) {
   if (matchedPassions.length) {
     var html2 = '<div><div class="ai-section-label">🎯 Passions trouvées</div>';
     matchedPassions.forEach(function(p) {
-      html2 += '<div class="ai-card" onclick="openPassionExplorer(\'' + escapeJsArg(p.id) + '\')">' +
+      const id = String(p.id);
+      html2 += '<div class="ai-card" role="button" tabindex="0"' + liens.clic(() => openPassionExplorer(id)) + '>' +
         '<div class="ai-card-title">' + escapeHtml(p.emoji) + ' ' + escapeHtml(p.label) + '</div>' +
         '<div class="ai-card-meta">Explore les créateurs et posts → cliquer pour voir</div>' +
       '</div>';

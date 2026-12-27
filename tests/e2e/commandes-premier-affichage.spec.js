@@ -101,7 +101,7 @@ test.describe("Commandes du premier affichage sans script en attribut", () => {
         img.dispatchEvent(new Event("error"));
         out.push({ avantErreur, apresErreur, attr: img.hasAttribute("onerror"), display: img.style.display });
       }
-      // Le contrat des AUTRES tuiles à photo est inchangé : elles gardent le leur.
+      // Les autres tuiles sont elles aussi reliées, sans gestionnaire dans le HTML.
       const autres = [...box.querySelectorAll('[data-passion-tile]:not([data-passion-tile="__suivis__"])')];
       const autresImg = autres.map((t) => t.querySelector("img.profile-tile-photo")).filter(Boolean);
       return {
@@ -119,8 +119,9 @@ test.describe("Commandes du premier affichage sans script en attribut", () => {
       expect(o.attr).toBe(false);
       expect(o.display).not.toBe("none");
     }
-    expect(r.autresAvecAttr).toBe(r.autresAvecPhoto);
-    expect(r.autresTuilesAvecClic).toBe(r.autresTuiles);
+    expect(r.autresTuiles).toBeGreaterThan(0);
+    expect(r.autresAvecAttr).toBe(0);
+    expect(r.autresTuilesAvecClic).toBe(0);
   });
 
   test("« Chercher » de Rencontrer : un appel par clic, rangée en place ou déplacée", async ({ page }) => {

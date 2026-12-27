@@ -53,6 +53,7 @@ async function rendre(page, posts) {
     box = document.createElement("div");
     box.id = "__pp";
     box.innerHTML = posts.map((p) => renderPostHTML(p)).join("");
+    _lierCartesFil(box);
     document.body.prepend(box);
   }, posts);
 }
