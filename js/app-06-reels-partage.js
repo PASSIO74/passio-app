@@ -6474,7 +6474,8 @@ async function publishPost() {
     return;
   }
 
-  const text = $("#postText").value.trim();
+  const _champAccroche = document.getElementById("postAccroche");
+  const text = composerAccroche(studioType === "bobine" || !_champAccroche ? "" : _champAccroche.value, $("#postText").value);
   const passion = $("#postPassion").value;
   if (contientInterdit(text)) { toast(MESSAGE_CONTENU_INTERDIT, "warning"); return; }
 
@@ -6635,6 +6636,11 @@ async function publishPost() {
     window._pendingEventPost = null;
   }
 
+  // Partage en story refusé par l'auteur : le réglage voyage avec la publication
+  // (`overlays`, déjà lu par tous les chargements) — voir `publicationPartageableEnStory`.
+  const _caseStory = document.getElementById("postStoryPermis");
+  if (_caseStory && !_caseStory.checked && !post.isReel) post.overlays = [{ type: "reglage", story: false }];
+
   // Ajouter au state local IMMÉDIATEMENT (optimistic update)
   state.userPosts.unshift(post);
   saveState();
@@ -6642,6 +6648,8 @@ async function publishPost() {
   // Le post garde ses propres médias. Vider seulement la saisie qui vient
   // de partir, avant que la personne puisse commencer un autre brouillon.
   $("#postText").value = "";
+  if (_champAccroche) _champAccroche.value = "";
+  if (_caseStory) _caseStory.checked = true;
   try { effacerBrouillonStudio(); } catch (e) {}
   photoDataUrl = null;
   videoDataUrl = null;
@@ -6784,13 +6792,16 @@ function _brouillonStudioCompte() {
 }
 function enregistrerBrouillonStudio() {
   const ta = document.getElementById("postText");
-  if (!ta) return false;
+  // Un brouillon attend encore sa réponse (Reprendre / Effacer) : écrire ici
+  // l'écraserait, et « Reprendre » rendrait la saisie neuve à sa place.
+  if (!ta || document.getElementById("studioBrouillon")) return false;
   const text = String(ta.value || "");
+  const accroche = String((document.getElementById("postAccroche") || {}).value || "").slice(0, ACCROCHE_MAX);
   try {
-    if (!text.trim()) { localStorage.removeItem(BROUILLON_STUDIO_KEY); return false; }
+    if (!text.trim() && !accroche.trim()) { localStorage.removeItem(BROUILLON_STUDIO_KEY); return false; }
     const sel = document.getElementById("postPassion");
     localStorage.setItem(BROUILLON_STUDIO_KEY, JSON.stringify({
-      v: 1, compte: _brouillonStudioCompte(), text: text.slice(0, 1200),
+      v: 1, compte: _brouillonStudioCompte(), text: text.slice(0, 1200), accroche: accroche,
       passion: (sel && sel.value) || "", mood: studioMood || "", at: Date.now(),
     }));
     return true;
@@ -6799,7 +6810,7 @@ function enregistrerBrouillonStudio() {
 function lireBrouillonStudio() {
   try {
     const d = JSON.parse(localStorage.getItem(BROUILLON_STUDIO_KEY) || "null");
-    if (!d || d.v !== 1 || typeof d.text !== "string" || !d.text.trim()) return null;
+    if (!d || d.v !== 1 || typeof d.text !== "string" || !(d.text.trim() || String(d.accroche || "").trim())) return null;
     if (d.compte !== _brouillonStudioCompte()) return null;
     if (!(Date.now() - Number(d.at) < BROUILLON_STUDIO_DUREE_MS)) return null;
     return d;
@@ -6816,14 +6827,15 @@ function proposerBrouillonStudio() {
   const ta = document.getElementById("postText");
   const ancien = document.getElementById("studioBrouillon");
   if (ancien && ancien.parentNode) ancien.parentNode.removeChild(ancien);
-  if (!ta || String(ta.value || "").trim()) return false;
+  if (!ta || String(ta.value || "").trim() || String((document.getElementById("postAccroche") || {}).value || "").trim()) return false;
   const d = lireBrouillonStudio();
   if (!d) return false;
   const b = document.createElement("div");
   b.id = "studioBrouillon";
   b.className = "studio-brouillon";
   b.setAttribute("role", "status");
-  const extrait = d.text.trim().slice(0, 60) + (d.text.trim().length > 60 ? "…" : "");
+  const apercu = d.text.trim() || String(d.accroche || "").trim();
+  const extrait = apercu.slice(0, 60) + (apercu.length > 60 ? "…" : "");
   b.innerHTML = '<span class="studio-brouillon-texte">Un brouillon t’attend : « ' + escapeHtml(extrait) + ' »</span>'
     + '<button type="button" class="btn small primary" onclick="reprendreBrouillonStudio()">Reprendre</button>'
     + '<button type="button" class="btn small ghost" onclick="effacerBrouillonStudio()">Effacer</button>';
@@ -6836,6 +6848,8 @@ function reprendreBrouillonStudio() {
   if (!d) { effacerBrouillonStudio(); return false; }
   const ta = document.getElementById("postText");
   if (ta) ta.value = d.text;
+  const champAccroche = document.getElementById("postAccroche");
+  if (champAccroche) champAccroche.value = String(d.accroche || "").slice(0, ACCROCHE_MAX);
   const sel = document.getElementById("postPassion");
   if (sel && d.passion && [].slice.call(sel.options).some(function (o) { return o.value === d.passion; })) sel.value = d.passion;
   const b = document.getElementById("studioBrouillon");
@@ -6844,7 +6858,7 @@ function reprendreBrouillonStudio() {
   return true;
 }
 document.addEventListener("input", function (e) {
-  if (!e.target || e.target.id !== "postText") return;
+  if (!e.target || (e.target.id !== "postText" && e.target.id !== "postAccroche")) return;
   clearTimeout(_brouillonStudioMinuteur);
   _brouillonStudioMinuteur = setTimeout(enregistrerBrouillonStudio, 600);
 });

@@ -1311,11 +1311,19 @@ function storyRepondreQuestion(bouton) {
 }
 (function _storyStickersBrancher() {
   document.addEventListener("click", function (e) {
-    var b = e.target && e.target.closest && e.target.closest(".story-sticker[data-evt], .story-sticker[data-uid], .st-q-rep, .st-sd-opt, .st-musique");
+    var b = e.target && e.target.closest && e.target.closest(".story-sticker[data-evt], .story-sticker[data-uid], .story-sticker[data-pub], .st-q-rep, .st-sd-opt, .st-musique");
     if (!b || b.closest("#mediaEditor")) return;
     e.preventDefault(); e.stopPropagation();
     var evt = b.getAttribute("data-evt"), u = b.getAttribute("data-uid");
-    if (evt) {
+    var pub = b.getAttribute("data-pub");
+    if (pub) {
+      if (b.disabled) return;
+      _storyQuitterLecteurs();
+      // Un rafraîchissement du fil a pu retirer l'original entre la peinture et le toucher.
+      Promise.resolve(findPostAnywhere(pub) ? null : _lienPartageChercherPost(pub)).then(function () {
+        if (findPostAnywhere(pub)) openPost(pub); else toast("Cette publication n'est plus disponible.");
+      });
+    } else if (evt) {
       var ev = (typeof allEvents === "function" ? allEvents() : []).find(function (x) { return x && x.id === evt; });
       if (!ev) { toast("Cette activité n'est plus disponible"); return; }
       _storyQuitterLecteurs();
@@ -2099,6 +2107,7 @@ function meEchelleMax(o) { return o && o.type === "sondage" ? ME_SONDAGE_ECHELLE
 function _storyOverlaysHtml(overlays, opts) {
   var dansStory = !!(opts && opts.story);
   var dansBobine = !!(opts && opts.bobine);
+  var publicationRendue = false;
   var sondageRendu = false; // un seul sondage rendu : un seul vote par story (ou par bobine) en base
   // ⚠️ `overlays` arrive TEL QUEL d'une story Supabase (app-08 : `overlays:
   // r.overlays`), donc d'un autre compte : position, échelle, rotation, taille et
@@ -2122,6 +2131,10 @@ function _storyOverlaysHtml(overlays, opts) {
     if (o.type === "dessin") return _storyDessinHtml(o);
     if (o.type === "evenement" && ME_ID_STICKER.test(String(o.eid || ""))) {
       return '<button type="button" class="story-ov story-sticker st-evt" style="' + pos + '" data-evt="' + escapeHtml(o.eid) + '"><b>📍 ' + escapeHtml(String(o.titre || "Activité").slice(0, 80)) + '</b>' + (o.quand ? '<span>' + escapeHtml(String(o.quand).slice(0, 40)) + '</span>' : '') + '</button>';
+    }
+    if (o.type === "publication" && dansStory && !publicationRendue && ME_ID_STICKER.test(String(o.pid || ""))) {
+      publicationRendue = true; // contenu peint par `_storyPublicationPeindre`, jamais lu dans l'overlay
+      return '<button type="button" class="story-ov story-sticker st-publication" style="' + pos + '" data-pub="' + escapeHtml(o.pid) + '" data-attente="1" disabled><span class="st-pub-etat">Chargement…</span></button>';
     }
     if (o.type === "mention" && ME_ID_STICKER.test(String(o.uid || ""))) {
       // Le nom affiché est celui du COMPTE quand on le connaît : un « @Alice »
@@ -2270,6 +2283,7 @@ function playCurrentStory() {
   const overlays = Array.isArray(s.overlays) ? s.overlays : [];
   if (ovLayer) ovLayer.innerHTML = _storyOverlaysHtml(overlays, { story: true });
   try { if (overlays.some(function (o) { return o && o.type === "sondage"; })) _storySondagePeindre(s); } catch (e) {}
+  try { if (overlays.some(function (o) { return o && o.type === "publication"; })) _storyPublicationPeindre(s); } catch (e) {}
   try { _storyMusiqueJouer(s); } catch (e) {}
 
   if (overlays.length) {
@@ -2303,7 +2317,7 @@ function playCurrentStory() {
   // Animate current bar
   const bar = document.getElementById("sp-" + storyItemIdx);
   if (bar) {
-    let ecoule = 0, dernierTour = Date.now(), derniereT = 0, vueEntiere = false;
+    let attentePub = 0, ecoule = 0, dernierTour = Date.now(), derniereT = 0, vueEntiere = false;
     storyTimer = setInterval(() => {
       const maintenant = Date.now(), pas = maintenant - dernierTour;
       dernierTour = maintenant;
@@ -2315,6 +2329,8 @@ function playCurrentStory() {
           || !!document.querySelector("#modalBackdrop.active, #feuilleConfirmation");
       try { _storyMusiqueSuivrePause(_enPause); } catch (_e) {}
       if (_enPause || (storyVideo && storyVideo.paused)) return;
+      // Publication partagée encore en chargement : le temps ne court pas (8 s au plus).
+      if (attentePub < 8000 && document.querySelector("#storyOverlays .st-publication[data-attente]")) { attentePub += pas; return; }
       // Une story VIDÉO dure le temps de sa vidéo (bornée à 60 s), et sa barre
       // suit la LECTURE réelle : ni l'attente des métadonnées ni un temps de mise
       // en mémoire ne comptent (réseau lent), et la fin se lit au retour en

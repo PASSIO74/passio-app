@@ -50,6 +50,7 @@
 - 🔔 CHAQUE MESSAGE PRÉVIENT — la fenêtre de 5 minutes est retirée, la cloche regroupe par conversation (2026-12-21)
 - 🍎 L'APPLICATION iPHONE : NOTIFICATIONS, LIENS, FIN DU LIEN APPLE (2026-12-22)
 - 🏅 LES BADGES D'ASSIDUITÉ SONT RETIRÉS — le moteur tournait encore, sans aucun écran (2026-12-26)
+- 📌 ACCROCHE EN GRAS ET PUBLICATION DANS MA STORY (2026-12-27)
 
 ## 🔒 SUIVRE UN COMPTE PRIVÉ — « quand je clique dessus il ne se passe rien » (2026-09-22)
 
@@ -1510,3 +1511,23 @@ app-07l) avait été gardé pour « fêter un jalon » : il écrivait encore « 
 - Le filtre ne vise que ce que l'app a écrit (`fromId` absent ou « me ») avec la tournure exacte en tête.
 
 Verrou : `tests/e2e/profil-badges-visibles.spec.js`.
+
+## 📌 ACCROCHE EN GRAS ET PUBLICATION DANS MA STORY (2026-12-27)
+
+Remarques de Marc sur sa publication Football : une phrase d'accroche bien visible en haut, et « on ne peut
+pas republier cette publication en story ». Validé par Benjamin sur maquette, le jour même.
+
+- **Accroche** : première ligne de `content`, précédée de U+2063 (invisible). Pas de colonne : `content` est la
+  seule que l'auteur peut corriger, donc une publication existante peut en recevoir une. `lireAccroche` est la
+  seule lecture, `composerAccroche` la seule écriture. Plus de 80 caractères = texte ordinaire.
+- **Aperçu** : 110 caractères sous un média, 220 inchangés pour un texte seul (`limiteApercuTexte`).
+- **Story** : l'overlay `publication` ne porte que `pid`. Recopier le texte ou l'auteur rouvrirait la fuite des
+  repartages de comptes privés (2026-12-11). Chaque spectateur relit l'original avec ses droits.
+- **Refus de l'auteur** (case du Studio) : `overlays` = `{type:"reglage", story:false}`, à la création seulement
+  (l'auteur n'a pas le droit d'UPDATE sur `overlays`). Règle d'affichage, PAS une barrière serveur.
+- `PassioMentions.repeindre` réécrit `.post-body` après coup : tout ce qui peint ce nœud passe par `lireAccroche(…).reste`
+  et `limiteApercuTexte` (l'accroche s'affichait deux fois, trouvé en relecture).
+- Une mention écrite DANS l'accroche prévient la personne mais n'est pas un lien : choix assumé.
+- Un client pas encore à jour voit un fond coloré vide à la place de la carte.
+
+Verrou : `tests/e2e/accroche-partage-story.spec.js`.

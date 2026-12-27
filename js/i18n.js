@@ -56,7 +56,7 @@
   var ATTRS = ["placeholder", "title", "aria-label", "alt"];
   // Contenu d'autrui et textes juridiques : jamais traduits, même si un mot
   // coïncide avec un libellé (« Demain », « Cuisine »…).
-  var CONTENU = "[data-no-i18n],.conv-bubble,.conv-reply-text,.post-body,.comment-text,.main-profile-bio,.post-author-name,.comment-author,.event-title,.legal-corps";
+  var CONTENU = "[data-no-i18n],.conv-bubble,.conv-reply-text,.post-body,.post-accroche,.st-pub-accroche,.st-pub-texte,.st-pub-qui,.comment-text,.main-profile-bio,.post-author-name,.comment-author,.event-title,.legal-corps";
   // Nœuds de TEXTE : on exclut aussi les champs (leur valeur est une saisie).
   var EXCLUS = "script,style,textarea,input,select,code,pre,[contenteditable=''],[contenteditable='true']," + CONTENU;
   // ATTRIBUTS : le `placeholder` d'un champ est un libellé, lui se traduit.

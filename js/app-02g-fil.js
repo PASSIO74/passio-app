@@ -978,7 +978,7 @@ function carteCiteeHTML(p) {
     + '<span class="post-citee-passion">' + (passion?.id ? escapeHtml(passion.emoji || "") + " " + escapeHtml(passion.label) : "")
     + (original?.createdAt ? (passion?.id ? " · " : "") + fmtTime(original.createdAt) : "") + '</span></span>'
     + _moodTagHTML(original?.mood || p.mood) + '</button>'
-    + (texte ? '<div class="post-body">' + corpsPublicationHTML(texte, original || { _source: p._source }) + '</div>' : "") + media + '</div>';
+    + accrocheHTML(texte) + (lireAccroche(texte).reste ? '<div class="post-body">' + corpsPublicationHTML(lireAccroche(texte).reste, original || { _source: p._source }) + '</div>' : "") + media + '</div>';
 }
 
 // LOT-11 (audit UX/UI du 2026-11-10, REC-C09) — LE COMPTE D'UNE PASSION. La tuile
@@ -2926,6 +2926,45 @@ function carteActiviteFilHTML(p) {
     </div>`;
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// ACCROCHE D'UNE PUBLICATION (2026-12-27) — une phrase en gras AU-DESSUS du média.
+// Elle vit dans `content` : première ligne, précédée d'un caractère INVISIBLE
+// (U+2063). Ni colonne ni migration, elle se corrige par la seule colonne que
+// l'auteur peut modifier, et un client ancien la lit comme une ligne ordinaire.
+// ⚠️ `lireAccroche` est la SEULE lecture, `composerAccroche` la SEULE écriture.
+// ═══════════════════════════════════════════════════════════════════════════
+const ACCROCHE_MARQUE = "\u2063";
+const ACCROCHE_MAX = 80;
+function lireAccroche(texte) {
+  const t = String(texte == null ? "" : texte);
+  if (t.charAt(0) !== ACCROCHE_MARQUE) return { accroche: "", reste: t };
+  const fin = t.indexOf("\n");
+  const accroche = (fin < 0 ? t : t.slice(0, fin)).slice(1).trim();
+  // Une ligne trop longue n'est pas une accroche (contenu forgé) : texte ordinaire.
+  if (!accroche || accroche.length > ACCROCHE_MAX) return { accroche: "", reste: t.slice(1) };
+  return { accroche: accroche, reste: fin < 0 ? "" : t.slice(fin + 1).replace(/^\n+/, "") };
+}
+function composerAccroche(accroche, texte) {
+  const a = String(accroche == null ? "" : accroche).split(ACCROCHE_MARQUE).join("").replace(/\s+/g, " ").trim().slice(0, ACCROCHE_MAX).trim();
+  const t = String(texte == null ? "" : texte).split(ACCROCHE_MARQUE).join("").trim();
+  return a ? ACCROCHE_MARQUE + a + (t ? "\n" + t : "") : t;
+}
+function accrocheHTML(texte, attributs) {
+  const a = lireAccroche(texte).accroche;
+  return a ? '<div class="post-accroche"' + (attributs ? " " + attributs : "") + '>' + escapeHtml(masquerInterdits(a)) + '</div>' : "";
+}
+// Aperçu du texte d'une carte : court sous un média (2 ou 3 lignes), inchangé sans.
+function limiteApercuTexte(p, texte) {
+  if (!(p && (p.image || p.photo || p.video || p.poster))) return 220;
+  const max = 110;
+  if (texte.length <= max + 30 && texte.split("\n").length <= 3) return texte.length;
+  const lignes = texte.split("\n");
+  const borne = Math.min(max, lignes.length > 3 ? lignes.slice(0, 3).join("\n").length : max);
+  // Jamais au milieu d'un mot, sauf mot démesuré.
+  const mot = texte.slice(0, borne + 1).search(/\s+\S*$/);
+  return mot > borne / 2 ? mot : borne;
+}
+
 // Le texte stocké d'un partage d'activité répète le titre, la passion, la ville
 // et la date (il reste lisible par un client qui n'a pas la carte). La carte
 // les porte déjà : seule la première ligne est peinte.
@@ -3309,14 +3348,16 @@ function renderPostHTML(p, fil = false) {
   // repeint : la citation le remplace.
   const _citee = carteCiteeHTML(p);
   // Tronquer le texte long avec un "Lire la suite"
-  const fullText = _citee ? "" : texteActivitePartagee(p);
+  const _texteComplet = _citee ? "" : texteActivitePartagee(p);
+  const fullText = lireAccroche(_texteComplet).reste;
   // « Lire la suite » DÉPLIE le texte sur place (Benjamin, 2026-12-02 : « qu'il
   // agrandisse et prolonge simplement le texte, pas qu'il ouvre en grand »).
   // L'état déplié survit aux re-rendus du fil (`_postsDeplies`, par id).
   const _deplie = !!(window._postsDeplies && window._postsDeplies.has(p.id));
-  const truncated = !_deplie && fullText.length > 220;
+  const _limite = limiteApercuTexte(p, fullText);
+  const truncated = !_deplie && fullText.length > _limite;
   // La coupe ne tombe jamais dans une mention (`coupureTextePost`) ; le « … » suit.
-  const coupe = truncated ? coupureTextePost(fullText, 220) : fullText.length;
+  const coupe = truncated ? coupureTextePost(fullText, _limite) : fullText.length;
   const FEED_POST_OPEN_FN = feedIntentsEnabled() ? "openFeedPost" : "openPost";
   const auteur = fil
     ? `data-carte-clic="auteur" data-auteur="${escapeHtml(p.authorId ?? "")}" data-source="${escapeHtml(p._source ?? "")}"`
@@ -3392,7 +3433,8 @@ function renderPostHTML(p, fil = false) {
       ${_citee ? "" : _moodTagHTML(p.mood)}
     </div>
 
-    ${_citee ? "" : `<div class="post-body" ${corps} style="cursor:pointer;">${corpsPublicationHTML(fullText, p, coupe)}${truncated ? "…" : ""}${truncated ? ` <span class="post-lire-suite" role="button" tabindex="0" ${suite} style="color:var(--accent);font-weight:700;white-space:nowrap;cursor:pointer;">Lire la suite</span>` : ""}</div>`}
+    ${accrocheHTML(_texteComplet, (fullText ? corps.replace(/ tabindex="0" data-tabulable="1" data-clavier="1"/, "") : corps) + ' style="cursor:pointer;"')}
+    ${_citee || (!fullText && _texteComplet) ? "" : `<div class="post-body" ${corps} style="cursor:pointer;">${corpsPublicationHTML(fullText, p, coupe)}${truncated ? "…" : ""}${truncated ? ` <span class="post-lire-suite" role="button" tabindex="0" ${suite} style="color:var(--accent);font-weight:700;white-space:nowrap;cursor:pointer;">Lire la suite</span>` : ""}</div>`}
     ${_citee}
     <div class="post-media-porte" ${porte} style="cursor:pointer;">${media}</div>
 
@@ -3417,7 +3459,7 @@ function deplierTextePost(ev, id, el) {
   // Introuvable (tampon de rafraîchissement…) : jamais un bouton mort — on ouvre.
   if (!p || !corps) { try { openPost(id); } catch (e) {} return false; }
   (window._postsDeplies = window._postsDeplies || new Set()).add(id);
-  const texte = texteActivitePartagee(p);
+  const texte = lireAccroche(texteActivitePartagee(p)).reste;
   // Le texte d'un autre compte passe par `corpsPublicationHTML` : tout est
   // échappé, seules ses mentions deviennent des liens (2026-12-12 ; c'était un
   // `textContent`, qui les perdait au dépliage).
@@ -3507,7 +3549,8 @@ async function openPost(id) {
         ${_boutonOptionsPost(post)}
         ${citation ? "" : _moodTagHTML(post.mood)}
       </div>
-      ${citation || `<div class="post-body" style="white-space:pre-wrap;">${typeof corpsPublicationHTML === "function" ? corpsPublicationHTML(post.text || "", post) : escapeHtml(post.text || "")}</div>`}
+      ${!citation && typeof accrocheHTML === "function" ? accrocheHTML(post.text || "") : ""}
+      ${citation || `<div class="post-body" style="white-space:pre-wrap;">${typeof corpsPublicationHTML === "function" ? corpsPublicationHTML(typeof lireAccroche === "function" ? lireAccroche(post.text || "").reste : (post.text || ""), post) : escapeHtml(post.text || "")}</div>`}
       ${media ? `<div class="post-detail-media">${media}</div>` : ""}
       <div class="post-actions post-echange">
         <button type="button" class="post-action" data-cmtcount="${escapeHtml(id)}"${attrsCommentairesPost()} onclick="openComments('${escapeJsArg(id)}')">${contenuCommentairesPost()}</button>

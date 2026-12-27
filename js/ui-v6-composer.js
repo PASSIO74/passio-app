@@ -164,6 +164,8 @@
     deplacer(el("fieldMood"), hote);
     var champTexte = el("postText");
     var labelTexte = champTexte ? champTexte.closest(".field") : null;
+    // L'accroche (facultative) se lit au-dessus du texte, elle s'écrit là aussi.
+    if (el("fieldAccroche")) deplacer(el("fieldAccroche"), hote);
     if (labelTexte) deplacer(labelTexte, hote);
 
     // ③ Une seule zone média. ⚠️ On ne lit AUCUN fichier ici : on déclenche les
@@ -227,6 +229,7 @@
     }));
     hote.appendChild(resume);
     if (champPassion) deplacer(champPassion, hote);
+    if (el("fieldPartageStory")) deplacer(el("fieldPartageStory"), hote);
 
     // ⑥ Le bouton de publication, sans sa récompense.
     var barre = null;

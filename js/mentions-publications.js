@@ -383,10 +383,12 @@
         var page = !!corps.closest("#postDetailContent");
         var texte = page ? String(p.text || "")
           : (typeof texteActivitePartagee === "function" ? texteActivitePartagee(p) : String(p.text || ""));
+        // L'accroche a son propre nœud, au-dessus : elle n'entre jamais dans le corps.
+        if (typeof lireAccroche === "function") texte = lireAccroche(texte).reste;
         var suite = corps.querySelector(".post-lire-suite");
         var html;
         if (suite) {
-          html = corpsHTML(texte, { demo: demo, longueur: coupure(texte, 220) }) + "…";
+          html = corpsHTML(texte, { demo: demo, longueur: coupure(texte, typeof limiteApercuTexte === "function" ? limiteApercuTexte(p, texte) : 220) }) + "…";
         } else {
           html = corpsHTML(texte, { demo: demo });
         }
@@ -743,6 +745,7 @@
   }
 
   window.PassioMentions = {
+    repeindre: repeindre,
     version: 1,
     actif: actif,
     analyser: analyser,

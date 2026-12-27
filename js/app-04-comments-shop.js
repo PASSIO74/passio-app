@@ -109,10 +109,14 @@ function modifierTextePublication(postId) {
   if (legendesEnCours.has(postId)) { toast("Enregistrement de la légende en cours…"); return; }
   const texte = texteCourantPublication(p);
   const limite = p.isReel ? Math.max(600, texte.length) : TEXTE_PUBLICATION_MAX;
+  // Ni bobine, ni repartage, ni activité : leur texte n'est pas une accroche.
+  const avecAccroche = !p.isReel && !p.sharedReel && !p.sharedReelData;
+  const decoupe = avecAccroche ? lireAccroche(texte) : { accroche: "", reste: texte };
   openModal(`
     <div class="modal-handle"></div>
     <div class="modal-title">${p.isReel ? "Modifier la légende" : "Modifier le texte"}</div>
     ${p.isReel ? "" : '<div class="modal-subtitle">La passion, la photo et la vidéo ne changent pas. La publication portera la mention « modifié ».</div>'}
+    ${avecAccroche ? '<input class="input" id="pubAccrocheEdit" type="text" maxlength="' + ACCROCHE_MAX + '" aria-label="Accroche (facultatif)" placeholder="Accroche en gras, au-dessus (facultatif)" autocomplete="off" style="margin-bottom:8px;font-weight:700;">' : ""}
     <textarea class="textarea" id="pubTexteEdit" aria-label="${p.isReel ? "Légende de la bobine" : "Texte de la publication"}" maxlength="${limite}" style="min-height:120px;"></textarea>
     <div style="display:flex;gap:8px;margin-top:12px;">
       <button class="btn ghost block" data-po="annuler">Annuler</button>
@@ -124,7 +128,9 @@ function modifierTextePublication(postId) {
     enregistrer: function () { enregistrerTextePublication(postId); },
   });
   var champ = document.getElementById("pubTexteEdit");
-  if (champ) { champ.value = texte; try { champ.focus(); } catch (e) {} }
+  var champAccroche = document.getElementById("pubAccrocheEdit");
+  if (champAccroche) champAccroche.value = decoupe.accroche;
+  if (champ) { champ.value = decoupe.reste; try { champ.focus(); } catch (e) {} }
 }
 async function enregistrerTextePublication(postId) {
   var champ = document.getElementById("pubTexteEdit");
@@ -132,6 +138,8 @@ async function enregistrerTextePublication(postId) {
   var p = publicationPourEdition(postId);
   if (!champ || !p) return;
   var texte = String(champ.value || "").trim().slice(0, champ.maxLength);
+  var champAccroche = document.getElementById("pubAccrocheEdit");
+  if (champAccroche) texte = composerAccroche(champAccroche.value, texte);
   if (!texte && !p.isReel && !p.image && !p.video && !p.audio) { toast("Écris quelque chose, ou supprime la publication"); return; }
   if (contientInterdit(texte)) { toast(MESSAGE_CONTENU_INTERDIT, "warning"); return; }
   // ⚠️ LE TEXTE DE RÉFÉRENCE EST CELUI DU SERVEUR (2026-12-14, suite de #1258).

@@ -1353,6 +1353,7 @@
     }
 
     #fieldMessage,
+    #fieldAccroche,
     #fieldMood,
     label.field {
       display: block;
@@ -1360,6 +1361,7 @@
     }
 
     #fieldMessage > label,
+    #fieldAccroche > label,
     #fieldMood > span,
     label.field > span {
       display: block;
@@ -1372,6 +1374,7 @@
        case de consentement de l'inscription. L'intitulé est toujours le premier
        enfant ; une case à cocher passe son `input` d'abord, donc son texte non. */
     #fieldMessage > label,
+    #fieldAccroche > label,
     #fieldMood > span:first-child,
     label.field > span:first-child {
       text-transform: uppercase;
@@ -15994,3 +15997,24 @@ label.field > span.ev-champ-erreur {
 .accueil-passage.a_valider .accueil-icone { background: #b45309; }
 .accueil-passage.refuse .accueil-icone { background: #b91c1c; }
 .accueil-passage .accueil-textes span, .accueil-passage time { color: var(--text-dim); font-size: 12px; }
+
+/* ══════ ACCROCHE ET PUBLICATION EN STORY (2026-12-27) ══════ */
+.post-accroche { font-size: 20px; line-height: 1.25; font-weight: 800; color: var(--text); margin: 2px 0 10px; overflow-wrap: anywhere; }
+.post-citee > .post-accroche { font-size: 17px; margin: 8px 0 4px; }
+@media (max-width: 599px) {
+  :root.passio-ui-v2 #screen-feed #feedList > .post > .post-accroche,
+  :root.passio-ui-v2 :is(#screen-profiles #myPosts, #visitedContent) > .post > .post-accroche { order: 1; margin-top: 0; }
+}
+.studio-story-permis { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 14px; color: var(--text); cursor: pointer; }
+.studio-story-permis input { width: 20px; height: 20px; flex: none; accent-color: var(--accent); }
+.story-sticker.st-publication { width: min(300px, 78vw); padding: 0 0 4px; align-items: stretch; gap: 0; overflow: hidden; text-align: left; border-radius: 18px; }
+.story-sticker.st-publication:disabled { cursor: default; }
+.st-publication .st-pub-etat { padding: 22px 14px; text-align: center; font-size: 14px; }
+.st-publication .st-pub-entete { display: flex; align-items: center; gap: 10px; padding: 12px; }
+.st-publication .st-pub-qui { display: flex; flex-direction: column; min-width: 0; }
+.st-publication .st-pub-qui b { font-size: 15px; color: #111; overflow-wrap: anywhere; }
+.st-publication .st-pub-accroche { padding: 0 12px 12px; font-size: 20px; font-weight: 800; line-height: 1.25; color: #111; overflow-wrap: anywhere; }
+.st-publication .st-pub-texte { padding: 0 12px 12px; font-size: 14px; font-weight: 500; line-height: 1.4; color: #111; overflow-wrap: anywhere; }
+.st-publication .st-pub-media { display: block; width: 100%; max-height: 42vh; object-fit: cover; }
+.st-publication .st-pub-voir { min-height: 44px; display: flex; align-items: center; justify-content: center; font-size: 15px; font-weight: 800; color: #6d28d9; }
+/* ══════ ACCROCHE ET PUBLICATION EN STORY : FIN ══════ */
