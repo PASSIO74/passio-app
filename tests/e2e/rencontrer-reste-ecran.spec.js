@@ -117,7 +117,7 @@ test.describe("Rencontrer — le reste de l'écran", () => {
     const bouton = page.locator("#irlCityRemote button", { hasText: "Meylanville" });
     await expect(bouton).toBeVisible({ timeout: 10000 });
     expect(urls.some((u) => /type=municipality/.test(u))).toBe(true);
-    expect(await bouton.getAttribute("onclick")).toContain("45.209");
+    expect(await bouton.getAttribute("data-irl-lat")).toBe("45.209");
     await champ.fill("mitte");
     await pause(500);
     expect(await page.locator("#irlCitiesGrid button:visible", { hasText: /^Mitte$/ }).count()).toBe(0);
