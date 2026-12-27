@@ -154,16 +154,16 @@ test.describe("Rencontrer — choix d'écran", () => {
       else _renderIrlInlineCal();
       return ts;
     });
-    const jour = page.locator(`#irlCalGrid button[onclick="irlCalPick(${jourTs})"]`);
+    const jour = page.locator(`#irlCalGrid button[data-irl-cal-ts="${jourTs}"]`);
     await jour.evaluate((b) => b.click());
     expect(await page.evaluate(() => [...irlDateFilters].sort())).toEqual(["custom", "today"]);
-    await expect(page.locator(`#irlCalGrid button[onclick="irlCalPick(${jourTs})"]`)).toHaveClass(/sel/);
+    await expect(page.locator(`#irlCalGrid button[data-irl-cal-ts="${jourTs}"]`)).toHaveClass(/sel/);
     // Retoucher le même jour : la date du calendrier part, « Aujourd'hui » reste.
-    await page.locator(`#irlCalGrid button[onclick="irlCalPick(${jourTs})"]`).evaluate((b) => b.click());
+    await page.locator(`#irlCalGrid button[data-irl-cal-ts="${jourTs}"]`).evaluate((b) => b.click());
     const apres = await page.evaluate(() => ({ dates: [...irlDateFilters], custom: irlCustomDate }));
     expect(apres.dates).toEqual(["today"]);
     expect(apres.custom).toBe(null);
-    await expect(page.locator(`#irlCalGrid button[onclick="irlCalPick(${jourTs})"]`)).not.toHaveClass(/sel/);
+    await expect(page.locator(`#irlCalGrid button[data-irl-cal-ts="${jourTs}"]`)).not.toHaveClass(/sel/);
     // Le ✕ garde son rôle — TOUTES les dates — et désormais le dit.
     await expect(croix).toHaveAttribute("aria-label", "Effacer les dates");
     await expect(croix).toHaveAttribute("title", "Effacer les dates");

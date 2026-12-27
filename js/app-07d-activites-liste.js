@@ -125,9 +125,18 @@ function _renderIrlInlineCal() {
     var dead = ts < todayTs && !irlShowPast;
     if (ts < todayTs) cls += " past";
     html += '<button type="button" class="' + escapeHtml(cls) + '"' + (dead ? " disabled" : "")
-      + ' onclick="irlCalPick(' + ts + ')">' + d + "</button>";
+      + ' data-irl-cal-ts="' + ts + '">' + d + "</button>";
   }
   grid.innerHTML = html;
+  // Sans script dans le balisage (CSP) : chaque rendu remplace les boutons, on
+  // relie donc les NOUVEAUX — un écouteur par bouton, jamais de doublon. La date
+  // est une donnée numérique relue à l'appui ; un jour `disabled` ne clique pas.
+  grid.querySelectorAll("button[data-irl-cal-ts]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var jour = Number(b.getAttribute("data-irl-cal-ts"));
+      if (Number.isFinite(jour)) irlCalPick(jour);
+    });
+  });
 
   // Reculer avant le mois courant n'ouvre que des jours morts.
   var prev = document.getElementById("irlCalPrev");
