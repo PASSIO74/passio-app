@@ -213,22 +213,30 @@
           //     qui suit le départ, quand Android coupe le réseau de l'appli quittée : la page
           //     redémarrait sans réseau (20 à 27 requêtes en échec, trois fois en un jour
           //     sur un téléphone) et on la retrouvait bloquée ;
-          //   · au RETOUR après six heures d'absence ; plus court, le délai repart.
+          //   · au RETOUR après six heures d'absence, si la version était déjà connue ;
+          //     plus court, le délai REPREND où il en était : seul le temps visible compte.
+          //     Le retirer à chaque retour laissait les courtes visites sur l'ancienne version.
           // Une app fermée puis rouverte prend de toute façon la nouvelle version.
           // Le toast « Mise à jour disponible » (app-09) reste : on peut recharger
           // soi-même. Les reports d'avant (appel, saisie, envoi…) s'appliquent
           // toujours au moment de recharger (`appliquerMaj`).
           // `window.__passioMajImmediate` (bancs e2e seulement) garde l'ancien geste.
-          let _majTimer = null, _masqueeA = 0;
+          let _majTimer = null, _masqueeA = 0, _visibleA = 0, _reste = delaiMiseAJour(Math.random());
           const planifierMaj = () => {
-            if (_reloaded || _attente !== null) return;
-            clearTimeout(_majTimer);
-            _majTimer = null;
+            if (_reloaded) return;
+            if (_majTimer !== null) {
+              clearTimeout(_majTimer);
+              _majTimer = null;
+              _reste -= performance.now() - _visibleA;
+            }
             if (document.hidden) { _masqueeA = _masqueeA || Date.now(); return; }
             const absence = _masqueeA ? Date.now() - _masqueeA : 0;
             _masqueeA = 0;
+            if (_attente !== null) return;
             if (absence >= MAJ_ABSENCE_MS) { appliquerMaj(); return; }
-            _majTimer = setTimeout(() => { _majTimer = null; appliquerMaj(); }, delaiMiseAJour(Math.random()));
+            _visibleA = performance.now();
+            // Une minute au moins : jamais sous les yeux de qui vient de rouvrir l'app.
+            _majTimer = setTimeout(() => { _majTimer = null; _reste = 0; appliquerMaj(); }, Math.max(60000, _reste));
           };
           let _majAttendue = false;
           const reloadOnce = () => {

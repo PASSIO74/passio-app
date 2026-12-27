@@ -3942,12 +3942,16 @@ moins de 0,05 s la fin de la page précédente, déjà masquée : c'est le recha
 borne de `sw.js`), 23 à 27 requêtes en échec, serveur sain. Un quatrième (27/12, 14:14) a gardé son réseau.
 
 **Règles**
-- `js/pwa-detect.js` : jamais de rechargement page masquée. Visible : 10–30 min. Retour après
-  6 h d'absence : aussitôt. Un lancement à froid prend de toute façon la nouvelle version.
+- `js/pwa-detect.js` : jamais de rechargement page masquée. Il vient après 10–30 min CUMULÉES de temps
+  visible (retirer le délai à chaque retour laissait les courtes visites sur l'ancienne version), ou au
+  retour de 6 h d'absence si la version était déjà connue. Un lancement à froid prend la nouvelle version.
 - `sw.js` : si la page ou un fichier de la version manque, l'installation ÉCHOUE tant qu'une ancienne version
   existe (sinon `activate` effaçait la seule copie complète). Première installation : tolérante, comme avant.
+
+**Limites connues** : l'ancien worker peut encore ranger une nouvelle page dont les scripts ne sont pas
+arrivés ; une installation qui échoue toujours (stockage plein) est retentée à chaque vérification.
 
 **Non prouvé** : le blocage du 27/12 à 15:40 (heure de Paris) n'a laissé aucune trace. Il ne suit pas un
 rechargement de mise à jour. S'il revient, regarder le lancement à froid avant l'exécution de la page.
 
-Tests : `pwa-maj-pendant-appel` ① ter (2), `sw-page-revalidee` « installation incomplète » (2), rouges avant.
+Tests : `pwa-maj-pendant-appel` ① ter (2), ① quater, ① quinquies, `sw-page-revalidee` « installation incomplète » (2), rouges avant.

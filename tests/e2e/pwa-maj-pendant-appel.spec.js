@@ -454,9 +454,9 @@ test.describe("PWA — le rechargement d'une mise à jour attend la fin de ce qu
   });
 
   // Lot 4 du 2026-11-15 (capacité) : une mise en ligne rechargeait tous les écrans
-  // ouverts dans la minute. Sans le geste immédiat des bancs, une page VISIBLE garde
-  // l'ancienne version et la remplace après 10 à 30 min tirées au hasard (ou en
-  // passant en arrière-plan, 0 à 60 s) ; le toast permet de recharger soi-même.
+  // ouverts dans la minute. Sans le geste immédiat des bancs, une page garde
+  // l'ancienne version et la remplace après 10 à 30 min de temps VISIBLE tirées au
+  // hasard, jamais en arrière-plan ; le toast permet de recharger soi-même.
   test("① bis sans le geste des bancs : une page visible ne recharge pas aussitôt, son délai est tiré sur 10–30 min", async ({ page }) => {
     await page.addInitScript(() => { window.__passioMajImmediate = false; });
     await ouvrirInstallee(page);
@@ -498,6 +498,59 @@ test.describe("PWA — le rechargement d'une mise à jour attend la fin de ce qu
       await rechargeSurB(page, docs);
     });
   }
+
+  // Les minuteries longues de la page sont notées ; `__immediat` les fait partir tout de suite.
+  const espionnerDelais = (page) => page.addInitScript(() => {
+    window.__passioMajImmediate = false;
+    window.__delais = [];
+    Math.random = () => 0;
+    const vrai = window.setTimeout.bind(window);
+    window.setTimeout = (f, ms, ...r) => {
+      const maj = ms >= 60000 && String(f).includes("_reste");
+      if (maj) window.__delais.push(Math.round(ms));
+      return vrai(f, maj && window.__immediat ? 0 : ms, ...r);
+    };
+  });
+
+  test("① quater courtes visites : le délai reprend où il en était, la mise à jour finit par venir", async ({ page }) => {
+    await espionnerDelais(page);
+    await ouvrirInstallee(page);
+    const { docs } = await lireSonde(page);
+    await deployerB(page);
+    await workerBAuxCommandes(page);
+    await expect.poll(() => page.evaluate(() => window.__delais.length)).toBe(1);
+    await page.evaluate(() => { const n = performance.now.bind(performance); performance.now = () => n() + 4 * 60000; });
+    await masquer(page, true);
+    await masquer(page, false);
+    const delais = await page.evaluate(() => window.__delais);
+    expect(delais[0]).toBe(600000);
+    expect(delais[1], "quatre minutes de moins").toBeLessThanOrEqual(360000);
+    expect(delais[1]).toBeGreaterThan(330000);
+    await page.evaluate(() => { window.__immediat = true; });
+    await masquer(page, true);
+    await masquer(page, false);
+    await rechargeSurB(page, docs);
+  });
+
+  test("① quinquies activité finie page masquée : pas de rechargement en arrière-plan", async ({ page }) => {
+    await espionnerDelais(page);
+    await ouvrirInstallee(page);
+    const { docs } = await lireSonde(page);
+    await page.evaluate(() => { window._vliveView = { banc: true }; window.__immediat = true; });
+    await deployerB(page);
+    await workerBAuxCommandes(page);
+    await expect.poll(() => page.evaluate(() => window.__delais.length)).toBe(1);
+    await page.waitForTimeout(300);
+    await page.evaluate(() => { window.__immediat = false; });
+    await masquer(page, true);
+    await page.evaluate(() => { window._vliveView = null; });
+    await page.waitForTimeout(ATTENTE_REPORT_ARME_MS);
+    await restePourLinstant(page, docs);
+    await masquer(page, false);
+    await page.waitForTimeout(1000);
+    await restePourLinstant(page, docs);
+    expect(await page.evaluate(() => window.__delais.at(-1)), "une minute au moins au retour").toBe(60000);
+  });
 
   test("② appel connecté : l'appel continue, pas d'invitation à recharger, et la page recharge après", async ({ page }) => {
     await ouvrirInstallee(page);
