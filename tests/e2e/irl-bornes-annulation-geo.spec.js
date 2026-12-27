@@ -60,7 +60,7 @@ test("une heure oubliée se corrige sans perdre le titre ni le lieu", async ({ p
   await page.locator("#evCity").fill("Annecy");
   await page.locator("#evVenue").fill("Entrée du parc");
   await page.locator("#evAddress").fill("1 rue du Parc");
-  const publier = page.locator('#modalContent button[onclick^="submitEvent"]');
+  const publier = page.locator('#modalContent button[data-ev-submit]');
   await publier.click();
   await expect(heure).toBeFocused();
   expect(await page.evaluate(() => state.userEvents.some(e => e.title === "Marche au parc"))).toBe(false);

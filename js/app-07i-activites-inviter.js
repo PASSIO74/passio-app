@@ -261,7 +261,7 @@ function _inviteRepeindre(ctx) {
       chips.appendChild(ctc);
     }
   }
-  var publier = document.querySelector('#modalContent button[onclick^="submitEvent"]');
+  var publier = document.querySelector('#modalContent button[data-ev-submit]');
   if (publier && ctx.direct) {
     // Le libellé d'origine (« Publier l'activité », posé par UI-6A0) revient
     // quand la dernière pastille part.
@@ -391,7 +391,7 @@ function poserInvitationFormulaire(convId) {
   var recherche = bandeau.querySelector(".ev-invite-recherche");
   if (recherche) recherche.addEventListener("input", function () { _inviteRendreListe(ctx); });
 
-  var publier = racine.querySelector('button[onclick^="submitEvent"]');
+  var publier = racine.querySelector('button[data-ev-submit]');
   var libelleAvant = publier ? publier.textContent : "";
   // Une invitation n'est PAS une annonce : la carte du fil est décochée par
   // défaut (2026-11-23) ; la personne peut la cocher.
@@ -605,7 +605,7 @@ function poserInvitationDirecte() {
   // Juste après « Qui peut voir cette activité ? » : inviter et rendre privée
   // se décident ensemble.
   var vis = racine.querySelector(".ev-visibilite");
-  var publier = racine.querySelector('button[onclick^="submitEvent"]');
+  var publier = racine.querySelector('button[data-ev-submit]');
   if (vis && vis.parentNode) vis.parentNode.insertBefore(bandeau, vis.nextSibling);
   else if (publier && publier.parentNode) publier.parentNode.insertBefore(bandeau, publier);
   else racine.appendChild(bandeau);

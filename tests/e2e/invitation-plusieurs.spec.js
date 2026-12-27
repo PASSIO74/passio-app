@@ -90,7 +90,7 @@ async function ajouter(page, nom) {
   await page.locator("#evInviteBandeau .ev-invite-ligne", { hasText: nom }).locator("button").click();
 }
 
-const publierBtn = (page) => page.locator('#modalContent button[onclick^="submitEvent"]');
+const publierBtn = (page) => page.locator('#modalContent button[data-ev-submit]');
 
 async function publier(page) {
   await page.locator("#evTime").fill("18:00");

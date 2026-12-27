@@ -171,7 +171,10 @@ function openCreateEvent(editId, passionSouhaitee) {
     const nom = escapeHtml(passionById(passionSouhaitee).label);
     openModal(`<div class="modal-title">Proposer une sortie</div>
       <p class="modal-subtitle">Ajoute ${nom} à tes passions ou réactive-la sur ton profil pour organiser cette sortie.</p>
-      <button type="button" class="btn primary block" onclick="ouvrirGestionPassions()">Gérer mes passions</button>`);
+      <button type="button" class="btn primary block" data-ev-gerer-passions="1">Gérer mes passions</button>`);
+    // Action 09 : écouteur posé sur le bouton de CE rendu (aucun script dans le HTML).
+    const _gerer = document.querySelector("#modalContent button[data-ev-gerer-passions]");
+    if (_gerer) _gerer.addEventListener("click", function () { ouvrirGestionPassions(); });
     return;
   }
   if (_passionEditee && !_pubs.some(function (x) { return x.id === _passionEditee; })) {
@@ -224,14 +227,14 @@ function openCreateEvent(editId, passionSouhaitee) {
     <div class="modal-subtitle">${editId ? "Les inscrits seront prévenus de tes changements." : "Rejoins ou crée des moments réels avec ta communauté."}</div>
 
     <div style="font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:0.12em;color:var(--accent);margin:14px 0 8px;">Photo de couverture</div>
-    <div id="evCoverPreviewWrap" style="width:100%;height:140px;border-radius:14px;overflow:hidden;background:linear-gradient(135deg,#4c1d95,#7c3aed);display:flex;align-items:center;justify-content:center;margin-bottom:10px;position:relative;cursor:pointer;" onclick="document.getElementById('evCoverFile').click()">
+    <div id="evCoverPreviewWrap" style="width:100%;height:140px;border-radius:14px;overflow:hidden;background:linear-gradient(135deg,#4c1d95,#7c3aed);display:flex;align-items:center;justify-content:center;margin-bottom:10px;position:relative;cursor:pointer;">
       <img loading="lazy" decoding="async" id="evCoverPreviewImg" src="" alt="" style="display:none;width:100%;height:100%;object-fit:cover;position:absolute;inset:0;"/>
       <div id="evCoverPreviewPlaceholder" style="text-align:center;color:rgba(255,255,255,0.85);">
         <div style="font-size:12px;font-weight:700;">Appuie pour choisir une photo</div>
         <div style="font-size:10px;opacity:0.7;margin-top:2px;">JPG, PNG — recommandé 1200×400</div>
       </div>
-      <input type="file" id="evCoverFile" accept="image/*" style="display:none;" onchange="previewEventCover(this)"/>
-      <button id="evCoverRemoveBtn" onclick="event.stopPropagation();removeEventCover()" style="display:none;position:absolute;top:8px;right:8px;background:rgba(0,0,0,0.5);border:none;color:#fff;border-radius:20px;padding:4px 10px;font-size:11px;font-weight:700;cursor:pointer;">✕ Supprimer</button>
+      <input type="file" id="evCoverFile" accept="image/*" style="display:none;"/>
+      <button id="evCoverRemoveBtn" style="display:none;position:absolute;top:8px;right:8px;background:rgba(0,0,0,0.5);border:none;color:#fff;border-radius:20px;padding:4px 10px;font-size:11px;font-weight:700;cursor:pointer;">✕ Supprimer</button>
     </div>
     <input type="hidden" id="evCoverData"/>
 
@@ -265,7 +268,7 @@ function openCreateEvent(editId, passionSouhaitee) {
     ${editId ? "" : `
       <div style="display:grid;grid-template-columns:2fr 1fr;gap:10px;">
         <label class="field"><span>Se répète</span>
-          <select class="input" id="evRecurrence" onchange="_evSyncRecurrenceUi()">
+          <select class="input" id="evRecurrence">
             ${Object.keys(RECURRENCE_LABELS).map(k => `<option value="${escapeHtml(k)}">${RECURRENCE_LABELS[k]}</option>`).join("")}
           </select>
         </label>
@@ -279,7 +282,7 @@ function openCreateEvent(editId, passionSouhaitee) {
          géocodée « au mieux » — un lieu mal orthographié n'apparaissait jamais
          sur la carte, et l'événement devenait invisible en filtre distance. -->
     <label class="field"><span>Chercher le lieu ou l'adresse</span>
-      <input type="text" class="input" id="evPlaceSearch" autocomplete="off" placeholder="Tape une adresse, un bar, une salle…" oninput="_evPlaceSuggest(this.value)"/>
+      <input type="text" class="input" id="evPlaceSearch" autocomplete="off" placeholder="Tape une adresse, un bar, une salle…"/>
     </label>
     <div id="evPlaceSuggestions" class="irl-suggest" style="display:none;"></div>
     <div id="evPlacePicked" style="display:${_pointEd ? "flex" : "none"};align-items:center;gap:6px;font-size:12px;color:#16a34a;font-weight:700;margin:-4px 0 10px;"><span>Position précise enregistrée</span></div>
@@ -288,14 +291,14 @@ function openCreateEvent(editId, passionSouhaitee) {
       <input type="text" class="input" id="evVenue" placeholder="Café du Coin, Parc, Studio…" maxlength="80" value="${v("venue")}"/>
     </label>
     <label class="field"><span>Adresse</span>
-      <input type="text" class="input" id="evAddress" placeholder="12 rue de la Paix" maxlength="100" value="${v("address")}" oninput="_evLieuRetouche()"/>
+      <input type="text" class="input" id="evAddress" placeholder="12 rue de la Paix" maxlength="100" value="${v("address")}"/>
     </label>
     <div style="display:grid;grid-template-columns:1fr 2fr;gap:10px;">
       <label class="field"><span>Code postal</span>
-        <input type="text" class="input" id="evPostal" placeholder="75001" maxlength="10" value="${v("postalCode")}" oninput="_evLieuRetouche()"/>
+        <input type="text" class="input" id="evPostal" placeholder="75001" maxlength="10" value="${v("postalCode")}"/>
       </label>
       <label class="field"><span>Ville *</span>
-        <input type="text" class="input" id="evCity" placeholder="Paris" maxlength="60" value="${v("city")}" oninput="_evLieuRetouche()"/>
+        <input type="text" class="input" id="evCity" placeholder="Paris" maxlength="60" value="${v("city")}"/>
       </label>
     </div>
 
@@ -320,11 +323,11 @@ function openCreateEvent(editId, passionSouhaitee) {
 
     <div class="ev-visibilite" role="radiogroup" aria-label="Qui peut voir cette activité ?">
       <label class="ev-visibilite-choix" for="evVisPublique">
-        <input type="radio" name="evVisibilite" id="evVisPublique" value="publique"${ed && ed.visibilite === "privee" ? "" : " checked"} onchange="majChoixVisibilite()"/>
+        <input type="radio" name="evVisibilite" id="evVisPublique" value="publique"${ed && ed.visibilite === "privee" ? "" : " checked"}/>
         <span><strong>🌍 Publique</strong><small>Visible par tous dans Rencontrer.</small></span>
       </label>
       <label class="ev-visibilite-choix" for="evVisPrivee">
-        <input type="radio" name="evVisibilite" id="evVisPrivee" value="privee"${ed && ed.visibilite === "privee" ? " checked" : ""} onchange="majChoixVisibilite()"/>
+        <input type="radio" name="evVisibilite" id="evVisPrivee" value="privee"${ed && ed.visibilite === "privee" ? " checked" : ""}/>
         <span><strong>🔒 Privée</strong><small>${editId ? "Seuls les invités et les inscrits la voient." : "Seules les personnes invitées la voient."}</small></span>
       </label>
     </div>
@@ -332,8 +335,52 @@ function openCreateEvent(editId, passionSouhaitee) {
       <input type="checkbox" id="evAuFil" checked/>
       <span><strong>Publier aussi dans le fil Découvrir</strong><small>Une carte de l'activité apparaît dans le fil de tes abonnés.</small></span>
     </label>`}
-    <button class="btn primary block" style="margin-top:8px;" onclick="submitEvent(${editId ? "'" + escapeJsArg(editId) + "'" : ""})">${editId ? "Enregistrer les modifications" : "Publier"}</button>
+    <button class="btn primary block" style="margin-top:8px;" data-ev-submit="1">${editId ? "Enregistrer les modifications" : "Publier"}</button>
   `);
+
+  // Action 09 (plan de sécurité) : plus aucun gestionnaire dans le balisage.
+  // Les écouteurs sont posés sur les nœuds de CE rendu — `openModal` vient de
+  // remplacer tout le contenu, donc jamais de doublon d'une ouverture à l'autre ;
+  // ils suivent leur nœud quand UI-6A0 le déplace. Les noms globaux sont lus AU
+  // MOMENT de l'événement, comme le faisait l'attribut : une enveloppe posée sur
+  // `submitEvent` (UI-6A0) reste traversée. L'identifiant d'édition est capturé
+  // ici en donnée (chaîne), jamais relu ni évalué depuis le HTML.
+  {
+    const _racine = document.getElementById("modalContent");
+    const _q = (sel) => (_racine ? _racine.querySelector(sel) : null);
+    const _editArg = editId ? String(editId) : null;
+    const _zone = _q("#evCoverPreviewWrap");
+    if (_zone) {
+      _zone.addEventListener("click", function () { const f = document.getElementById("evCoverFile"); if (f) f.click(); });
+      // Clavier : la règle DEV-02 (app-08e) rendait cette zone tabulable PARCE
+      // QU'elle portait un `onclick`. Sans attribut, on pose ce qu'elle posait,
+      // au même moment (microtâche, après UI-6A0) et à la même condition : rien
+      // si le gabarit a déjà choisi un rôle ou un tabindex (UI-6A0 actif).
+      Promise.resolve().then(function () {
+        if (!_zone.isConnected || _zone.hasAttribute("role") || _zone.hasAttribute("tabindex")) return;
+        _zone.setAttribute("tabindex", "0");
+        _zone.setAttribute("data-tabulable", "1");
+        _zone.setAttribute("data-clavier", "1"); // elle contient le champ fichier : tabulable, pas « bouton »
+      });
+    }
+    const _fichier = _q("#evCoverFile");
+    if (_fichier) _fichier.addEventListener("change", function () { previewEventCover(this); });
+    // Retirer ne rouvre pas le sélecteur : le clic ne remonte pas à la zone.
+    const _retirer = _q("#evCoverRemoveBtn");
+    if (_retirer) _retirer.addEventListener("click", function (e) { e.stopPropagation(); removeEventCover(); });
+    const _rec = _q("#evRecurrence");
+    if (_rec) _rec.addEventListener("change", function () { _evSyncRecurrenceUi(); });
+    const _recherche = _q("#evPlaceSearch");
+    if (_recherche) _recherche.addEventListener("input", function () { _evPlaceSuggest(this.value); });
+    ["#evAddress", "#evPostal", "#evCity"].forEach(function (sel) {
+      const n = _q(sel); if (n) n.addEventListener("input", function () { _evLieuRetouche(); });
+    });
+    ["#evVisPublique", "#evVisPrivee"].forEach(function (sel) {
+      const n = _q(sel); if (n) n.addEventListener("change", function () { majChoixVisibilite(); });
+    });
+    const _publier = _q("button[data-ev-submit]");
+    if (_publier) _publier.addEventListener("click", function () { return _editArg !== null ? submitEvent(_editArg) : submitEvent(); });
+  }
 
   setTimeout(() => {
     // Couverture existante en édition
@@ -384,9 +431,14 @@ function _evPlaceSuggest(query) {
     }
     window._evSuggestCache = results;
     box.innerHTML = results.map((res, i) =>
-      `<button type="button" class="irl-suggest-item" onclick="_evPlacePick(${i})">
+      `<button type="button" class="irl-suggest-item">
         <b>${escapeHtml(res.name || res.label)}</b><span>${escapeHtml([res.postcode, res.city, res.context].filter(Boolean).join(" · ").slice(0, 70))}</span>
       </button>`).join("");
+    // Action 09 : un écouteur par suggestion de CE rendu (innerHTML a remplacé
+    // les anciennes), indice capturé en nombre, jamais lu depuis le HTML.
+    Array.prototype.forEach.call(box.querySelectorAll("button.irl-suggest-item"), function (b, i) {
+      b.addEventListener("click", function () { _evPlacePick(i); });
+    });
     box.style.display = "block";
   }, 300);
 }
