@@ -127,13 +127,13 @@ test.describe("Audit 2026-11 — promotion depuis la liste d'attente (B-02 / E-0
         await openEventWaitlist(id);
       }, { id, cible: B, instantane });
       const panneau = vue.locator("[data-file-sortie]");
-      await panneau.locator('button[onclick*="' + B + '"]').click();
+      await panneau.locator('button[data-file-promouvoir="' + B + '"]').click();
       if (instantane !== "déjà validé") {
         await expect(panneau.getByText("En attente de validation", { exact: true })).toBeVisible();
         await expect(panneau.locator('[data-reservation="' + B + '"]')).toContainText("bob_attente");
       }
-      await expect(panneau.locator('button[onclick*="' + B + '"]')).toHaveCount(0);
-      await expect(panneau.locator('button[onclick*="' + C + '"]')).toBeVisible();
+      await expect(panneau.locator('button[data-file-promouvoir="' + B + '"]')).toHaveCount(0);
+      await expect(panneau.locator('button[data-file-promouvoir="' + C + '"]')).toBeVisible();
       await expect(panneau).toHaveAttribute("aria-busy", "false");
       await expect.poll(() => vue.evaluate(id => {
         return [state.userEvents, state.seed.events].map(liste => {
