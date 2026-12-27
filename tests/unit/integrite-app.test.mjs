@@ -125,6 +125,12 @@ function copie(source, nom) {
 
 // Vérifier chaque empreinte AVANT de neutraliser sa valeur dans la comparaison
 // du brut et du minifié. Les fins de ligne suivent le parseur HTML de Chrome.
+// Action 09 de l'audit de sécurité : la politique de l'accueil se termine par
+// `; script-src-attr 'none';` juste après la dernière empreinte — aucun attribut
+// d'événement (onclick…) ne s'exécute plus. Ce banc précède le changement de
+// scripts/build.js (traité à part, après les essais de #1587) : il est ROUGE sur
+// la politique actuelle, sans ce suffixe, et vert une fois la politique modifiée.
+const SUFFIXE_ATTRIBUTS = "; script-src-attr 'none';";
 function verifierElements(html, attendus) {
   const sommes = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(([, texte]) =>
     "'sha256-" + crypto.createHash("sha256").update(texte.replace(/\r\n?/g, "\n")).digest("base64") + "'");
@@ -132,14 +138,13 @@ function verifierElements(html, attendus) {
   const csp = fs.readFileSync(path.join(RACINE, "_headers"), "utf8").match(/^ +Content-Security-Policy: (.+)$/m)[1];
   const sources = csp.match(/(?:^|; *)script-src ([^;]+);/)[1].split(/\s+/).filter(s => s !== "'unsafe-inline'");
   const base = '<meta http-equiv="Content-Security-Policy" content="script-src-elem ' + sources.join(" ");
-  const balise = base + " " + sommes.join(" ") + ';">';
-  assert.equal(html.split(balise).length, 2, "politique unique et empreintes des scripts servis");
-  const avant = html.slice(0, html.indexOf(balise));
+  const balise = base + " " + sommes.join(" ") + SUFFIXE_ATTRIBUTS + '">';
+  assert.equal(html.split(balise).length, 2, "politique unique, empreintes des scripts servis, puis exactement « ; script-src-attr 'none'; »");  const avant = html.slice(0, html.indexOf(balise));
   assert.match(avant, /<meta charset="UTF-8" ?\/?>$/);
   assert.ok(Buffer.byteLength(avant) <= 1024);
   assert.doesNotMatch(avant, /<(?:script|link|base)\b/i);
   assert.equal((html.match(/http-equiv="Content-Security-Policy"/gi) || []).length, 1);
-  return html.replace(balise, base + ' …;">');
+  return html.replace(balise, base + " …" + SUFFIXE_ATTRIBUTS + '">');
 }
 
 let brut;
