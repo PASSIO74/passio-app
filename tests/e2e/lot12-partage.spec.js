@@ -151,7 +151,7 @@ test("⑥ PAR-C12 : deux portes de partage sur la fiche d'activité, la même ic
     const ev = (state.seed.events || []).find((e) => e.date > Date.now());
     openEventDetails(ev.id);
     const p = document.getElementById("eventDetailPage");
-    const portes = [...p.querySelectorAll('[onclick*="shareEvent("]')].length + (document.getElementById("eventDetailShareBtn") ? 1 : 0);
+    const portes = [...p.querySelectorAll('[data-fiche-cmd="partager"]')].length + (document.getElementById("eventDetailShareBtn") ? 1 : 0);
     return { portes, iconeHaut: !!document.querySelector("#eventDetailShareBtn svg.share-ico") };
   });
   expect(r.portes).toBe(2);

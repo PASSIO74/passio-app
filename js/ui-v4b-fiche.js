@@ -445,21 +445,26 @@
 
   // Les `onclick` inline de la fiche sont le signalement le plus stable de ce
   // qu'un bouton FAIT — plus stable que son libellé, qui peut être retouché.
+  // Action 09 : les commandes du moteur ne sont plus des `onclick` mais un
+  // vocabulaire fermé `data-fiche-cmd` (app-07f), lu ici sous la forme `fiche:<cmd>`.
   var PAR_HANDLER = [
-    [/openEventChat/, "discussion"],
-    [/checkInEvent|openCheckinCodeEntry|openEventCheckinQr/, "surplace"],
-    [/startTripFromEvent|shareEventExperience/, "souvenir"],
+    [/openEventChat|fiche:discussion\b/, "discussion"],
+    [/checkInEvent|openCheckinCodeEntry|openEventCheckinQr|fiche:(pointer|code-accueil|qr-accueil)\b/, "surplace"],
+    [/startTripFromEvent|shareEventExperience|fiche:souvenir\b/, "souvenir"],
     [/openEventFeedback/, "avis"],
-    [/reportEvent/, "secondaire"],
-    [/downloadEventIcs|openEventInvite|openEventManage|shareEvent\(/, "pratique"],
+    [/reportEvent|fiche:signaler\b/, "secondaire"],
+    [/downloadEventIcs|openEventInvite|openEventManage|shareEvent\(|fiche:(calendrier|inviter|gerer|partager)\b/, "pratique"],
   ];
 
   function handlersDe(el) {
     var out = [];
     try {
       if (el.getAttribute && el.getAttribute("onclick")) out.push(el.getAttribute("onclick"));
+      if (el.getAttribute && el.getAttribute("data-fiche-cmd")) out.push("fiche:" + el.getAttribute("data-fiche-cmd"));
       var kids = el.querySelectorAll ? el.querySelectorAll("[onclick]") : [];
       for (var i = 0; i < kids.length; i++) out.push(kids[i].getAttribute("onclick"));
+      var cmds = el.querySelectorAll ? el.querySelectorAll("[data-fiche-cmd]") : [];
+      for (var j = 0; j < cmds.length; j++) out.push("fiche:" + cmds[j].getAttribute("data-fiche-cmd"));
     } catch (e) { fail("handlers", e); }
     return out.join(" ");
   }
@@ -892,20 +897,20 @@
   // revient dès que le pied ne le porte plus (activité terminée, retrait de la
   // participation, coupure du lot). Reconnu par son handler, pas son libellé.
   var DOUBLONS_DU_PIED = [
-    { pied: "[data-v4b-rsvp-chat]", corps: /^\s*openEventChat\(/ },
-    { pied: "[data-v4b-rsvp-gerer]", corps: /^\s*openEventManage\(/ },
-    { pied: "[data-v4b-rsvp-pointer]", corps: /^\s*checkInEvent\(/ },
+    { pied: "[data-v4b-rsvp-chat]", corps: "discussion" },
+    { pied: "[data-v4b-rsvp-gerer]", corps: "gerer" },
+    { pied: "[data-v4b-rsvp-pointer]", corps: "pointer" },
   ];
   function masquerDoublonsDuPied() {
     var content = document.getElementById("eventDetailContent");
     if (!content) return;
     var cta = document.getElementById("eventDetailCta");
-    var boutons = content.querySelectorAll("button[onclick]");
+    var boutons = content.querySelectorAll("button[data-fiche-cmd]");
     DOUBLONS_DU_PIED.forEach(function (d) {
       var auPied = !!(cta && cta.querySelector(d.pied));
       for (var i = 0; i < boutons.length; i++) {
         var b = boutons[i];
-        if (!d.corps.test(b.getAttribute("onclick") || "")) continue;
+        if (b.getAttribute("data-fiche-cmd") !== d.corps) continue;
         if (auPied) { b.style.display = "none"; b.setAttribute("data-v4b-doublon", "1"); }
         else if (b.getAttribute("data-v4b-doublon")) { b.style.display = ""; b.removeAttribute("data-v4b-doublon"); }
       }

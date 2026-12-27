@@ -206,14 +206,31 @@ test("URL normale : la hiérarchie cible, sans rien perdre de la fiche historiqu
   expect(infos).toContain("06 12 34 56 78");
 
   // ③ Rien n'a disparu : chaque fonction historique est encore joignable.
+  // La fiche déplace les commandes dans ses sections. Chaque clic doit encore
+  // appeler le bon moteur une seule fois avec l'identifiant de la fiche ouverte.
+  const commandes = [
+    ["calendrier", "downloadEventIcs"],
+    ["inviter", "openEventInvite"],
+    ["partager", "shareEvent"],
+    ["discussion", "openEventChat"],
+    ["signaler", "reportEvent"],
+  ];
+  await page.evaluate((liste) => {
+    window.__v4bCommandes = [];
+    for (const [, nom] of liste) {
+      if (typeof window[nom] !== "function") throw new Error("Commande absente : " + nom);
+      window[nom] = (...args) => window.__v4bCommandes.push([nom, ...args]);
+    }
+  }, commandes);
+  for (const [geste, nom] of commandes) {
+    const bouton = page.locator(`#eventDetailContent [data-fiche-cmd="${geste}"]`);
+    await expect(bouton).toHaveCount(1);
+    await bouton.click();
+    expect(await page.evaluate(() => window.__v4bCommandes.splice(0)), geste).toEqual([[nom, "ev_jam"]]);
+  }
+
   const restants = await page.evaluate(() => {
-    const html = document.getElementById("eventDetailContent").innerHTML;
     return {
-      calendrier: html.includes("downloadEventIcs"),
-      invitation: html.includes("openEventInvite"),
-      partage: html.includes("shareEvent("),
-      discussion: html.includes("openEventChat"),
-      signalement: html.includes("reportEvent"),
       album: !!document.getElementById("eventAlbum"),
       commentaires: !!document.getElementById("eventCommentsList"),
       composeur: !!document.getElementById("eventCommentInput"),

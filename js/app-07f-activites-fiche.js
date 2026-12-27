@@ -455,7 +455,7 @@ function openEventDetails(id, remplaceModale = false) {
       const u = userById(aid) || { name: aid === "me" ? (currentProfile()?.name || "Moi") : "Participant", avatar: "#8b5cf6", profileEmoji: "✨" };
       const firstName = (u.name || "?").split(" ")[0];
       const here = (ev.checkedIn || []).indexOf(aid) > -1;
-      return `<div class="event-detail-participant" role="button" tabindex="0" aria-label="Profil de ${escapeHtml((u && u.name) || "participant")}" style="cursor:pointer;" onclick="openUserProfile('${escapeJsArg(aid)}')">
+      return `<div class="event-detail-participant" role="button" tabindex="0" aria-label="Profil de ${escapeHtml((u && u.name) || "participant")}" style="cursor:pointer;" data-fiche-cmd="profil" data-fiche-profil="${escapeHtml(aid)}">
       <div class="avatar sm" data-presence-membre="${escapeHtml(aid)}" style="background:${avatarBg(u)};position:relative;">${avatarInner(u)}${here ? '<span class="ev-here-dot" title="Sur place">✅</span>' : ""}</div>
       <div class="event-detail-participant-name">${escapeHtml(firstName)}</div>
     </div>`;
@@ -562,17 +562,17 @@ function openEventDetails(id, remplaceModale = false) {
       : `<div class="event-detail-urgency ${urgencyClass}">${urgencyText}</div>`}
 
     <div style="display:flex;gap:8px;margin:10px 0;flex-wrap:wrap;">
-      ${over || cancelled ? "" : `<button class="btn ghost block" onclick="downloadEventIcs('${escapeJsArg(ev.id)}')" style="font-size:12px;">Ajouter au calendrier</button>`}
+      ${over || cancelled ? "" : `<button class="btn ghost block" data-fiche-cmd="calendrier" style="font-size:12px;">Ajouter au calendrier</button>`}
       <!-- LOT-12 (PAR-C12) : la porte « Partager » du milieu est retirée — deux suffisent
            (l'icône du haut, la barre d'actions du bas), et la feuille propose l'invitation. -->
-      ${over || cancelled || (activiteEstPrivee(ev) && !_canManageEvent(ev)) ? "" : `<button class="btn ghost block" onclick="openEventInvite('${escapeJsArg(ev.id)}')" style="font-size:12px;">${activiteEstPrivee(ev) ? "Invités" : "Inviter"}</button>`}
-      ${mine ? `<button class="btn ghost block" onclick="openEventManage('${escapeJsArg(ev.id)}')" style="font-size:12px;">Gérer</button>` : ""}
+      ${over || cancelled || (activiteEstPrivee(ev) && !_canManageEvent(ev)) ? "" : `<button class="btn ghost block" data-fiche-cmd="inviter" style="font-size:12px;">${activiteEstPrivee(ev) ? "Invités" : "Inviter"}</button>`}
+      ${mine ? `<button class="btn ghost block" data-fiche-cmd="gerer" style="font-size:12px;">Gérer</button>` : ""}
     </div>
     ${_eventSocialProofHtml(ev, true)}
 
     <!-- Discussion de groupe : le vrai moteur de participation (Meetup / FB Events). -->
     ${cancelled ? "" : `
-      <button class="btn ghost block" style="font-size:12px;margin-bottom:8px;" onclick="openEventChat('${escapeJsArg(ev.id)}')">
+      <button class="btn ghost block" style="font-size:12px;margin-bottom:8px;" data-fiche-cmd="discussion">
         Discussion des participants${myRsvp(ev.id) === "going" || mine ? "" : " · réservée à celles et ceux qui viennent"}
       </button>`}
 
@@ -583,15 +583,15 @@ function openEventDetails(id, remplaceModale = false) {
          la position GPS, ou le QR/code affiché à l'accueil par l'organisateur. -->
     ${_canCheckIn(ev) && !_canManageEvent(ev) && (_hasCheckedIn(ev) || ["going", "maybe"].indexOf(myRsvp(ev.id)) > -1) ? `
       <button class="btn ${_hasCheckedIn(ev) ? "ghost" : "primary"} block" style="font-size:12px;margin-bottom:8px;"
-        ${_hasCheckedIn(ev) ? "disabled" : ""} onclick="checkInEvent('${escapeJsArg(ev.id)}')">
+        ${_hasCheckedIn(ev) ? "disabled" : ""} data-fiche-cmd="pointer">
         ${_hasCheckedIn(ev) ? "Arrivée confirmée" : "Je suis sur place"}
       </button>
-      ${_hasCheckedIn(ev) ? "" : `<button class="btn ghost block" style="font-size:12px;margin-bottom:8px;" onclick="openCheckinCodeEntry('${escapeJsArg(ev.id)}')">J'ai un code d'accueil</button>`}` : ""}
+      ${_hasCheckedIn(ev) ? "" : `<button class="btn ghost block" style="font-size:12px;margin-bottom:8px;" data-fiche-cmd="code-accueil">J'ai un code d'accueil</button>`}` : ""}
 
     <!-- Côté organisateur : le QR à montrer à l'entrée. Disponible dès le jour J
          (et pas seulement pendant la fenêtre de pointage) pour préparer l'accueil. -->
     ${_canManageEvent(ev) && !over && !cancelled ? `
-      <button class="btn ghost block" style="font-size:12px;margin-bottom:8px;" data-orga-qr="${escapeHtml(ev.id)}" onclick="openEventCheckinQr('${escapeJsArg(ev.id)}')">
+      <button class="btn ghost block" style="font-size:12px;margin-bottom:8px;" data-orga-qr="${escapeHtml(ev.id)}" data-fiche-cmd="qr-accueil">
         QR d'accueil des participants
       </button>` : ""}
 
@@ -607,7 +607,7 @@ function openEventDetails(id, remplaceModale = false) {
       <div class="event-recap-cta">
         <div class="event-recap-title">Tu y étais ?</div>
         <div class="event-recap-text">Partage tes photos et ton ressenti — ça fait vivre l'activité après coup.</div>
-        <button class="btn primary block" style="margin-top:8px;font-size:12px;" onclick="shareEventExperience('${escapeJsArg(ev.id)}')">Partager mon expérience</button>
+        <button class="btn primary block" style="margin-top:8px;font-size:12px;" data-fiche-cmd="souvenir">Partager mon expérience</button>
       </div>` : ""}
 
     <div class="event-detail-info-card">${infoRows}</div>
@@ -618,7 +618,7 @@ function openEventDetails(id, remplaceModale = false) {
     ` : ""}
 
     <div class="event-detail-section-title">Organisateur·ice</div>
-    <div class="event-detail-organizer" style="cursor:pointer;" onclick="openUserProfile('${escapeJsArg(ev.organizerId || "me")}')">
+    <div class="event-detail-organizer" role="button" tabindex="0" style="cursor:pointer;" data-fiche-cmd="profil" data-fiche-profil="${escapeHtml(ev.organizerId || "me")}">
       <div class="avatar sm" style="background:${avatarBg(organizer)};">${avatarInner(organizer)}</div>
       <div style="font-size:14px;font-weight:700;">${escapeHtml(organizer.name || "?")}</div>
     </div>
@@ -648,7 +648,7 @@ function openEventDetails(id, remplaceModale = false) {
     <div class="post-actions" style="margin-top:18px;">
       <!-- LOT-12 (PAR-C12) : deux portes de partage sur la fiche — l'icône du haut et celle-ci.
            IRL-C67 proposait de n'en garder qu'une : la décision de LOT-12, déjà livrée, l'emporte. -->
-      <span class="post-action" onclick="event.stopPropagation();shareEvent('${escapeJsArg(ev.id)}')" title="Partager" aria-label="Partager">${shareIconSvg(18)}</span>
+      <span class="post-action" role="button" tabindex="0" data-fiche-cmd="partager" title="Partager" aria-label="Partager">${shareIconSvg(18)}</span>
     </div>
 
     <div class="event-detail-section-title">Commentaires</div>
@@ -656,12 +656,12 @@ function openEventDetails(id, remplaceModale = false) {
       <div style="font-size:12px;color:var(--muted);">Chargement…</div>
     </div>
     <div style="display:flex;gap:6px;align-items:center;">
-      <input type="text" class="input" id="eventCommentInput" placeholder="Écris un commentaire…" maxlength="500" style="flex:1;font-size:16px;padding:10px 12px;" onkeypress="if(event.key==='Enter')addEventComment('${escapeJsArg(ev.id)}')"/>
+      <input type="text" class="input" id="eventCommentInput" placeholder="Écris un commentaire…" maxlength="500" style="flex:1;font-size:16px;padding:10px 12px;"/>
       ${_cmtComposerToolsHtml("eventCommentInput", "addEventComment", ev.id)}
-      <button class="btn primary" onclick="addEventComment('${escapeJsArg(ev.id)}')" style="font-size:13px;padding:10px 14px;">Envoyer</button>
+      <button class="btn primary" data-fiche-cmd="commenter" style="font-size:13px;padding:10px 14px;">Envoyer</button>
     </div>
 
-    ${mine ? "" : `<button class="btn ghost block" style="margin-top:18px;font-size:12px;color:var(--muted);" onclick="reportEvent('${escapeJsArg(ev.id)}')">Signaler cette activité</button>`}
+    ${mine ? "" : `<button class="btn ghost block" style="margin-top:18px;font-size:12px;color:var(--muted);" data-fiche-cmd="signaler">Signaler cette activité</button>`}
   `;
 
   if (_memoRerendu && _memoRerendu.commentairesLus) _renderEventComments(ev.id);
@@ -669,6 +669,10 @@ function openEventDetails(id, remplaceModale = false) {
   const _album = document.getElementById("eventAlbum");
   if (_memoRerendu && _memoRerendu.album !== null && _album) _album.innerHTML = _memoRerendu.album;
   else _loadEventAlbum(ev.id);
+  // Après la reprise de l'album : ses cellules recopiées n'ont pas d'écouteur.
+  _lierCommandesFiche(document.getElementById("eventDetailContent"), ev.id);
+  const _champCommentaire = document.getElementById("eventCommentInput");
+  if (_champCommentaire) _champCommentaire.addEventListener("keypress", function (event) { if (event.key === "Enter") addEventComment(ev.id); });
   // Moyenne des notes : seulement pour un événement terminé (avant, il n'y a rien
   // à noter — autant s'épargner la requête sur le chemin chaud).
   if (over) _loadEventRatings(ev.id);
@@ -742,16 +746,54 @@ function _refreshEventDetailCta(ev, joined) {
     return;
   }
   if (_eventIsOver(ev)) {
-    cta.innerHTML = `<button class="btn primary block" onclick="shareEventExperience('${escapeJsArg(ev.id)}')">Partager mon expérience</button>`;
+    cta.innerHTML = `<button class="btn primary block" data-fiche-cmd="souvenir">Partager mon expérience</button>`;
+    _lierCommandesFiche(cta, ev.id);
     return;
   }
   const spotsLeft = ev.maxAttendees ? ev.maxAttendees - _nbInscrits(ev, "going") : null;
   const isFull = spotsLeft !== null && spotsLeft <= 0 && !joined;
   cta.innerHTML = `
-    <button class="btn ${joined ? "ghost" : "primary"} block" ${isFull ? "disabled" : ""} onclick="toggleJoinEventDetail('${escapeJsArg(ev.id)}')">
+    <button class="btn ${joined ? "ghost" : "primary"} block" ${isFull ? "disabled" : ""} data-fiche-cmd="rejoindre">
       ${joined ? "✓ Inscrit — Se désinscrire" : isFull ? "Complet" : "+ Rejoindre"}
     </button>
   `;
+  _lierCommandesFiche(cta, ev.id);
+}
+
+// Action 09 (audit de sécurité) : aucune commande de la fiche n'est écrite dans
+// le HTML. `data-fiche-cmd` ne nomme qu'une entrée de la table FERMÉE ci-dessous,
+// jamais une fonction ; l'activité vient de la fermeture du rendu, un profil ou
+// une publication d'un attribut de donnée lu en texte. Chaque rendu repeint ses
+// nœuds par `innerHTML` : on relie à chaque fois, une seule fois par nœud. Les
+// commandes non natives portent role="button" et tabindex="0" : le délégué
+// clavier commun (app-08e) les active, sans second keydown ici.
+function _lierCommandesFiche(racine, evId) {
+  if (!racine || !racine.querySelectorAll) return;
+  racine.querySelectorAll("[data-fiche-cmd]").forEach(function (el) {
+    if (el._ficheCmdLiee) return;
+    el._ficheCmdLiee = true;
+    el.addEventListener("click", function (event) { _clicCommandeFiche(event, el, evId); });
+  });
+}
+
+function _clicCommandeFiche(event, el, evId) {
+  switch (el.getAttribute("data-fiche-cmd")) {
+    case "calendrier": downloadEventIcs(evId); return;
+    case "inviter": openEventInvite(evId); return;
+    case "gerer": openEventManage(evId); return;
+    case "discussion": openEventChat(evId); return;
+    case "pointer": checkInEvent(evId); return;
+    case "code-accueil": openCheckinCodeEntry(evId); return;
+    case "qr-accueil": openEventCheckinQr(evId); return;
+    case "souvenir": shareEventExperience(evId); return;
+    case "partager": event.stopPropagation(); shareEvent(evId); return;
+    case "commenter": addEventComment(evId); return;
+    case "signaler": reportEvent(evId); return;
+    case "rejoindre": toggleJoinEventDetail(evId); return;
+    case "retirer-souvenir": retirerSouvenirStudio(); return;
+    case "profil": openUserProfile(el.getAttribute("data-fiche-profil") || "me"); return;
+    case "post": { const pid = el.getAttribute("data-fiche-post"); if (pid) openPost(pid); return; }
+  }
 }
 
 // Récap d'après-événement : ouvre le Studio pré-rempli avec le contexte de
@@ -776,7 +818,8 @@ function _peindreSouvenirStudio() {
   b.id = "studioSouvenir";
   b.className = "studio-souvenir";
   b.setAttribute("role", "status");
-  b.innerHTML = '<span class="studio-souvenir-texte"></span><button type="button" class="studio-souvenir-retirer" aria-label="Ne pas l\'ajouter à l\'album" onclick="retirerSouvenirStudio()">×</button>';
+  b.innerHTML = '<span class="studio-souvenir-texte"></span><button type="button" class="studio-souvenir-retirer" aria-label="Ne pas l\'ajouter à l\'album" data-fiche-cmd="retirer-souvenir">×</button>';
+  _lierCommandesFiche(b, id);
   b.querySelector(".studio-souvenir-texte").textContent = "Souvenir de « " + (ev.title || "l'activité") + " » — ira dans l'album de l'activité";
   if (!ancien) ta.parentNode.insertBefore(b, ta);
 }
@@ -861,13 +904,14 @@ async function _loadEventAlbum(eventId) {
     return;
   }
   box.innerHTML = items.slice(0, 12).map(p => p.image
-    ? `<div class="event-album-cell" onclick="openPost('${escapeJsArg(p.id)}')">
+    ? `<div class="event-album-cell" role="button" tabindex="0" data-fiche-cmd="post" data-fiche-post="${escapeHtml(p.id)}">
          <img loading="lazy" decoding="async" ${passioMediaProteges.attributImage(passioThumb(passioMediaProteges.route(p.image,{type:"posts",id:p.id}), 400))}="${safeUrlAttr(passioThumb(passioMediaProteges.route(p.image,{type:"posts",id:p.id}), 400))}" alt=""/>
        </div>`
-    : `<div class="event-album-cell is-text" onclick="openPost('${escapeJsArg(p.id)}')">
+    : `<div class="event-album-cell is-text" role="button" tabindex="0" data-fiche-cmd="post" data-fiche-post="${escapeHtml(p.id)}">
          <span>${escapeHtml((p.text || "").slice(0, 60))}</span>
        </div>`
   ).join("");
+  _lierCommandesFiche(box, eventId);
 }
 
 // ===== Événements récurrents =====

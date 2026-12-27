@@ -65,7 +65,7 @@ test("③ IRL-C67 : un seul tri des commentaires, deux portes de partage", async
     await new Promise((res) => setTimeout(res, 500));
     _renderEventComments("ev_l48b");
     const page = document.getElementById("eventDetailPage");
-    const partages = [...page.querySelectorAll('[onclick*="shareEvent("]')].length + (document.getElementById("eventDetailShareBtn") ? 1 : 0);
+    const partages = [...page.querySelectorAll('[data-fiche-cmd="partager"]')].length + (document.getElementById("eventDetailShareBtn") ? 1 : 0);
     const aimes = [...page.querySelectorAll("button")].filter((b) => b.textContent.trim() === "Aimés").length;
     return { partages, aimes };
   });
