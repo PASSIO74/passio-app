@@ -5,6 +5,24 @@
 // raccourci Échap du viewer plein écran. Leurs cibles n'existent plus.
 
 // ===== MENU D'OPTIONS D'UN POST (⋯) =====
+// ACTION 09 (plan de sécurité) : les feuilles d'options et de confirmation des
+// publications ne portent plus aucun `onclick`. Chaque bouton reçoit un marqueur
+// inerte `data-po` (une clé FIXE, jamais une donnée), et l'écouteur est posé
+// juste après `openModal`, sur le nœud neuf de `#modalContent`. La fermeture
+// capture les arguments ORIGINAUX au rendu : aucun texte du HTML n'est jamais
+// relu ni évalué. Un nouveau rendu remplace les nœuds : pas de doublon.
+// ⚠️ Pas de marqueur en `…id="` : `_panelDepuisHtml` (app-08a) le prendrait
+// pour le nom du panneau de télémétrie.
+function _relierOptionsPost(actions) {
+  var racine = document.getElementById("modalContent");
+  if (!racine) return;
+  Object.keys(actions).forEach(function (cle) {
+    var bouton = racine.querySelector('[data-po="' + cle + '"]');
+    var agir = actions[cle];
+    if (bouton && typeof agir === "function") bouton.addEventListener("click", function () { agir(); });
+  });
+}
+
 // Bottom-sheet façon Instagram : la suppression vit ici, plus dans l'en-tête du post.
 function openPostOptions(postId) {
   // ⚠️ « Modifier le carnet » a été retiré avec la fonctionnalité (§6) : son
@@ -18,7 +36,7 @@ function openPostOptions(postId) {
   const aRelier = (state.userPosts || []).find(p => p.id === postId && p.authorId === MY_UID && p.sortieARelier);
   const messagePourSortie = messageDisponiblePourSortie(postId);
   var _editBtn = (_p && !_p.sharedReelData && !_p.sharedFromPostId && !_p.isReel)
-    ? `<button class="post-option" onclick="closeModal();modifierTextePublication('${escapeJsArg(postId)}')">
+    ? `<button class="post-option" data-po="modifier">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>
         Modifier le texte
       </button>`
@@ -32,13 +50,18 @@ function openPostOptions(postId) {
       </button>` : ""}
       ${_editBtn}
       ${aRelier ? '<button type="button" class="post-option" id="reprendreLienSortie">Réessayer le lien avec ma sortie</button>' : ""}
-      <button class="post-option danger" onclick="closeModal();confirmDeletePost('${escapeJsArg(postId)}')">
+      <button class="post-option danger" data-po="supprimer">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7 H20"/><path d="M9 7 V4 H15 V7"/><path d="M6 7 L7 20 H17 L18 7"/><path d="M10 11 V17"/><path d="M14 11 V17"/></svg>
         Supprimer la publication
       </button>
-      <button class="post-option" onclick="closeModal()">Annuler</button>
+      <button class="post-option" data-po="annuler">Annuler</button>
     </div>
   `);
+  _relierOptionsPost({
+    modifier: function () { closeModal(); modifierTextePublication(postId); },
+    supprimer: function () { closeModal(); confirmDeletePost(postId); },
+    annuler: function () { closeModal(); },
+  });
   if (messagePourSortie?.sortieDifferee === "aProposer") {
     document.getElementById("proposerSortieMessage").onclick = () => {
       const post = messageDisponiblePourSortie(postId);
@@ -92,10 +115,14 @@ function modifierTextePublication(postId) {
     ${p.isReel ? "" : '<div class="modal-subtitle">La passion, la photo et la vidéo ne changent pas. La publication portera la mention « modifié ».</div>'}
     <textarea class="textarea" id="pubTexteEdit" aria-label="${p.isReel ? "Légende de la bobine" : "Texte de la publication"}" maxlength="${limite}" style="min-height:120px;"></textarea>
     <div style="display:flex;gap:8px;margin-top:12px;">
-      <button class="btn ghost block" onclick="closeModal()">Annuler</button>
-      <button class="btn primary block" id="pubTexteEnregistrer" onclick="enregistrerTextePublication('${escapeJsArg(postId)}')">Enregistrer</button>
+      <button class="btn ghost block" data-po="annuler">Annuler</button>
+      <button class="btn primary block" id="pubTexteEnregistrer" data-po="enregistrer">Enregistrer</button>
     </div>
   `);
+  _relierOptionsPost({
+    annuler: function () { closeModal(); },
+    enregistrer: function () { enregistrerTextePublication(postId); },
+  });
   var champ = document.getElementById("pubTexteEdit");
   if (champ) { champ.value = texte; try { champ.focus(); } catch (e) {} }
 }
@@ -191,13 +218,20 @@ function openPostOptionsAutrui(postId) {
   openModal(`
     <div class="modal-handle"></div>
     <div class="post-options-sheet">
-      <button class="post-option" onclick="closeModal();reportPost('${escapeJsArg(postId)}')">${picto("signaler")} Signaler cette publication</button>
+      <button class="post-option" data-po="signaler">${picto("signaler")} Signaler cette publication</button>
       ${bloque
-        ? `<button class="post-option" onclick="closeModal();unblockUser('${escapeJsArg(p.authorId)}','${escapeJsArg(nom)}')">${picto("debloquer")} Débloquer ${escapeHtml(nom)}</button>`
-        : `<button class="post-option danger" onclick="closeModal();demanderBlocage('${escapeJsArg(p.authorId)}','${escapeJsArg(nom)}')">${picto("bloquer")} Bloquer ${escapeHtml(nom)}</button>`}
-      <button class="post-option" onclick="closeModal()">Annuler</button>
+        ? `<button class="post-option" data-po="debloquer">${picto("debloquer")} Débloquer ${escapeHtml(nom)}</button>`
+        : `<button class="post-option danger" data-po="bloquer">${picto("bloquer")} Bloquer ${escapeHtml(nom)}</button>`}
+      <button class="post-option" data-po="annuler">Annuler</button>
     </div>
   `);
+  var auteurId = p.authorId;
+  _relierOptionsPost({
+    signaler: function () { closeModal(); reportPost(postId); },
+    debloquer: function () { closeModal(); unblockUser(auteurId, nom); },
+    bloquer: function () { closeModal(); demanderBlocage(auteurId, nom); },
+    annuler: function () { closeModal(); },
+  });
 }
 
 // ═════════════════════════════════════════════════════════════════════════
@@ -395,12 +429,16 @@ function confirmDeletePost(postId) {
       Cette action est <b>définitive</b>. La publication et ses commentaires seront supprimés.
     </div>
     ${preview ? `<div style="background:rgba(139,92,246,0.06);padding:10px 12px;border-radius:10px;margin-bottom:14px;font-size:12px;color:var(--text-dim);font-style:italic;line-height:1.5;">« ${escapeHtml(preview)} »</div>` : ""}
-    <button class="btn block" style="background:#dc2626;color:#fff;border-color:#dc2626;margin-bottom:8px;" onclick="deletePost('${escapeJsArg(postId)}')">
+    <button class="btn block" style="background:#dc2626;color:#fff;border-color:#dc2626;margin-bottom:8px;" data-po="confirmer">
       Oui, supprimer définitivement
     </button>
-    <button class="btn ghost block" onclick="closeModal()">Annuler</button>
+    <button class="btn ghost block" data-po="annuler">Annuler</button>
   `;
   openModal(html);
+  _relierOptionsPost({
+    confirmer: function () { deletePost(postId); },
+    annuler: function () { closeModal(); },
+  });
 }
 
 function deletePost(postId) {
