@@ -554,6 +554,114 @@ test.describe('medias proteges client synthetique',()=>{
     });
   }
 
+  // Action 07 (2026-12-27) — RECONTRÔLE AU RETOUR. Un droit retiré sur un AUTRE appareil
+  // refusait la lecture suivante, mais la photo déjà décodée restait affichée. Au retour au
+  // premier plan et à la reconnexion, chaque visuel Blob à l'écran est reconfirmé sur un octet.
+  test.describe('recontrole au retour',()=>{
+    const garde=id=>`/private-media/posts/garde/${id}/original`,retire=id=>`/private-media/posts/retire/${id}/original`;
+    const NO_STORE={'Cache-Control':'private, no-store'};
+    const afficher=async(page,liste)=>{
+      await page.evaluate(liste=>{for(const [id,url] of liste){const i=document.createElement('img');i.id=id;i.style.cssText='width:40px;height:40px';passioMediaProteges.poserImage(i,url);document.querySelector('#content').append(i);}},liste);
+      for(const [id] of liste)await page.waitForFunction(id=>{const i=document.getElementById(id);return i&&i.src.startsWith('blob:')&&i.complete&&i.naturalWidth===1;},id);
+      return page.evaluate(ids=>Object.fromEntries(ids.map(id=>[id,document.getElementById(id).src])),liste.map(x=>x[0]));
+    };
+    const suivre=page=>{const vus=[];page.on('request',r=>{const u=new URL(r.url());if(u.pathname.startsWith('/private-media/posts/'))vus.push({chemin:u.pathname,range:r.headers()['range']||null});});return vus;};
+    // Retrait sur un autre appareil : c'est le courtier local qui tranche, sous l'identité
+    // fictive B (qui n'a aucun droit sur cette photo), pour la seule sonde d'un octet.
+    const retirerAilleurs=async(page,chemin)=>{
+      const jetonB=await page.evaluate(id=>syntheticSession(id).data.session.access_token,srv.B);
+      await page.route('**'+chemin,route=>{const h=route.request().headers();
+        if(h.range&&h.authorization)return route.continue({headers:{...h,authorization:'Bearer '+jetonB}});return route.continue();});
+    };
+    const sources=(page,ids)=>page.evaluate(ids=>Object.fromEntries(ids.map(id=>[id,document.getElementById(id).getAttribute('src')])),ids);
+
+    test('retrait sur un autre appareil puis reprise, sans relireAutorisations : la photo refusee disparait, la permise reste',async({page})=>{
+      const avant=await afficher(page,[['garde',garde(srv.A)],['retire',retire(srv.A)]]);
+      await page.evaluate(()=>{const src=document.getElementById('retire').src,vis=document.createElement('div');vis.id='fullImgViewer';vis.innerHTML='<img id="_fiv_img"><a id="fiv_dl">Télécharger</a>';document.body.append(vis);vis.querySelector('img').src=src;vis.querySelector('a').href=src;
+        window.relectures=0;const f=passioMediaProteges.relireAutorisations;passioMediaProteges.relireAutorisations=function(){window.relectures++;return f.apply(this,arguments);};});
+      await retirerAilleurs(page,retire(srv.A));
+      const vus=suivre(page);srv.events.length=0;
+      // Témoin : sans reprise, rien ne part et la visionneuse reste.
+      await page.waitForTimeout(1200);expect(vus).toEqual([]);expect(await page.locator('#fullImgViewer').count()).toBe(1);
+      // Reprise : retour au premier plan et reconnexion, chacun en double — une seule passe.
+      await page.evaluate(()=>{for(let i=0;i<2;i++){document.dispatchEvent(new Event('visibilitychange'));window.dispatchEvent(new Event('online'));}});
+      await expect.poll(()=>page.locator('#fullImgViewer').count(),{timeout:8000}).toBe(0);
+      await expect.poll(async()=>String(await page.locator('#retire').getAttribute('src'))).not.toMatch(/^blob:/);
+      await page.waitForTimeout(1500); // une relecture immédiate de la photo refusée se verrait ici
+      expect(await page.evaluate(async({g,r})=>{const lu=async u=>{try{await fetch(u);return true;}catch(_){return false;}};const e=passioMediaProteges.etat();
+        return {garde:document.getElementById('garde').getAttribute('src')===g,gardeLu:await lu(g),retireLu:await lu(r),relectures:window.relectures,images:e.images,octets:e.imageBytes};},{g:avant.garde,r:avant.retire}))
+        .toEqual({garde:true,gardeLu:true,retireLu:false,relectures:0,images:1,octets:42});
+      // Une sonde d'un octet par entrée, aucun doublon, aucun téléchargement après le refus.
+      expect(vus.map(v=>v.chemin+' '+v.range).sort()).toEqual([garde(srv.A)+' bytes=0-0',retire(srv.A)+' bytes=0-0'].sort());
+      expect(srv.events.filter(e=>e.kind==='authorize').map(e=>e.subject).sort()).toEqual(['A','B']);
+      expect(srv.events.filter(e=>e.kind==='bytes').map(e=>e.bytes)).toEqual([1]);
+    });
+
+    test('401 ou reseau en panne ne prouvent pas un retrait ; les relances sont bornees',async({page})=>{
+      const avant=await afficher(page,[['garde',garde(srv.A)],['retire',retire(srv.A)]]);
+      let sondes=0;
+      await page.route('**'+garde(srv.A),route=>{if(route.request().headers().range){sondes++;return route.abort('internetdisconnected');}return route.continue();});
+      await page.route('**'+retire(srv.A),route=>{if(route.request().headers().range){sondes++;return route.fulfill({status:401,headers:NO_STORE,body:''});}return route.continue();});
+      srv.events.length=0;
+      await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+      await expect.poll(()=>sondes,{timeout:8000}).toBe(2);
+      await page.waitForTimeout(800);
+      expect(await sources(page,['garde','retire'])).toEqual(avant);
+      expect(await page.evaluate(()=>passioMediaProteges.etat().imageBytes)).toBe(84);
+      // Un nouveau retour dans la foulée ne relance rien : pas de boucle sur une panne.
+      await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));await page.waitForTimeout(1500);
+      expect(sondes).toBe(2);expect(await sources(page,['garde','retire'])).toEqual(avant);
+      expect(srv.events.filter(e=>e.kind==='bytes')).toEqual([]);
+    });
+
+    test('un second retour dans les dix secondes reporte le controle et un droit retabli permet une nouvelle lecture',async({page})=>{
+      const chemin=retire(srv.A);
+      const avant=await afficher(page,[['retire',chemin]]);
+      await page.clock.install();
+      let statut=206,sondes=0;
+      await page.route('**'+chemin,route=>{
+        if(!route.request().headers().range)return route.continue();
+        sondes++;
+        if(statut===206)return route.continue();
+        return route.fulfill({status:statut,headers:NO_STORE,body:''});
+      });
+      const reprise=()=>page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+      const fin=page.waitForResponse(r=>new URL(r.url()).pathname===chemin&&r.status()===206);
+      await reprise();
+      await fin;
+      expect(sondes).toBe(1);
+      expect(await sources(page,['retire'])).toEqual(avant);
+      statut=404;
+      await page.clock.fastForward(2500);
+      await page.evaluate(()=>{for(let i=0;i<4;i++)window.dispatchEvent(new Event('online'));});
+      await page.clock.fastForward(1500);
+      expect(sondes).toBe(1);
+      await page.clock.fastForward(10000);
+      await expect.poll(()=>sondes,{timeout:5000}).toBe(2);
+      await expect.poll(async()=>String(await page.locator('#retire').getAttribute('src'))).not.toMatch(/^blob:/);
+      await page.clock.fastForward(12000);
+      expect(sondes).toBe(2);
+      statut=206;
+      await reprise();
+      await page.waitForFunction(old=>{const el=document.getElementById('retire');return el.src.startsWith('blob:')&&el.src!==old&&el.naturalWidth===1;},avant.retire);
+    });
+
+    test('reponse tardive : un refus en vol pendant une nouvelle epoque ne retire pas la photo relue',async({page})=>{
+      const avant=await afficher(page,[['retire',retire(srv.A)]]);
+      let lacher,tenue=0;const porte=new Promise(r=>lacher=r);
+      await page.route('**'+retire(srv.A),async route=>{if(route.request().headers().range){tenue++;await porte;return route.fulfill({status:404,headers:NO_STORE,body:''}).catch(()=>{});}return route.continue();});
+      await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+      await expect.poll(()=>tenue,{timeout:8000}).toBe(1);
+      // Le droit est relu pendant que le refus est en vol : nouvelle époque, nouveau Blob.
+      expect(await page.evaluate(()=>passioMediaProteges.relireAutorisations(passioMediaProteges.capture()))).toBe(true);
+      await page.waitForFunction(p=>{const i=document.getElementById('retire');return i.src.startsWith('blob:')&&i.src!==p;},avant.retire);
+      const relue=await sources(page,['retire']);
+      lacher();await page.waitForTimeout(800);
+      expect(await sources(page,['retire'])).toEqual(relue);
+      expect(await page.evaluate(()=>passioMediaProteges.etat().images)).toBe(1);
+    });
+  });
+
   test('octets A deja autorises retardes, changement worker puis B : aucun rendu tardif',async({page})=>{
     srv.holdMedia();
     await page.evaluate(url=>{const img=document.createElement('img');img.id='held-image';passioMediaProteges.poserImage(img,url);document.querySelector('#content').append(img);},path(srv.A));
