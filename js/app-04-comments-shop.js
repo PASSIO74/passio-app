@@ -3297,12 +3297,59 @@ function submitCommentSheet(threadId) {
 // pour les 3 back-ends (post_comments / event_comments / cdv_live_comments).
 // `submitFn`/`submitArg` = la fonction d'envoi propre à chaque contexte.
 // ════════════════════════════════════════════════════════════════════════
+// Action 09 (sécurité) : plus de script dans le HTML. La fonction d'envoi ne
+// voyage PLUS dans le balisage : elle se déduit de CETTE table fixe, indexée par
+// l'identifiant du champ (les trois composeurs qui emploient ce bouton). Le HTML
+// ne porte que des données inertes (identifiant du champ, argument d'envoi).
+var _CMT_OUTILS_ENVOI = Object.freeze({
+  newComment: "submitComment",
+  cmtThreadInput: "submitCommentSheet",
+  eventCommentInput: "addEventComment"
+});
+
+function _cmtOutilsEnvoi(inputId) {
+  return Object.prototype.hasOwnProperty.call(_CMT_OUTILS_ENVOI, inputId) ? _CMT_OUTILS_ENVOI[inputId] : null;
+}
+
 function _cmtComposerToolsHtml(inputId, submitFn, submitArg) {
-  // ⚠️ L'échappement maison ne traitait QUE l'apostrophe : un guillemet double
-  // dans submitArg fermait l'attribut onclick lui-même. escapeJsArg couvre les deux.
-  var arg = submitArg != null ? "'" + escapeJsArg(submitArg) + "'" : "null";
+  // Un couple champ/envoi hors de la table ne reçoit pas de bouton : aucune
+  // commande libre ne peut être reliée par ce chemin.
+  if (!_cmtOutilsEnvoi(inputId) || _cmtOutilsEnvoi(inputId) !== submitFn) return "";
+  var arg = submitArg != null ? ' data-cmt-arg="' + escapeHtml(String(submitArg)) + '"' : "";
   // UN SEUL bouton 😊 (toolbar allégée) : le panneau emoji contient un onglet GIF.
-  return '<button type="button" class="cmt-tool-btn" title="Emoji & GIF" aria-label="Ajouter un emoji ou un GIF" onclick="cmtComposerEmoji(\'' + escapeJsArg(inputId) + '\',event,\'' + escapeJsArg(submitFn) + '\',' + arg + ')">😊</button>';
+  return '<button type="button" class="cmt-tool-btn" title="Emoji & GIF" aria-label="Ajouter un emoji ou un GIF" data-cmt-champ="' + escapeHtml(inputId) + '"' + arg + '>😊</button>';
+}
+
+// Écouteur unique, délégué, en CAPTURE (comme l'ancien onclick qui arrêtait la
+// propagation dès la cible : ni la modale ni la feuille ne voient ce clic).
+// Borné : seul un `button.cmt-tool-btn[data-cmt-champ]` dont le champ figure
+// dans la table ET se trouve dans le même composeur que le bouton est traité.
+function _cmtOutilsClic(ev) {
+  var t = ev.target;
+  var btn = t && t.closest ? t.closest("button.cmt-tool-btn[data-cmt-champ]") : null;
+  if (!btn) return;
+  var champ = btn.getAttribute("data-cmt-champ");
+  var envoi = _cmtOutilsEnvoi(champ);
+  if (!envoi) return;
+  var inp = document.getElementById(champ);
+  if (!inp || !btn.isConnected) return;
+  // Lien bouton ↔ champ : même rangée (fiche, feuille) ou rangée voisine (modale).
+  var hote = btn.parentElement;
+  if (hote && !hote.contains(inp)) hote = hote.parentElement;
+  if (!hote || !hote.contains(inp)) return;
+  var arg = btn.hasAttribute("data-cmt-arg") ? btn.getAttribute("data-cmt-arg") : null;
+  ev.stopPropagation();
+  ev.preventDefault();
+  cmtComposerEmoji(champ, {
+    currentTarget: btn,
+    target: btn,
+    stopPropagation: function () {},
+    preventDefault: function () {}
+  }, envoi, arg);
+}
+if (typeof document !== "undefined" && !window._cmtOutilsRelies) {
+  window._cmtOutilsRelies = true;
+  document.addEventListener("click", _cmtOutilsClic, true);
 }
 
 function _cmtInsertAtCursor(inp, text) {
