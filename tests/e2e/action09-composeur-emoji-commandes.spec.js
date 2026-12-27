@@ -107,6 +107,11 @@ test("② aucune commande libre : hors table pas de bouton, bouton forgé ou sé
     loin.innerHTML = "<div><div>" + forges.join("") + "</div></div>";
     document.body.appendChild(loin);
     loin.querySelectorAll("button").forEach((b) => b.click());
+    // La page entière contient le champ, mais la copie hors de sa rangée reste inerte.
+    const copie = document.querySelector("#a09cmt button.cmt-tool-btn").cloneNode(true);
+    document.body.appendChild(copie);
+    copie.click();
+    copie.remove();
     loin.remove();
     return window.__j.length;
   });

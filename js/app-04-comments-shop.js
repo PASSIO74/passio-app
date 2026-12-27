@@ -3336,7 +3336,8 @@ function _cmtOutilsClic(ev) {
   // Lien bouton ↔ champ : même rangée (fiche, feuille) ou rangée voisine (modale).
   var hote = btn.parentElement;
   if (hote && !hote.contains(inp)) hote = hote.parentElement;
-  if (!hote || !hote.contains(inp)) return;
+  // Un ancêtre commun à plusieurs panneaux ne constitue pas un composeur.
+  if (!hote || hote === document.body || hote === document.documentElement || inp.parentElement !== hote) return;
   var arg = btn.hasAttribute("data-cmt-arg") ? btn.getAttribute("data-cmt-arg") : null;
   ev.stopPropagation();
   ev.preventDefault();
