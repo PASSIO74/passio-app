@@ -287,7 +287,7 @@ test("⑨ la PORTE d'archivage compte comme le POINT D'ÉCRITURE — mesuré par
   expect(r.possedees).toEqual(["sport"]);
 });
 
-test("⑩ au plafond, choisir le remplissage au Studio ne fait pas pointer `#postPassion` dessus", async ({ page }) => {
+test("⑩ au plafond, publier dans la passion de remplissage ne l'ajoute pas au compte", async ({ page }) => {
   await boot(page);   // 3 possédées = plafond
   const r = await page.evaluate(() => {
     const sel = document.getElementById("postPassion");
@@ -316,11 +316,11 @@ test("⑩ au plafond, choisir le remplissage au Studio ne fait pas pointer `#pos
   });
   expect(r.absent).toBeFalsy();
   expect(r.pasDeBranche).toBeFalsy();
-  // 2026-11-14 : une passion hors profil est refusée AVANT toute acquisition —
-  // le Studio ne publie que dans les passions du profil, sans mur payant.
+  // 2026-12-27 : publier hors de son profil est permis — sans mur payant, et
+  // surtout SANS acquisition : le remplissage ne devient pas une possession.
   expect(r.paywall).toBe(0);
-  expect(r.valeur).toBe("sport");         // …et on publie toujours dans Sport
-  expect(r.option).toBe(false);           // l'option orpheline est retirée
+  expect(r.valeur).toBe("musique");
+  expect(r.option).toBe(true);
   expect(r.possedees).not.toContain("musique");
 });
 

@@ -2268,6 +2268,13 @@ function renderFeed() {
   // « Republier dans mon fil » ajoute ma carte aux sources du fil, même si
   // la passion de l'original est décochée. Les filtres d'envie restent actifs.
   let combinedPosts = allPosts.filter(p => p.sharedReel && MY_UID && p.authorId === MY_UID);
+  // Publier hors de son profil (2026-12-27) : cette passion n'a pas de bulle à
+  // cocher, donc l'auteur ne verrait pas ce qu'il vient d'envoyer. Même borne
+  // que la garantie « je viens de publier » ; ensuite, la publication vit sur
+  // le profil et chez ceux qui ont la passion.
+  const miennesFil = passionsPossedeesIds();
+  combinedPosts = combinedPosts.concat(allPosts.filter(p => p.passion && miennesFil.indexOf(p.passion) < 0
+    && Date.now() - (Number(p.createdAt) || 0) < FEED_MA_PUBLI_HEURES * 3600000 && _estMonPost(p)));
 
   // ⚠️ DEUX NOTIONS DISTINCTES, et les confondre change ce que l'écran vide
   // PROPOSE. Elles ne coïncident que dans un cas : « Suivis » coché alors qu'on

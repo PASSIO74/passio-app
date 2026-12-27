@@ -170,12 +170,11 @@
     }, rafraichirBoutonStudio);
   }
 
-  // ⚠️ ON NE PUBLIE QUE DANS SES PROPRES PASSIONS (2026-11-14, Benjamin :
-  // « l'utilisateur ne doit pouvoir partager que dans les passions enregistrées
-  // sur son profil »). Le sélecteur ne montrait que des « idées » tirées des
-  // 1 900 passions du référentiel ; il ne montre plus que
-  // `passionsPossedeesIds()` — jamais le profil de remplissage. Acquérir une
-  // passion se fait au PROFIL (« Gérer mes passions »), pas à la publication.
+  // ON PUBLIE DANS N'IMPORTE QUELLE PASSION (2026-12-27, Benjamin : « il faut
+  // pouvoir partager du contenu même si on n'a pas la passion dans son
+  // profil »). 🔁 Revirement sur le 2026-11-14, où le sélecteur était fermé sur
+  // les passions du compte. Celles du profil restent proposées D'ABORD ; en
+  // choisir une autre vaut pour CETTE publication et n'ajoute rien au profil.
   function passionsDuProfil() {
     try { return typeof passionsPossedeesIds === "function" ? passionsPossedeesIds() : []; }
     catch (e) { journal("possedees", e); return []; }
@@ -185,24 +184,14 @@
     if (!actif()) return false;
     if (!sel) return false;
     var miennes = passionsDuProfil();
-    var courante = sel.value && miennes.indexOf(sel.value) > -1 ? [sel.value] : [];
+    var courante = sel.value ? [sel.value] : [];
     selecteur().ouvrir({
       mode: "unique",
       titre: "Associer cette publication à une passion",
-      sousTitre: "Choisis parmi les passions de ton profil.",
-      parmi: miennes,
-      placeholder: "Rechercher dans tes passions…",
-      titreParmi: "Tes passions",
+      sousTitre: "Choisis une de tes passions, ou cherche n'importe quelle autre.",
+      miennes: miennes,
+      placeholder: "Rechercher une passion…",
       selection: courante,
-      vide: '<div class="psel-vide-profil"><p class="psel-vide">Tu n\'as encore aucune passion sur ton profil. '
-        + 'Ajoute-en une pour pouvoir publier dedans.</p>'
-        + '<button type="button" class="btn primary block" data-psel="gerer">Ajouter une passion à mon profil</button></div>',
-      onGerer: function () {
-        try {
-          if (typeof ouvrirGestionPassions === "function") ouvrirGestionPassions();
-          else if (typeof closeModal === "function") closeModal();
-        } catch (e) { journal("gerer", e); }
-      },
       permettreDemande: false,   // on ne dépose pas une demande depuis le Studio :
                                  // elle ne serait pas publiable, donc inutile ici.
       // ⚠️ UN BOUTON DE VALIDATION, ET C'EST NÉCESSAIRE. Sans lui, le tap sur un
@@ -211,12 +200,13 @@
       // rien à toucher. Mesuré par Benjamin sur la preview : « j'arrive à
       // choisir la passion mais je n'arrive pas à la valider ».
       valider: "Publier dans cette passion",
-      // LOT-15 (audit UX/UI du 2026-11-10, CRE-C02) : choisir une passion pour UNE
-      // publication l'ajoute aussi aux passions du compte — on le DIT avant de
-      // valider, et la zone du haut ne s'appelle plus « Tes passions ».
+      // LOT-15 (CRE-C02) : la zone du haut ne s'appelle pas « Tes passions ».
       titreChoisies: "Pour cette publication",
-      // (La note « … rejoindra aussi tes passions » est retirée le 2026-11-14 :
-      // on ne choisit plus que parmi les passions déjà à soi.)
+      // Dit avant de valider : rien n'entre dans le profil.
+      note: function (ids) {
+        return ids[0] && passionsDuProfil().indexOf(ids[0]) < 0
+          ? "Cette passion n'est pas dans ton profil : elle ne sert que pour cette publication." : "";
+      },
       // Le motif du refus s'affiche DANS LE PIED, avant même de valider, et
       // désactive le bouton. Une passion absente du référentiel SERVEUR ne peut
       // pas être écrite (clé étrangère de `posts.passion_id`) : laisser publier
@@ -231,13 +221,9 @@
       onValider: function (ids) {
         var id = ids && ids[0];
         if (!id) return;
-        // Garde au POINT D'ÉCRITURE : une passion qui n'est pas (ou plus) sur le
-        // profil ne devient jamais la destination — rien n'est ajouté au compte.
-        if (passionsDuProfil().indexOf(id) < 0) {
-          try { if (typeof toast === "function") toast("Tu ne peux publier que dans les passions de ton profil", "warning"); } catch (e) {}
-          if (typeof apresRefus === "function") apresRefus();
-          return;
-        }
+        // Garde au POINT D'ÉCRITURE : une passion que le serveur refuserait ne
+        // devient jamais la destination.
+        if (!passionPubliable(id)) { if (typeof apresRefus === "function") apresRefus(); return; }
         try {
           // Le `<select>` ne contient que les passions du compte : on ajoute
           // l'option si elle manque, sinon `sel.value = id` ne prend pas.
@@ -248,57 +234,8 @@
             opt.textContent = (p.emoji || "✨") + " " + p.label;
             sel.appendChild(opt);
           }
-          // ⚠️ ON ACQUIERT D'ABORD, ON ÉCRIT ENSUITE. L'ordre inverse écrivait
-          // `#postPassion` — la SEULE source de vérité de `publishPost` — avant
-          // de savoir si le compte a le droit d'avoir cette passion. Au plafond,
-          // l'ajout était refusé (fenêtre payante) mais le `<select>` pointait
-          // déjà la passion refusée : on publiait dans une quatrième passion
-          // qu'on ne possède pas, EN SILENCE. C'est le piège de `studioType`
-          // (lot UI-6) repris à l'identique.
-          //
-          // On ne conclut pas sur la valeur rendue : `ajouterPassionAuCompte`
-          // rend `null` aussi bien pour un REFUS que pour une RESTAURATION
-          // réussie. La seule question qui décide, c'est « la passion est-elle
-          // vivante maintenant ? ».
-          var possedeeAvant = false;
-          try { possedeeAvant = (typeof passionsPossedeesIds === "function") && passionsPossedeesIds().indexOf(id) >= 0; } catch (e) {}
-          if (typeof ajouterPassionAuCompte === "function") ajouterPassionAuCompte(id, "");
-          var possedee = false;
-          try {
-            // ⚠️ `passionsPossedeesIds()` ET NON LA LISTE BRUTE (2026-09-22).
-            // Ce `some` acceptait le profil de REMPLISSAGE (`_parDefaut`) :
-            // au plafond, `ajouterPassionAuCompte` refusait bien et ouvrait la
-            // fenêtre payante, mais `possedee` rendait quand même `true`, donc
-            // `#postPassion` pointait la passion REFUSÉE et l'on publiait
-            // dessous — EN SILENCE, pendant que le mur s'affichait. C'est très
-            // exactement la branche que le commentaire ci-dessus décrit comme
-            // fermée ; le plafond ayant cessé de compter le remplissage, elle
-            // s'était rouverte par en dessous.
-            possedee = (typeof passionsPossedeesIds === "function")
-              ? passionsPossedeesIds().indexOf(id) >= 0
-              : ((state && state.user && state.user.profiles) || [])
-                  .some(function (x) { return x && x.passion === id && !x.archived && !x._parDefaut; });
-          } catch (e) { possedee = false; }
-          if (!possedee) {
-            // Refusé : on laisse `#postPassion` sur son ancienne valeur, et on
-            // retire l'option qu'on venait d'ajouter pour ne pas laisser dans la
-            // liste une passion que le compte n'a pas.
-            try {
-              var orpheline = Array.prototype.filter.call(sel.options, function (o) { return o.value === id; })[0];
-              if (orpheline && orpheline.parentNode === sel) sel.removeChild(orpheline);
-            } catch (e) {}
-            if (typeof apresRefus === "function") apresRefus();
-            return;
-          }
           sel.value = id;
           if (typeof apres === "function") apres(id);
-          // LOT-15 (CRE-C02) : confirmé après coup, comme annoncé dans le pied.
-          if (!possedeeAvant) {
-            try {
-              var pn = moteur().parId(id);
-              if (typeof toast === "function") toast("« " + ((pn && pn.label) || id) + " » ajoutée à tes passions", "success");
-            } catch (e) {}
-          }
           // ⚠️ Le composer UI-6 affiche « Publier dans : X » dans un résumé
           // SÉPARÉ du `<select>` : `apres` (Studio) le resynchronise — sans ce
           // rappel, l'écran annoncerait l'ancienne passion (défaut d'UI-8).

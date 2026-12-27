@@ -238,7 +238,7 @@ test("Studio : retirer les trois médias, reprendre ou effacer un brouillon et o
     window.passionsUnifieesActives = () => false;
     state.user.profiles = [{ id: "local", passion: "perso_fictive" }];
     window.estPassionCanonique = () => false;
-    window.openCreateProfile = window.__noter("catalogue");
+    window.ouvrirRecherchePassionStudio = window.__noter("catalogue");
     renderStudio();
     renderStudio();
   });

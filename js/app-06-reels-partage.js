@@ -4313,6 +4313,7 @@ function clearProfilesFilter() {
 
 function switchToProfile(id) {
   state.user.currentProfileId = id;
+  definirPassionStudioHorsProfil(null);
   const p = currentProfile();
   // switchToProfile ne force plus de filtre — l'utilisateur choisit lui-même
   saveState();
@@ -5928,16 +5929,34 @@ let videoDataUrl = null;
 //
 // ⚠️ Cela ne touche AUCUNE préférence de lecture (ADR-010, décision 6) :
 // `switchToProfile` écrit `currentProfileId`, jamais `_activeFeedPassions`.
+// ── PUBLIER HORS DE SON PROFIL (2026-12-27) ─────────────────────────────────
+// La destination choisie quand ce n'est PAS une passion du compte. `renderStudio`
+// reconstruit le `<select>` depuis les passions du profil : sans cette mémoire,
+// un aller-retour d'écran ramenait la publication en cours dans une autre passion,
+// en silence. En mémoire seulement, liée au compte, et rendue après publication :
+// rien n'est ajouté au profil ni au Fil.
+let _studioHorsProfil = null;   // { id, compte }
+function passionStudioHorsProfil() {
+  const h = _studioHorsProfil;
+  return h && h.compte === _brouillonStudioCompte() && estPassionCanonique(h.id) ? h.id : null;
+}
+function definirPassionStudioHorsProfil(id) {
+  _studioHorsProfil = id && estPassionCanonique(id) ? { id: id, compte: _brouillonStudioCompte() } : null;
+}
+
 function onStudioPassionChange() {
   try {
     var sel = document.getElementById("postPassion");
     if (!sel || !sel.value) return;
     var pr = (state.user.profiles || []).find(function (p) {
-      return p && !p.archived && p.passion === sel.value;
+      return p && !p.archived && !p._parDefaut && p.passion === sel.value;
     });
+    definirPassionStudioHorsProfil(pr ? null : sel.value);
     if (pr && pr.id !== state.user.currentProfileId && typeof switchToProfile === "function") {
       switchToProfile(pr.id);
     }
+    // Le brouillon suit la destination, même choisie après la dernière frappe.
+    enregistrerBrouillonStudio();
   } catch (e) {
     if (typeof diagLog === "function") diagLog("studio_passion_change " + (e && e.message));
   }
@@ -5964,6 +5983,18 @@ function renderStudio() {
     const pn = passionById(p.passion);
     return `<option value="${escapeHtml(p.passion)}" ${p.id === state.user.currentProfileId ? "selected" : ""}>${escapeHtml(pn.emoji)} ${escapeHtml(pn.label)}</option>`;
   }).join("");
+  // Une passion hors profil déjà choisie pour cette publication reste choisie.
+  const _hors = passionStudioHorsProfil();
+  if (_hors) {
+    if (![].some.call(sel.options, o => o.value === _hors)) {
+      const _ph = passionById(_hors);
+      const _oh = document.createElement("option");
+      _oh.value = _hors;
+      _oh.textContent = _ph.emoji + " " + _ph.label;
+      sel.appendChild(_oh);
+    }
+    sel.value = _hors;
+  }
   // La ligne d'explication n'apparaît QUE si quelque chose a été écarté : sinon
   // elle inquiéterait pour rien l'immense majorité des comptes.
   //
@@ -5989,10 +6020,10 @@ function renderStudio() {
   if (_noteP) {
     if (!_pool.length && _horsCat) {
       _noteP.innerHTML = "Tes passions n'existent que chez toi : elles rangent ton fil, mais on ne peut pas encore y publier. "
-        + '<a href="#" style="color:var(--accent);font-weight:700;">Ajoute une passion du catalogue</a> pour publier.';
+        + '<a href="#" style="color:var(--accent);font-weight:700;">Choisis une passion du catalogue</a> pour publier.';
       _noteP.querySelector("a").addEventListener("click", (e) => {
         e.preventDefault();
-        openCreateProfile();
+        ouvrirRecherchePassionStudio();
       });
       _noteP.style.display = "block";
     } else if (_horsCat) {
@@ -6242,6 +6273,9 @@ $("#photoInput").addEventListener("change", async (e) => {
 // avant (« Créer → Audio ») ne restait plus en mémoire pour refuser un texte.
 function ouvrirStudioPublication() {
   if (studioType !== "bobine") studioType = photoDataUrl ? "photo" : videoDataUrl ? "video" : audioDataUrl ? "audio" : "text";
+  // Rien en cours : une destination hors profil abandonnée ne vaut plus.
+  if (!photoDataUrl && !videoDataUrl && !audioDataUrl && !String($("#postText").value || "").trim()
+    && !String($("#postAccroche")?.value || "").trim()) definirPassionStudioHorsProfil(null);
   goTo("studio");
   return true;
 }
@@ -6539,7 +6573,8 @@ async function publishPost() {
   if (passion && typeof passionsUnifieesActives === "function" && passionsUnifieesActives()) {
     const _vivante = (state.user.profiles || []).some(function (p) { return p && !p.archived && p.passion === passion; });
     const _archivee = !_vivante && (state.user.profiles || []).some(function (p) { return p && p.archived && p.passion === passion; });
-    if (_archivee) {
+    // Choisie exprès pour cette publication, elle passe comme toute passion hors profil.
+    if (_archivee && passionStudioHorsProfil() !== passion) {
       toast("Cette passion est archivée — réactive-la ou choisis-en une autre", "warning");
       try { renderStudio(); } catch (e) {}
       return;
@@ -6594,14 +6629,11 @@ async function publishPost() {
   // On refuse donc ICI, avant toute création locale, et on dit quoi faire.
   if (!estPassionCanonique(passion)) {
     _publishInProgress = false;
-    // ⚠️ Le discriminant est ce que le COMPTE possède, PAS le catalogue.
-    // `passionsPubliables()` rend les 19 passions du catalogue : elle n'est
-    // jamais vide, donc la brancher ici rendait l'impasse inatteignable et
-    // renvoyait le compte bloqué au message « choisis » — dans un select vide.
-    var _mienne = (typeof passionParDefautPourPublier === "function") ? passionParDefautPourPublier() : null;
-    toast(_mienne
+    // Depuis le 2026-12-27, « Changer » ouvre tout le catalogue : même un compte
+    // sans passion publiable a de quoi choisir, sans rien ajouter à son profil.
+    toast(passionParDefautPourPublier()
       ? "Choisis une passion pour publier."
-      : "⚠️ Ajoute une passion du catalogue pour publier — tes passions personnelles rangent ton fil, mais on ne peut pas encore y publier.");
+      : "⚠️ Choisis une passion du catalogue pour publier — tes passions personnelles rangent ton fil, mais on ne peut pas encore y publier.");
     return;
   }
 
@@ -6703,6 +6735,7 @@ async function publishPost() {
   $("#postText").value = "";
   if (_champAccroche) _champAccroche.value = "";
   if (_caseStory) _caseStory.checked = true;
+  definirPassionStudioHorsProfil(null);
   try { effacerBrouillonStudio(); } catch (e) {}
   photoDataUrl = null;
   videoDataUrl = null;
@@ -6906,7 +6939,14 @@ function reprendreBrouillonStudio() {
   const champAccroche = document.getElementById("postAccroche");
   if (champAccroche) champAccroche.value = String(d.accroche || "").slice(0, ACCROCHE_MAX);
   const sel = document.getElementById("postPassion");
-  if (sel && d.passion && [].slice.call(sel.options).some(function (o) { return o.value === d.passion; })) sel.value = d.passion;
+  if (sel && d.passion) {
+    if ([].slice.call(sel.options).some(function (o) { return o.value === d.passion; })) {
+      // Sans cet oubli, un aller-retour d'écran ramènerait la destination hors profil d'avant.
+      if (passionStudioHorsProfil() !== d.passion) definirPassionStudioHorsProfil(null);
+      sel.value = d.passion;
+    }
+    else if (estPassionCanonique(d.passion)) { definirPassionStudioHorsProfil(d.passion); renderStudio(); }
+  }
   const b = document.getElementById("studioBrouillon");
   if (b && b.parentNode) b.parentNode.removeChild(b);
   choisirCategorieStudio(d.mood);
