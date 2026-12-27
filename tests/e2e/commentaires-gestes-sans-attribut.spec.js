@@ -12,6 +12,14 @@
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
 
+test.use({ serviceWorkers: "block" });
+test.beforeEach(async ({ page }) => {
+  await page.context().route("**/*", (route) => {
+    const h = new URL(route.request().url()).hostname;
+    return ["localhost", "127.0.0.1", "[::1]"].includes(h) ? route.fallback() : route.abort();
+  });
+});
+
 const AUTEUR = "u_fictif'\"<b>";
 
 test("① discussion : tri, options, répondre, profil et réponses passent par des écouteurs liés une fois", async ({ page }) => {
@@ -117,4 +125,65 @@ test("② aperçu de carte et suite serveur : dépliage au clavier, chargement d
   await page.locator("#hoteApercu .comment-reply .avatar").focus();
   await page.keyboard.press("Enter");
   expect(await page.evaluate(() => { window.openUserProfile = window.__vraiProfil; return window.__profil; })).toEqual(["u_fictif", "seed"]);
+});
+
+test("③ mentions, mots-dièses et nouvel envoi restent actifs au clavier et après un nouveau rendu", async ({ page }) => {
+  await bootOnboarded(page);
+  const fil = "fil'\"<&";
+  const commentaire = "commentaire'\"<&";
+  const reponse = "réponse'\"<&";
+  const nom = "Nora d'Arc & \"Jo\"";
+  await page.evaluate(({ fil, commentaire, reponse, nom, auteur }) => {
+    const meta = document.createElement("meta");
+    meta.httpEquiv = "Content-Security-Policy";
+    meta.content = "script-src-attr 'none'";
+    document.head.append(meta);
+    state.seed.users = [{ id: auteur, name: nom, profileEmoji: "✨", avatar: "#555555" }];
+    window.__cmtNamesCache = null;
+    window._repliesExpanded = { [commentaire]: true };
+    const hote = document.createElement("div");
+    hote.id = "discussionFictive";
+    document.body.appendChild(hote);
+    const appels = window.__gestes = [];
+    hote.addEventListener("click", () => appels.push(["parent"]));
+    window.closeModal = () => appels.push(["fermer"]);
+    window.openUserProfile = (id, source) => appels.push(["profil", id, source]);
+    window._openHashtag = (tag, e) => { e.stopPropagation(); appels.push(["mot", tag]); return false; };
+    window._retryComment = (id, cible) => { appels.push(["réessayer", id, cible]); return false; };
+    window.__rendreDiscussion = () => {
+      _setThreadHtml(hote, _renderCommentsList([{
+        id: commentaire, authorId: auteur, authorName: nom, text: "Bonjour @" + nom + " #Été_2",
+        createdAt: Date.now(), _failed: true,
+        replies: [{ id: reponse, authorId: auteur, text: "@" + nom + " #Vélo", createdAt: Date.now(), _failed: true }],
+      }], fil));
+      _lierGestesCommentaires(hote);
+    };
+    window.__rendreDiscussion();
+  }, { fil, commentaire, reponse, nom, auteur: AUTEUR });
+
+  const hote = page.locator("#discussionFictive");
+  const appels = () => page.evaluate(() => window.__gestes.splice(0));
+  const profil = [["fermer"], ["profil", AUTEUR, "seed"]];
+  const gestes = [
+    [".comment-text .cmt-mention", profil],
+    [".comment-text .cmt-hashtag", [["mot", "Été_2"]]],
+    [".comment-meta .cmt-status.failed", [["réessayer", fil, commentaire]]],
+    [".comment-reply .cmt-mention", profil],
+    [".comment-reply .cmt-hashtag", [["mot", "Vélo"]]],
+    [".comment-reply .cmt-status.failed", [["réessayer", fil, reponse]]],
+  ];
+  for (const [selecteur, attendu] of gestes) {
+    const cible = hote.locator(selecteur);
+    await expect(cible).toHaveAttribute("role", "button");
+    await expect(cible).toHaveAttribute("tabindex", "0");
+    const annule = await cible.evaluate((el) => !el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })));
+    expect(annule).toBe(true);
+    expect(await appels()).toEqual(attendu);
+  }
+  await page.evaluate(() => window.__rendreDiscussion());
+  expect(await hote.evaluate((r) => [...r.querySelectorAll("*")].flatMap((el) => el.getAttributeNames().filter((a) => /^on/i.test(a))))).toEqual([]);
+  for (const [i, [selecteur, attendu]] of gestes.entries()) {
+    await hote.locator(selecteur).press(i % 2 ? "Enter" : "Space");
+    expect(await appels()).toEqual(attendu);
+  }
 });

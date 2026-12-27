@@ -476,7 +476,7 @@ function _mentionEn(safe, i) {
   if (!matched) { var tk = (after.match(/^[A-Za-zÀ-ÿ0-9_'’-]+/) || [""])[0]; if (tk) matched = { raw: tk, esc: tk }; }
   if (!matched) return null;
   return {
-    html: '<span class="cmt-mention" onclick="return _openMentionProfile(\'' + escapeJsArg(matched.raw) + '\', event)">@' + matched.esc + '</span>',
+    html: '<span class="cmt-mention" ' + _CMT_TABULABLE + ' data-cmt-geste="mention" data-nom="' + escapeHtml(matched.raw) + '">@' + matched.esc + '</span>',
     lus: 1 + matched.esc.length,
   };
 }
@@ -500,7 +500,7 @@ function _linkifyText(safe) {
       if (men) { out += men.html; i += men.lus; continue; }
     } else if (ch === "#" && (i === 0 || bordMot.test(avant)) && (m = dieze.exec(safe.slice(i, i + 40)))) {
       var tag = m[0].slice(1);
-      out += '<span class="cmt-hashtag" onclick="return _openHashtag(\'' + escapeJsArg(tag) + '\', event)">#' + tag + '</span>';
+      out += '<span class="cmt-hashtag" ' + _CMT_TABULABLE + ' data-cmt-geste="mot-diese" data-cmt-tag="' + escapeHtml(tag) + '">#' + tag + '</span>';
       i += m[0].length; continue;
     } else if (ch === "h" && (i === 0 || bordLien.test(avant)) && (m = adresse.exec(safe.slice(i)))) {
       var clean = m[0].replace(/[.,;!?)]+$/, ""); // ponctuation finale hors du lien
@@ -847,7 +847,9 @@ function _retryComment(threadId, nodeId) {
 // Statut d'envoi affiché dans la méta d'un commentaire/réponse.
 function _cmtStatusHtml(threadId, node) {
   if (!node) return "";
-  if (node._failed) return ' · <span class="cmt-status failed" onclick="event.stopPropagation();return _retryComment(\'' + escapeJsArg(threadId) + '\',\'' + escapeJsArg(node.id) + '\')">Non envoyé · Réessayer</span>';
+  if (node._failed) return ' · <span class="cmt-status failed" ' + _CMT_TABULABLE
+    + ' data-cmt-geste="reessayer" data-cmt-fil="' + escapeHtml(threadId) + '" data-cmt-id="' + escapeHtml(node.id)
+    + '">Non envoyé · Réessayer</span>';
   if (node._pending) return ' · <span class="cmt-status pending">Envoi…</span>';
   return "";
 }
@@ -924,6 +926,12 @@ function _gesteCommentaire(ev) {
   var id = el.getAttribute("data-cmt-id") || "";
   var r;
   switch (el.getAttribute("data-cmt-geste")) {
+    case "mention": r = _openMentionProfile(el.getAttribute("data-nom") || "", ev); break;
+    case "mot-diese": r = _openHashtag(el.getAttribute("data-cmt-tag") || "", ev); break;
+    case "reessayer":
+      ev.stopPropagation();
+      r = _retryComment(fil, id);
+      break;
     case "tri": r = _setCmtSort(fil, el.getAttribute("data-cmt-mode") === "top" ? "top" : "recent"); break;
     case "plus": _showMoreComments(fil); break;
     case "suite": _chargerCommentairesPrecedents(el.getAttribute("data-cmtsuite") || ""); break;
