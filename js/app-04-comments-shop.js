@@ -1458,8 +1458,8 @@ async function openComments(postId) {
     </div>
     ${saisie}
   `);
-  _lierGestesCommentaires(document.getElementById("commentsBox"));
   proposerDepuisDiscussion(postId);
+  _lierGestesCommentaires(document.getElementById("commentsBox"));
   // Bouton d'envoi désactivé tant que le champ est vide (état initial).
   var _nc = document.getElementById("newComment");
   _poserAmorcesCommentaire(_nc, post);
@@ -3296,9 +3296,9 @@ function openCommentSheet(threadId, title) {
     + '<button class="btn primary" onclick="submitCommentSheet(\'' + escapeJsArg(threadId) + '\')">Envoyer</button>'
     + '</div>'
   );
-  _lierGestesCommentaires(document.getElementById("cmtThreadList"));
   // Le sujet privé de cette discussion (`fil:<id>`, app-08).
   try { if (typeof _filsRtReconcilier === "function") _filsRtReconcilier(); } catch (e) {}
+  _lierGestesCommentaires(document.getElementById("cmtThreadList"));
   // Hydrate / charge les commentaires distants selon le contexte.
   if (thread.kind === "event" && typeof _loadEventComments === "function") {
     _loadEventComments(threadId); // écrit dans #cmtThreadList (cf. _renderEventComments)

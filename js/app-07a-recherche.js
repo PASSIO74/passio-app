@@ -661,7 +661,7 @@ function pexRafraichirPublications(pid) {
   hote.innerHTML = _pexPublicationsHTML(pid, label || pid, liens);
   liens.lier(hote);
   if (typeof _lierGestesCommentaires === "function") _lierGestesCommentaires(hote);
-  var compte =document.querySelector("#modalContent .pex-compte");
+  var compte = document.querySelector("#modalContent .pex-compte");
   if (compte) compte.textContent = _pexCompteTexte(pid);
   return true;
 }
