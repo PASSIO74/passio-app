@@ -1487,13 +1487,13 @@ async function openComments(postId) {
   var _willLoad = !_fresh && _peutChargerDiscussion(post);
   var _emptyStateHtml = '<div class="empty"><div class="empty-icon">💭</div><div class="empty-title">Lance la discussion</div></div>';
   const saisie = window.PassioFirstRun && PassioFirstRun.estVisiteur()
-    ? `<button type="button" class="btn primary block" onclick="PassioFirstRun.allerInscription('commenter','${escapeJsArg(postId)}')">Créer un compte pour répondre</button>`
+    ? `<button type="button" class="btn primary block" data-cmt-geste="inscription">Créer un compte pour répondre</button>`
     : `
-    <textarea class="textarea" id="newComment" aria-label="Écrire un commentaire" placeholder="Ajoute un commentaire…" maxlength="400" rows="1" style="min-height:44px;" oninput="autoResizeTextarea(this);_syncComposerSendState(this);majCompteurCommentaire(this)" onkeydown="if((event.metaKey||event.ctrlKey)&&event.key==='Enter'){event.preventDefault();submitComment('${escapeJsArg(postId)}');}"></textarea>
+    <textarea class="textarea" id="newComment" aria-label="Écrire un commentaire" placeholder="Ajoute un commentaire…" maxlength="400" rows="1" style="min-height:44px;"></textarea>
     <div class="cmt-compteur" id="newCommentCompteur" aria-live="polite" hidden></div>
     <div style="display:flex;align-items:center;gap:6px;margin-top:8px;">
       ${_cmtComposerToolsHtml("newComment", "submitComment", postId)}
-      <button class="btn primary cmt-publier" style="flex:1;" onclick="submitComment('${escapeJsArg(postId)}')">Publier</button>
+      <button class="btn primary cmt-publier" style="flex:1;" data-cmt-geste="publier">Publier</button>
     </div>`;
   openModal(`
     <div class="modal-handle"></div>
@@ -1504,6 +1504,9 @@ async function openComments(postId) {
     </div>
     ${saisie}
   `);
+  // Action 09 : gestes reliés par écouteurs fixes, posés sur les nœuds que
+  // `openModal` vient d'injecter (neufs à chaque ouverture : jamais deux fois).
+  _lierSaisieDiscussion(postId);
   proposerDepuisDiscussion(postId);
   _lierGestesCommentaires(document.getElementById("commentsBox"));
   // Bouton d'envoi désactivé tant que le champ est vide (état initial).
@@ -1558,6 +1561,34 @@ async function openComments(postId) {
       box.innerHTML = '<div class="empty"><div class="empty-icon">💭</div><div class="empty-title">Lance la discussion</div></div>';
     }
   }
+}
+
+// Action 09 (sécurité) : la saisie de la discussion n'a plus de script en
+// attribut. L'identifiant du post voyage par FERMETURE (donnée inerte), jamais
+// recopié dans le HTML. Un marqueur `_cmtLie` borne chaque nœud à un écouteur.
+function _lierSaisieDiscussion(postId) {
+  var racine = document.getElementById("modalContent");
+  if (!racine) return;
+  var lier = function (n, type, f) {
+    if (!n) return;
+    n._cmtLie = n._cmtLie || {};
+    if (n._cmtLie[type]) return;
+    n._cmtLie[type] = true;
+    n.addEventListener(type, f);
+  };
+  lier(racine.querySelector('[data-cmt-geste="inscription"]'), "click", function () {
+    PassioFirstRun.allerInscription("commenter", postId);
+  });
+  var champ = racine.querySelector("#newComment");
+  lier(champ, "input", function () {
+    autoResizeTextarea(champ);
+    _syncComposerSendState(champ);
+    majCompteurCommentaire(champ);
+  });
+  lier(champ, "keydown", function (event) {
+    if ((event.metaKey || event.ctrlKey) && event.key === "Enter") { event.preventDefault(); submitComment(postId); }
+  });
+  lier(racine.querySelector('[data-cmt-geste="publier"]'), "click", function () { submitComment(postId); });
 }
 
 // Relit la discussion d'une publication À L'ÉCRAN — la première page, ses
@@ -2657,12 +2688,21 @@ function openCommentOptions(threadId, commentId, mine, event) {
   ov.className = "cmt-sheet-ov";
   ov.onclick = function(e){ if (e.target === ov) _closeCmtSheet(); };
   ov.innerHTML = '<div class="cmt-sheet"><div class="cmt-sheet-handle"></div>' + rows
-    + '<button class="cmt-sheet-row cancel" onclick="_closeCmtSheet()">Annuler</button></div>';
+    + '<button class="cmt-sheet-row cancel">Annuler</button></div>';
+  // Action 09 : un écouteur par rangée, posé sur des nœuds neufs. L'action lue
+  // dans `data-cmt-act` n'est retenue que si elle est dans la liste fermée.
+  Array.prototype.forEach.call(ov.querySelectorAll(".cmt-sheet-row"), function (b) {
+    if (b.classList.contains("cancel")) { b.addEventListener("click", function () { _closeCmtSheet(); }); return; }
+    var kind = b.getAttribute("data-cmt-act");
+    if (_CMT_ACTIONS_FEUILLE.indexOf(kind) < 0) return;
+    b.addEventListener("click", function () { _cmtAct(kind); });
+  });
   document.body.appendChild(ov);
   return false;
 }
+var _CMT_ACTIONS_FEUILLE = ["reply", "gif", "copy", "pin", "edit", "delete", "hide", "block", "report"];
 function _cmtRow(icon, label, action, danger) {
-  return '<button class="cmt-sheet-row' + (danger ? " danger" : "") + '" onclick="_cmtAct(\'' + escapeJsArg(action) + '\')">'
+  return '<button class="cmt-sheet-row' + (danger ? " danger" : "") + '" data-cmt-act="' + escapeHtml(action) + '">'
     + '<span class="cmt-sheet-ic">' + icon + '</span>' + escapeHtml(label) + '</button>';
 }
 function _closeCmtSheet() { var o = document.getElementById("cmtSheet"); if (o) o.remove(); }
@@ -3337,11 +3377,20 @@ function openCommentSheet(threadId, title) {
     + '<div class="modal-subtitle">' + (thread.kind === "event" ? "Commente cette activité." : "Réponds à cette publication.") + '</div>'
     + '<div id="cmtThreadList" data-thread="' + escapeHtml(threadId) + '" style="max-height:52vh;overflow-y:auto;margin-bottom:12px;">' + initial + '</div>'
     + '<div style="display:flex;gap:6px;align-items:center;">'
-    + '<input type="text" class="input" id="cmtThreadInput" placeholder="Écris un commentaire…" maxlength="500" style="flex:1;" onkeypress="if(event.key===\'Enter\')submitCommentSheet(\'' + escapeJsArg(threadId) + '\')"/>'
+    + '<input type="text" class="input" id="cmtThreadInput" placeholder="Écris un commentaire…" maxlength="500" style="flex:1;"/>'
     + _cmtComposerToolsHtml("cmtThreadInput", "submitCommentSheet", threadId)
-    + '<button class="btn primary" onclick="submitCommentSheet(\'' + escapeJsArg(threadId) + '\')">Envoyer</button>'
+    + '<button class="btn primary" data-cmt-geste="envoyer-feuille">Envoyer</button>'
     + '</div>'
   );
+  // Action 09 : écouteurs fixes sur les nœuds neufs de la modale ; l'identifiant
+  // du fil voyage par fermeture, jamais par le HTML.
+  var _racineFeuille = document.getElementById("modalContent");
+  var _champFeuille = _racineFeuille && _racineFeuille.querySelector("#cmtThreadInput");
+  if (_champFeuille) _champFeuille.addEventListener("keypress", function (event) {
+    if (event.key === "Enter") submitCommentSheet(threadId);
+  });
+  var _envoiFeuille = _racineFeuille && _racineFeuille.querySelector('[data-cmt-geste="envoyer-feuille"]');
+  if (_envoiFeuille) _envoiFeuille.addEventListener("click", function () { submitCommentSheet(threadId); });
   // Le sujet privé de cette discussion (`fil:<id>`, app-08).
   try { if (typeof _filsRtReconcilier === "function") _filsRtReconcilier(); } catch (e) {}
   _lierGestesCommentaires(document.getElementById("cmtThreadList"));

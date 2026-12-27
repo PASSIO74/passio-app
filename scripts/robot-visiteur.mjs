@@ -495,10 +495,16 @@ export async function parcourir(page, { url, delais = DELAIS, journal = () => {}
   // ── ⑤ La porte du compte mène au formulaire ────────────────────────────────
   await etape("inscription", "repondre", async () => {
     const repondre = publication(cibles.repondre).locator("[data-cmtcount]").first();
-    const porte = () => attendre(() => {
-      const s = document.querySelector("#modalContent button[onclick*='allerInscription'][onclick*='commenter']");
-      return !!document.querySelector("#modalBackdrop.active") && !!s && s.getBoundingClientRect().height > 0;
-    }, delais.geste, "la discussion et la proposition de créer un compte");
+    // Même bouton avant et après le passage aux écouteurs. À chaque ouverture,
+    // vérifier le fil et le libellé visible sans dépendre du code de la page.
+    const invitation = '#modalBackdrop.active #modalContent > button.btn.primary.block[type="button"]';
+    const libelle = "Créer un compte pour répondre";
+    const porte = () => attendre(({ selecteur, nom, id }) => {
+      const boutons = [...document.querySelectorAll(selecteur)].filter((b) => b.innerText.trim() === nom);
+      const fil = document.querySelector("#modalBackdrop.active #modalContent > #commentsBox[data-thread]");
+      return !!fil && fil.getAttribute("data-thread") === id
+        && boutons.length === 1 && !boutons[0].disabled && boutons[0].getBoundingClientRect().height > 0;
+    }, delais.geste, "la discussion et la proposition de créer un compte", { selecteur: invitation, nom: libelle, id: cibles.repondre });
     await geste(repondre, porte, "« Répondre » sans compte");
     await fermerModale("fermer la discussion");
     await geste(repondre, porte, "second « Répondre » sans compte");
@@ -506,7 +512,7 @@ export async function parcourir(page, { url, delais = DELAIS, journal = () => {}
       const vu = (e) => !!e && e.getBoundingClientRect().height > 0;
       return !!document.querySelector("#onboarding.active") && vu(document.getElementById("authSubmitBtn")) && vu(document.getElementById("authPrenom"));
     }, delais.geste, "le formulaire d'inscription");
-    await geste(page.locator("#modalContent button[onclick*='allerInscription'][onclick*='commenter']").first(), formulaire, "« Créer mon compte »");
+    await geste(page.locator(invitation).and(page.getByRole("button", { name: libelle, exact: true })), formulaire, "« " + libelle + " »");
     // On ne saisit RIEN : le formulaire doit s'afficher, c'est tout. Puis on revient explorer.
     // Le fil reste actif sous la discussion que le retour d’inscription rouvre.
     // Vérifier qu’on retrouve le bon fil de réponses, puis le fermer au doigt.
