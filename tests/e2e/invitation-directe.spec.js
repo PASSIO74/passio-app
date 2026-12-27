@@ -56,7 +56,7 @@ async function banc(page, opts = {}) {
 }
 
 const bandeau = (page) => page.locator("#evInviteBandeau");
-const publierBtn = (page) => page.locator('#modalContent button[onclick^="submitEvent"]');
+const publierBtn = (page) => page.locator('#modalContent button[data-ev-submit]');
 
 async function ouvrir(page) {
   await page.evaluate(() => openCreateEvent());

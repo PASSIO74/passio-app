@@ -86,7 +86,7 @@ test.describe("Inviter la personne de la conversation à une activité", () => {
 
     await expect(page.locator("#modalContent .modal-title")).toHaveText("Inviter Nina Costa");
     await expect(page.locator("#evInviteBandeau")).toContainText("Invitation pour Nina Costa");
-    await expect(page.locator('#modalContent button[onclick^="submitEvent"]')).toHaveText("Créer et inviter Nina Costa");
+    await expect(page.locator('#modalContent button[data-ev-submit]')).toHaveText("Créer et inviter Nina Costa");
     // Le titre suggéré reste PUBLIC : il ne nomme personne.
     expect((await page.inputValue("#evTitle")).toLowerCase()).not.toContain("nina");
     expect(await messagesNina(page)).toBe(avant);
@@ -101,7 +101,7 @@ test.describe("Inviter la personne de la conversation à une activité", () => {
     await proposer(page);
     await page.locator("#evInviteBandeau .ev-invite-bandeau-x").click();
     await expect(page.locator("#evInviteBandeau")).toHaveCount(0);
-    await expect(page.locator('#modalContent button[onclick^="submitEvent"]')).not.toContainText("inviter");
+    await expect(page.locator('#modalContent button[data-ev-submit]')).not.toContainText("inviter");
     await page.locator("#evTime").fill("18:00");
     await page.evaluate(() => { document.getElementById("evCity").value = "Annecy"; });
     await page.evaluate(() => submitEvent());
