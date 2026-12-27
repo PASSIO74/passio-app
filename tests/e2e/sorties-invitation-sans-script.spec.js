@@ -90,10 +90,10 @@ test.describe("Sorties : invitation et participation sans script dans le HTML", 
     await zoe.click();
     expect(await appels(page)).toEqual([["inviter", EV, AMI, true]]);
     // État « en attente » peint par la liste : Annuler porte les mêmes données.
-    await page.evaluate((ev, ami) => {
+    await page.evaluate(([ev, ami]) => {
       window._invitesEnAttente[ev] = { [ami]: 1 };
       _renderEventInviteList();
-    }, EV, AMI);
+    }, [EV, AMI]);
     const annuler = m.locator(".event-invite-row", { hasText: "Zoé Fictive" }).locator(".event-invite-btn");
     await expect(annuler).toHaveText("Annuler");
     expect(await scriptsDans(page, "#eventInviteList")).toEqual([]);
