@@ -1584,7 +1584,9 @@
       if (e.status === 403 && /second facteur/i.test(e.message)) {
         // Exigé par la fonction (PILOTAGE_EXIGER_AAL2) : on demande le code, ou l'on montre où l'ajouter.
         // Jamais l'écran de refus, qui fermerait aussi les Réglages où s'inscrit le facteur.
-        if (await facteurTotpVerifie()) { demanderSecondFacteur("Le pilotage demande ton second facteur."); return; }
+        // Une relecture attendue (ex. événement online) viderait le code en cours de saisie :
+        // la validation relance déjà demarrer() et le commercial.
+        if (await facteurTotpVerifie()) { aRelire = false; aRelireFrais = false; demanderSecondFacteur("Le pilotage demande ton second facteur."); return; }
         erreur("Le pilotage exige un second facteur : ajoute-le dans Réglages, rubrique « Second facteur ».");
         return;
       }
