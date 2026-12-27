@@ -391,7 +391,7 @@ test.describe("Activité privée, sur invitation", () => {
     await activitePrivee(page, false);
     await page.evaluate(() => openEventDetails("ev_ap_g"));
     await expect(page.locator(".ev-badge-privee")).toBeVisible();
-    await expect(page.locator('#eventDetailPage button[onclick^="openEventInvite"]')).toHaveCount(0);
+    await expect(page.locator('#eventDetailPage button[data-fiche-cmd="inviter"]')).toHaveCount(0);
     const carte = await page.evaluate(() => carteActiviteMessage(lienPartageDe("event", "ev_ap_g"), { id: "c", userId: "u_autre" }, false));
     expect(carte).toContain("Invitation privée");
     await page.evaluate(() => { document.getElementById("eventDetailPage").style.display = "none"; goTo("irl"); renderIRL(); });

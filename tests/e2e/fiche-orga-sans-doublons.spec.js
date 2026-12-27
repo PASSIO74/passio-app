@@ -22,12 +22,12 @@ function visibles(page) {
   return page.evaluate(() => {
     const vis = (sel) => Array.from(document.querySelectorAll(sel)).filter((b) => b.offsetParent !== null).length;
     return {
-      corpsChat: vis('#eventDetailContent button[onclick^="openEventChat("]'),
-      corpsGerer: vis('#eventDetailContent button[onclick^="openEventManage("]'),
+      corpsChat: vis('#eventDetailContent button[data-fiche-cmd="discussion"]'),
+      corpsGerer: vis('#eventDetailContent button[data-fiche-cmd="gerer"]'),
       piedChat: vis("#eventDetailCta [data-v4b-rsvp-chat]"),
       piedGerer: vis("#eventDetailCta [data-v4b-rsvp-gerer]"),
-      calendrier: vis('#eventDetailContent button[onclick^="downloadEventIcs("]'),
-      inviter: vis('#eventDetailContent button[onclick^="openEventInvite("]'),
+      calendrier: vis('#eventDetailContent button[data-fiche-cmd="calendrier"]'),
+      inviter: vis('#eventDetailContent button[data-fiche-cmd="inviter"]'),
     };
   });
 }
