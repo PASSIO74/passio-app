@@ -355,14 +355,21 @@ function replyToComment(postId, commentId, authorName, event) {
   wrap.className = "comment-reply-input";
   wrap.style.cssText = "margin-top:10px;display:flex;gap:6px;align-items:center;padding:8px;background:var(--bg-soft);border-radius:10px;border:1.5px solid var(--accent);animation:fadeIn 0.3s ease;";
   wrap.innerHTML =
-    '<button type="button" class="cmt-tool-btn" title="Emoji & GIF" aria-label="Ajouter un emoji ou un GIF" style="background:none;border:none;font-size:18px;cursor:pointer;padding:2px 4px;line-height:1;" '
-      + 'onclick="cmtComposerEmoji(\'' + escapeJsArg(inputId) + '\',event,\'_submitReply\',\'' + escapeJsArg(arg) + '\')">😊</button>'
+    '<button type="button" class="cmt-tool-btn" title="Emoji & GIF" aria-label="Ajouter un emoji ou un GIF" style="background:none;border:none;font-size:18px;cursor:pointer;padding:2px 4px;line-height:1;">😊</button>'
     + '<input id="' + escapeHtml(inputId) + '" type="text" class="reply-field" aria-label="Répondre à ' + escapeHtml(authorName) + '" placeholder="Répondre à ' + escapeHtml(authorName) + '…" '
-      + 'style="flex:1;min-width:0;padding:8px 12px;border:1px solid var(--border);border-radius:12px;font-size:16px;box-sizing:border-box;background:var(--bg-card);color:var(--text);" '
-      + 'onkeypress="if(event.key===\'Enter\'){event.preventDefault();_submitReply(\'' + escapeJsArg(arg) + '\');}" />'
-    + '<button type="button" title="Envoyer" aria-label="Envoyer la réponse" '
-      + 'style="width:44px;height:44px;border-radius:10px;background:var(--accent);color:#fff;border:none;cursor:pointer;font-weight:bold;flex-shrink:0;" '
-      + 'onclick="_submitReply(\'' + escapeJsArg(arg) + '\')">✓</button>';
+      + 'style="flex:1;min-width:0;padding:8px 12px;border:1px solid var(--border);border-radius:12px;font-size:16px;box-sizing:border-box;background:var(--bg-card);color:var(--text);" />'
+    + '<button type="button" class="reply-send" title="Envoyer" aria-label="Envoyer la réponse" '
+      + 'style="width:44px;height:44px;border-radius:10px;background:var(--accent);color:#fff;border:none;cursor:pointer;font-weight:bold;flex-shrink:0;">✓</button>';
+  // Action 09 : écouteurs fixes sur les trois nœuds neufs du composeur ; `arg`
+  // et `inputId` voyagent par fermeture (données inertes), jamais par le HTML.
+  var _outils = wrap.querySelector(".cmt-tool-btn");
+  var _champRep = wrap.querySelector(".reply-field");
+  var _envoiRep = wrap.querySelector(".reply-send");
+  if (_outils) _outils.addEventListener("click", function (ev) { cmtComposerEmoji(inputId, ev, "_submitReply", arg); });
+  if (_champRep) _champRep.addEventListener("keypress", function (ev) {
+    if (ev.key === "Enter") { ev.preventDefault(); _submitReply(arg); }
+  });
+  if (_envoiRep) _envoiRep.addEventListener("click", function () { _submitReply(arg); });
 
   // Ancre le champ au commentaire RÉELLEMENT cliqué : le même commentaire peut
   // être rendu deux fois (aperçu du fil SOUS la modale + fil de discussion) et
