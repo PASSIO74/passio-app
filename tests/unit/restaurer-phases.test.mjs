@@ -98,7 +98,8 @@ function monde(opts = {}) {
       if (etat.refusUpload.has(cle)) return texte("Payload too large", 413);
       const buf = Buffer.from(init.body);
       const plafond = etat.buckets.get(cle.split("/")[0])?.file_size_limit;
-      if (plafond != null && buf.length > plafond) return texte("Payload too large", 413); etat.objets.set(cle, { buf, mime: new Headers(init.headers).get("Content-Type"), taille: buf.length, etag: md5(buf), owner: null, owner_id: null }); return json({ Key: cle });
+      if (plafond != null && buf.length > plafond) return texte("Payload too large", 413);
+      etat.objets.set(cle, { buf, mime: new Headers(init.headers).get("Content-Type"), taille: buf.length, etag: md5(buf), owner: null, owner_id: null }); return json({ Key: cle });
     }
     // ── API de gestion : routée par le SQL ──
     if (u.startsWith("https://api.supabase.com/v1/projects/" + REF)) {
@@ -128,7 +129,8 @@ function monde(opts = {}) {
           if (etat.refusLimite && !suspension) return texte("permission denied", 500);
           const b = etat.buckets.get(cond[2]);
           const correspond = !!b && (cond[3] === "is null" ? (b.file_size_limit ?? null) === null : b.file_size_limit === Number(cond[4]));
-          const sansEffet = etat.remiseSansEffet && !suspension;
+          const sansEffet = !suspension && (etat.remiseSansEffet || etat.remiseRetardee);
+          if (!suspension) etat.remiseRetardee = false;
           if (correspond && !sansEffet) b.file_size_limit = suspension ? null : Number(cond[1]);
           if (suspension && etat.perteSuspension) throw new TypeError("fetch failed");
           return json(cond[5] && correspond ? [{ id: b.id }] : []);
@@ -302,6 +304,7 @@ test("CLI --verifier --hash-medias : le GET borné tranche un eTag absent ou mul
     assert.equal(r.status, ok ? 0 : 1, mode + " " + r.stderr);
     const rapport = JSON.parse(fs.readFileSync(preuve, "utf8"));
     assert.equal(rapport.prouvee, ok, mode);
+    assert.equal(rapport.limites_stockage, "hors_perimetre");
     assert.equal(rapport.medias.ok, ok, mode);
     assert.equal(rapport.medias_proteges.ok, ok, mode);
     assert.equal(fs.readFileSync(compteur, "utf8").length, gets, mode);
@@ -634,13 +637,6 @@ const SUSPENSION_CONTENT = "update storage.buckets set file_size_limit = null wh
 const REMISE_CONTENT = "update storage.buckets set file_size_limit = 2 where id = $r$content$r$ and file_size_limit is null";
 const LECTURE_LIMITES = /^select id, file_size_limit from storage\.buckets/;
 const envoisObjets = (m) => m.journal.filter((l) => l.startsWith("POST /storage/v1/object/"));
-/** La phase doit échouer : rejet explicite ou `false`, jamais un succès. */
-async function phaseEnEchec(promesse, message) {
-  let r;
-  try { r = await promesse; } catch (e) { if (e instanceof assert.AssertionError) throw e; return; }
-  assert.equal(r, false, message);
-}
-
 test("Action 05 ① une réponse perdue après la suspension : aucun seau sans sa limite, phase en échec, rien n'est envoyé", async (t) => {
   const a = archive();
   t.after(() => fs.rmSync(a.dossier, { recursive: true, force: true }));
@@ -650,12 +646,14 @@ test("Action 05 ① une réponse perdue après la suspension : aucun seau sans s
   const ctx = contexte(a);
   await avec(m, async () => {
     assert.equal(integriteArchive(ctx).ok, true);
-    await phaseEnEchec(medias(ctx), "la phase ne peut pas réussir quand la suspension n'a pas répondu");
+    assert.equal(await medias(ctx), false, "la phase ne peut pas réussir quand la suspension n'a pas répondu");
   });
   assert.deepEqual(envoisObjets(m), [], "aucun envoi sans réponse de la suspension");
   assert.equal(m.objets.size, 0);
   assert.deepEqual(Object.fromEntries([...m.buckets.values()].map((b) => [b.id, b.file_size_limit])), { content: 2, attachments: 25165824 }, "aucun seau ne reste sans sa limite");
-  if (ctx.bilan?.phases?.medias) assert.equal(ctx.bilan.phases.medias.ok, false);
+  assert.equal(ctx.bilan.phases.medias.ok, false);
+  assert.ok(m.sql.includes(SUSPENSION_CONTENT));
+  assert.ok(m.sql.includes(REMISE_CONTENT));
 });
 
 test("Action 05 ② une remise qui répond 200 sans modifier de ligne est décelée par relecture : limitesNonRestaurees, verdict défavorable", async (t) => {
@@ -666,15 +664,33 @@ test("Action 05 ② une remise qui répond 200 sans modifier de ligne est décel
   const ctx = contexte(a);
   await avec(m, async () => {
     integriteArchive(ctx);
-    await phaseEnEchec(medias(ctx), "une limite non remise ne laisse pas la phase réussir");
+    assert.equal(await medias(ctx), false, "une limite non remise ne laisse pas la phase réussir");
     assert.equal(m.buckets.get("content").file_size_limit, null, "le faux n'a rien remis : la relecture doit le voir");
     assert.deepEqual(ctx.bilan?.limitesNonRestaurees, ["content"]);
+    assert.equal(ctx.bilan.phases["propriétaires Storage"].ok, false);
+    assert.equal(m.sql.filter(q => q === REMISE_CONTENT).length, 2);
     const iRemise = m.sql.lastIndexOf(REMISE_CONTENT);
     assert.ok(iRemise !== -1, "remise conditionnelle attendue : " + JSON.stringify(m.sql));
     assert.ok(m.sql.slice(iRemise + 1).some((q) => LECTURE_LIMITES.test(q)), "relecture des plafonds après la remise : " + JSON.stringify(m.sql));
     const { ok, preuve } = await sansComptes(() => verdictAvecPreuve(ctx));
     assert.equal(ok, false);
     assert.ok(preuve.bloquants.some((b) => /limites Storage non restaurées : content/.test(b)), JSON.stringify(preuve.bloquants));
+  });
+});
+
+test("Action 05 une remise sans effet une seule fois est rattrapée et contrôlée avant la suite", async (t) => {
+  const a = archive();
+  t.after(() => fs.rmSync(a.dossier, { recursive: true, force: true }));
+  const m = monde(), ctx = contexte(a);
+  m.buckets.get("content").file_size_limit = 2;
+  m.remiseRetardee = true;
+  await avec(m, async () => {
+    integriteArchive(ctx);
+    assert.equal(await medias(ctx), true);
+    assert.equal(m.buckets.get("content").file_size_limit, 2);
+    assert.equal(m.sql.filter(q => q === REMISE_CONTENT).length, 2);
+    assert.ok(m.sql.slice(m.sql.lastIndexOf(REMISE_CONTENT) + 1).some(q => LECTURE_LIMITES.test(q)));
+    assert.deepEqual(ctx.bilan.limitesNonRestaurees, []);
   });
 });
 
@@ -721,7 +737,7 @@ test("Action 05 ⑤ après un envoi refusé, la limite suspendue est rétablie",
   const ctx = contexte(a);
   await avec(m, async () => {
     integriteArchive(ctx);
-    await phaseEnEchec(medias(ctx), "un envoi refusé ne laisse pas la phase réussir");
+    assert.equal(await medias(ctx), false, "un envoi refusé ne laisse pas la phase réussir");
   });
   assert.equal(m.envois.length, 1, "l'envoi a bien été tenté");
   assert.equal(m.buckets.get("content").file_size_limit, 2, "la limite est rétablie");

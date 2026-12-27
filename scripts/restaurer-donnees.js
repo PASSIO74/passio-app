@@ -679,6 +679,53 @@ function fichiersSous(d, base = d) {
     ? fichiersSous(path.join(d, e.name), base) : [path.relative(base, path.join(d, e.name)).split(path.sep).join("/")]);
 }
 
+// Une ancienne vidéo peut dépasser le plafond actuel du seau. Seul cet
+// envoi vérifié peut utiliser le plafond du projet. Les autres seaux, les
+// formats autorisés et la visibilité restent inchangés.
+const lireLimites = ctx => sql(ctx, "select id, file_size_limit from storage.buckets");
+function limiteDuSeau(lignes, id) {
+  const correspondances = lignes.filter(b => b.id === id);
+  if (correspondances.length !== 1) throw new Error("reprise_limite_seau_indeterminee");
+  const valeur = correspondances[0].file_size_limit;
+  if (valeur === null) return null;
+  if (!(typeof valeur === "number" || (typeof valeur === "string" && /^\d+$/.test(valeur)))
+      || !Number.isSafeInteger(Number(valeur)) || Number(valeur) < 0) {
+    throw new Error("reprise_limite_seau_invalide");
+  }
+  return Number(valeur);
+}
+
+async function envoyerAvecLimite(ctx, id, taille, limite, envoyer) {
+  if (limite === null || taille <= limite) return envoyer();
+  const cible = " where id = " + litteral(id);
+  // Même si la réponse se perd après validation en base, le finally doit
+  // tenter la remise. Ne jamais écraser une autre valeur non nulle.
+  let remiseNecessaire = true;
+  try {
+    const touches = await sql(ctx, "update storage.buckets set file_size_limit = null" + cible
+      + " and file_size_limit = " + limite + " returning id");
+    if (Array.isArray(touches) && touches.length === 0) remiseNecessaire = false;
+    if (touches.length !== 1 || touches[0].id !== id) throw new Error("reprise_limite_seau_modifiee");
+    return await envoyer();
+  } finally {
+    let confirme = false;
+    try {
+      // Une remise sans effet peut être ponctuelle. Un seul nouvel essai
+      // si la relecture retrouve encore NULL. Ne pas écraser un changement.
+      for (let essai = 0; essai < 2; essai++) {
+        if (remiseNecessaire) await sql(ctx, "update storage.buckets set file_size_limit = " + limite + cible + " and file_size_limit is null");
+        const valeur = limiteDuSeau(await lireLimites(ctx), id);
+        confirme = valeur === limite;
+        if (valeur !== null || !remiseNecessaire) break;
+      }
+    } catch { /* réponse perdue ou relecture impossible : aucun succès présumé */ }
+    if (!confirme) {
+      bilan(ctx).limitesNonRestaurees.push(id);
+      throw new Error("reprise_limite_seau_non_retablie");
+    }
+  }
+}
+
 async function medias(ctx) {
   const proteges = planMediasProteges(ctx);
   const base = path.join(ctx.archive, "_storage");
@@ -729,26 +776,7 @@ async function medias(ctx) {
     }
   }
   let envoyes = 0, refus = [];
-  // ⚠️ LA LIMITE DE TAILLE D'UN SEAU N'EST PAS CELLE DE SON CONTENU (mesuré
-  // le 2026-09-14) : `content` plafonne à 26 Mo en production et porte une
-  // vidéo de 30,9 Mo, déposée avant que la limite ne baisse. Un dépôt à la
-  // limite du seau refuse donc un objet que la production a. Le temps de la
-  // restauration, les seaux prennent la limite du PROJET (null), puis on
-  // remet celle du schéma — l'archive ne doit rien desserrer derrière elle.
-  const limites = await sql(ctx, "select id, file_size_limit from storage.buckets");
-  await sql(ctx, "update storage.buckets set file_size_limit = null");
-  // ⚠️ ASTRA-18 (contre-revue Astra, 2026-09-15) : le rétablissement était
-  // APRÈS la boucle, hors de tout `finally` — une exception d'upload laissait
-  // tous les seaux sans limite. Il est garanti ici, borné aux seaux lus, et un
-  // rétablissement refusé est un ÉCHEC nommé (la restauration ne rend pas OK).
-  const retablir = async () => {
-    const ratés = [];
-    for (const b of limites) {
-      try { await sql(ctx, `update storage.buckets set file_size_limit = ${b.file_size_limit === null ? "null" : Number(b.file_size_limit)} where id = ${litteral(b.id)}`); }
-      catch (e) { ratés.push(`limite du seau ${b.id} non rétablie : ${(e && e.message) || e}`); bilan(ctx).limitesNonRestaurees.push(b.id); }
-    }
-    return ratés;
-  };
+  const limites = await lireLimites(ctx);
   // ⚠️ ASTRA-59 : LE FILET DE LA PHASE. L'index (ASTRA-55) dit ce que l'archive
   // DOIT contenir ; un fichier du disque qui n'y est pas, ou qui n'a pas la
   // taille et l'empreinte annoncées, N'EST PAS DÉPOSÉ — avec `x-upsert`, il
@@ -757,7 +785,6 @@ async function medias(ctx) {
   if (idxMedias.erreur) {
     refus.push(`index des médias : ${idxMedias.erreur} — aucun fichier n'est déposé (on ne remplace pas la cible par un contenu non vérifiable)`);
   }
-  try {
   for (const seau of dossiers) {
     if (idxMedias.erreur) break;
     if (!existants.has(seau)) {
@@ -777,10 +804,21 @@ async function medias(ctx) {
       }
       const mime = typeObjet(seau + "/" + rel, attendu);
       if (!mime) { refus.push("reprise_medias_proteges_mime_inconnu"); continue; }
-      const r = await fetch(`${ctx.url}/storage/v1/object/${seau}/${rel.split("/").map(encodeURIComponent).join("/")}`, {
-        method: "POST", headers: entetes(ctx.cle, { "Content-Type": mime, "x-upsert": "true" }), body: buf,
-      });
-      if (r.ok) envoyes++; else refus.push(`${seau}/${rel} : HTTP ${r.status} ${(await r.text()).slice(0, 120)}`);
+      try {
+        const limite = existants.has(seau) ? limiteDuSeau(limites, seau) : null;
+        const r = await envoyerAvecLimite(ctx, seau, buf.length, limite, () =>
+          fetch(`${ctx.url}/storage/v1/object/${seau}/${rel.split("/").map(encodeURIComponent).join("/")}`, {
+            method: "POST", headers: entetes(ctx.cle, { "Content-Type": mime, "x-upsert": "true" }), body: buf,
+          }));
+        if (r.ok) envoyes++; else refus.push(`${seau}/${rel} : HTTP ${r.status} ${(await r.text()).slice(0, 120)}`);
+      } catch {
+        refus.push(`${seau} : envoi interrompu ou plafond non confirmé`);
+        const b = bilan(ctx);
+        for (const x of refus) b.refus.push("médias : " + x);
+        b.phases.medias = { ok: false, motif: "envoi interrompu ou plafond non confirmé" };
+        b.phases["propriétaires Storage"] = { ok: false, motif: "phase interrompue avant remise des propriétaires" };
+        return false;
+      }
     }
   }
   // ⚠️ ASTRA-26 — RENDRE LE PROPRIÉTAIRE, SINON LA REPRISE REND DES ORPHELINS.
@@ -845,9 +883,6 @@ async function medias(ctx) {
       ? { ok: false, motif: echouesProp + " objet(s) sans propriétaire rendu" }
       : { ok: true };
     if (inconnus) bilan(ctx).notes.push(`${inconnus} objet(s) sans propriétaire dans l'archive : déposés par service_role ou avant le suivi — NULL rendu, aucun n'est inventé`);
-  }
-  } finally {
-    for (const x of await retablir()) refus.push(x);
   }
   console.log(`④ médias : ${envoyes} fichier(s) déposé(s), ${refus.length} refus.`);
   for (const x of refus.slice(0, 20)) console.log("   ✗ " + x);
@@ -1107,9 +1142,15 @@ async function verdict(ctx) {
     limitesNonRestaurees: (ctx.bilan && ctx.bilan.limitesNonRestaurees) || [],
   });
   preuve.ecarts = ecarts; preuve.non_verifies = nonVerifies; preuve.bloquants = g.bloquants; preuve.prouvee = g.prouvee;
+  // Un contrôle séparé ne dispose pas des valeurs d'avant la reprise.
+  preuve.limites_stockage = (ctx.bilan?.limitesNonRestaurees?.length)
+    ? "non_retablies_ou_inconnues"
+    : ctx.bilan?.phases?.medias?.ok ? "aucun_ecart_pendant_la_phase" : "hors_perimetre";
   const fichierPreuve = arg("--preuve");
   if (fichierPreuve) { fs.writeFileSync(fichierPreuve, JSON.stringify(preuve, null, 2) + "\n"); console.log(`   preuve écrite : ${fichierPreuve}`); }
-  if (g.prouvee) console.log(`\n✅ restauration prouvée sur ${ctx.ref} (${ctx.nom}) : ` +
+  if (g.prouvee && preuve.limites_stockage === "hors_perimetre") {
+    console.log("✅ Contenu contrôlé conforme. Les plafonds de stockage antérieurs ne sont pas vérifiés.");
+  } else if (g.prouvee) console.log(`\n✅ restauration prouvée sur ${ctx.ref} (${ctx.nom}) : ` +
     (proteges ? `lignes, comptes et médias vérifiés ; ${proteges.preuve.identites_physiques_differentes} identifiant(s) physique(s) Storage rapproché(s).`
       : "lignes, comptes et médias de l'archive retrouvés à l'identique sur la cible."));
   else { console.log(`\n❌ la restauration n'est PAS prouvée :`); for (const b of g.bloquants) console.log("   · " + b); }
