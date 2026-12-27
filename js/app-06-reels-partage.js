@@ -3415,8 +3415,9 @@ function openPassionsAide() {
           + "passion active en consomme un — réactiver est gratuit.</p>")
     + "</div>"
     + '<button type="button" class="btn primary block" data-tel="passions_aide_compris"'
-    + ' onclick="closeModal()">J\'ai compris</button>'
+    + '>J\'ai compris</button>'
   );
+  _lierGestePassion(document.getElementById("modalContent"), '[data-tel="passions_aide_compris"]', function () { closeModal(); });
   _passionsPageTel("passions_aide_ouverte", { actives: nbPassionsVivantes() });
 }
 
@@ -3478,10 +3479,23 @@ function confirmArchivePassion(profileId) {
     + "</div></div>"
     + _coutHTML
     + '<div style="display:flex;gap:8px;">'
-    + '<button class="btn ghost" onclick="closeModal()" style="flex:1;">Annuler</button>'
-    + '<button class="btn primary" data-v8-archiver="' + escapeHtml(String(profileId)) + '" onclick="archiverPassion(\'' + escapeJsArg(String(profileId)) + '\')" style="flex:1;">Archiver</button>'
+    + '<button class="btn ghost" data-passion-archive-annuler="1" style="flex:1;">Annuler</button>'
+    + '<button class="btn primary" data-v8-archiver="' + escapeHtml(String(profileId)) + '" style="flex:1;">Archiver</button>'
     + "</div>"
   );
+  // (#1552) Reliés par fermeture sur l'identifiant du rendu : rien n'est relu
+  // dans le HTML. La modale est réécrite à chaque ouverture, donc des nœuds neufs.
+  var _racine = document.getElementById("modalContent");
+  _lierGestePassion(_racine, "[data-passion-archive-annuler]", function () { closeModal(); });
+  _lierGestePassion(_racine, "[data-v8-archiver]", function () { archiverPassion(String(profileId)); });
+}
+
+// (#1552) Relie UN nœud de `racine` à une action, par fermeture. Jamais de
+// script dans le HTML : l'action et ses arguments viennent des données du rendu.
+function _lierGestePassion(racine, selecteur, action) {
+  var n = racine && racine.querySelector(selecteur);
+  if (n) n.addEventListener("click", function () { action(); });
+  return n;
 }
 
 // Retire une passion de TOUS les filtres du profil. Appelée aux points
@@ -3744,8 +3758,7 @@ function renderPassionArchiveBox() {
   // ouverture. La garantie est passée dans l'aide (« ? » de l'en-tête), où on
   // va la chercher une fois, et la liste ne porte plus que ce qui change.
   box.innerHTML = '<button type="button" class="passions-arch-head" id="passionArchiveToggle"'
-    + ' aria-expanded="' + (ouvert ? "true" : "false") + '" aria-controls="passionArchiveList"'
-    + ' onclick="togglePassionArchive()">'
+    + ' aria-expanded="' + (ouvert ? "true" : "false") + '" aria-controls="passionArchiveList">'
     + '<span class="passions-arch-titre">Passions archivées (' + archivees.length + ")</span>"
     + '<span class="passions-arch-chevron' + (ouvert ? " est-ouvert" : "") + '" aria-hidden="true">'
     + '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>'
@@ -3758,6 +3771,17 @@ function renderPassionArchiveBox() {
         ? '<p class="passions-arch-motif" data-passion-reactivation="bloquee">'
           + escapeHtml(PASSION_REACTIVATION_MOTIF) + "</p>"
         : "");
+  // (#1552) Le conteneur est réécrit à chaque rendu : nœuds neufs, un seul
+  // écouteur chacun. Chaque « Réactiver » est relié à SA passion par fermeture
+  // sur `archivees` (même ordre que les lignes), jamais par relecture du HTML.
+  _lierGestePassion(box, "#passionArchiveToggle", function () { togglePassionArchive(); });
+  var _boutonsRestaurer = box.querySelectorAll("#passionArchiveList [data-v8-restaurer]");
+  archivees.forEach(function (pr, i) {
+    var b = _boutonsRestaurer[i];
+    if (!b) return;
+    var _id = String(pr.id);
+    b.addEventListener("click", function () { restaurerPassion(_id); });
+  });
   box.hidden = false;
 }
 
@@ -3823,7 +3847,7 @@ function _lignesArchiveesHTML(archivees) {
                   + ' aria-label="Réactiver ' + escapeHtml(et.label)
                   + ' — indisponible pour le moment, appuie pour savoir pourquoi"'
                 : ' data-v8-reactivation="ouverte"')
-      + ' onclick="restaurerPassion(\'' + escapeJsArg(String(pr.id)) + '\')">'
+      + '>'
       + "Réactiver</button>"
       + "</div>";
   }).join("");
@@ -4138,8 +4162,8 @@ function renderProfilesScreen() {
       return `<div class="profile-card ${isSelected?"selected":""} ${_pCover?"has-cover":""}" style="${coverStyle}${isSelected ? "border:2px solid var(--accent);" : ""}touch-action:manipulation;" data-profile-card="${escapeHtml(String(p.id))}" tabindex="0" data-tabulable="1" data-clavier="1">
         <div class="avatar lg" style="${avatarStyle}position:relative;">${avatarContent}
           ${badgePhotoPassionVisible(p.passion) ? `<div class="passion-photo-badge" role="button" tabindex="0" aria-label="Changer la photo de cette passion">📷</div>` : ""}
-          <input type="file" id="passionPhoto_${p.id}" accept="image/*" style="display:none;"/>
-          <input type="file" id="passionCover_${p.id}" accept="image/*" style="display:none;"/>
+          <input type="file" id="passionPhoto_${escapeHtml(String(p.id))}" accept="image/*" style="display:none;"/>
+          <input type="file" id="passionCover_${escapeHtml(String(p.id))}" accept="image/*" style="display:none;"/>
         </div>
         <div class="profile-card-body" style="flex:1;">
           <div class="profile-card-name">
@@ -4325,7 +4349,7 @@ function openEditPassionProfile(profileId) {
       <div style="display:flex;gap:10px;align-items:center;">
         <div style="position:relative;overflow:hidden;width:56px;height:56px;border-radius:50%;flex-shrink:0;background:${_cssColor(p.color || "#8b5cf6")};display:flex;align-items:center;justify-content:center;font-size:24px;">${escapeHtml(p.emoji || "")}${photoPassionCalque(photo)}</div>
         ${_photoModifiable
-          ? `<button class="btn ghost" onclick="_editPassionPhotoFromModal('${escapeJsArg(p.id)}')">Changer</button>`
+          ? `<button class="btn ghost" data-passion-edit="photo">Changer</button>`
           : `<span class="passion-photo-commune" style="font-size:12px;color:var(--muted);">La même pour tous les passionnés</span>`}
       </div>
     </div>
@@ -4334,9 +4358,9 @@ function openEditPassionProfile(profileId) {
       <span>Photo de fond</span>
       <div style="display:flex;gap:10px;align-items:center;">
         <div style="flex:1;height:60px;border-radius:12px;border:1px solid var(--border);${cover && _cssUrl(passioThumb(cover, 880)) ? "background:url('" + _cssUrl(passioThumb(cover, 880)) + "') center/cover;" : "background:var(--bg-deep);"}"></div>
-        <button class="btn ghost" style="white-space:nowrap;" onclick="_editPassionCoverFromModal('${escapeJsArg(p.id)}')">Changer</button>
+        <button class="btn ghost" style="white-space:nowrap;" data-passion-edit="fond">Changer</button>
       </div>
-      ${cover ? `<button class="btn ghost" style="margin-top:6px;font-size:12px;padding:8px;color:var(--muted);" onclick="removePassionCover('${escapeJsArg(p.id)}')">Retirer la photo de fond</button>` : ""}
+      ${cover ? `<button class="btn ghost" style="margin-top:6px;font-size:12px;padding:8px;color:var(--muted);" data-passion-edit="retirer-fond">Retirer la photo de fond</button>` : ""}
     </div>
 
     <label class="field">
@@ -4345,14 +4369,28 @@ function openEditPassionProfile(profileId) {
     </label>
 
     <div style="display:flex;gap:8px;margin-top:12px;">
-      <button class="btn ghost" onclick="closeModal()">Annuler</button>
-      <button class="btn primary" style="flex:1;" onclick="savePassionProfile('${escapeJsArg(p.id)}')">Sauvegarder</button>
+      <button class="btn ghost" data-passion-edit="annuler">Annuler</button>
+      <button class="btn primary" style="flex:1;" data-passion-edit="sauver">Sauvegarder</button>
     </div>
 
     <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border);">
-      ${_v8 ? `<button class="btn ghost" data-v8-archiver-lien="1" onclick="closeModal();setTimeout(function(){confirmArchivePassion('${escapeJsArg(p.id)}');},200);" style="width:100%;font-size:13px;padding:12px;">Archiver cette passion</button>`
-            : `<button class="btn ghost" onclick="closeModal();setTimeout(function(){confirmDeleteProfile('${escapeJsArg(p.id)}','${escapeJsArg(passion.label)}');},200);" style="width:100%;font-size:13px;padding:12px;color:#ef4444;">Supprimer ce profil</button>`}
+      ${_v8 ? `<button class="btn ghost" data-v8-archiver-lien="1" style="width:100%;font-size:13px;padding:12px;">Archiver cette passion</button>`
+            : `<button class="btn ghost" data-passion-edit="supprimer" style="width:100%;font-size:13px;padding:12px;color:#ef4444;">Supprimer ce profil</button>`}
     </div>`);
+
+  // (#1552) Gestes reliés par fermeture sur `p.id` et `passion.label` du rendu,
+  // jamais relus dans le HTML. La modale est réécrite à chaque ouverture (et à
+  // chaque réouverture après une photo) : des nœuds neufs, un écouteur chacun.
+  const _racine = document.getElementById("modalContent");
+  const _pid = p.id;
+  const _label = passion.label;
+  if (_photoModifiable) _lierGestePassion(_racine, '[data-passion-edit="photo"]', function () { _editPassionPhotoFromModal(_pid); });
+  _lierGestePassion(_racine, '[data-passion-edit="fond"]', function () { _editPassionCoverFromModal(_pid); });
+  if (cover) _lierGestePassion(_racine, '[data-passion-edit="retirer-fond"]', function () { removePassionCover(_pid); });
+  _lierGestePassion(_racine, '[data-passion-edit="annuler"]', function () { closeModal(); });
+  _lierGestePassion(_racine, '[data-passion-edit="sauver"]', function () { savePassionProfile(_pid); });
+  if (_v8) _lierGestePassion(_racine, "[data-v8-archiver-lien]", function () { closeModal(); setTimeout(function () { confirmArchivePassion(_pid); }, 200); });
+  else _lierGestePassion(_racine, '[data-passion-edit="supprimer"]', function () { closeModal(); setTimeout(function () { confirmDeleteProfile(_pid, _label); }, 200); });
 
   const ta = document.getElementById("editPassionBio");
   const cnt = document.getElementById("passionBioCount");
@@ -4440,10 +4478,14 @@ function confirmDeleteProfile(profileId, passionLabel) {
       <div style="font-size:13px;color:var(--muted);margin-top:6px;">Le profil <b>' + escapeHtml(passionLabel) + '</b> et tous ses posts seront supprimés.</div>\
     </div>\
     <div style="display:flex;gap:8px;">\
-      <button class="btn ghost" onclick="closeModal()" style="flex:1;">Annuler</button>\
-      <button class="btn primary" onclick="deleteProfile(\'' + escapeJsArg(profileId) + '\')" style="flex:1;background:#ef4444;">Supprimer</button>\
+      <button class="btn ghost" data-passion-suppr-annuler="1" style="flex:1;">Annuler</button>\
+      <button class="btn primary" data-passion-suppr-confirmer="1" style="flex:1;background:#ef4444;">Supprimer</button>\
     </div>\
   ');
+  // (#1552) Fermeture sur l'identifiant reçu, jamais relu dans le HTML.
+  var _racine = document.getElementById("modalContent");
+  _lierGestePassion(_racine, "[data-passion-suppr-annuler]", function () { closeModal(); });
+  _lierGestePassion(_racine, "[data-passion-suppr-confirmer]", function () { deleteProfile(profileId); });
 }
 
 function deleteProfile(profileId) {
