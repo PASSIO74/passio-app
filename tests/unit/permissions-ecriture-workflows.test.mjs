@@ -52,11 +52,17 @@ const ECRITURES_AUTORISEES = {
   "veille-production.yml": { veiller: { issues: "ouvrir ou mettre à jour les issues de la veille de production" } },
 };
 
+// https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#permissions
 const PORTEES = new Set([
-  "actions", "artifact-metadata", "attestations", "checks", "contents", "deployments", "discussions", "id-token",
-  "issues", "models", "packages", "pages", "pull-requests", "repository-projects", "security-events", "statuses",
+  "actions", "artifact-metadata", "attestations", "checks", "code-quality", "contents", "copilot-requests",
+  "deployments", "discussions", "id-token", "issues", "packages", "pages", "pull-requests", "security-events",
+  "statuses", "vulnerability-alerts",
 ]);
-const VALEURS = new Set(["read", "write", "none"]);
+function valeurConnue(portee, valeur) {
+  if (valeur === "none") return true;
+  if (valeur === "read") return portee !== "id-token" && portee !== "copilot-requests";
+  return valeur === "write" && portee !== "vulnerability-alerts";
+}
 
 const aCle = (o, k) => o !== null && typeof o === "object" && Object.prototype.hasOwnProperty.call(o, k);
 const estCarte = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -65,6 +71,8 @@ const estCarte = (v) => v !== null && typeof v === "object" && !Array.isArray(v)
 function defautsPermissions(fichier, doc, autorises = ECRITURES_AUTORISEES) {
   const jobs = aCle(doc, "jobs") ? doc.jobs : null;
   if (!estCarte(jobs) || Object.keys(jobs).length === 0) return [`${fichier} : aucune tâche lisible`];
+  // Une forme globale resterait la valeur par défaut de toute tâche ajoutée ensuite.
+  if (aCle(doc, "permissions") && !estCarte(doc.permissions)) return [`${fichier} : permissions globales non détaillées`];
   const defauts = [];
   for (const id of Object.keys(jobs)) {
     const ou = `${fichier} › ${id}`;
@@ -76,7 +84,7 @@ function defautsPermissions(fichier, doc, autorises = ECRITURES_AUTORISEES) {
     for (const portee of Object.keys(carte)) {
       const valeur = carte[portee];
       if (!PORTEES.has(portee)) defauts.push(`${ou} : portée inconnue « ${portee.slice(0, 30)} »`);
-      else if (!VALEURS.has(valeur)) defauts.push(`${ou} : valeur inconnue pour ${portee}`);
+      else if (!valeurConnue(portee, valeur)) defauts.push(`${ou} : valeur inconnue pour ${portee}`);
       else if (valeur === "write" && !aCle(inscrit, portee)) defauts.push(`${ou} : écriture non inscrite ${portee}`);
     }
   }
@@ -97,7 +105,7 @@ test("chaque inscription porte une finalité et une portée connue", () => {
   for (const [f, jobs] of Object.entries(ECRITURES_AUTORISEES))
     for (const [id, portees] of Object.entries(jobs))
       for (const [p, finalite] of Object.entries(portees)) {
-        assert.ok(PORTEES.has(p), `${f} › ${id} : ${p}`);
+        assert.ok(PORTEES.has(p) && valeurConnue(p, "write"), `${f} › ${id} : ${p}`);
         assert.ok(typeof finalite === "string" && finalite.trim().length > 0, `${f} › ${id} › ${p} sans finalité`);
       }
 });
@@ -115,7 +123,7 @@ test("un ajout explicite d'écriture sur une tâche inscrite est refusé", () =>
 test("une dérogation locale vide annule les droits du fichier, sans union", () => {
   assert.deepEqual(lire("n.yml", wf("on: push", "permissions:", "  contents: write", "jobs:", "  x:", "    permissions: {}")), []);
   // La carte de la tâche remplace celle du workflow : l'écriture du fichier ne s'ajoute pas à la lecture locale.
-  assert.deepEqual(lire("n.yml", wf("on: push", "permissions: write-all", "jobs:", "  x:", "    permissions:", "      contents: read")), []);
+  assert.deepEqual(lire("n.yml", wf("on: push", "permissions:", "  issues: write", "jobs:", "  x:", "    permissions:", "      contents: read")), []);
 });
 
 test("les droits implicites sont refusés, y compris dans un nouveau workflow", () => {
@@ -125,11 +133,22 @@ test("les droits implicites sont refusés, y compris dans un nouveau workflow", 
 
 test("les permissions globales, valeurs et portées inconnues sont refusées", () => {
   for (const g of ["write-all", "read-all"]) {
+    assert.equal(lire("n.yml", wf("on: push", `permissions: ${g}`, "jobs:", "  x:", "    permissions: {}")).length, 1, g);
     assert.equal(lire("n.yml", wf("on: push", `permissions: ${g}`, "jobs:", "  x:", "    runs-on: x")).length, 1, g);
     assert.equal(lire("n.yml", wf("on: push", "jobs:", "  x:", `    permissions: ${g}`)).length, 1, g);
   }
   assert.deepEqual(lire("n.yml", wf("on: push", "jobs:", "  x:", "    permissions:", "      issues: admin")), ["n.yml › x : valeur inconnue pour issues"]);
   assert.deepEqual(lire("n.yml", wf("on: push", "jobs:", "  x:", "    permissions:", "      inconnue: read")), ["n.yml › x : portée inconnue « inconnue »"]);
+});
+
+test("la lecture des alertes et de la qualité reste possible, les niveaux non pris en charge sont refusés", () => {
+  const verifier = ligne => lire("n.yml", wf("on: push", "permissions:", "  " + ligne, "jobs:", "  x:", "    runs-on: x"));
+  for (const ligne of ["code-quality: read", "vulnerability-alerts: read", "copilot-requests: none", "id-token: none"]) {
+    assert.deepEqual(verifier(ligne), [], ligne);
+  }
+  for (const ligne of ["id-token: read", "copilot-requests: read", "vulnerability-alerts: write"]) {
+    assert.deepEqual(verifier(ligne), [`n.yml › x : valeur inconnue pour ${ligne.split(":")[0]}`]);
+  }
 });
 
 test("une réduction d'un droit inscrit reste possible", () => {
