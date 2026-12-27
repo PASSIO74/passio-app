@@ -2885,13 +2885,89 @@ var passioMediaProteges = (function () {
   // Quatre confirmations de front, pas davantage : une grille de profil en demandait vingt d'un coup.
   // L'échéance d'une photo (5 s depuis sa peinture, posée dans `telecharger`) court file comprise.
   var cpEnVol = 0, cpFile = [], cpPannesReseau = 0;
+  // La lecture d'UN octet du compte courant : celle de la confirmation et celle du recontrôle au retour.
+  function lireUnOctet(path, auth, signal) {
+    return fetch(path, { method: "POST", headers: Object.assign({ "X-Passio-Media-Read": "1", Range: "bytes=0-0" }, auth.mode === "user" ? { Authorization: "Bearer " + auth.token } : {}), credentials: "omit", cache: "no-store", redirect: "error", signal: signal });
+  }
+  // ─── RECONTRÔLE AU RETOUR (Action 07, 2026-12-27) ───
+  // Un droit retiré depuis un AUTRE appareil (désabonnement, blocage, passage en privé)
+  // refusait bien la lecture suivante, mais la photo déjà décodée restait affichée tant
+  // que rien ne la relisait. Au retour au premier plan (`visibilitychange`) et à la
+  // reconnexion (`online`), chaque photo ou affiche Blob À L'ÉCRAN (visionneuse comprise)
+  // est reconfirmée par la lecture d'un octet de `cpConfirmer`, session courante, `no-store`.
+  // Seul un 403/404 du courtier retire CETTE entrée (Blob révoqué, copies effacées, cache
+  // de l'appareil oublié) ; un 401, une panne ou un silence ne prouvent rien. Bornes : une
+  // passe à la fois, 10 s au moins entre deux, 24 entrées, 2 de front, 5 s par lecture,
+  // 20 s par passe, aucune relance. Le chemin refusé ne repart pas aussitôt par le
+  // chargement ordinaire (`rcRefuse`) : une nouvelle époque (`relireAutorisations`,
+  // changement de compte) le rend à nouveau lisible. Aucune vidéo, aucun envoi touché.
+  var RC_MAX = 24, RC_DE_FRONT = 2, RC_DELAI = 5000, RC_DUREE = 20000, RC_ESPACE = 10000, RC_ATTENTE = 800;
+  var rcPasse = false, rcDernier = -Infinity, rcRefus = { epoch: -1, chemins: new Set() };
+  function rcRefuse(path) { return rcRefus.epoch === epoch && rcRefus.chemins.has(path); }
+  function effacerCopies(url) {
+    try {
+      document.querySelectorAll("img, a, video, source").forEach(function (el) {
+        ["src", "href", "poster"].forEach(function (a) {
+          if (el.getAttribute(a) !== url) return;
+          var visionneuse = el.closest("#fullImgViewer"); if (visionneuse) visionneuse.remove(); else el.removeAttribute(a);
+        });
+      });
+    } catch (_) {}
+  }
+  function rcRetirer(path, entry) {
+    if (rcRefus.epoch !== epoch) rcRefus = { epoch: epoch, chemins: new Set() };
+    if (rcRefus.chemins.size >= 64) rcRefus.chemins.delete(rcRefus.chemins.values().next().value);
+    rcRefus.chemins.add(path); // avant l'effacement : le remontage qu'il déclenche ne relit pas
+    images.delete(path); imageOctets -= entry.bytes;
+    cpSans.add(path); if (cpVoulu() && cpAdmissible(path)) cpOublier(path);
+    effacerCopies(entry.url); URL.revokeObjectURL(entry.url);
+  }
+  function rcSonder(path, auth) {
+    var abort = new AbortController(), timer = setTimeout(function () { abort.abort(); }, RC_DELAI);
+    controles.add(abort);
+    return lireUnOctet(path, auth, abort.signal)
+      .then(function (r) { if (r.body) r.body.cancel().catch(function () {}); return r.status; }, function () { return 0; })
+      .finally(function () { clearTimeout(timer); controles.delete(abort); });
+  }
+  async function rcPasser() {
+    var capture = epoch, auteur = compte(), debut = Date.now(), copies = new Set(), lot = [];
+    function actuel() { return capture === epoch && auteur === compte() && Date.now() - debut <= RC_DUREE; }
+    document.querySelectorAll("#fullImgViewer img").forEach(function (el) { var s = el.getAttribute("src"); if (s) copies.add(s); });
+    images.forEach(function (entry, path) {
+      // Une provisoire est déjà sous la confirmation de `cpConfirmer` ; une confirmée ne l'est plus.
+      if (lot.length >= RC_MAX || entry.provisoire) return;
+      // L'état de l'observateur évite une mesure de mise en page par image au réveil.
+      if (copies.has(entry.url) || entry.cibles.some(function (c) { var el = c.element;
+        return el.isConnected && el.getAttribute(c.attribut) === entry.url && (observateurImages ? el._pmpDansVue === true : visible(el)); })) lot.push([path, entry]);
+    });
+    if (!lot.length) return;
+    var auth = await session();
+    if (!actuel()) return;
+    async function bras() {
+      for (;;) {
+        var t = lot.shift(); if (!t || !actuel()) return;
+        // Entrée remplacée ou retirée pendant l'attente : rien ne part pour elle.
+        if (images.get(t[0]) !== t[1]) continue;
+        var statut = await rcSonder(t[0], auth);
+        if ((statut === 403 || statut === 404) && capture === epoch && auteur === compte() && images.get(t[0]) === t[1]) rcRetirer(t[0], t[1]);
+      }
+    }
+    var tous = []; for (var i = 0; i < RC_DE_FRONT; i++) tous.push(bras());
+    await Promise.all(tous); auth = null;
+  }
+  function rcDemander() {
+    if (rcPasse || document.hidden || navigator.onLine === false || !images.size) return;
+    var maintenant = Date.now(); if (maintenant - rcDernier < RC_ESPACE) return;
+    rcPasse = true; rcDernier = maintenant;
+    setTimeout(function () { rcPasser().catch(function () {}).finally(function () { rcPasse = false; }); }, RC_ATTENTE);
+  }
   function cpConfirmer(path, entry, capture, auth) {
     if (capture !== epoch || entry.regle) return; // autre compte, déconnexion, échéance passée : rien ne part
     if (cpEnVol >= 4) { cpFile.push([path, entry, capture, auth]); return; }
     cpEnVol++;
     var abort = new AbortController(), timer = setTimeout(function () { abort.abort(); }, 5000);
     controles.add(abort);
-    fetch(path, { method: "POST", headers: Object.assign({ "X-Passio-Media-Read": "1", Range: "bytes=0-0" }, auth.mode === "user" ? { Authorization: "Bearer " + auth.token } : {}), credentials: "omit", cache: "no-store", redirect: "error", signal: abort.signal })
+    lireUnOctet(path, auth, abort.signal)
       .then(function (r) {
         var bon = r.status === 206 && /no-store/i.test(r.headers.get("Cache-Control") || "") && /^image\/(jpeg|png|webp|gif)$/.test((r.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase());
         // Les octets gardés doivent être ceux de l'objet servi : même taille totale.
@@ -3111,7 +3187,7 @@ var passioMediaProteges = (function () {
   function pret(element) { return element && element.getAttribute("data-pmp-epoch") === String(epoch) && /^blob:/.test(element.getAttribute("src") || ""); }
   function chargerVisuel(el,attribut){
     var src=el._pmpReferences&&el._pmpReferences[attribut],capture=epoch;
-    if(!src)return;
+    if(!src||rcRefuse(src))return; // refusé au recontrôle : pas de relecture immédiate
     // Au retour sur l'onglet, ne mesurer que les visuels encore à charger.
     if(el.getAttribute("data-pmp-epoch")===String(epoch)&&/^blob:/.test(el.getAttribute(attribut)||""))return;
     var cle=String(epoch)+":"+src;
@@ -3231,6 +3307,9 @@ var passioMediaProteges = (function () {
     if(typeof IntersectionObserver==="function")observateurImages=new IntersectionObserver(function(entries){entries.forEach(function(entry){entry.target._pmpDansVue=entry.isIntersecting;if(entry.isIntersecting){if(entry.target.tagName==="IMG")chargerVisuel(entry.target,"src");chargerVisuel(entry.target,"poster");}});},(function(){var m=margeAvance()+"px 0px";return {rootMargin:m,scrollMargin:m};})());
     if(observateurImages)window.addEventListener("scroll",function(){if(tickAvance===null)tickAvance=setTimeout(avancer,150);},{passive:true,capture:true});
     document.addEventListener("visibilitychange",function(){if(!document.hidden)document.querySelectorAll("[data-pmp-epoch]").forEach(function(el){if(el.tagName==="IMG")chargerVisuel(el,"src");chargerVisuel(el,"poster");});});
+    // Recontrôle des visuels déjà affichés (Action 07) : retour au premier plan et reconnexion.
+    document.addEventListener("visibilitychange",function(){if(!document.hidden)rcDemander();});
+    window.addEventListener("online",rcDemander);
     if(!observateurImages){var raf=null;window.addEventListener("scroll",function(){if(raf!==null)return;raf=requestAnimationFrame(function(){raf=null;monter(document);});},{passive:true,capture:true});}
     window.addEventListener("passio:medias-proteges",function(event){if(event.detail&&event.detail.actif===false){invalider(compte());cpVider();}});
     // Cache des photos publiques coupé : rien ne reste sur l'appareil.
