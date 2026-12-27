@@ -689,8 +689,9 @@ function lienActiviteDuTexte(texte) {
 
 // HTML de la carte, ou "" (le message reste un texte). `c` est la conversation,
 // `isMe` dit qui a envoyé le message. Tout ce qui s'affiche vient de NOS
-// activités ou passe par escapeHtml ; l'identifiant, validé ci-dessus, entre
-// dans les onclick par escapeJsArg.
+// activités ou passe par escapeHtml ; l'identifiant, validé ci-dessus, n'entre
+// que dans `data-ev` (DONNÉE) : les gestes portent une action FIXE
+// (`data-mca-geste`), relue par `_clicCarteActivite`, sans script dans le HTML.
 function carteActiviteMessage(texte, c, isMe) {
   if (!_inviteConvActive()) return "";
   var l = lienActiviteDuTexte(texte);
@@ -734,26 +735,59 @@ function carteActiviteMessage(texte, c, isMe) {
     else if (ouverte) statut = "En attente de réponse";
   }
   if (ev && c && isMe && ouverte && _isMyEvent(ev)) {
-    actions += '<button type="button" class="mca-btn mca-inviter" onclick="event.stopPropagation();inviterAutresActivite(\'' + escapeJsArg(id) + '\')">Inviter d\'autres</button>';
+    actions += '<button type="button" class="mca-btn mca-inviter" data-mca-geste="inviter">Inviter d\'autres</button>';
   } else if (ev && !isMe) {
     var r = myRsvp(id);
     if (r === "going") statut = "✓ Tu participes";
     else if (r === "waitlist") statut = "Tu es sur liste d'attente";
     else if (r === "maybe") statut = "🤔 Tu hésites";
     if (ouverte && r !== "going" && r !== "waitlist") {
-      actions += '<button type="button" class="mca-btn mca-oui" onclick="event.stopPropagation();repondreCarteActivite(\'' + escapeJsArg(id) + '\',\'going\')">Je viens</button>';
-      if (r !== "maybe") actions += '<button type="button" class="mca-btn" onclick="event.stopPropagation();repondreCarteActivite(\'' + escapeJsArg(id) + '\',\'maybe\')">Peut-être</button>';
+      actions += '<button type="button" class="mca-btn mca-oui" data-mca-geste="going">Je viens</button>';
+      if (r !== "maybe") actions += '<button type="button" class="mca-btn" data-mca-geste="maybe">Peut-être</button>';
     }
   }
-  actions += '<button type="button" class="mca-btn" onclick="event.stopPropagation();voirCarteActivite(\'' + escapeJsArg(id) + '\')">Voir</button>';
+  actions += '<button type="button" class="mca-btn" data-mca-geste="voir">Voir</button>';
 
   return '<div class="msg-carte-activite ' + (isMe ? "me" : "them") + '" data-ev="' + escapeHtml(id) + '">'
     + (entete ? '<div class="mca-entete">' + escapeHtml(entete) + '</div>' : '')
-    + '<div class="mca-carte" role="button" tabindex="0" aria-label="Voir l\'activité" onclick="event.stopPropagation();voirCarteActivite(\'' + escapeJsArg(id) + '\')">' + corps + '</div>'
+    + '<div class="mca-carte" role="button" tabindex="0" aria-label="Voir l\'activité" data-mca-geste="voir">' + corps + '</div>'
     + (statut ? '<div class="mca-statut">' + escapeHtml(statut) + '</div>' : '')
     + '<div class="mca-actions">' + actions + '</div>'
     + '</div>';
 }
+
+// Gestes des cartes SANS script dans le balisage (CSP). Un seul écouteur, en
+// CAPTURE sur `document`, la même fonction nommée (addEventListener la
+// déduplique : jamais deux appels par geste, quel que soit le nombre de
+// rendus). La capture remplace l'ancien `event.stopPropagation()` de chaque
+// onclick : le clic d'un geste ne descend ni ne remonte jusqu'à la bulle du
+// message ou au fil (les écouteurs de `document` lui-même restent servis,
+// comme avant). L'identifiant vient de la carte QUI CONTIENT le geste
+// (`data-ev`, cloisonnement par carte) ; l'action, d'une liste FERMÉE. Entrée
+// et Espace sur `.mca-carte` passent par le délégué clavier d'app-08, qui
+// appelle `click()` : ils arrivent ici aussi.
+function _clicCarteActivite(ev) {
+  var t = ev.target;
+  if (!t || !t.closest) return;
+  // Le corps de la carte ouvre la fiche. Les autres gestes appartiennent
+  // uniquement aux boutons de la rangée d'actions de cette carte.
+  var el = t.closest(
+    '#convFpThread .msg-carte-activite[data-ev] > div.mca-carte[data-mca-geste="voir"], ' +
+    "#convFpThread .msg-carte-activite[data-ev] > .mca-actions > button.mca-btn[data-mca-geste]"
+  );
+  if (!el) return;
+  var carte = el.closest(".msg-carte-activite");
+  if (!carte) return;
+  var geste = el.getAttribute("data-mca-geste");
+  if (geste !== "inviter" && geste !== "going" && geste !== "maybe" && geste !== "voir") return;
+  var id = carte.getAttribute("data-ev");
+  if (!id) return;
+  ev.stopPropagation();
+  if (geste === "inviter") inviterAutresActivite(id);
+  else if (geste === "voir") voirCarteActivite(id);
+  else repondreCarteActivite(id, geste);
+}
+if (typeof document !== "undefined") document.addEventListener("click", _clicCarteActivite, true);
 
 // Qui a été invité, vu de l'organisateur : ma mémoire d'envoi (cet appareil),
 // plus l'interlocuteur d'un 1:1. En groupe, la mémoire SEULE : un membre retiré,

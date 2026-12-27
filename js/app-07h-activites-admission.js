@@ -93,10 +93,34 @@ function feedIrlBridgeCtaHtml(p) {
   feedIrlBridgeTrackView(p, feedIrlBridgePassion(p));
   return '<div class="feed-irl-bridge">'
     + '<button type="button" class="feed-irl-cta"'
-    + ' onclick="event.stopPropagation();feedIrlBridgeOpen(\'' + escapeJsArg(p.id) + '\')"'
+    + ' data-feed-irl-pont="' + escapeHtml(String(p.id)) + '"'
     + ' aria-label="Organiser une rencontre IRL autour de ce post">'
     + "\u{1F91D} Organiser un IRL</button></div>";
 }
+
+// Commandes du pont et de la fenêtre d'admission SANS script dans le balisage
+// (CSP) : un seul écouteur, en CAPTURE sur `document`, la même fonction nommée
+// (addEventListener la déduplique, jamais deux appels par geste). Les
+// arguments sont des DONNÉES (`data-feed-irl-pont` = identifiant du post,
+// `data-admission-ctx` = contexte), relues par getAttribute ; l'action vient
+// d'une liste FERMÉE. Le pont arrête le clic comme son ancien
+// `event.stopPropagation()` (la carte du fil ne le reçoit pas).
+function _clicPontEtAdmission(ev) {
+  var t = ev.target;
+  if (!t || !t.closest) return;
+  var pont = t.closest(".feed-irl-bridge > button.feed-irl-cta[data-feed-irl-pont]");
+  if (pont) {
+    ev.stopPropagation();
+    feedIrlBridgeOpen(pont.getAttribute("data-feed-irl-pont") || "");
+    return;
+  }
+  var el = t.closest("#modalBackdrop.active > #modalContent > .onb-footer > button[data-admission-geste]");
+  if (!el) return;
+  var geste = el.getAttribute("data-admission-geste");
+  if (geste === "valider") admissionValiderAnnee(el.getAttribute("data-admission-ctx") || "");
+  else if (geste === "compris") closeModal();
+}
+if (typeof document !== "undefined") document.addEventListener("click", _clicPontEtAdmission, true);
 
 // Clic : ouvre le parcours IRL EXISTANT. Toute donnée absente ou invalide mène au
 // formulaire standard, sans préremplissage et sans message d'erreur.
@@ -533,7 +557,7 @@ function admissionOuvrirPorte(ctx, reprise) {
       + '<input type="number" class="input" id="admissionAnnee" inputmode="numeric" '
       + 'placeholder="1995" min="1900" max="' + new Date().getFullYear() + '" value="' + escapeHtml(an) + '" /></label>'
       + '<div class="onb-footer">'
-      + '<button type="button" class="btn primary block" onclick="admissionValiderAnnee(\'' + escapeJsArg(String(ctx || "")) + '\')">Valider</button>'
+      + '<button type="button" class="btn primary block" data-admission-geste="valider" data-admission-ctx="' + escapeHtml(String(ctx || "")) + '">Valider</button>'
       + '</div>');
     var champ = document.getElementById("admissionAnnee");
     if (champ) champ.focus();
@@ -548,7 +572,7 @@ function admissionRefusHTML() {
     + '<div class="modal-title">Réservé aux majeurs</div>'
     + '<div class="modal-subtitle">PASSIO est réservé aux personnes de 18 ans et plus. '
     + 'D\'après l\'année que tu as déclarée, tu n\'as pas encore l\'âge requis : ton compte ne peut pas être maintenu.</div>'
-    + '<div class="onb-footer"><button type="button" class="btn ghost block" onclick="closeModal()">J\'ai compris</button></div>';
+    + '<div class="onb-footer"><button type="button" class="btn ghost block" data-admission-geste="compris">J\'ai compris</button></div>';
 }
 
 // Appelée par la fenêtre. Enregistre l'année localement ET côté serveur.

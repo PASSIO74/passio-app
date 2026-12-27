@@ -17,7 +17,7 @@ const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
 
 // Texte libre volontairement reconnaissable : il ne doit apparaître NI dans
-// l'attribut onclick du CTA, NI dans l'URL, NI dans la télémétrie.
+// l'attribut de donnée du CTA, NI dans l'URL, NI dans la télémétrie.
 const FREE_TEXT = "Texte-libre-QA-ne-doit-jamais-fuiter";
 const POST_ID = "post_bridge_qa";
 
@@ -121,10 +121,12 @@ test.describe("Pont Fil → IRL (feed_irl_bridge_v1)", () => {
     // Focus clavier atteignable.
     await cta.focus();
     expect(await page.evaluate(() => document.activeElement.className)).toContain("feed-irl-cta");
-    // Aucun texte libre de l'utilisateur dans l'attribut inline.
-    const onclick = await cta.getAttribute("onclick");
-    expect(onclick).toContain(POST_ID);
-    expect(onclick).not.toContain(FREE_TEXT);
+    // Aucun script en attribut ; la donnée du geste ne porte que l'identifiant,
+    // jamais le texte libre de l'utilisateur.
+    expect(await cta.getAttribute("onclick")).toBeNull();
+    const donnee = await cta.getAttribute("data-feed-irl-pont");
+    expect(donnee).toBe(POST_ID);
+    expect(donnee).not.toContain(FREE_TEXT);
   });
 
   test("clic : le parcours IRL existant s'ouvre avec passion et référence sûres", async ({ page }) => {
