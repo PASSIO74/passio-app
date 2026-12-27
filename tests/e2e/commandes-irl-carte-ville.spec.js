@@ -168,11 +168,14 @@ test.describe("Rencontrer — commandes sans script dans le HTML", () => {
     await expect(sugg).toHaveAttribute("role", "button");
     await expect(sugg).toHaveAttribute("tabindex", "0");
     expect(await sugg.getAttribute("data-irl-nom")).toBe(ADRESSE);
-    await sugg.dispatchEvent("mouseover");
-    expect(await sugg.evaluate((d) => d.style.background)).toContain("rgb(245, 245, 245)");
-    await sugg.dispatchEvent("mouseout");
-    expect(await sugg.evaluate((d) => d.style.background)).toContain("transparent");
+    // Le raccourci CSS « background » peut se lire « none » pour un fond
+    // transparent. Vérifier la couleur affichée à la fin de chaque transition.
+    await sugg.hover();
+    await expect(sugg).toHaveCSS("background-color", "rgb(245, 245, 245)");
+    await page.mouse.move(2, 2);
+    await expect(sugg).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await sugg.focus();
+    await expect(sugg).toBeFocused();
     await page.keyboard.press("Enter");
     await expect.poll(() => page.evaluate(() => irlSelectedCity && irlSelectedCity.name)).toBe(ADRESSE);
     expect(await page.evaluate(() => irlSelectedCity.coords)).toEqual([45.9, 6.12]);
