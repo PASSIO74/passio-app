@@ -51,7 +51,7 @@ test.describe("ASTRA-60 — les appels sont désactivés pour le pilote", () => 
       openConversation("dm_lea");
       await new Promise((res) => setTimeout(res, 150));
       const boutons = Array.from(document.querySelectorAll('.conv-action-btn[title="Appel audio"], .conv-action-btn[title="Appel vidéo"]')).length;
-      const html = document.body.innerHTML.indexOf("startCall(") !== -1;
+      const html = document.body.innerHTML.includes("startCall(") || !!document.querySelector("[data-conv-appel]");
       await startCall("dm_lea", "voice");
       await startCall("dm_lea", "video");
       return { dispo, boutons, html, appel: !!window._call, media: window.__media, canaux: window.__canaux.slice(), toasts: window.__toasts.slice(), traces: window.__traces.filter((t) => /call_refuse_pilote/.test(t)) };

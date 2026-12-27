@@ -158,10 +158,14 @@ function sendAIQuery(forceQuery) {
       // ⚠️ La garde « la question a-t-elle changé ? » est REJOUÉE ici, et ce
       // n'est pas une redite : celle du dessus a été évaluée AVANT cette
       // attente-là, qui est la plus longue des deux.
-      aiGenerateResponse(query).then(function (local) {
+      // Un carnet propre à cette réponse. Une question plus récente ne
+      // récupère jamais les commandes des cartes de la précédente.
+      var liensLocaux = _rechLiaisons();
+      aiGenerateResponse(query, liensLocaux).then(function (local) {
         var cur2 = document.querySelector("#aiResultContent .ai-result-query");
         if (cur2 && cur2.textContent !== '"' + query + '"') return;
         _aiRenderResult(query, local, "Suggestions PASSIO");
+        liensLocaux.lier(resultContent);
       });
     }
   });
@@ -615,7 +619,7 @@ function openPassionExplorer(pid, retourUserId, libelleConnu) {
   // Les commandes de la fiche sont reliées sous `#modalContent`, et seulement
   // les marques de CE rendu.
   liens.lier(document.getElementById("modalContent"));
-  if (typeof _lierGestesCommentaires === "function") _lierGestesCommentaires(document.getElementById("pexPublications"));
+  if (typeof _lierCartesFil === "function") _lierCartesFil(document.getElementById("pexPublications"));
   // LOT-11 (REC-C11) : la fiche s'ouvre EN HAUT — ouverte depuis un résultat, elle
   // héritait du défilement de la fiche précédente (scrollTop 1 226 mesuré).
   try { var _mc = document.getElementById("modalContent"); if (_mc) _mc.scrollTop = 0; } catch (e) {}
@@ -660,7 +664,7 @@ function pexRafraichirPublications(pid) {
   var liens = _rechLiaisons();
   hote.innerHTML = _pexPublicationsHTML(pid, label || pid, liens);
   liens.lier(hote);
-  if (typeof _lierGestesCommentaires === "function") _lierGestesCommentaires(hote);
+  if (typeof _lierCartesFil === "function") _lierCartesFil(hote);
   var compte = document.querySelector("#modalContent .pex-compte");
   if (compte) compte.textContent = _pexCompteTexte(pid);
   return true;

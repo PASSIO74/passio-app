@@ -32,6 +32,8 @@ const sri = (octets) => "sha384-" + crypto.createHash("sha384").update(octets).d
 // produits par ce build sont admis. Écarter les exemples dans les commentaires
 // HTML, sans interpréter un commentaire JavaScript comme une balise.
 const sourcesElements = "script-src-elem 'self' https://challenges.cloudflare.com";
+// Uniquement pour la page construite ici. Les pages autonomes ont leur propre politique.
+const attributsAccueil = "script-src-attr 'none';";
 function scriptsAccueil(page, source = false) {
   const textes = [];
   const balise = /<!--|<\/?script(?=[\t\n\f\r />]|$)/ig;
@@ -391,7 +393,7 @@ const sourceAgenda = read("js/ui-v4a6-agenda.js");
 //    Verrou : tests/unit/build-id.test.mjs.
 const commitRef = process.env.COMMIT_REF || process.env.GITHUB_SHA || null;
 const buildId = crypto.createHash("sha1")
-  .update(sourcesElements).update("\0") // Une nouvelle politique renouvelle aussi le cache du worker.
+  .update(sourcesElements).update("\0").update(attributsAccueil).update("\0") // Une nouvelle politique renouvelle aussi le cache du worker.
   .update(pageAvantContrat).update("\0").update(pageApresContrat)
   .update("\0").update(appJs).update("\0").update(css).update("\0").update(sourceAgenda)
   .digest("hex").slice(0, 12);
@@ -544,7 +546,7 @@ function protegerAccueil(page) {
   const attendus = cibleUrl ? 49 : 48;
   if (scripts.length !== attendus) throw new Error("CSP accueil : " + scripts.length + " scripts, " + attendus + " attendus");
   const sommes = scripts.map(texte => "'sha256-" + crypto.createHash("sha256").update(texte, "utf8").digest("base64") + "'");
-  const meta = '<meta http-equiv="Content-Security-Policy" content="' + sourcesElements + " " + sommes.join(" ") + ';">';
+  const meta = '<meta http-equiv="Content-Security-Policy" content="' + sourcesElements + " " + sommes.join(" ") + "; " + attributsAccueil + '">';
   return debut[0] + meta + page.slice(debut[0].length);
 }
 

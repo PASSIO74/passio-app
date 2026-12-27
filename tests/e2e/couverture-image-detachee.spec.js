@@ -13,7 +13,7 @@
 //   ① une image détachée avant la fin de son chargement ne lève aucune erreur ;
 //   ② une image restée dans la carte marque toujours son parent `cover-ok` (c'est ce qui
 //      retire la légende de repli : le correctif ne doit pas l'éteindre).
-// Mutation : sans la garde `p&&` → ① rouge (Chromium : « Cannot read properties of null »,
+// Mutation : sans la vérification de `parentElement` → ① rouge (Chromium : « Cannot read properties of null »,
 // WebKit : « null is not an object »).
 // ═════════════════════════════════════════════════════════════════════
 const { test, expect } = require("@playwright/test");
@@ -47,10 +47,10 @@ test.describe("couvertures et affiches de démonstration", () => {
   };
 
   test("① une image détachée avant la fin de son chargement ne lève aucune erreur", async ({ page }) => {
-    const pret = await page.evaluate((src) => {
-      const html = (0, eval)("(" + src + ")")();
+    const pret = await page.evaluate((html) => {
       const boite = document.createElement("div");
       boite.innerHTML = html;
+      _lierCartesFil(boite);
       document.body.appendChild(boite);
       const img = boite.querySelector("img.post-cover-img");
       if (!img) return "gabarit sans image";
@@ -62,7 +62,7 @@ test.describe("couvertures et affiches de démonstration", () => {
       img.parentNode.removeChild(img);     // le fil a été repeint : plus de parent
       boite.remove();
       return /\/demo\/u\//.test(img.src) ? "ok" : "adresse inattendue : " + img.src;
-    }, gabarit.toString());
+    }, await page.evaluate(gabarit));
     expect(pret, "prémisse : le gabarit porte une image d'exemple").toBe("ok");
     await page.waitForFunction(() => window.__chargee === true, null, { timeout: 15000 });
     await page.waitForTimeout(100);
@@ -70,14 +70,14 @@ test.describe("couvertures et affiches de démonstration", () => {
   });
 
   test("② une image restée dans la carte marque toujours son parent cover-ok", async ({ page }) => {
-    await page.evaluate((src) => {
-      const html = (0, eval)("(" + src + ")")();
+    await page.evaluate((html) => {
       const boite = document.createElement("div");
       boite.id = "bancCouverture";
       boite.innerHTML = html;
+      _lierCartesFil(boite);
       document.body.appendChild(boite);
       boite.querySelector("img.post-cover-img").loading = "eager";
-    }, gabarit.toString());
+    }, await page.evaluate(gabarit));
     await expect(page.locator("#bancCouverture .post-cover-photo.cover-ok"), "la légende de repli est retirée une fois la photo arrivée").toHaveCount(1, { timeout: 15000 });
     expect(erreurs).toEqual([]);
   });
@@ -92,6 +92,7 @@ test.describe("couvertures et affiches de démonstration", () => {
       banc.id = "bancSkate";
       banc.innerHTML = renderPostCover({ cover: "skate" }, { label: "Sport" })
         + miniatureVideoPubliqueHTML(reel.poster, reel.video) + reelMediaHTML(reel);
+      _lierCartesFil(banc);
       document.body.appendChild(banc);
       for (const img of banc.querySelectorAll("img")) img.loading = "eager";
       return {

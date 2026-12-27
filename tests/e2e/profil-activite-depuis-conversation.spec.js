@@ -41,7 +41,7 @@ test("une activité tapée sur un profil ouvert depuis une conversation s'affich
   const r = await ouvrirActiviteDepuisConversation(page);
   expect(r.convAvant).toBe(true);
 
-  const ligne = page.locator("#visitedEvents > div[onclick]").first();
+  const ligne = page.locator("#visitedEvents > div[data-visite-activite]").first();
   await expect(ligne).toBeVisible();
   await ligne.click();
 
@@ -75,7 +75,7 @@ test("hors conversation, la fiche d'activité d'un profil visité s'ouvre toujou
     await new Promise(r => setTimeout(r, 600));
     switchVisitedSection("activite");
   });
-  await page.locator("#visitedEvents > div[onclick]").first().click();
+  await page.locator("#visitedEvents > div[data-visite-activite]").first().click();
   await expect(page.locator("#eventDetailPage")).toBeVisible();
   const dansFiche = await page.evaluate(() => {
     const el = document.elementFromPoint(innerWidth / 2, innerHeight / 2);

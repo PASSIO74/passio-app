@@ -1007,8 +1007,12 @@ function _sondeServeurBandeau(type) {
     }
     b.setAttribute("data-serveur", type);
     b.innerHTML = type === "session"
-      ? "Session expirée — <button type=\"button\" onclick=\"_sondeServeurReconnecter()\" style=\"background:#fff;color:#7f1d1d;border:none;border-radius:8px;padding:4px 10px;font-weight:700;cursor:pointer;\">Se reconnecter</button>"
-      : "Serveur indisponible — tes actions ne sont pas enregistrées pour le moment <button type=\"button\" onclick=\"_sondeServeurBandeau(null)\" style=\"background:none;border:none;color:#fecaca;font-size:16px;cursor:pointer;margin-left:8px;\">×</button>";
+      ? "Session expirée — <button type=\"button\" style=\"background:#fff;color:#7f1d1d;border:none;border-radius:8px;padding:4px 10px;font-weight:700;cursor:pointer;\">Se reconnecter</button>"
+      : "Serveur indisponible — tes actions ne sont pas enregistrées pour le moment <button type=\"button\" style=\"background:none;border:none;color:#fecaca;font-size:16px;cursor:pointer;margin-left:8px;\">×</button>";
+    b.querySelector("button").addEventListener("click", function () {
+      if (type === "session") _sondeServeurReconnecter();
+      else _sondeServeurBandeau(null);
+    });
     b.style.display = "flex"; b.style.justifyContent = "center"; b.style.alignItems = "center"; b.style.gap = "8px";
     _sondeServeur.visible = type;
     try { if (typeof diagLog === "function") diagLog("serveur " + type); } catch (e) {}

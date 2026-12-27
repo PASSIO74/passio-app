@@ -347,15 +347,23 @@ test.describe("⑦ compte privé : abonnement sur demande", () => {
       const n = { id: "n_req_1", kind: "follow_request", fromId: "u_dem", text: "Camille souhaite s'abonner à ton compte privé", createdAt: Date.now(), unread: true, fromSupabase: true };
       state.notifications = [n];
       const avant = _notifListHtml([n]);
+      const clics = [];
+      window.clickNotif = () => clics.push(["ligne"]);
+      window.accepterDemandeAbonnement = (de, id) => clics.push(["accepter", de, id]);
+      window.refuserDemandeAbonnement = (de, id) => clics.push(["refuser", de, id]);
+      openNotifications();
+      const contenu = document.getElementById("modalContent");
+      contenu.addEventListener("click", () => clics.push(["remontée"]));
+      const boutons = contenu.querySelectorAll(".notif-list > .notif-row .notif-demande-actions > button");
+      for (const bouton of boutons) bouton.click();
       _demandeAbonnementTraitee("n_req_1", "acceptée");
       const apres = _notifListHtml(state.notifications);
-      return { avant, apres, emoji: _notifEmoji("follow_request"), unread: state.notifications[0].unread, memo: state.user.demandesAbonnementTraitees };
+      return { avant, apres, clics, emoji: _notifEmoji("follow_request"), unread: state.notifications[0].unread, memo: state.user.demandesAbonnementTraitees };
     });
     expect(r.avant).toContain("Accepter");
     expect(r.avant).toContain("Refuser");
-    expect(r.avant).toMatch(/accepterDemandeAbonnement\('u_dem','n_req_1'\)/);
-    expect(r.avant).toMatch(/refuserDemandeAbonnement\('u_dem','n_req_1'\)/);
-    expect(r.avant).toMatch(/event\.stopPropagation\(\)/);
+    expect(r.avant).not.toMatch(/\sonclick\s*=/i);
+    expect(r.clics).toEqual([["accepter", "u_dem", "n_req_1"], ["refuser", "u_dem", "n_req_1"]]);
     expect(r.apres).not.toContain("Accepter");
     expect(r.apres).toContain("Demande acceptée");
     expect(r.emoji).toBe("🔒");
@@ -531,19 +539,35 @@ test.describe("⑨ red team : la charge utile d'un broadcast est hostile", () =>
     await expect.poll(() => page.evaluate(() => window.__xss)).toBe(0);
   });
 
-  test("RÉINJECTION : sans `_emojiSur`, la même charge exécute du script — le verrou mesure le défaut", async ({ page }) => {
+  test("RÉINJECTION : le témoin de l’ancien rendu mesure la protection supplémentaire de la page compilée", async ({ page }) => {
     await bootOnboarded(page);
     const r = await page.evaluate(async () => {
       window.__xss = 0;
       const el = _callOverlayEl();
+      // Le témoin doit bien provoquer une erreur de chargement dans les deux cas.
+      // Seul le document compilé doit refuser le gestionnaire en attribut.
+      let imageEnErreur = false;
+      let bloque = false;
+      const charger = e => { if (e.target.tagName === "IMG") imageEnErreur = true; };
+      const mesurer = e => {
+        if (e.effectiveDirective === "script-src-attr" && e.disposition === "enforce" &&
+            e.blockedURI === "inline" && e.target.tagName === "IMG") bloque = true;
+      };
+      el.addEventListener("error", charger, true);
+      el.addEventListener("securitypolicyviolation", mesurer);
       // Le rendu D'AVANT (emoji concaténé tel quel).
       el.innerHTML = '<div class="call-avatar">' + ('<img src=x onerror="window.__xss=1">') + '</div>';
       await new Promise((r) => setTimeout(r, 300));
-      const xss = window.__xss;
+      el.removeEventListener("error", charger, true);
+      el.removeEventListener("securitypolicyviolation", mesurer);
       el.innerHTML = "";
-      return xss;
+      return { xss: window.__xss, imageEnErreur, bloque };
     });
-    expect(r, "l'ancien rendu exécutait le handler : le cas précédent ne teste pas le vide").toBe(1);
+    if (process.env.PASSIO_CIBLE === "dist") {
+      expect(r).toEqual({ xss: 0, imageEnErreur: true, bloque: true });
+    } else {
+      expect(r).toEqual({ xss: 1, imageEnErreur: true, bloque: false });
+    }
   });
 
   test("les invitations sont bornées en cadence : un callId neuf par message ne fait plus sonner en boucle", async ({ page }) => {
@@ -744,7 +768,8 @@ test.describe("⑨ bis relecture audit-passio : ce que le lot avait mal câblé"
     });
     expect(r.memoObjet).toBe(true);
     expect(r.apresRefus).toContain("Demande refusée");
-    expect(r.nouvelleDemande, "une demande plus récente que le verdict rend les DEUX boutons").toContain("accepterDemandeAbonnement");
+    expect(r.nouvelleDemande).toContain('data-notif-demande="accepter"');
+    expect(r.nouvelleDemande).toContain('data-notif-demande="refuser"');
     expect(r.memoApresFusion, "et la fusion périme le verdict").toBeUndefined();
   });
 

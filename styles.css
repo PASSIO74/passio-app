@@ -11089,7 +11089,7 @@ html:not(.passio-first-run) .fr-only { display: none !important; }
    même exigence que pour le <meta viewport>, qui garde `user-scalable`.
    ═══════════════════════════════════════════════════════════════════════════ */
 button, a, label, select, summary,
-[role="button"], [onclick], [data-clavier][data-commande-fixe], #modalBackdrop, #devPanelFond,
+[role="button"], [onclick], [data-clavier], #modalBackdrop, #devPanelFond,
 [data-carte-clic], [data-irl-action] {
   touch-action: manipulation;
 }

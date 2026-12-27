@@ -858,7 +858,7 @@ function irlToolsSections() {
     title: "Filtre",
     sections: [
       { id: "ville", title: "Autour de moi", items: [
-        { icon: pin, label: "Choisir une ville", sub: city, onClick: "closeCtxTools();openIrlCitySelector()" }
+        { icon: pin, label: "Choisir une ville", sub: city, action: "ville" }
       ] },
       // ⚠️ Le panneau s'intitule désormais « Filtres » (§1 du lot UI-7) : une
       // section qui porterait le même mot ne dirait plus rien. Elle nomme donc
@@ -866,7 +866,7 @@ function irlToolsSections() {
       { id: "affiner", title: "Affiner la recherche", items: [
         { icon: funnel, label: "Date, distance, horaire",
           sub: advCount ? (advCount + " filtre" + (advCount > 1 ? "s" : "") + " actif" + (advCount > 1 ? "s" : "")) : "Tout afficher",
-          badge: advCount || "", onClick: "closeCtxTools();openIrlFiltersPanel()" }
+          badge: advCount || "", action: "filtres" }
       ] },
       { id: "miens", title: "Mes activités", items: [
         { icon: pers, label: "Mes activités", data: { irlfilter: "mine" }, active: hasMine },

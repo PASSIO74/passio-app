@@ -33,23 +33,45 @@
 // tables de libellés de mood, puis les deux écrans de profil, avaient divergé
 // parce que chacun portait sa copie du rendu.
 //
-// ⚠️ LE GESTIONNAIRE N'EST PAS UNE CHAÎNE LIBRE. `action` désigne l'un des
-// quatre gestes possibles, et chaque branche écrit son appel EN TOUTES LETTRES
-// ci-dessous. Laisser l'appelant fournir la chaîne d'`onclick` aurait fait
-// entrer une valeur non relue dans un attribut `on*` — exactement ce que
-// `audit:echappement` refuse, et il a raison : un gestionnaire doit se relire à
-// l'oeil, sans remonter la provenance de la chaîne. Seul `arg` circule, et il
-// passe par `escapeJsArg`.
-//
-// Champs : { emoji, label, photoUrl, fallbackUrl, count, selected, dimmed,
-//            action, arg, title, tileKey }
-function _passionTileOnclick(action, arg) {
-  var a = escapeJsArg(String(arg == null ? "" : arg));
-  // « feedFollowing » n'a plus de gestionnaire en attribut : voir lierTuileSuivis.
-  if (action === "feedPassion")   return "toggleProfileFilter('" + a + "')";
-  if (action === "profilePassion") return arg == null ? "setProfilePassion(null)" : "setProfilePassion('" + a + "')";
-  if (action === "visitedPassion") return "setVisitedPassion('" + a + "')";
-  return "";
+// Le rail reçoit des clés de commande et des arguments distincts du code.
+// Le seul cas sans argument est la désélection du profil (valeur null).
+function _attributsTuilePassion(o) {
+  if (o.action !== "feedPassion" && o.action !== "profilePassion" && o.action !== "visitedPassion") return "";
+  return ' data-tuile-action="' + o.action + '"' +
+    (o.arg == null ? "" : ' data-tuile-valeur="' + escapeHtml(String(o.arg)) + '"');
+}
+
+function _choisirTuilePassion() {
+  var valeur = this.getAttribute("data-tuile-valeur");
+  switch (this.dataset.tuileAction) {
+    case "feedPassion": toggleProfileFilter(valeur || ""); break;
+    case "profilePassion": setProfilePassion(valeur); break;
+    case "visitedPassion": setVisitedPassion(valeur || ""); break;
+  }
+}
+
+function _erreurImageTuile() {
+  var repli = this.getAttribute("data-image-secours");
+  if (repli && repli !== "#" && !this.dataset.repli) {
+    this.dataset.repli = "1";
+    this.src = repli;
+    return;
+  }
+  this.removeEventListener("error", _erreurImageTuile);
+  this.style.visibility = "hidden";
+}
+
+function lierTuilesPassion(rail) {
+  if (!rail) return;
+  rail.querySelectorAll(":scope > .profile-tile").forEach(function (tuile) {
+    if (tuile.hasAttribute("data-tuile-action")) tuile.addEventListener("click", _choisirTuilePassion);
+    var photo = tuile.querySelector(".profile-tile-avatar > img.profile-tile-photo");
+    if (!photo || photo._passioPhotoLiee) return;
+    photo._passioPhotoLiee = true;
+    photo.addEventListener("error", _erreurImageTuile);
+    // Une image du relais privé peut ne pas avoir encore de src.
+    if (photo.hasAttribute("src") && photo.complete && !photo.naturalWidth) _erreurImageTuile.call(photo);
+  });
 }
 
 // ⚠️ PAS D'ACTIVATION CLAVIER ICI, ET C'EST DÉLIBÉRÉ (mesuré le 2026-08-31).
@@ -85,19 +107,10 @@ function passionTileHTML(o) {
   // un échec de chargement n'est pas une décision de mise en page. Mesuré : avec
   // `display: none`, `ui-v7-lot` §3 lisait « pas de vignette » là où seule
   // l'image de démonstration manquait (404 hors Netlify).
-  // L'attribut ENTIER est écrit d'un seul tenant : `audit:echappement` lit le
-  // contexte dans le littéral qui précède l'interpolation — `onerror="` doit y
-  // être, sinon `this.src='` passe pour un attribut d'URL. `fallbackUrl` vient
-  // de `passionPhotoFallback` (catalogue interne), jamais d'un autre compte.
-  var surErreur = o.fallbackUrl
-    ? ' onerror="if(this.dataset.repli){this.onerror=null;this.style.visibility=\'hidden\';}else{this.dataset.repli=\'1\';this.src=\'' + escapeJsArg(o.fallbackUrl) + '\';}"'
-    : ' onerror="this.onerror=null;this.style.visibility=\'hidden\';"';
-  // La tuile Suivis est reliée par écouteurs fixes (lierTuileSuivis, plus bas).
-  var parEcouteur = (o.action === "feedFollowing");
-  if (parEcouteur) surErreur = "";
+  var secours = o.fallbackUrl ? ' data-image-secours="' + safeUrlAttr(o.fallbackUrl) + '"' : "";
   var avatarContent = o.photoUrl
     ? '<img loading="lazy" decoding="async" class="profile-tile-photo" ' + passioMediaProteges.attributImage(passioThumb(o.photoUrl, 192)) + '="' + safeUrlAttr(passioThumb(o.photoUrl, 192)) + '" alt="' + escapeHtml(label) + '"'
-      + surErreur
+      + secours
       + '/>'
       + '<span class="profile-tile-glyph" aria-hidden="true">' + escapeHtml(emoji) + '</span>'
     : escapeHtml(emoji) + '<span class="profile-tile-glyph" aria-hidden="true">' + escapeHtml(emoji) + '</span>';
@@ -110,7 +123,7 @@ function passionTileHTML(o) {
   // publications, ni au Fil ni au Profil : `o.count` est ignoré, et la classe
   // `.profile-tile-count` est partie avec ses règles CSS.
   return '<div class="profile-tile ' + (selected ? "active" : "") + '"'
-    + (parEcouteur ? "" : ' onclick="' + _passionTileOnclick(o.action, o.arg) + '"')
+    + _attributsTuilePassion(o)
     + ' title="' + escapeHtml(o.title || label) + '"'
     // Cle d'identification de la bulle, pour la resynchronisation et les tests.
     // Le neutre « Toutes » porte la chaine vide, comme la selection qu'il pose.
@@ -148,13 +161,6 @@ function lierTuileSuivis(rail) {
   if (!tuile || tuile._passioSuivisLie) return tuile;
   tuile._passioSuivisLie = true;
   tuile.addEventListener("click", function () { toggleFeedFollowing(); });
-  var photo = tuile.querySelector("img.profile-tile-photo");
-  if (photo) {
-    photo.addEventListener("error", function masquerPhotoSuivis() {
-      photo.removeEventListener("error", masquerPhotoSuivis);
-      photo.style.visibility = "hidden";
-    });
-  }
   return tuile;
 }
 
@@ -189,6 +195,7 @@ function ecrireRailCoulissant(rail, html) {
   if (!rail) return;
   var x = rail.scrollLeft || 0;
   rail.innerHTML = html;
+  lierTuilesPassion(rail);
   if (x > 0) { try { rail.scrollLeft = x; } catch (e) {} }
 }
 
@@ -959,11 +966,25 @@ function _boutonOptionsPost(p) {
   if (!p || !p.id) return "";
   var svg = '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>';
   if (_estMonPost(p)) {
-    return '<button class="post-menu-btn" onclick="event.stopPropagation();openPostOptions(\'' + escapeJsArg(p.id) + '\')" aria-label="Options de la publication" title="Options">' + svg + '</button>';
+    return '<button class="post-menu-btn" data-options-post="auteur" aria-label="Options de la publication" title="Options">' + svg + '</button>';
   }
   var auteur = String(p.authorId || "");
   if (!auteur || /^u_/.test(auteur)) return "";
-  return '<button class="post-menu-btn" onclick="event.stopPropagation();openPostOptionsAutrui(\'' + escapeJsArg(p.id) + '\')" aria-label="Signaler ou bloquer" title="Signaler ou bloquer">' + svg + '</button>';
+  return '<button class="post-menu-btn" data-options-post="autrui" aria-label="Signaler ou bloquer" title="Signaler ou bloquer">' + svg + '</button>';
+}
+
+function _clicOptionsPost(e) {
+  var post = this.closest(".post[data-postid]");
+  if (!post || !post.dataset.postid) return;
+  e.stopPropagation();
+  if (this.dataset.optionsPost === "auteur") openPostOptions(post.dataset.postid);
+  else if (this.dataset.optionsPost === "autrui") openPostOptionsAutrui(post.dataset.postid);
+}
+
+function _lierOptionsPost(racine) {
+  racine.querySelectorAll(".post[data-postid] > .post-header > button.post-menu-btn[data-options-post]").forEach(function (b) {
+    b.addEventListener("click", _clicOptionsPost);
+  });
 }
 
 function _estMonPost(p) {

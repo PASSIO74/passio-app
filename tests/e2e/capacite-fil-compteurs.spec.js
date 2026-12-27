@@ -817,7 +817,16 @@ test("aperçus du fil : les réponses et les « j'aime » d'un commentaire sont 
     const carte2 = document.createElement("div"); carte2.innerHTML = renderPostHTML(inconnu);
     out.cache = !!userById("compte_hors_cache");
     out.pseudo = carte2.querySelector(".comment-author").textContent;
-    out.reponseA = carte2.querySelector('.comment-action[aria-label="Répondre"]').getAttribute("onclick").includes("'Romain'");
+    _lierCartesFil(carte2);
+    const repondre = carte2.querySelector('.comment-action[aria-label="Répondre"]');
+    out.nom = repondre.dataset.nom;
+    out.attribut = repondre.getAttribute("onclick");
+    const initiale = window.replyToComment;
+    out.reponseA = [];
+    try {
+      window.replyToComment = (post, id, pseudo) => { out.reponseA.push([post, id, pseudo]); };
+      repondre.click();
+    } finally { window.replyToComment = initiale; }
     return out;
   });
   // Une seule lecture, bornée aux aperçus peints : 2 (fil_00) + 1 (fil_01).
@@ -831,7 +840,9 @@ test("aperçus du fil : les réponses et les « j'aime » d'un commentaire sont 
   expect(r.apresPanne).toEqual({ reponses: 4, likes: 7 });
   expect(r.cache).toBe(false);
   expect(r.pseudo).toBe("Romain");
-  expect(r.reponseA).toBe(true);
+  expect(r.nom).toBe("Romain");
+  expect(r.attribut).toBeNull();
+  expect(r.reponseA).toEqual([["fil_00", "c_x", "Romain"]]);
 });
 
 // 2026-11-13, suite : « fais comme Facebook et Instagram » — les réponses se

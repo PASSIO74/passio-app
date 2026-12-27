@@ -331,15 +331,20 @@ function feedbackModal() {
     <div class="modal-handle"></div>
     <div class="modal-title">Aide et retour</div>
     <div class="aide-liens">
-      <button type="button" class="btn ghost block" onclick="openLimitesPilote()">Ce que cette version pilote fait (et ne fait pas)</button>
-      <button type="button" class="btn ghost block" onclick="openPrivacyPolicy()">Tes données et la confidentialité</button>
+      <button type="button" class="btn ghost block" data-aide="limites">Ce que cette version pilote fait (et ne fait pas)</button>
+      <button type="button" class="btn ghost block" data-aide="confidentialite">Tes données et la confidentialité</button>
     </div>
     <div class="modal-subtitle">Ton retour part par e-mail à l'équipe, et une copie reste sur ton téléphone.</div>
     <label class="field"><span>Ce que tu as aimé</span><textarea class="textarea" id="fbLike"></textarea></label>
     <label class="field"><span>Ce qui ne va pas / bugs</span><textarea class="textarea" id="fbBad"></textarea></label>
     <label class="field"><span>Une fonctionnalité à ajouter</span><textarea class="textarea" id="fbIdea"></textarea></label>
-    <button class="btn primary block" onclick="saveFeedback()">Envoyer (s'ouvre dans ta messagerie)</button>
+    <button class="btn primary block" data-aide="envoyer">Envoyer (s'ouvre dans ta messagerie)</button>
   `);
+  // Action 09 : écouteurs fixes posés sur les nœuds de CETTE ouverture
+  // (`_lierCommandeModale`, app-02e) — aucun gestionnaire dans le balisage.
+  _lierCommandeModale('#modalContent > .aide-liens > [data-aide="limites"]', function () { openLimitesPilote(); });
+  _lierCommandeModale('#modalContent > .aide-liens > [data-aide="confidentialite"]', function () { openPrivacyPolicy(); });
+  _lierCommandeModale('#modalContent > [data-aide="envoyer"]', function () { saveFeedback(); });
 }
 
 // ⚠️ PILOTE GRATUIT (2026-09-16) — CE QUE CETTE VERSION NE FAIT PAS, DIT DANS
@@ -357,13 +362,28 @@ function openLimitesPilote() {
       <li><strong>Indisponible pour l'instant</strong> : les appels audio et vidéo. La messagerie, les photos et les vocaux fonctionnent.</li>
       <li><strong>En test</strong> : les notifications, l'export de tes données, la suppression de compte. Elles fonctionnent ; si l'une d'elles te répond par une erreur, elle te dit quoi faire — et rien n'est annoncé comme fait s'il ne l'est pas.</li>
       <li><strong>Pas de garantie de disponibilité</strong> : c'est une beta. Garde une copie de ce qui compte pour toi (« Exporter mes données » dans les réglages).</li>
-      <li><strong>Tes données</strong> : la <span role="button" tabindex="0" onclick="openPrivacyPolicy()" style="color:var(--accent);font-weight:700;cursor:pointer;text-decoration:underline;">politique de confidentialité</span> dit ce qui est collecté et pourquoi. Tu peux supprimer ton compte à tout moment.</li>
+      <li><strong>Tes données</strong> : la <span role="button" tabindex="0" data-limites="confidentialite" style="color:var(--accent);font-weight:700;cursor:pointer;text-decoration:underline;">politique de confidentialité</span> dit ce qui est collecté et pourquoi. Tu peux supprimer ton compte à tout moment.</li>
       <li><strong>Un problème, une question, un contenu à signaler</strong> : ${mail ? `<strong style="color:var(--accent);user-select:all;">${escapeHtml(mail)}</strong> (bouton « Aide et retour » pour écrire depuis l'app)` : "le bouton « Aide et retour »"}, ou le bouton « Signaler » sur chaque contenu.</li>
     </ul>
-    <button class="btn primary block" onclick="closeModal()">Compris</button>
+    <button class="btn primary block" data-limites="compris">Compris</button>
   `);
+  // Le lien « politique de confidentialité » garde role="button" + tabindex :
+  // Entrée/Espace passent par le clavier commun (app-08e), qui produit ce clic.
+  _lierCommandeModale('#modalContent > ul > li > [data-limites="confidentialite"]', function () { openPrivacyPolicy(); });
+  _lierCommandeModale('#modalContent > [data-limites="compris"]', function () { closeModal(); });
 }
 window.openLimitesPilote = openLimitesPilote;
+
+// Action 09 : repli d'une image en échec SANS `onerror` dans le balisage
+// (stories, montage vidéo, rail des proches). Une image déjà tombée en erreur
+// AVANT la liaison (cache, source refusée) reçoit le repli tout de suite ; une
+// source posée plus tard (média protégé) est couverte par l'écouteur. `agir`
+// est une fonction du code, idempotente (masquer, retirer).
+function _passioRepliImage(img, agir) {
+  if (!img || img.tagName !== "IMG") return;
+  img.addEventListener("error", function () { agir(img); });
+  if (img.getAttribute("src") && img.complete && img.naturalWidth === 0) agir(img);
+}
 
 function saveFeedback() {
   const champ = (id) => { const el = $("#" + id); return el ? el.value.trim() : ""; };

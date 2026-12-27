@@ -42,7 +42,7 @@ test.describe("UXO-03 — messagerie de démonstration", () => {
       conversationsState = getConversations().filter((c) => c.id !== "c_reel");
       saveConversationsNow(); renderMessages(); renderMsgBadge();
     });
-    const r = await page.evaluate(() => { const card = document.querySelector('#messageList .msg-card[data-conv-demo="1"]') || [...document.querySelectorAll("#messageList .msg-card")].find((c) => /openConversation\('conv_lea'\)/.test(c.getAttribute("onclick") || "")); return { present: !!card, texte: card ? card.textContent : "", badge: card ? !!card.querySelector(".msg-badge") : null, classe: card ? card.className : "" }; });
+    const r = await page.evaluate(() => { const card = document.querySelector('#messageList .msg-card[data-conv-demo="1"][data-conv-id="conv_lea"]'); return { present: !!card, texte: card ? card.textContent : "", badge: card ? !!card.querySelector(".msg-badge") : null, classe: card ? card.className : "" }; });
     // RÉINJECTION : sur le code d'avant, aucune étiquette, pastille « 3 », classe unread.
     expect(r.present).toBe(true);
     expect(r.texte).toMatch(/Exemple PASSIO/);
@@ -53,7 +53,7 @@ test.describe("UXO-03 — messagerie de démonstration", () => {
   test("② l'onglet Messages ne compte que les non-lus réels ; ④ la vraie conversation garde sa pastille", async ({ page }) => {
     await banc(page);
     const r = await page.evaluate(() => ({ nonLus: _convNonLus(), badge: (document.querySelector(".nav-msg-badge") || {}).textContent || "", titre: (renderTopbar(), document.title), notifs: unreadCount(),
-      reel: !!([...document.querySelectorAll("#messageList .msg-card")].find((c) => /c_reel/.test(c.getAttribute("onclick") || "")) || {}).querySelector?.(".msg-badge") }));
+      reel: !!(document.querySelector('#messageList .msg-card[data-conv-id="c_reel"]') || {}).querySelector?.(".msg-badge") }));
     // RÉINJECTION : sur le code d'avant, _convNonLus n'existe pas et la pastille dit 5 (3 démo + 2 réels).
     expect(r.nonLus).toBe(2);
     expect(r.badge).toBe("2");
@@ -92,7 +92,7 @@ test.describe("UXO-03 — messagerie de démonstration", () => {
       const inp = document.getElementById("convFpInput"); inp.value = "bonjour Léa";
       const avant = (getConversations().find((c) => c.id === "c_reel").messages || []).length;
       sendMessageFp("c_reel", "Léa");
-      const carte = [...document.querySelectorAll("#messageList .msg-card")].find((c) => /c_reel/.test(c.getAttribute("onclick") || ""));
+      const carte = document.querySelector('#messageList .msg-card[data-conv-id="c_reel"]');
       return { enCache, envois: window.__envois, ajoutes: (getConversations().find((c) => c.id === "c_reel").messages || []).length - avant, toasts: window.__toasts.slice(), demo: _estConvDemo(getConversations().find((c) => c.id === "c_reel")), etiquette: carte ? /Exemple PASSIO/.test(carte.textContent) : null };
     }, UID_LEA);
     expect(r.enCache, "prémisse : le profil réel est bien dans state.seed.users").toBe(true);
