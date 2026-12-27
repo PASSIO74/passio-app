@@ -25,12 +25,12 @@
       // il est BORNÉ dans le temps : un geste abandonné ne retient pas la page.
       // PURE (lot 4 du 2026-11-15, voir `reloadOnce`) : délai avant d'appliquer une
       // nouvelle version. `alea` dans [0, 1] (Math.random), toute autre valeur vaut 0,5.
-      const MAJ_MASQUEE_MAX_MS = 60000;
+      const MAJ_ABSENCE_MS = 6 * 3600000;
       const MAJ_VISIBLE_MIN_MS = 10 * 60000;
       const MAJ_VISIBLE_MAX_MS = 30 * 60000;
-      const delaiMiseAJour = (visible, alea) => {
+      const delaiMiseAJour = (alea) => {
         const a = (typeof alea === 'number' && alea >= 0 && alea <= 1) ? alea : 0.5;
-        return Math.round(visible ? MAJ_VISIBLE_MIN_MS + a * (MAJ_VISIBLE_MAX_MS - MAJ_VISIBLE_MIN_MS) : a * MAJ_MASQUEE_MAX_MS);
+        return Math.round(MAJ_VISIBLE_MIN_MS + a * (MAJ_VISIBLE_MAX_MS - MAJ_VISIBLE_MIN_MS));
       };
       window.passioDelaiMiseAJour = delaiMiseAJour;
       const PREPARATION_APPEL_MS = 60000;
@@ -193,6 +193,8 @@
           };
           const appliquerMaj = () => {
             if (_reloaded) return;
+            // Un report fini pendant l'absence : `planifierMaj` reprend au retour.
+            if (document.hidden && window.__passioMajImmediate !== true) { _masqueeA = _masqueeA || Date.now(); return; }
             if (pageOccupee()) { attendreLaFin(); return; }
             _reloaded = true;
             window.location.reload();
@@ -206,25 +208,43 @@
           // démarrage complet (25 à 46 requêtes) par onglet, d'un coup — un pic que
           // l'application s'infligeait plusieurs fois par jour, et une page rechargée
           // sous les yeux du lecteur. La nouvelle version s'applique désormais :
-          //   · page MASQUÉE : après un délai tiré au hasard sur 0–60 s (personne ne
-          //     voit le rechargement, et les onglets ne repartent pas ensemble) ;
-          //   · page VISIBLE : après un délai tiré au hasard sur 10–30 min, ou dès
-          //     qu'elle passe en arrière-plan (l'échéance est alors retirée sur 0–60 s).
+          //   · page VISIBLE : après un délai tiré au hasard sur 10–30 min ;
+          //   · page MASQUÉE : ⚠️ JAMAIS (2026-12-27). Elle se rechargeait dans la minute
+          //     qui suit le départ, quand Android coupe le réseau de l'appli quittée : la page
+          //     redémarrait sans réseau (20 à 27 requêtes en échec, trois fois en un jour
+          //     sur un téléphone) et on la retrouvait bloquée ;
+          //   · au RETOUR après six heures d'absence, si la version était déjà connue ;
+          //     plus court, le délai REPREND où il en était : seul le temps visible compte.
+          //     Le retirer à chaque retour laissait les courtes visites sur l'ancienne version.
+          // Une app fermée puis rouverte prend de toute façon la nouvelle version.
           // Le toast « Mise à jour disponible » (app-09) reste : on peut recharger
           // soi-même. Les reports d'avant (appel, saisie, envoi…) s'appliquent
           // toujours au moment de recharger (`appliquerMaj`).
           // `window.__passioMajImmediate` (bancs e2e seulement) garde l'ancien geste.
-          let _majTimer = null;
+          let _majTimer = null, _masqueeA = 0, _visibleA = 0, _reste = delaiMiseAJour(Math.random());
           const planifierMaj = () => {
-            if (_reloaded || _attente !== null) return;
-            clearTimeout(_majTimer);
-            _majTimer = setTimeout(() => { _majTimer = null; appliquerMaj(); }, delaiMiseAJour(!document.hidden, Math.random()));
+            if (_reloaded) return;
+            if (_majTimer !== null) {
+              clearTimeout(_majTimer);
+              _majTimer = null;
+              _reste -= performance.now() - _visibleA;
+            }
+            if (document.hidden) { _masqueeA = _masqueeA || Date.now(); return; }
+            const absence = _masqueeA ? Date.now() - _masqueeA : 0;
+            _masqueeA = 0;
+            if (_attente !== null) return;
+            if (absence >= MAJ_ABSENCE_MS) { appliquerMaj(); return; }
+            _visibleA = performance.now();
+            // Une minute au moins : jamais sous les yeux de qui vient de rouvrir l'app.
+            _majTimer = setTimeout(() => { _majTimer = null; _reste = 0; appliquerMaj(); }, Math.max(60000, _reste));
           };
+          let _majAttendue = false;
           const reloadOnce = () => {
             if (!hadController) return; // jamais de reload à la 1re installation
             if (_reloaded) return;
             if (window.__passioMajImmediate === true) { appliquerMaj(); return; }
-            if (_majTimer !== null) return;  // déjà planifiée (controllerchange ET SW_UPDATED)
+            if (_majAttendue) return;  // déjà planifiée (controllerchange ET SW_UPDATED)
+            _majAttendue = true;
             planifierMaj();
             document.addEventListener('visibilitychange', planifierMaj);
           };

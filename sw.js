@@ -78,9 +78,15 @@ self.addEventListener("message", e => {
 
 // Installation : pré-cache les fichiers essentiels pour un vrai fonctionnement offline
 self.addEventListener("install", e => {
+  let incomplete = false, anciens = [];
   e.waitUntil(
-    caches.open(CACHE).then(c =>
-      // Chaque fichier est ajouté individuellement : un échec n'empêche pas les autres
+    caches.keys().then(noms => { anciens = noms; return caches.open(CACHE); }).then(c =>
+      // Chaque fichier est ajouté individuellement : un échec n'empêche pas les autres.
+      // ⚠️ SAUF LA PAGE ET LES FICHIERS DE LA VERSION (2026-12-27) : `activate` efface
+      // l'ancien cache. Une installation coupée en route (Android ferme le réseau d'une
+      // appli quittée) laissait le téléphone SANS AUCUNE copie, donc bloqué au lancement
+      // suivant sur un réseau lent. Elle échoue maintenant en entier : l'ancienne version
+      // reste, et le navigateur réessaie à la prochaine vérification.
       Promise.allSettled([
         ...[
           "./index.html",
@@ -90,7 +96,7 @@ self.addEventListener("install", e => {
           "./manifest.json",
           "./icon-192.png",
           "./icon-512.png",
-        ].map(url => c.add(url).catch(() => {})),
+        ].map(url => c.add(url).catch(() => { if (url === "./index.html") incomplete = true; })),
         // ⚠️ LES FICHIERS DE LA VERSION, ET D'ABORD CEUX QU'ON A DÉJÀ (2026-11-09).
         // L'activation VIDE l'ancien cache : sans ceci, chaque script repartait au
         // réseau au premier chargement qui suit une mise à jour — sauf à le trouver
@@ -110,11 +116,16 @@ self.addEventListener("install", e => {
           const u = new URL(adresse, self.location.href);
           return caches.match(adresse)
             .then(r => (contenuVersionne(u, r) ? r : fetch(adresse).then(res => (contenuVersionne(u, res) ? res : null))))
-            .then(r => r && c.put(adresse, r))
-            .catch(() => {});
+            .then(r => (r ? c.put(adresse, r) : Promise.reject(new Error("absent"))))
+            .catch(() => { incomplete = true; });
         }),
       ])
-    ).then(()=>pmpSwPrevenirInstallation()).then(()=>self.skipWaiting())
+    ).then(() => {
+      // Première installation : aucune ancienne version à perdre, on garde ce qu'on a eu.
+      if (!incomplete || !anciens.some(k => k !== CACHE && k.startsWith("passio-v"))) return;
+      // Un worker modifié seul garde le nom de cache de la version active : ne pas l'effacer.
+      return (anciens.includes(CACHE) ? Promise.resolve() : caches.delete(CACHE)).then(() => { throw new Error("installation incomplète"); });
+    }).then(()=>pmpSwPrevenirInstallation()).then(()=>self.skipWaiting())
   );
 });
 
