@@ -139,7 +139,8 @@ function verifierElements(html, attendus) {
   const sources = csp.match(/(?:^|; *)script-src ([^;]+);/)[1].split(/\s+/).filter(s => s !== "'unsafe-inline'");
   const base = '<meta http-equiv="Content-Security-Policy" content="script-src-elem ' + sources.join(" ");
   const balise = base + " " + sommes.join(" ") + SUFFIXE_ATTRIBUTS + '">';
-  assert.equal(html.split(balise).length, 2, "politique unique, empreintes des scripts servis, puis exactement « ; script-src-attr 'none'; »");  const avant = html.slice(0, html.indexOf(balise));
+  assert.equal(html.split(balise).length, 2, "politique unique, empreintes des scripts servis, puis exactement « ; script-src-attr 'none'; »");
+  const avant = html.slice(0, html.indexOf(balise));
   assert.match(avant, /<meta charset="UTF-8" ?\/?>$/);
   assert.ok(Buffer.byteLength(avant) <= 1024);
   assert.doesNotMatch(avant, /<(?:script|link|base)\b/i);

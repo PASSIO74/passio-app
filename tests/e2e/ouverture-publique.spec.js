@@ -539,19 +539,35 @@ test.describe("⑨ red team : la charge utile d'un broadcast est hostile", () =>
     await expect.poll(() => page.evaluate(() => window.__xss)).toBe(0);
   });
 
-  test("RÉINJECTION : sans `_emojiSur`, la même charge exécute du script — le verrou mesure le défaut", async ({ page }) => {
+  test("RÉINJECTION : le témoin de l’ancien rendu mesure la protection supplémentaire de la page compilée", async ({ page }) => {
     await bootOnboarded(page);
     const r = await page.evaluate(async () => {
       window.__xss = 0;
       const el = _callOverlayEl();
+      // Le témoin doit bien provoquer une erreur de chargement dans les deux cas.
+      // Seul le document compilé doit refuser le gestionnaire en attribut.
+      let imageEnErreur = false;
+      let bloque = false;
+      const charger = e => { if (e.target.tagName === "IMG") imageEnErreur = true; };
+      const mesurer = e => {
+        if (e.effectiveDirective === "script-src-attr" && e.disposition === "enforce" &&
+            e.blockedURI === "inline" && e.target.tagName === "IMG") bloque = true;
+      };
+      el.addEventListener("error", charger, true);
+      el.addEventListener("securitypolicyviolation", mesurer);
       // Le rendu D'AVANT (emoji concaténé tel quel).
       el.innerHTML = '<div class="call-avatar">' + ('<img src=x onerror="window.__xss=1">') + '</div>';
       await new Promise((r) => setTimeout(r, 300));
-      const xss = window.__xss;
+      el.removeEventListener("error", charger, true);
+      el.removeEventListener("securitypolicyviolation", mesurer);
       el.innerHTML = "";
-      return xss;
+      return { xss: window.__xss, imageEnErreur, bloque };
     });
-    expect(r, "l'ancien rendu exécutait le handler : le cas précédent ne teste pas le vide").toBe(1);
+    if (process.env.PASSIO_CIBLE === "dist") {
+      expect(r).toEqual({ xss: 0, imageEnErreur: true, bloque: true });
+    } else {
+      expect(r).toEqual({ xss: 1, imageEnErreur: true, bloque: false });
+    }
   });
 
   test("les invitations sont bornées en cadence : un callId neuf par message ne fait plus sonner en boucle", async ({ page }) => {

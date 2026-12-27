@@ -50,12 +50,16 @@ test.describe("clavier — tout élément cliquable est tabulable", () => {
       window.__dev02 = 0;
       const d = document.createElement("div");
       d.id = "dev02Cible"; d.textContent = "carte tardive";
-      d.setAttribute("onclick", "window.__dev02++");
+      // Le détecteur exige la présence de l’attribut. On retire le marqueur
+      // vide avant le geste pour que seul l’écouteur reçoive le clic.
+      d.setAttribute("onclick", "");
+      d.addEventListener("click", () => { window.__dev02++; });
       document.body.appendChild(d);
     });
     await page.waitForTimeout(50);
     const attrs = await page.evaluate(() => { const d = document.getElementById("dev02Cible"); return { role: d.getAttribute("role"), tab: d.getAttribute("tabindex") }; });
     expect(attrs).toEqual({ role: "button", tab: "0" });
+    await page.locator("#dev02Cible").evaluate(el => el.removeAttribute("onclick"));
     await page.focus("#dev02Cible");
     await page.keyboard.press("Enter");
     await page.keyboard.press(" ");
@@ -66,13 +70,16 @@ test.describe("clavier — tout élément cliquable est tabulable", () => {
     await bootOnboarded(page);
     await page.evaluate(() => {
       window.__c = 0; window.__b = 0;
-      const c = document.createElement("div"); c.id = "dev02Cont"; c.setAttribute("onclick", "window.__c++");
-      c.innerHTML = '<span>carte</span><button id="dev02Btn" onclick="event.stopPropagation();window.__b++">Aimer</button>';
+      const c = document.createElement("div"); c.id = "dev02Cont"; c.setAttribute("onclick", "");
+      c.innerHTML = '<span>carte</span><button id="dev02Btn">Aimer</button>';
+      c.addEventListener("click", () => { window.__c++; });
+      c.querySelector("button").addEventListener("click", (ev) => { ev.stopPropagation(); window.__b++; });
       document.body.appendChild(c);
     });
     await page.waitForTimeout(50);
     const a = await page.evaluate(() => { const c = document.getElementById("dev02Cont"); return { role: c.getAttribute("role"), tab: c.getAttribute("tabindex"), clavier: c.getAttribute("data-clavier") }; });
     expect(a).toEqual({ role: null, tab: "0", clavier: "1" });
+    await page.locator("#dev02Cont").evaluate(el => el.removeAttribute("onclick"));
     await page.focus("#dev02Btn"); await page.keyboard.press("Enter");
     await page.focus("#dev02Cont"); await page.keyboard.press("Enter");
     expect(await page.evaluate(() => [window.__b, window.__c])).toEqual([1, 1]);
@@ -83,8 +90,8 @@ test.describe("clavier — tout élément cliquable est tabulable", () => {
     const r = await page.evaluate(() => {
       const mk = (tag, onclick, extra) => { const e = document.createElement(tag); e.setAttribute("onclick", onclick); Object.entries(extra || {}).forEach(([k, v]) => e.setAttribute(k, v)); document.body.appendChild(e); return e; };
       const env = mk("div", "event.stopPropagation()");
-      const btn = mk("button", "window.__x=1");
-      const deja = mk("div", "window.__x=1", { role: "listitem", tabindex: "-1" });
+      const btn = mk("button", "");
+      const deja = mk("div", "", { role: "listitem", tabindex: "-1" });
       return new Promise((res) => setTimeout(() => res({
         env: [env.getAttribute("role"), env.getAttribute("tabindex")],
         btn: [btn.getAttribute("role"), btn.getAttribute("tabindex")],
@@ -103,7 +110,11 @@ test.describe("clavier — tout élément cliquable est tabulable", () => {
   // se ferme et la frappe est avalée. Trois couches, chacune mesurée :
   test("⑤ ASTRA-13 : Espace et Entrée dans un champ d'une modale n'activent rien — la frappe passe, la modale reste", async ({ page }) => {
     await bootOnboarded(page);
-    await page.evaluate(() => openModal('<div class="modal-title">Essai</div><textarea id="tx" rows="3"></textarea><input id="ix" type="text"><button id="bx" onclick="window.__bx=(window.__bx||0)+1">OK</button>'));
+    await page.evaluate(() => {
+      openModal('<div class="modal-title">Essai</div><textarea id="tx" rows="3"></textarea><input id="ix" type="text"><button id="bx">OK</button>');
+      window.__bx = 0;
+      document.getElementById("bx").addEventListener("click", () => { window.__bx++; });
+    });
     await page.waitForTimeout(80);
     await page.focus("#tx");
     await page.keyboard.type("a b");
@@ -123,17 +134,25 @@ test.describe("clavier — tout élément cliquable est tabulable", () => {
     expect(r.tx).toBe("a b\nc");
     expect(r.ix).toBe("x y");
     expect(r.ouverte).toBe(true);
+    expect(await page.evaluate(() => window.__bx)).toBe(0);
+    await page.locator("#bx").press("Enter");
+    expect(await page.evaluate(() => window.__bx)).toBe(1);
   });
 
   test("⑤ bis un élément promu bouton quand il était vide redevient conteneur dès qu'une commande y entre", async ({ page }) => {
     await bootOnboarded(page);
     const r = await page.evaluate(() => {
-      const p = document.createElement("div"); p.setAttribute("onclick", "window.__p=(window.__p||0)+1"); document.body.appendChild(p);
+      const p = document.createElement("div");
+      p.setAttribute("onclick", "");
+      window.__p = 0;
+      p.addEventListener("click", () => { window.__p++; });
+      document.body.appendChild(p);
       return new Promise((res) => setTimeout(() => {
         const avant = [p.getAttribute("role"), p.getAttribute("data-clavier")];
         p.insertAdjacentHTML("beforeend", '<textarea id="tx2"></textarea>');
         setTimeout(() => {
           const apres = [p.getAttribute("role"), p.getAttribute("data-clavier")];
+          p.removeAttribute("onclick");
           document.getElementById("tx2").focus();
           const ev = new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true });
           document.getElementById("tx2").dispatchEvent(ev);
@@ -152,8 +171,13 @@ test.describe("clavier — tout élément cliquable est tabulable", () => {
   test("⑤ ter un vrai bouton non natif s'active toujours à Entrée et Espace, lui", async ({ page }) => {
     await bootOnboarded(page);
     const r = await page.evaluate(() => {
-      const b = document.createElement("div"); b.setAttribute("onclick", "window.__b=(window.__b||0)+1"); b.textContent = "Valider"; document.body.appendChild(b);
+      const b = document.createElement("div");
+      b.setAttribute("onclick", "");
+      window.__b = 0;
+      b.addEventListener("click", () => { window.__b++; });
+      b.textContent = "Valider"; document.body.appendChild(b);
       return new Promise((res) => setTimeout(() => {
+        b.removeAttribute("onclick");
         b.focus();
         for (const key of ["Enter", " "]) b.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
         res({ role: b.getAttribute("role"), active: window.__b || 0 });

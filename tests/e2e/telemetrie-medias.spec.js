@@ -3,7 +3,7 @@
 // (2026-11-21, audit de surveillance, trou T5)
 //
 // Avant ce lot, si toutes les photos cessaient de s'afficher, rien ne partait :
-// les `onerror` du produit masquent ou remplacent l'élément et se taisent.
+// les gestionnaires d’erreur du produit masquent ou remplacent l'élément et se taisent.
 // `js/telemetry.js` compte désormais, par capture au niveau du document, les
 // emplacements de média affichés et ceux qui échouent, puis envoie UN bilan
 // par période et par famille EN ÉCHEC : `media` / `bilan`, meta
@@ -13,7 +13,7 @@
 // Ce banc garde :
 //   ①  la surface réelle : trois images du stockage mortes, une servie → un
 //      bilan `stockage`, `warn`, les cinq clés et rien d'autre, aucune adresse ;
-//      le `onerror` du produit a toujours la main ;
+//      le gestionnaire d’erreur du fil a toujours la main ;
 //   ②  le dénominateur (`vus`) et ce qui n'est PAS un média : image `data:`,
 //      `src` vide, script et feuille de style en erreur ; rien sans échec ;
 //   ③  les cinq familles, dont le faux `*.supabase.co` → `externe` ; une ligne
@@ -108,24 +108,30 @@ function installerBanc(wavB64) {
       for (let i = 0; i < brut.length; i++) octets[i] = brut.charCodeAt(i);
       return URL.createObjectURL(new Blob([octets], { type: "audio/wav" }));
     },
-    poser: (specs) => Promise.all(specs.map((s) => new Promise((ok) => {
-      const el = document.createElement(s.tag || "img");
-      let cible = el;
-      ["load", "error", "loadedmetadata"].forEach((n) => el.addEventListener(n, () => ok(n)));
-      if (s.onerror) el.setAttribute("onerror", s.onerror);
-      if (s.tag === "video" || s.tag === "audio") { el.preload = "auto"; el.muted = true; }
-      if (s.tag === "link") el.rel = "stylesheet";
-      if (s.srcset != null) el.setAttribute("srcset", s.srcset);
-      if (s.source) {
-        cible = document.createElement("source");
-        cible.addEventListener("error", () => ok("error"));
-        cible.setAttribute("src", s.src);
-        el.appendChild(cible);
-      } else if (s.tag === "link") el.setAttribute("href", s.src);
-      else if (s.src != null) el.setAttribute("src", s.src);
-      if (s.id) el.id = s.id;
-      boite.appendChild(el);
-    }))),
+    poser(specs) {
+      const prets = specs.map((s) => new Promise((ok) => {
+        const el = document.createElement(s.tag || "img");
+        let cible = el;
+        ["load", "error", "loadedmetadata"].forEach((n) => el.addEventListener(n, () => ok(n)));
+        if (s.photoFil) el.setAttribute("data-carte-media", "photo");
+        if (s.tag === "video" || s.tag === "audio") { el.preload = "auto"; el.muted = true; }
+        if (s.tag === "link") el.rel = "stylesheet";
+        if (s.srcset != null) el.setAttribute("srcset", s.srcset);
+        if (s.source) {
+          cible = document.createElement("source");
+          cible.addEventListener("error", () => ok("error"));
+          cible.setAttribute("src", s.src);
+          el.appendChild(cible);
+        } else if (s.tag === "link") el.setAttribute("href", s.src);
+        else if (s.src != null) el.setAttribute("src", s.src);
+        if (s.id) el.id = s.id;
+        boite.appendChild(el);
+      }));
+      // Comme au rendu du fil, les écouteurs sont posés une fois sur les
+      // nouvelles images avant que le navigateur ne livre leurs événements.
+      if (specs.some(s => s.photoFil)) _lierCartesFil(boite);
+      return Promise.all(prets);
+    },
   };
   window.__masque = false;
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (window.__masque ? "hidden" : "visible") });
@@ -219,12 +225,12 @@ test.describe("Télémétrie — médias qui ne s'affichent pas (T5)", () => {
   test("T5-① trois images du stockage mortes et une servie : un bilan stockage, cinq clés, aucune adresse", async ({ page }) => {
     await charger(page);
     await page.evaluate(() => window.__banc.poser([
-      { src: window.__banc.stockage("ko-a.jpg"), onerror: "imageFilIndisponible(this)" },
-      { src: window.__banc.stockage("ko-b.jpg"), onerror: "imageFilIndisponible(this)" },
-      { src: window.__banc.stockage("ko-c.jpg"), onerror: "imageFilIndisponible(this)" },
+      { src: window.__banc.stockage("ko-a.jpg"), photoFil: true },
+      { src: window.__banc.stockage("ko-b.jpg"), photoFil: true },
+      { src: window.__banc.stockage("ko-c.jpg"), photoFil: true },
       { src: window.__banc.stockage("ok-a.png") },
     ]));
-    // La capture n'a pas volé le gestionnaire du produit.
+    // La capture n’a pas volé le gestionnaire du produit.
     await expect(page.locator("#bancMedias .post-image-indisponible")).toHaveCount(3);
     // Avant le verdict, un échec n'est pas encore compté ; un affichage, si.
     expect(await medias(page)).toEqual({ stockage: C(0, 1) });
