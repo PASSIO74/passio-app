@@ -27,7 +27,10 @@ async function banc(page) {
     window.supaLoadEventComments = async () => [];
     state.user.eventRsvp = {};
     state.userPosts = (state.userPosts || []).concat([{ id: post, eventId: ev, text: "Souvenir fictif", authorName: "Moi" }]);
-    state.userEvents = [{
+    // allEvents() considère toutes les activités de userEvents comme les nôtres.
+    // La commande de signalement exige une activité organisée par un tiers.
+    state.userEvents = [];
+    state.seed.events = [{
       id: ev, title: "Atelier fictif", passion: "musique", emoji: "🎸", city: "Lyon", lat: 45.76, lng: 4.83,
       date: Date.now() + 2 * 864e5, time: "18:00", desc: "", attendees: [participant], maybes: [], waitlist: [],
       checkedIn: [], organizerId: "org_fictif", authorId: "org_fictif", status: "active",
@@ -49,6 +52,8 @@ test("① corps et album : aucun attribut de script, une commande par geste, mê
     });
     return { vus, nb: document.querySelectorAll("#eventDetailContent [data-fiche-cmd]").length };
   });
+  await expect(page.locator('#eventDetailContent [data-fiche-cmd="signaler"]')).toHaveCount(1);
+  await expect(page.locator('#eventDetailContent [data-fiche-cmd="gerer"]')).toHaveCount(0);
   expect(restes.vus).toEqual([]);
   expect(restes.nb).toBeGreaterThanOrEqual(8);
 
@@ -92,7 +97,7 @@ test("① corps et album : aucun attribut de script, une commande par geste, mê
 test("② pied et bandeau souvenir : reliés à chaque mise à jour, une seule entrée par geste", async ({ page }) => {
   await banc(page);
   const pied = await page.evaluate(() => {
-    const ev = state.userEvents[0];
+    const ev = state.seed.events[0];
     const compte = [];
     for (let i = 0; i < 2; i++) {
       _refreshEventDetailCta(ev, false);
