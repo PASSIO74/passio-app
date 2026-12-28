@@ -110,14 +110,14 @@ test("médias : l’historique de 14 jours reste indépendant du compteur depuis
 const donnees = (h, changements = {}) => fichier(h, { name: "passio-sauvegarde-2026-09-17.tar.gz.age", ...changements });
 const avant = (ms) => new Date(VENDREDI - ms).toISOString();
 const brut = (r) => ({ id: r.id, head_branch: r.branche, event: r.event, conclusion: r.conclusion, updated_at: r.updatedAt });
-async function digestSimule(t, { runs, artefacts, dernierDigest = il_y_a(24) }) {
+async function digestSimule(t, { runs, artefacts, reponse, dernierDigest = il_y_a(24) }) {
   const lus = [];
   t.mock.method(globalThis, "fetch", async url => {
     const { pathname, searchParams } = new URL(url);
     if (pathname.endsWith("/actions/workflows/sauvegarde.yml/runs"))
       return Response.json({ workflow_runs: searchParams.get("branch") ? runs.map(brut) : [] });
     const m = pathname.match(/\/actions\/runs\/(\d+)\/artifacts$/);
-    if (m) { lus.push(Number(m[1])); return Response.json({ artifacts: artefacts[m[1]] || [] }); }
+    if (m) { lus.push(Number(m[1])); return reponse?.(Number(m[1])) ?? Response.json({ artifacts: artefacts[m[1]] || [] }); }
     if (searchParams.get("labels") === "digest") return Response.json([{ created_at: dernierDigest }]);
     return Response.json([]);
   });
@@ -188,6 +188,39 @@ test("données : succès sur main, programmé ou manuel ; un seul chargement par
   assert.equal(relances.lus.length, 16);
   assert.equal(new Set(relances.lus).size, 16);
   assert.equal(relances.v.machines.archiveDonnees.etat, "limitee");
+});
+
+test("un dépôt récent conserve sa date quand la mesure des intervalles est incomplète", async t => {
+  for (const cas of ["refus", "page partielle", "borne"]) {
+    const runs = Array.from({ length: 17 }, (_, i) => sauvegarde(i + 1));
+    const { v, cles, lus } = await digestSimule(t, {
+      runs, artefacts: { 1: [fichier(1)] },
+      reponse: id => {
+        if (id !== 2 || cas === "borne") return null;
+        return cas === "refus" ? new Response("détail confidentiel", { status: 403 }) :
+          Response.json({ total_count: 2, artifacts: [] });
+      },
+    });
+    assert.equal(v.machines.archiveDonnees.date, il_y_a(1));
+    assert.equal(v.machines.archiveMedias.date, il_y_a(1));
+    assert.ok(cles.includes("historique-donnees"));
+    assert.ok(!cles.includes("intervalle-donnees"));
+    assert.equal(lus.length, cas === "borne" ? 16 : 2);
+    assert.doesNotMatch(v.texte, /confidentiel/);
+    t.mock.restoreAll();
+  }
+});
+
+test("données indisponibles, dates impossibles et absence de dépôt restent distinctes", async t => {
+  for (const [lot, etat] of [[[], "absente"], [[donnees(-1)], "inconnue"],
+    [[donnees(1, { created_at: "horodatage illisible" })], "inconnue"]]) {
+    const { v, cles } = await digestSimule(t, { runs: [sauvegarde(1)], artefacts: { 1: lot } });
+    assert.deepEqual(v.machines.archiveDonnees, { etat });
+    assert.ok(cles.includes("archive-donnees"));
+    assert.ok(!cles.includes("intervalle-donnees"));
+    assert.doesNotMatch(v.texte, /horodatage illisible/);
+    t.mock.restoreAll();
+  }
 });
 
 test("estCritique : le périmètre est celui de deploy.yml, ni plus ni moins", () => {
