@@ -227,15 +227,19 @@ function openCreateEvent(editId, passionSouhaitee) {
     <div class="modal-subtitle">${editId ? "Les inscrits seront prévenus de tes changements." : "Rejoins ou crée des moments réels avec ta communauté."}</div>
 
     <div style="font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:0.12em;color:var(--accent);margin:14px 0 8px;">Photo de couverture</div>
-    <div id="evCoverPreviewWrap" style="width:100%;height:140px;border-radius:14px;overflow:hidden;background:linear-gradient(135deg,#4c1d95,#7c3aed);display:flex;align-items:center;justify-content:center;margin-bottom:10px;position:relative;cursor:pointer;">
+    <div id="evCoverPreviewWrap" aria-describedby="evCoverVisibiliteNote" style="width:100%;height:140px;border-radius:14px;overflow:hidden;background:linear-gradient(135deg,#4c1d95,#7c3aed);display:flex;align-items:center;justify-content:center;margin-bottom:10px;position:relative;cursor:pointer;">
       <img loading="lazy" decoding="async" id="evCoverPreviewImg" src="" alt="" style="display:none;width:100%;height:100%;object-fit:cover;position:absolute;inset:0;"/>
       <div id="evCoverPreviewPlaceholder" style="text-align:center;color:rgba(255,255,255,0.85);">
         <div style="font-size:12px;font-weight:700;">Appuie pour choisir une photo</div>
         <div style="font-size:10px;opacity:0.7;margin-top:2px;">JPG, PNG — recommandé 1200×400</div>
       </div>
-      <input type="file" id="evCoverFile" accept="image/*" style="display:none;"/>
+      <input type="file" id="evCoverFile" accept="image/*" aria-describedby="evCoverVisibiliteNote" style="display:none;"/>
       <button id="evCoverRemoveBtn" style="display:none;position:absolute;top:8px;right:8px;background:rgba(0,0,0,0.5);border:none;color:#fff;border-radius:20px;padding:4px 10px;font-size:11px;font-weight:700;cursor:pointer;">✕ Supprimer</button>
     </div>
+    <!-- ADR-014 : la couverture ne suit PAS la visibilité de l'activité. Mention
+         statique, HORS de la zone (aucun moteur de couverture ne la réécrit) et
+         AVANT #evCoverData (UI-6A0 range les champs après cette ancre). -->
+    <div id="evCoverVisibiliteNote" style="font-size:12px;line-height:1.4;color:var(--muted);margin:0 0 10px;">Même si l’activité est privée, toute personne ayant le lien direct de la photo de couverture peut la voir.</div>
     <input type="hidden" id="evCoverData"/>
 
     <div style="font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:0.12em;color:var(--accent);margin:14px 0 8px;">Infos principales</div>
