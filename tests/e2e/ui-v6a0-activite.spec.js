@@ -228,7 +228,7 @@ test.describe("UI-6A0 — Créer une activité", () => {
   // ⑦ ADR-014 : la couverture ne suit pas la visibilité de l'activité. La mention
   // reste là, une seule fois, reliée au contrôle, à chaque étape du choix — et
   // aussi quand le module est coupé (version de base).
-  const MENTION = "Toute personne disposant du lien peut voir la photo de couverture, même si l’activité est privée.";
+  const MENTION = "Même si l’activité est privée, toute personne ayant le lien direct de la photo de couverture peut la voir.";
   async function verifierMention(page, etape) {
     const note = page.locator("#modalContent #evCoverVisibiliteNote");
     await expect(note, `${etape} : une seule mention`).toHaveCount(1);
@@ -251,8 +251,17 @@ test.describe("UI-6A0 — Créer une activité", () => {
       await page.setInputFiles("#evCoverFile", FICHIER_COUV);
       await expect(page.locator("#evCoverData")).toHaveValue(/^data:image\/png/);
       await verifierMention(page, "avec photo");
-      await page.setInputFiles("#evCoverFile", { ...FICHIER_COUV, name: "couv2.png" });
-      await expect(page.locator("#evCoverData")).toHaveValue(/^data:image\/png/);
+      // Une autre image distingue la fin de la seconde lecture du premier aperçu encore affiché.
+      const nouvelle = await page.evaluate(() => {
+        const image = document.createElement("canvas");
+        image.width = 2;
+        image.height = 1;
+        return image.toDataURL("image/png");
+      });
+      const buffer = Buffer.from(nouvelle.split(",")[1], "base64");
+      await page.setInputFiles("#evCoverFile", { ...FICHIER_COUV, name: "couv2.png", buffer });
+      await expect(page.locator("#evCoverData")).toHaveValue(nouvelle);
+      await expect(page.locator("#evCoverPreviewImg")).toHaveAttribute("src", nouvelle);
       await verifierMention(page, "après remplacement");
       await page.evaluate(() => removeEventCover());
       await expect(page.locator("#evCoverData")).toHaveValue("");
@@ -275,6 +284,7 @@ test.describe("UI-6A0 — Créer une activité", () => {
     }, png);
     await page.waitForSelector("#modalContent #evTitle");
     await expect(page.locator("#evCoverRemoveBtn")).toBeVisible();
+    await expect(page.locator("#evVisPrivee")).toBeChecked();
     await verifierMention(page, "modification");
   });
 

@@ -239,7 +239,7 @@ function openCreateEvent(editId, passionSouhaitee) {
     <!-- ADR-014 : la couverture ne suit PAS la visibilité de l'activité. Mention
          statique, HORS de la zone (aucun moteur de couverture ne la réécrit) et
          AVANT #evCoverData (UI-6A0 range les champs après cette ancre). -->
-    <div id="evCoverVisibiliteNote" style="font-size:12px;line-height:1.4;color:var(--muted);margin:0 0 10px;">Toute personne disposant du lien peut voir la photo de couverture, même si l’activité est privée.</div>
+    <div id="evCoverVisibiliteNote" style="font-size:12px;line-height:1.4;color:var(--muted);margin:0 0 10px;">Même si l’activité est privée, toute personne ayant le lien direct de la photo de couverture peut la voir.</div>
     <input type="hidden" id="evCoverData"/>
 
     <div style="font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:0.12em;color:var(--accent);margin:14px 0 8px;">Infos principales</div>
