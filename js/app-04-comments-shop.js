@@ -8916,7 +8916,11 @@ function _sendReaction(convId, msgId, emoji, op) {
   if (typeof supa === "undefined" || !supa || typeof MY_UID === "undefined" || !MY_UID || !window._supaReal) return;
   try {
     var content = JSON.stringify({ type: "react", target: msgId, emoji: emoji, op: op });
-    supa.from("conv_messages").insert({ id: "rx_" + uid(), conv_id: convId, from_id: MY_UID, content: content, created_at: new Date().toISOString() }).then(function(){}, function(){});
+    var rxId = "rx_" + uid();
+    supa.from("conv_messages").insert({ id: rxId, conv_id: convId, from_id: MY_UID, content: content, created_at: new Date().toISOString() }).then(function (r) {
+      // L'auteur du message l'apprend (2026-12-28) — à l'ajout, une fois par message.
+      if (op === "add" && !(r && r.error)) _signalerEvenement("message_reaction", rxId);
+    }, function(){});
   } catch(e) {}
 }
 

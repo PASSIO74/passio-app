@@ -180,13 +180,14 @@ function _notifTexteHtml(n) {
 // 2026-11-13 (Benjamin) : les passions de l'émetteur ne s'affichent plus sous
 // le texte d'une notification (« trop chargé »). _notifIdentiteHtml est retirée.
 
-// Un commentaire peut viser une activité même si son genre est « comment ».
+// Un commentaire peut viser une activité même si son genre est « comment ». De même une
+// mention dans sa discussion, et un commentaire épinglé (2026-12-28).
 function _notifViseActivite(n) {
-  if (!n || !n.refId || n.kind !== "comment") return false;
+  if (!n || !n.refId || (n.kind !== "comment" && n.kind !== "mention" && n.kind !== "comment_pin")) return false;
   try {
     if (typeof findPostAnywhere === "function" && findPostAnywhere(n.refId)) return false;
     if (typeof _findCanonicalEvent === "function" && _findCanonicalEvent(n.refId)) return true;
-    return /ton (événement|activité)/.test(String(n.text || ""));
+    return /ton (événement|activité)|dans la discussion de/.test(String(n.text || ""));
   } catch (e) { return false; }
 }
 // Les MESSAGES d'une même conversation tiennent sur UNE ligne (2026-12-21) :
@@ -308,7 +309,7 @@ function _notifEmetteurPersonne(n) {
 // confirmée, modification, annulation, retour) : la photo de l'activité passe
 // AVANT celle de la personne. Le résumé hebdomadaire (local, sans personne)
 // porte `eventId`, l'activité qu'il met en avant.
-var _NOTIF_KINDS_ACTIVITE = { event_reminder: 1, event_accepted: 1, event_update: 1, event_cancelled: 1, event_feedback: 1 };
+var _NOTIF_KINDS_ACTIVITE = { event_reminder: 1, event_accepted: 1, event_update: 1, event_cancelled: 1, event_feedback: 1, event_new: 1 };
 function _notifPhotoActivite(evId) {
   try {
     if (!evId) return "";
@@ -464,7 +465,8 @@ async function repondreDemandeParticipation(eventId, uid, notifId, accepter) {
       return false;
     }
     _demandeAbonnementTraitee(notifId, accepter ? "validée" : "refusée");
-    if (accepter) _pousserPushNotif(uid, "event_accepted", "", eventId);
+    // Un refus aussi se dit (2026-12-28) : la base a écrit l'avis, il reste à le faire sonner.
+    if (accepter) _pousserPushNotif(uid, "event_accepted", "", eventId); else { try { _signalerEvenement("avis", eventId); } catch (e) {} }
     toast(accepter ? "Participation validée" : "Demande refusée");
     return true;
   } catch (e) {
@@ -650,8 +652,22 @@ function _etatPermissionNotifHtml() {
     var p = Notification.permission;
     if (p === "granted") return '<div class="notif-permission" data-permission="granted">Notifications du téléphone : autorisées.</div>';
     if (p === "denied") return '<div class="notif-permission" data-permission="denied">Notifications du téléphone : bloquées. Pour les réactiver, ouvre les réglages de ton navigateur (ou de ton téléphone) pour PASSIO, puis « Notifications ».</div>';
-    return '<div class="notif-permission" data-permission="default">Notifications du téléphone : pas encore activées. PASSIO te les proposera au bon moment (rappel d\'une activité, premier message).</div>';
+    return '<div class="notif-permission" data-permission="default">Notifications du téléphone : pas encore activées.'
+      + (window.PassioAlertes ? ' <button type="button" class="btn primary small" data-notif-activer="1" style="min-height:44px;">Activer</button>' : '') + '</div>';
   } catch (e) { return ""; }
+}
+
+// 2026-12-28 : la ligne d'état porte son geste (« Activer », js/app-08o-alertes-auto.js) au lieu
+// d'annoncer un « bon moment ». Repeinte au verdict, et reliée de nouveau s'il en reste un.
+function _lierActivationNotif() {
+  _lierCommandeModale('#modalContent > .notif-permission > [data-notif-activer="1"]', function () {
+    Promise.resolve(PassioAlertes.activer()).then(function () {
+      const ligne = document.querySelector("#modalContent > .notif-permission");
+      if (!ligne) return;
+      ligne.outerHTML = _etatPermissionNotifHtml();
+      _lierActivationNotif();
+    });
+  });
 }
 
 function openNotifications() {
@@ -675,6 +691,7 @@ function openNotifications() {
   if (liste) liste.addEventListener("click", _clicNotifLigne);
   // Action 09 : écouteur fixe (`_lierCommandeModale`, app-02e), sans `onclick`.
   _lierCommandeModale('#modalContent > .notif-pied > [data-notif-fermer="1"]', function () { closeModal(); });
+  _lierActivationNotif();
   // Rafraîchir depuis Supabase à l'ouverture : garantit l'affichage des notifs
   // reçues même si le realtime ne les a pas livrées. La liste se met à jour en
   // place via mergeSupaNotifs (pas de réouverture de modal). Puis on remet le
@@ -788,6 +805,14 @@ function openNotifTarget(n) {
   if (n.kind === "mention") {
     try { if (window.PassioMentions && PassioMentions.ouvrirNotification(n)) return; } catch (e) {}
   }
+  // Publications et stories qu'on m'annonce (2026-12-28) : le fil n'en charge qu'une page, la
+  // story peut avoir expiré. On cherche la cible en base AVANT de fermer la cloche.
+  if (_NOTIF_VERS_PUBLICATION[n.kind] && n.refId && _ouvrirPublicationNotifiee(n)) return;
+  if ((n.kind === "new_story" || n.kind === "story_comment") && n.refId) { _ouvrirStoryNotifiee(n); return; }
+  if ((n.kind === "event_new" || n.kind === "event_share" || n.kind === "event_leave") && n.refId) {
+    _ouvrirLienActivite(n.refId, null, { relire: !!window._supaReal, fermerModale: true });
+    return;
+  }
   // LOT-21 (audit UX/UI du 2026-11-10, TRA-C12) : toucher une notification
   // dont la cible a disparu fermait le panneau et laissait sur le fil, sans un
   // mot (`openPost` et consorts sortent en silence). On vérifie AVANT de fermer ;
@@ -811,6 +836,7 @@ function openNotifTarget(n) {
   switch (n.kind) {
     case "comment":
     case "mention":
+    case "comment_pin": case "repost": case "repost_story": case "new_post": case "new_reel": case "poll_vote":
       if (ref && typeof openPost === "function") openPost(ref);
       break;
     case "follow":
@@ -840,7 +866,7 @@ function openNotifTarget(n) {
     case "event_feedback":
       if (ref && typeof openEventDetails === "function") openEventDetails(ref);
       break;
-    case "message":
+    case "message": case "message_reaction": case "group_add":
       if (ref && typeof openConversation === "function") openConversation(ref);
       break;
     case "live_video":
@@ -859,6 +885,45 @@ function openNotifTarget(n) {
   }
 }
 
+// ── Les cibles des notifications du 2026-12-28 ──────────────────────────────
+// « comment » en fait partie : « a répondu à ton commentaire » vise presque toujours la
+// publication d'un AUTRE, que le fil n'a pas forcément chargée — elle sonne désormais au
+// téléphone, et disait « Publication introuvable ici » au toucher.
+var _NOTIF_VERS_PUBLICATION = { comment: 1, comment_pin: 1, repost: 1, repost_story: 1, new_post: 1, new_reel: 1, poll_vote: 1 };
+// Rend vrai si elle a pris la main. En mémoire ou supprimée : le chemin historique
+// (`_cibleNotifAbsente` puis `openPost`). Sinon la publication est lue en base, sous mes droits.
+// Un vote peut viser une bobine OU une story ; une réponse, une publication OU la discussion
+// d'une activité (même référence) : on regarde l'autre avant de dire « introuvable ».
+function _ouvrirPublicationNotifiee(n) {
+  try {
+    if (postSupprime(n.refId) || findPostAnywhere(n.refId)) return false;
+    if (n.kind === "poll_vote" && (state.seed.stories || []).some(function (s) { return s && s.id === n.refId; })) { _ouvrirStoryNotifiee(n); return true; }
+    if (!window._supaReal || typeof _lienPartageChercherPost !== "function") return false;
+    Promise.resolve(_lienPartageChercherPost(n.refId)).then(async function () {
+      if (findPostAnywhere(n.refId)) { try { closeModal(); } catch (e) {} openPost(n.refId); return; }
+      if (n.kind === "poll_vote") { _ouvrirStoryNotifiee(n); return; }
+      if (n.kind === "comment" || n.kind === "comment_pin") {
+        const r = await supa.from("events").select("id").eq("id", n.refId).maybeSingle();
+        if (r && r.data && _ouvrirLienActivite(n.refId, null, { relire: true, fermerModale: true })) return;
+      }
+      toast("Publication introuvable — elle a peut-être été supprimée, ou n'est pas visible pour toi");
+    }).catch(function (e) { try { diagLog("notifs : publication — " + (e && e.message)); } catch (_) {} });
+    return true;
+  } catch (e) { return false; }
+}
+// Une story : la sienne (commentée, votée) ou celle de la personne qui l'annonce. Elle ne vit
+// que 24 h : relue une fois si elle n'est pas en mémoire, sinon on le dit — jamais la story d'un autre.
+async function _ouvrirStoryNotifiee(n) {
+  var enMemoire = function () { return (state.seed.stories || []).find(function (s) { return s && s.id === n.refId; }); };
+  try {
+    if (!enMemoire() && window._supaReal && typeof rafraichirBandeauStories === "function") await rafraichirBandeauStories();
+  } catch (e) { try { diagLog("notifs : story — " + (e && e.message)); } catch (_) {} }
+  var s = enMemoire();
+  if (!s) { toast("Cette story n'est plus disponible : une story disparaît au bout de 24 h"); return; }
+  try { closeModal(); } catch (e) {}
+  openStoryGroup(s.authorId);
+}
+
 // Rend le message à dire quand la cible d'une notification n'existe plus ici,
 // sinon "". Seules les cibles qui se cherchent EN MÉMOIRE sont jugées (une
 // cible inconnue de ce type n'est pas déclarée absente).
@@ -867,6 +932,7 @@ function _cibleNotifAbsente(n) {
     const ref = n && n.refId;
     switch (n && n.kind) {
       case "comment": case "mention":
+      case "comment_pin": case "repost": case "repost_story": case "new_post": case "new_reel": case "poll_vote":
         if (!ref) return "";
         // Une pierre tombale le PROUVE ; une publication simplement absente de
         // la mémoire peut exister en base (la mention sur la publication d'un

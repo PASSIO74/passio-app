@@ -51,6 +51,7 @@
 - 🍎 L'APPLICATION iPHONE : NOTIFICATIONS, LIENS, FIN DU LIEN APPLE (2026-12-22)
 - 🏅 LES BADGES D'ASSIDUITÉ SONT RETIRÉS — le moteur tournait encore, sans aucun écran (2026-12-26)
 - 📌 ACCROCHE EN GRAS ET PUBLICATION DANS MA STORY (2026-12-27)
+- 🔔 UNE NOTIFICATION POUR TOUT CE QUI SE PASSE, ET LA QUESTION POSÉE À L'INSTALLATION (2026-12-28)
 
 ## 🔒 SUIVRE UN COMPTE PRIVÉ — « quand je clique dessus il ne se passe rien » (2026-09-22)
 
@@ -1531,3 +1532,68 @@ pas republier cette publication en story ». Validé par Benjamin sur maquette, 
 - Un client pas encore à jour voit un fond coloré vide à la place de la carte.
 
 Verrou : `tests/e2e/accroche-partage-story.spec.js`.
+
+## 🔔 UNE NOTIFICATION POUR TOUT CE QUI SE PASSE, ET LA QUESTION POSÉE À L'INSTALLATION (2026-12-28)
+
+**Demande** (Benjamin) : « confirme-moi que toute action qui se passe dans l'app envoie une notification », puis
+« je veux une notification pour tout ce qui se passe dans l'app, et que les notifications soient automatiquement
+activées à l'installation ».
+
+**Mesure** (production, 60 jours, lignes de cloche → pushes) : commentaire 13 → 12, abonnement 41 → 41, demande de
+participation 23 → 22. Mais réponse à un commentaire 7 → **0**, participation confirmée 19 → **0**, invitation 6 →
+**0**, direct 5 → **1**, activité supprimée 1 → **0**. Et treize gestes n'écrivaient AUCUNE ligne (republication,
+story commentée, réaction à un message, ajout à un groupe, désinscription…). 5 comptes actifs sur 13 avaient les alertes.
+
+**① Des lignes qui ne sonnaient jamais** (`_shared/lien-metier.js`) — quatre causes, aucune visible à l'écran :
+
+- ⚠️ **La ligne jugée était la plus RÉCENTE, pas celle dont on parle.** Inviter écrit `event_invite`, puis 0,2 s
+  après la ligne du message qui porte la carte : c'est elle, déjà poussée, que lisait `limit(1)`. Le genre annoncé
+  par l'app CHOISIT désormais la ligne (`lienNotification`) ; il ne prouve rien, chaque ligne garde sa preuve.
+- ⚠️ **La preuve de la push était plus étroite que celle de la base.** « a répondu à ton commentaire » exigeait un
+  commentaire de premier niveau vers l'auteur de la publication ; une invitation exigeait d'ORGANISER. Les deux
+  suivent `trg_notifications_preuve`. Quand la base change sa règle, ce fichier la suit.
+- ⚠️ `video_lives` lue sans ordre : dès le deuxième direct, c'est le premier qui était jugé « trop vieux ».
+- ⚠️ **Un avis de la BASE (origine serveur) porte sa preuve** : refus, retrait, place libérée, suppression étaient
+  jugés comme une ligne client (« le destinataire n'est pas inscrit » — évidemment). L'identifiant dit lequel
+  (`AVIS_SERVEUR`), le texte reste un gabarit : ni titre, ni montant.
+- `PASSIO_CONFIRMATIONS_PUSH` attendait un `1` que personne n'avait posé : allumé par défaut, `0` coupe.
+
+**② Le rattrapage** (`_shared/envoi-lignes.js`, `pousserEnAttente`, lancé par la veille) : toute ligne non lue, écrite
+il y a 90 s à 45 min et jamais poussée, repasse la même preuve et sonne. C'est la SEULE voie d'une place libérée (sa
+ligne est au nom de l'organisation, celui qui part ne peut pas la pousser) et d'un appel perdu par le réseau. La
+fenêtre borne aussi la mise en service : rien de plus ancien ne part. Coupure : `PASSIO_RATTRAPAGE_PUSH=0`.
+
+**③ Les gestes sans notification** (`_shared/evenements.js`) : l'app appelle `_signalerEvenement(genre, refId, cibles?)`
+APRÈS le verdict positif de son écriture ; `notify-call` relit le fait en base, en déduit qui prévenir, écrit la ligne et
+pousse. AUCUNE migration : un genre neuf est refusé aux clients (`genres_reserves_au_serveur`), l'identifiant
+`n_pi_ev_…` aussi. ⚠️ Ajouter un geste = un FAIT de plus dans `FAITS`, un gabarit dans `GABARITS_PUSH`, un emoji des DEUX
+côtés (`EMOJIS`, `_notifEmoji`), une cible dans `openNotifTarget` — et la question « le destinataire peut-il OUVRIR
+ce qu'on lui annonce ? » (compte privé, « amis proches », activité privée) : service_role ne voit aucune RLS.
+
+- L'identifiant est l'empreinte du fait et du destinataire : un rejeu n'écrit rien et ne sonne pas.
+- Annonces aux abonnés : publication, bobine, story (une par tranche de 3 h), activité publique (une par série).
+  ⚠️ 40 au plus : `trg_rate_limit` borne l'émetteur à 60 lignes par minute, service_role compris. Au-delà, il faudra
+  une diffusion par la base (comme `prevenir_inscrits_activite`).
+- `avis` n'écrit rien : il fait sonner TOUT DE SUITE ce que la base vient d'écrire pour une activité.
+- Restent muets, exprès : j'aime et réactions (retirés), blocage, désabonnement, signalement, vue d'une story, ajout
+  aux « amis proches », retrait d'un groupe. Un vote se dit sans dire de qui : l'écran n'affiche que les totaux.
+- La réponse est toujours la même : elle ne dit ni qui a été prévenu, ni pourquoi non. Seau à part (30/min, 300/h).
+- ⚠️ Ces lignes sont d'origine `client` pour la base (service_role ne pose pas `passio.notification_serveur`) : REJOUER
+  `migration_prevenir_inscrits_serveur_2026-11-22.sql` ou `…_identifiants_reserves_2026-11-03.sql` les effacerait
+  (elles y libèrent les identifiants réservés tenus par un client).
+
+**④ La question posée à l'installation** (`js/app-08o-alertes-auto.js`). ⚠️ Ni Android ni l'iPhone ne laissent une
+application activer ses notifications : elle ne peut que POSER la question. App installée (Android, ordinateur) et
+application iPhone : la fenêtre du système s'ouvre seule. Écran d'accueil d'un iPhone et simple onglet : une carte, un
+bouton — Apple exige un toucher. À un COMPTE connecté seulement (jamais à la première visite), app au repos, jamais après
+un refus. « Plus tard » : 3, 7, 30 jours. Ceci remplace la règle « l'abonnement push se propose juste après une
+inscription, nulle part ailleurs » : cette proposition-là reste, elle n'est plus la seule.
+
+**⑤ Toucher une notification** : `comment` visait souvent la publication d'un AUTRE, absente du fil — « Publication
+introuvable ici ». Elle est lue en base, sous les droits de la personne, avant de conclure ; une réponse peut viser la
+discussion d'une activité (même référence). Une activité RÉACTIVÉE prévient ses inscrits, comme son annulation.
+
+Verrous : `tests/unit/lien-metier.test.mjs` (P, E, R), `notify-call-chemins`, `pilotage-chemins` (A-a à A-c),
+`tests/e2e/notifications-partout.spec.js`, `tests/e2e/alertes-auto.spec.js`. Coupures : secrets `PASSIO_EVENEMENTS_PUSH=0`,
+`PASSIO_RATTRAPAGE_PUSH=0`, `PASSIO_CONFIRMATIONS_PUSH=0` ; appareil : `passio_alertes_auto_v1="0"`,
+`window.PASSIO_EVENEMENTS_PUSH=false`. Non mesuré : l'affichage sur un vrai téléphone de chacun des genres neufs.

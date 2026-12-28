@@ -135,9 +135,8 @@ async function supaPublishEvent(event, auteurAttendu) {
     for (let attempt = 0; attempt < 4; attempt++) {
       if (auteurAttendu && auteurAttendu !== MY_UID) return _evRefus(event, "compte");
       const { error } = await supa.from("events").insert(row);
-      if (!error) return true;
-      // Un insert qui a réussi malgré un timeout client repasse ici en doublon.
-      if (String(error.code) === "23505") return true;
+      // Un insert qui a réussi malgré un timeout client repasse ici en doublon (23505).
+      if (!error || String(error.code) === "23505") { try { _annoncerActivite(row); } catch (e) {} return true; }
       if (!_stripUnknownEventCol(row, error)) {
         console.warn("Event Supabase error:", error);
         return _evRefus(event, _motifRefusEvenement(error));
@@ -145,6 +144,16 @@ async function supaPublishEvent(event, auteurAttendu) {
     }
     return _evRefus(event, "inconnu");
   } catch(e) { console.warn("Event error:", e); return _evRefus(event, _motifRefusEvenement(e) === "reseau" ? "reseau" : "inconnu"); }
+}
+
+// Mes abonnés apprennent une nouvelle activité (2026-12-28). Une série part en une date
+// après l'autre : UNE annonce suffit, le serveur n'en écrirait pas d'autre. Une activité
+// privée ne s'annonce pas (il le vérifie aussi).
+const _seriesAnnoncees = new Set();
+function _annoncerActivite(row) {
+  if (!row || row.visibilite === "privee") return;
+  if (row.series_id) { if (_seriesAnnoncees.has(row.series_id)) return; _seriesAnnoncees.add(row.series_id); }
+  _signalerEvenement("activite", row.id);
 }
 
 // Invités d'une activité PRIVÉE (2026-11-26) : une ligne `event_invites` par
@@ -182,6 +191,8 @@ async function supaRetirerInviteActivite(eventId, userId) {
   try {
     const { data, error } = await supa.rpc("retirer_invite_activite", { p_event_id: eventId, p_user_id: userId });
     if (error) { console.warn("supaRetirerInviteActivite:", error.code || error.message); return false; }
+    // L'avis de retrait est écrit par la base : le faire sonner (2026-12-28).
+    if (data === true) { try { _signalerEvenement("avis", eventId); } catch (e) {} }
     return data === true;
   } catch (e) { return false; }
 }

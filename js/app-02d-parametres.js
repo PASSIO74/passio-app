@@ -72,7 +72,7 @@ function openNotifSettings() {
   openModal('\
     <div class="modal-handle"></div>\
     <div class="modal-title">Notifications</div>\
-    <p class="notif-ce-qui-notifie" style="font-size:13px;line-height:1.5;margin:4px 0 12px;">Tu es prévenu·e des messages qu\'on t\'envoie, des commentaires sur ce que tu publies, des abonnements, et de ce qui se passe autour des activités que tu organises ou que tu as rejointes (dont un rappel la veille et deux heures avant).</p>\
+    <p class="notif-ce-qui-notifie" style="font-size:13px;line-height:1.5;margin:4px 0 12px;">Tu es prévenu·e de ce qui te concerne : messages et réactions à tes messages, commentaires, réponses et mentions, republications, abonnements, ce que publient les personnes que tu suis (publications, bobines, stories, activités, directs), et tout ce qui se passe autour des activités que tu organises ou que tu as rejointes (dont un rappel la veille et deux heures avant).</p>\
     ' + _notifPermissionHTML(jeton) + '\
     <p style="font-size:12px;color:var(--muted);margin:6px 0 0;">Pour couper une conversation précise : ouvre-la, puis « Paramètres » › « Couper les notifications ».</p>\
     <button class="btn primary block" data-commande-parametres="' + jeton + '-fermer" style="margin-top:14px;">Fermer</button>\

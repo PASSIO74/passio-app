@@ -831,7 +831,15 @@ async function toggleCancelEvent(id) {
   saveState();
   closeModal();
   renderIRL();
-  if (!cancel) { toast("Activité réactivée"); return; }
+  // ⚠️ RÉACTIVÉE : LES INSCRITS L'APPRENNENT AUSSI (2026-12-28). Ils avaient reçu
+  // « annulée » ; personne ne leur disait que l'activité avait de nouveau lieu.
+  if (!cancel) {
+    toast("Activité réactivée");
+    // Une phrase SANS sujet : la base la fait précéder du nom de l'organisation.
+    const v = await _prevenirInscrits(actuelle, "event_update", "a réactivé « " + String(actuelle.title || "une activité").slice(0, 60) + " » : l'activité a de nouveau lieu");
+    if (v && v.motif && !v.personne) toast(_pourquoiPrevenir(v.motif, "⚠️ Activité réactivée, mais les inscrits n'ont pas pu être prévenus"), "warning");
+    return;
+  }
   // Paiements (2026-12-21) : une activité annulée rembourse chaque place payée.
   // Sans paiement en ligne sur cette activité, l'appel ne fait rien.
   try { if (window.PassioPaiements) PassioPaiements.apresAnnulation(id); } catch (e) {}
@@ -902,6 +910,7 @@ async function deleteEventConfirm(id) {
       return;
     }
     _prevenirSuppressionActivite(ev);
+    try { _signalerEvenement("avis", id); } catch (e) {}   // les avis de suppression, écrits par la base, sonnent (2026-12-28)
     _retirerCouvertureActiviteSupprimee(ev);
   }
   state.userEvents = (state.userEvents || []).filter(e => e.id !== id);

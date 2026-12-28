@@ -34,6 +34,7 @@ import * as M_PLAFOND from "../../supabase/functions/_shared/plafond.js";
 import * as M_CROISSANCE from "../../supabase/functions/_shared/croissance.js";
 import * as M_RAPPELS from "../../supabase/functions/_shared/rappels.js";
 import * as M_CONFIRMATIONS from "../../supabase/functions/_shared/confirmations.js";
+import * as M_ENVOI from "../../supabase/functions/_shared/envoi-lignes.js";
 import * as M_REGLAGES from "../../supabase/functions/_shared/reglages.js";
 import * as M_AUTONOMIE from "../../supabase/functions/_shared/autonomie.js";
 import * as M_PARCOURS from "../../supabase/functions/_shared/parcours.js";
@@ -94,7 +95,7 @@ const MODULES = {
   // La révision est écrite par l'étape « Révision » du déploiement : ici une doublure, comme dans les autres bancs.
   "../_shared/push-sur.js": M_PUSH, "../_shared/plafond.js": M_PLAFOND, "../_shared/revision.js": { REVISION: "revision-du-banc" },
   "../_shared/pilotage.js": M_PILOTAGE, "../_shared/croissance.js": M_CROISSANCE, "../_shared/rappels.js": M_RAPPELS,
-  "../_shared/confirmations.js": M_CONFIRMATIONS,
+  "../_shared/confirmations.js": M_CONFIRMATIONS, "../_shared/envoi-lignes.js": M_ENVOI,
   "../_shared/reglages.js": M_REGLAGES, "../_shared/autonomie.js": M_AUTONOMIE, "../_shared/parcours.js": M_PARCOURS,
   "../_shared/politique-autonomie.js": M_POLITIQUE, "../_shared/battement.js": M_BATTEMENT, "../_shared/reception.js": M_RECEPTION,
   "../_shared/appels.js": M_APPELS, "../_shared/stripe.js": M_STRIPE,
@@ -2917,4 +2918,51 @@ test("P-c sans clé Stripe, sans la migration, ou Stripe en panne : rien n'est r
     const e = await appeler({ action: "etat" });
     assert.ok(e.corps.nonLus.includes("placesDues"));
   } finally { s.fermer(); }
+});
+
+// ═══ LES NOTIFICATIONS EN ATTENTE (2026-12-28, _shared/envoi-lignes.js) ═════════════════════
+// La veille est le seul minuteur du serveur : une place libérée, un refus, une push dont l'appel
+// s'est perdu ne sonnent que par elle. La décision a ses bancs (lien-metier.test.mjs, R ① à ⑥) ;
+// ici, qu'elle TOURNE, et que rien de tout cela ne retient la veille.
+const MEMBRE = "44444444-4444-4444-8444-444444444444";
+const enAttente = (x = {}) => ({ id: "n_pa_ev_44444444", user_id: MEMBRE, from_id: PILOTE.id, kind: "event_update", ref_id: "ev_1", origine: "serveur", seen: false, push_le: null, created_at: ilYa(5 * 60e3), ...x });
+const versMembre = () => banc.pushes.filter((p) => p.endpoint.endsWith("membre"));
+const semerMembre = (x) => {
+  banc.base.semer("push_subscriptions", [{ user_id: MEMBRE, endpoint: "https://fcm.googleapis.com/fcm/send/membre", subscription: { endpoint: "https://fcm.googleapis.com/fcm/send/membre", keys: { p256dh: "p", auth: "a" } } }]);
+  banc.base.semer("notifications", [enAttente(x)]);
+};
+
+test("A-a un tour de veille fait sonner l'avis que personne n'avait poussé ; le suivant ne le répète pas", async () => {
+  await monter();
+  semerMembre();
+  assert.equal((await veille()).status, 200);
+  assert.deepEqual(versMembre().map((p) => [p.charge.type, p.charge.text, p.charge.eventId]), [["notif", "Une place s'est libérée dans une activité où tu attendais", "ev_1"]]);
+  assert.ok(banc.base.table("notifications")[0].push_le);
+  await passageSuivant();
+  await veille();
+  assert.equal(versMembre().length, 1);
+});
+
+test("A-b coupée par PASSIO_RATTRAPAGE_PUSH=0, ou table illisible : aucune push, et la veille rend son battement", async () => {
+  await monter({ env: { PASSIO_RATTRAPAGE_PUSH: "0" } });
+  semerMembre();
+  assert.equal((await veille()).status, 200);
+  assert.equal(versMembre().length, 0);
+  await monter({ battement: false });
+  semerMembre();
+  banc.base.panne = (r) => (r.table === "notifications" ? { code: "57014", message: "statement timeout" } : null);
+  assert.equal((await veille()).status, 200);
+  assert.equal(versMembre().length, 0);
+  assert.equal(evenements("rappels_echec").length, 0, "les rappels d'activité, eux, ont fait leur tour");
+  assert.ok(evenements(BATTEMENT).length >= 1);
+});
+
+test("A-c les confirmations d'inscription partent sans interrupteur à poser ; « 0 » les coupe", async () => {
+  const demandes = () => banc.base.journal.filter((r) => r.table === "rpc:confirmations_a_pousser").length;
+  await monter({ rpc: { confirmations_a_pousser: () => ({ data: [] }) } });
+  await veille();
+  assert.equal(demandes(), 1);
+  await monter({ env: { PASSIO_CONFIRMATIONS_PUSH: "0" }, rpc: { confirmations_a_pousser: () => ({ data: [] }) } });
+  await veille();
+  assert.equal(demandes(), 0);
 });

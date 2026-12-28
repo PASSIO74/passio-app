@@ -641,3 +641,449 @@ test("activiteDePush : seulement un genre d'activité et un identifiant de la fo
   assert.equal(activiteDePush("event_update", null), null);
   assert.equal(activiteDePush("event_update", "a".repeat(101)), null);
 });
+
+// ═════════════════════════════════════════════════════════════════════════
+// 2026-12-28 — « UNE NOTIFICATION POUR TOUT CE QUI SE PASSE DANS L'APP »
+//
+// Mesuré en production sur 60 jours AVANT ce lot (lignes de cloche → pushes) : réponse à
+// un commentaire 7 → 0, participation confirmée 19 → 0, invitation 6 → 0, direct 5 → 1,
+// activité supprimée 1 → 0 ; republication, commentaire de story, réaction à un message,
+// ajout à un groupe, désinscription : AUCUNE ligne. Trois parties ici :
+//   P ① à ⑦  la décision d'une push existante (lien-metier.js) ;
+//   E ① à ⑯  les événements neufs (evenements.js) sur une base en mémoire ;
+//   R ① à ⑥  l'envoi et le rattrapage de la veille (envoi-lignes.js).
+// Dans CETTE suite, et pas dans une neuve : edge-functions.yml la joue déjà avant
+// « Déployer » (edge-functions-verrous.test.mjs ① ②).
+// ═════════════════════════════════════════════════════════════════════════
+import { autoriserLigne, estLigneEvenement, ligneDeNotification, texteAvisServeur } from "../../supabase/functions/_shared/lien-metier.js";
+import { traiterEvenement, GENRES_EVENEMENT, identifiantEvenement, echapper, MAX_ABONNES, TRANCHE_STORIES_MS } from "../../supabase/functions/_shared/evenements.js";
+import { pousserEnAttente, pousserLignes, emojiDePush, AGE_MIN_MS, FENETRE_RATTRAPAGE_MS } from "../../supabase/functions/_shared/envoi-lignes.js";
+import { creerBase } from "./lib/fausse-base.mjs";
+
+const ligneNotif = (x) => ({ id: "n_" + Math.random().toString(36).slice(2), from_id: A, user_id: B, created_at: t(5), ...x });
+
+test("P ① une invitation suivie du message qui la porte : c'est l'INVITATION qui sonne, pas la ligne la plus récente", async () => {
+  // Le défaut (4 invitations sur 6) : `limit(1)` rendait le message, écrit 0,2 s après et déjà poussé.
+  const tables = { ...EVT, notifications: [
+    ligneNotif({ id: "n_inv", kind: "event_invite", ref_id: "ev_a", created_at: t(5) }),
+    ligneNotif({ id: "n_msg", kind: "message", ref_id: "dm_ab", created_at: t(4), push_le: t(3) }),
+  ] };
+  const d = await autoriserPushNotif(fauxAdmin(tables), A, B, T0, "event_invite");
+  assert.equal(d.ok, true, d.raison);
+  assert.equal(d.id, "n_inv");
+  assert.equal(d.texte, "Ben'j <b>x</b> t'invite à une activité");
+  // Sans genre (ancien client) : la plus récente, comme avant.
+  assert.equal((await autoriserPushNotif(fauxAdmin(tables), A, B, T0)).id, "n_msg");
+});
+
+test("P ② deux lignes du même genre : celle qui n'a pas encore sonné ; aucune du genre demandé : la plus récente", async () => {
+  const deux = { ...EVT, notifications: [
+    ligneNotif({ id: "n_1", kind: "comment", ref_id: "post_b", created_at: t(20) }),
+    ligneNotif({ id: "n_2", kind: "comment", ref_id: "post_b", created_at: t(5), push_le: t(4) }),
+  ] };
+  assert.equal((await autoriserPushNotif(fauxAdmin(deux), A, B, T0, "comment")).id, "n_1");
+  // « follow » annoncé par l'app, « follow_request » écrit par la base (compte privé) : elle sonne quand même.
+  const demande = { ...EVT, notifications: [ligneNotif({ id: "n_fr_1", from_id: B, user_id: A, kind: "follow_request", ref_id: B, origine: "serveur" })] };
+  assert.equal((await autoriserPushNotif(fauxAdmin(demande), B, A, T0, "follow")).texte, "Léa souhaite s'abonner à ton compte privé");
+});
+
+test("P ③ « a répondu à ton commentaire » sonne : sous la publication d'un tiers, sous une activité, à une réponse", async () => {
+  const rep = (x) => ({ id: "ci1", kind: "reply", user_id: A, payload: "oui !", created_at: t(10), ...x });
+  // La publication est de C, le commentaire visé de B : c'était « le destinataire n'est pas l'auteur ».
+  const sous = { ...EVT, post_comments: [{ id: "cm_b", post_id: "post_c", author_id: B, content: "top", created_at: t(900) }], comment_interactions: [rep({ comment_id: "cm_b", post_id: "post_c" })] };
+  assert.equal((await lienEvenement(fauxAdmin(sous), "comment", A, B, "post_c", T0)).ok, true);
+  assert.equal((await lienEvenement(fauxAdmin(sous), "comment", A, C, "post_c", T0)).ok, true, "l'auteur du fil aussi (réponse de bobine)");
+  // Sous une activité : ref_id est l'activité, aucune publication ne la porte.
+  const activite = { ...EVT, event_comments: [{ id: "ec_b", event_id: "ev1", author_id: C, created_at: t(900) }], comment_interactions: [rep({ comment_id: "ec_b", post_id: "ev1" })] };
+  assert.equal((await lienEvenement(fauxAdmin(activite), "comment", A, C, "ev1", T0)).ok, true);
+  // À une réponse lue du serveur (« srep_<date> », qu'aucune table ne porte).
+  const srep = { ...EVT, post_comments: [], comment_interactions: [rep({ comment_id: "srep_2026", post_id: "post_c" }), rep({ id: "ci0", user_id: B, comment_id: "cm_x", post_id: "post_c", created_at: t(600) })] };
+  assert.equal((await lienEvenement(fauxAdmin(srep), "comment", A, B, "post_c", T0)).ok, true);
+});
+
+test("P ④ …et rien d'autre : ni un tiers du fil, ni une réponse trop ancienne, ni une réaction, ni une lecture en panne", async () => {
+  const base = { ...EVT, post_comments: [{ id: "cm_b", post_id: "post_c", author_id: B, content: "top", created_at: t(900) }] };
+  const rep = { id: "ci1", kind: "reply", user_id: A, comment_id: "cm_b", post_id: "post_c", created_at: t(10) };
+  const D = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+  assert.equal((await lienEvenement(fauxAdmin({ ...base, comment_interactions: [rep] }), "comment", A, D, "post_c", T0)).ok, false, "D n'a rien à voir avec ce fil");
+  assert.equal((await lienEvenement(fauxAdmin({ ...base, comment_interactions: [{ ...rep, created_at: t(7200) }] }), "comment", A, B, "post_c", T0)).ok, false);
+  assert.equal((await lienEvenement(fauxAdmin({ ...base, comment_interactions: [{ ...rep, kind: "emoji" }] }), "comment", A, B, "post_c", T0)).ok, false);
+  assert.equal((await lienEvenement(fauxAdmin({ ...base, comment_interactions: [rep] }, ["comment_interactions"]), "comment", A, B, "post_c", T0)).ok, false);
+});
+
+test("P ⑤ invitation : la règle de la BASE — j'invite mes abonnements acceptés ; privée : l'organisation et la ligne d'invitation ; annulée : personne", async () => {
+  // A participe à ev1 (organisée par B) et suit C : l'invitation était refusée (« n'organise pas »).
+  const suit = (status) => ({ ...EVT, follows: [{ follower_id: A, following_id: C, status }] });
+  assert.equal((await lienEvenement(fauxAdmin(suit("accepted")), "event_invite", A, C, "ev1", T0)).ok, true);
+  assert.equal((await lienEvenement(fauxAdmin(suit("pending")), "event_invite", A, C, "ev1", T0)).ok, false, "une demande en attente n'est pas un lien");
+  const annulee = { ...suit("accepted"), events: [{ id: "ev1", author_id: B, organizer_id: B, co_organizers: [], status: "cancelled" }] };
+  assert.equal((await lienEvenement(fauxAdmin(annulee), "event_invite", A, C, "ev1", T0)).ok, false);
+  const privee = (invites) => ({ ...suit("accepted"), events: [{ id: "ev_p", author_id: A, organizer_id: A, co_organizers: [], visibilite: "privee" }], event_invites: invites });
+  assert.equal((await lienEvenement(fauxAdmin(privee([])), "event_invite", A, C, "ev_p", T0)).ok, false, "suivre ne suffit pas pour une activité privée");
+  assert.equal((await lienEvenement(fauxAdmin(privee([{ event_id: "ev_p", user_id: C }])), "event_invite", A, C, "ev_p", T0)).ok, true);
+  assert.equal((await lienEvenement(fauxAdmin(privee([{ event_id: "ev_p", user_id: C }])), "event_invite", B, C, "ev_p", T0)).ok, false, "B ne l'organise pas");
+});
+
+test("P ⑥ le DEUXIÈME direct sonne aussi ; un direct terminé, ou un abonnement en attente, jamais", async () => {
+  const lives = [{ id: "l_vieux", author_id: A, started_at: t(864000), status: "ended" }, { id: "l_neuf", author_id: A, started_at: t(30), status: "live" }];
+  assert.equal((await lienEvenement(fauxAdmin({ ...EVT, video_lives: lives }), "live_video", A, B, "l_neuf", T0)).ok, true);
+  assert.equal((await lienEvenement(fauxAdmin({ ...EVT, video_lives: [{ ...lives[1], status: "ended" }] }), "live_video", A, B, "l_neuf", T0)).ok, false);
+  assert.equal((await lienEvenement(fauxAdmin({ ...EVT, video_lives: lives, follows: [{ follower_id: B, following_id: A, status: "pending" }] }), "live_video", A, B, "l_neuf", T0)).ok, false);
+});
+
+test("P ⑦ un AVIS écrit par la base sonne au gabarit — jamais le titre, jamais un montant ; forgé par un client, il ne vaut rien", async () => {
+  const cas = [
+    ["n_pi_refus_12", "Ta demande de participation n'a pas été retenue"],
+    ["n_pi_retrait_ab", "Tu ne fais plus partie d'une activité : l'organisation t'en a retiré·e"],
+    ["n_pa_ev1_bbbbbbbb", "Une place s'est libérée dans une activité où tu attendais"],
+    ["n_sup_0123456789abcdef0123", "Ben'j <b>x</b> a supprimé une activité où tu étais inscrit·e"],
+    ["n_pi_payd_9", "Du nouveau pour le paiement d'une activité"],
+  ];
+  for (const [id, texte] of cas) {
+    const l = ligneNotif({ id, kind: id.startsWith("n_sup_") ? "event_cancelled" : "event_update", ref_id: "ev_disparue", content: "« Soirée secrète » : 45 €", origine: "serveur" });
+    const d = await autoriserLigne(fauxAdmin(EVT), ligneDeNotification(l), A, B, T0);
+    assert.equal(d.ok, true, id + " " + d.raison);
+    assert.equal(d.texte, texte);
+    // La même ligne d'origine client repasse par la preuve ordinaire — et la rate.
+    assert.equal((await autoriserLigne(fauxAdmin(EVT), ligneDeNotification({ ...l, origine: "client" }), A, B, T0)).ok, false, id);
+  }
+  assert.equal(texteAvisServeur({ origine: "serveur", id: "n_pi_0123456789abcdef0123" }, "Léa"), null, "une diffusion garde sa preuve d'organisation");
+  // Une publication masquée : seulement si la base l'a dit.
+  const masque = ligneNotif({ id: "n_m_1", kind: "moderation", ref_id: "post_b", origine: "serveur" });
+  assert.equal((await autoriserLigne(fauxAdmin(EVT), ligneDeNotification(masque), B, B, T0)).texte, "Une de tes publications est masquée, le temps d'une vérification");
+  assert.equal((await autoriserLigne(fauxAdmin(EVT), ligneDeNotification({ ...masque, origine: "client" }), B, B, T0)).ok, false);
+});
+
+// ─── E : les événements, sur la base en mémoire (le contrat de supabase-js) ────────────────
+const D4 = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+const E5 = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+const compte = (id, username, x = {}) => ({ id, username, emoji: "🙂", is_private: false, ...x });
+const suivi = (de, vers, status = "accepted") => ({ follower_id: de, following_id: vers, status });
+const appareil = (uid) => ({ user_id: uid, endpoint: "https://fcm.googleapis.com/fcm/send/" + uid, subscription: { endpoint: "https://fcm.googleapis.com/fcm/send/" + uid, keys: { p256dh: "p", auth: "a" } } });
+/** Une base où tout le monde a un téléphone ; `decor` ajoute ou remplace des tables. */
+function monde(decor = {}) {
+  const base = creerBase({ maintenant: () => T0, tables: {
+    profiles: [compte(A, "Alex <x>"), compte(B, "Léa"), compte(C, "Chris"), compte(D4, "Dora"), compte(E5, "Eli")],
+    follows: [suivi(B, A), suivi(C, A), suivi(D4, A, "pending")],
+    push_subscriptions: [A, B, C, D4, E5].map(appareil),
+    ...decor,
+  } });
+  const pushes = [];
+  const admin = base.client("u", "service");
+  const dire = (demande, de = A, maintenant = T0) => traiterEvenement({ admin, de, demande, maintenant, envoyer: async (sub, corps) => { pushes.push({ a: sub.endpoint.split("/").pop(), ...JSON.parse(corps) }); } });
+  return { base, admin, pushes, dire, lignes: () => base.table("notifications") };
+}
+const versQui = (m) => m.lignes().map((l) => l.user_id).sort();
+
+test("E ① une publication prévient mes abonnés ACCEPTÉS : la ligne de cloche, la push au gabarit, et le rejeu n'ajoute rien", async () => {
+  const m = monde({ posts: [{ id: "p1", author_id: A, content: "coucou", is_reel: false, created_at: t(20) }] });
+  const r = await m.dire({ type: "evenement", genre: "publication", refId: "p1" });
+  assert.deepEqual([r.ok, r.ecrites, r.envoyees], [true, 2, 2]);
+  assert.deepEqual(versQui(m), [B, C], "D4 n'a pas encore été accepté");
+  const l = m.lignes()[0];
+  assert.equal(l.kind, "new_post"); assert.equal(l.from_id, A); assert.equal(l.ref_id, "p1"); assert.equal(l.seen, false);
+  assert.equal(l.content, "Alex &lt;x&gt; vient de publier", "la cloche affiche ce texte : le nom y est échappé");
+  assert.ok(estLigneEvenement(l.id), l.id);
+  assert.ok(l.push_le, "réservée avant l'envoi");
+  assert.deepEqual(m.pushes[0], { a: B, type: "notif", text: "Alex <x> vient de publier", emoji: "🆕", kind: "new_post" }, "ni extrait, ni référence");
+  // Le même appel, deux fois : la ligne existe, rien ne resonne.
+  const encore = await m.dire({ type: "evenement", genre: "publication", refId: "p1" });
+  assert.deepEqual([encore.ecrites, encore.envoyees], [0, 0]);
+  assert.equal(m.lignes().length, 2); assert.equal(m.pushes.length, 2);
+});
+
+test("E ② une bobine se dit bobine ; une personne NOMMÉE dans la publication n'a pas deux alertes", async () => {
+  const m = monde({ posts: [{ id: "r1", author_id: A, content: "avec @léa hier", is_reel: true, created_at: t(20) }] });
+  await m.dire({ genre: "publication", refId: "r1" });
+  assert.deepEqual(versQui(m), [C]);
+  assert.equal(m.lignes()[0].kind, "new_reel");
+  assert.match(m.lignes()[0].content, / a publié une bobine$/);
+});
+
+test("E ③ republier prévient l'auteur de l'ORIGINAL, et lui seul ; republier la sienne, personne", async () => {
+  const posts = [{ id: "o1", author_id: C, is_reel: false, created_at: t(9e5) }, { id: "o2", author_id: A, created_at: t(9e5) },
+    { id: "s1", author_id: A, shared_from_post_id: "o1", content: "", created_at: t(20) }, { id: "s2", author_id: A, shared_from_post_id: "o2", created_at: t(20) }];
+  const m = monde({ posts });
+  assert.equal((await m.dire({ genre: "publication", refId: "s1" })).ecrites, 1);
+  const [l] = m.lignes();
+  assert.deepEqual([l.user_id, l.kind, l.ref_id], [C, "repost", "o1"], "elle ouvre SA publication, qu'il peut toujours lire");
+  assert.equal(m.pushes[0].text, "Alex <x> a republié ta publication");
+  assert.equal((await m.dire({ genre: "publication", refId: "s2" })).ecrites, 0);
+  // Un compte PRIVÉ que l'auteur ne suit pas : il ne pourrait pas lire le partage, on ne lui en dit rien.
+  const prive = monde({ posts, profiles: [compte(A, "Alex", { is_private: true }), compte(C, "Chris")], follows: [] });
+  assert.equal((await prive.dire({ genre: "publication", refId: "s1" })).ecrites, 0);
+});
+
+test("E ④ partager une activité prévient son organisation ; l'annonce automatique d'une activité ne double pas « nouvelle activité »", async () => {
+  const partage = (id) => JSON.stringify({ kind: "event", id, title: "x" });
+  const m = monde({
+    events: [{ id: "ev1", author_id: C, organizer_id: C, title: "Rando <Semnoz>", visibilite: "publique" }, { id: "ev2", author_id: A, organizer_id: A, title: "Mienne", visibilite: "publique" }, { id: "ev3", author_id: C, organizer_id: C, title: "Privée", visibilite: "privee" }],
+    posts: [{ id: "pe1", author_id: A, shared_data: partage("ev1"), created_at: t(20) }, { id: "post_ev_ev2", author_id: A, shared_data: partage("ev2"), created_at: t(20) }, { id: "pe3", author_id: A, event_id: "ev3", created_at: t(20) }],
+  });
+  await m.dire({ genre: "publication", refId: "pe1" });
+  const org = m.lignes().find((l) => l.user_id === C);
+  assert.deepEqual([org.kind, org.ref_id], ["event_share", "ev1"]);
+  assert.match(org.content, /a partagé ton activité <b>Rando &lt;Semnoz&gt;<\/b>$/);
+  assert.equal(m.pushes.find((p) => p.a === C).eventId, "ev1", "le toucher ouvre l'activité");
+  assert.deepEqual(versQui(m), [B, C], "Chris une seule fois, bien qu'il soit aussi abonné");
+  assert.equal((await m.dire({ genre: "publication", refId: "post_ev_ev2" })).ecrites, 0);
+  // Activité PRIVÉE : son organisation seule, jamais les abonnés de celui qui publie.
+  const avant = m.lignes().length;
+  await m.dire({ genre: "publication", refId: "pe3" });
+  assert.deepEqual(m.lignes().slice(avant).map((l) => l.user_id), [C]);
+});
+
+test("E ⑤ une story : ceux qui peuvent la VOIR — « amis proches » compris —, et une seule annonce par tranche de trois heures", async () => {
+  const s = (x) => ({ author_id: A, audience: "tous", overlays: null, created_at: t(20), ...x });
+  const m = monde({ stories: [s({ id: "st1" }), s({ id: "st2" }), s({ id: "st3", audience: "proches" }), s({ id: "st4", audience: "inconnue" })], amis_proches: [{ owner_id: A, ami_id: E5 }, { owner_id: C, ami_id: B }] });
+  await m.dire({ genre: "story", refId: "st1" });
+  assert.deepEqual(versQui(m), [B, C]);
+  assert.equal((await m.dire({ genre: "story", refId: "st2" })).ecrites, 0, "dix photos d'affilée ne sonnent pas dix fois");
+  assert.equal((await m.dire({ genre: "story", refId: "st2" }, A, T0 + TRANCHE_STORIES_MS)).ecrites, 2, "plus tard dans la journée, si");
+  const avant = m.lignes().length;
+  await m.dire({ genre: "story", refId: "st3" });
+  assert.deepEqual(m.lignes().slice(avant).map((l) => l.user_id), [E5], "« proches » : la liste de l'auteur, et personne d'autre");
+  // Dans un monde NEUF : ici, la tranche de trois heures suffirait à la faire taire.
+  assert.equal((await monde({ stories: [s({ id: "st4", audience: "inconnue" })] }).dire({ genre: "story", refId: "st4" })).ecrites, 0, "une audience qu'on ne connaît pas n'annonce rien");
+  // Compte PRIVÉ : la liste ne suffit pas, il faut encore en être abonné.
+  const prive = monde({ profiles: [compte(A, "Alex", { is_private: true })], stories: [s({ id: "st3", audience: "proches" })], amis_proches: [{ owner_id: A, ami_id: E5 }, { owner_id: A, ami_id: B }] });
+  await prive.dire({ genre: "story", refId: "st3" });
+  assert.deepEqual(versQui(prive), [B]);
+});
+
+test("E ⑥ montrer une publication en story prévient son auteur — pas deux fois s'il est abonné, pas du tout s'il ne peut pas voir la story", async () => {
+  const story = (x) => ({ id: "st1", author_id: A, audience: "tous", created_at: t(20), overlays: [{ type: "publication", pid: "pc" }, { type: "bg", i: 0 }], ...x });
+  const posts = [{ id: "pc", author_id: C, created_at: t(9e5) }];
+  const m = monde({ posts, stories: [story()] });
+  await m.dire({ genre: "story", refId: "st1" });
+  assert.deepEqual(m.lignes().filter((l) => l.user_id === C).map((l) => [l.kind, l.ref_id]), [["repost_story", "pc"]]);
+  assert.deepEqual(m.lignes().filter((l) => l.user_id === B).map((l) => l.kind), ["new_story"]);
+  const proches = monde({ posts, stories: [story({ audience: "proches" })], amis_proches: [{ owner_id: A, ami_id: B }] });
+  await proches.dire({ genre: "story", refId: "st1" });
+  assert.deepEqual(versQui(proches), [B]);
+});
+
+test("E ⑦ une activité publique à venir : mes abonnés, une fois par série ; privée, annulée, passée ou d'un autre : personne", async () => {
+  const ev = (id, x) => ({ id, author_id: A, organizer_id: A, title: "Atelier", visibilite: "publique", status: "active", date_at: new Date(T0 + 864e5).toISOString(), created_at: t(30), ...x });
+  const m = monde({ events: [ev("e1", { series_id: "serie" }), ev("e2", { series_id: "serie" }), ev("e3", { visibilite: "privee" }), ev("e4", { status: "cancelled" }), ev("e5", { date_at: t(60) }), ev("e6", { author_id: C, organizer_id: C })] });
+  await m.dire({ genre: "activite", refId: "e1" });
+  assert.deepEqual(versQui(m), [B, C]);
+  assert.match(m.lignes()[0].content, /propose une nouvelle activité : <b>Atelier<\/b>$/);
+  assert.equal(m.pushes[0].text, "Alex <x> propose une nouvelle activité", "le titre est un texte libre : il ne part pas en push");
+  for (const id of ["e2", "e3", "e4", "e5", "e6"]) assert.equal((await m.dire({ genre: "activite", refId: id })).ecrites, 0, id);
+});
+
+test("E ⑧ un commentaire sous une story prévient son auteur ; le sien, ou celui d'un autre compte, non", async () => {
+  const m = monde({ stories: [{ id: "st", author_id: B, created_at: t(900) }], story_comments: [{ id: "sc1", story_id: "st", author_id: A, content: "bravo", created_at: t(5) }, { id: "sc2", story_id: "st", author_id: B, content: "merci", created_at: t(5) }] });
+  await m.dire({ genre: "story_commentaire", refId: "sc1" });
+  assert.deepEqual(m.lignes().map((l) => [l.user_id, l.kind, l.ref_id]), [[B, "story_comment", "st"]]);
+  assert.ok(!JSON.stringify(m.pushes).includes("bravo"), "le texte du commentaire ne voyage pas");
+  assert.equal((await m.dire({ genre: "story_commentaire", refId: "sc2" }, B)).ecrites, 0);
+  assert.equal((await m.dire({ genre: "story_commentaire", refId: "sc2" }, A)).ecrites, 0, "le commentaire de B n'est pas un fait de A");
+});
+
+test("E ⑨ une réponse prévient qui tient le fil et qui est NOMMÉ — l'auteur visé l'est déjà par son chemin", async () => {
+  const decor = {
+    posts: [{ id: "pc", author_id: C, created_at: t(9e5) }], post_comments: [{ id: "cb", post_id: "pc", author_id: B, created_at: t(900) }],
+    comment_interactions: [{ id: "ci1", kind: "reply", user_id: A, post_id: "pc", comment_id: "cb", payload: "et @Dora ? @Léa", created_at: t(5) }],
+  };
+  const m = monde(decor);
+  await m.dire({ genre: "reponse", refId: "ci1", cibles: [D4, B, E5] });
+  assert.deepEqual(m.lignes().map((l) => [l.user_id, l.kind]).sort(), [[C, "comment"], [D4, "mention"]], "B a « a répondu à ton commentaire », Eli n'est pas nommé");
+  assert.equal(m.pushes.find((p) => p.a === D4).text, "Alex <x> t'a mentionné");
+  // Publication d'un compte PRIVÉ : la personne nommée qui n'y est pas abonnée n'en apprend rien.
+  const prive = monde({ ...decor, profiles: [compte(A, "Alex"), compte(B, "Léa"), compte(C, "Chris", { is_private: true }), compte(D4, "Dora")] });
+  await prive.dire({ genre: "reponse", refId: "ci1", cibles: [D4] });
+  assert.deepEqual(versQui(prive), [C]);
+});
+
+test("E ⑩ dans la discussion d'une activité PRIVÉE, seule une personne qui en est peut être nommée", async () => {
+  const decor = (invites) => ({
+    events: [{ id: "ev", author_id: C, organizer_id: C, title: "Dîner", visibilite: "privee" }], event_comments: [{ id: "ec", event_id: "ev", author_id: C, created_at: t(900) }],
+    comment_interactions: [{ id: "ci1", kind: "reply", user_id: A, post_id: "ev", comment_id: "ec", payload: "@Dora ?", created_at: t(5) }], event_invites: invites,
+  });
+  const dehors = monde(decor([]));
+  assert.equal((await dehors.dire({ genre: "reponse", refId: "ci1", cibles: [D4] })).ecrites, 0);
+  const dedans = monde(decor([{ event_id: "ev", user_id: D4 }]));
+  await dedans.dire({ genre: "reponse", refId: "ci1", cibles: [D4] });
+  assert.deepEqual(dedans.lignes().map((l) => [l.user_id, l.kind, l.content]), [[D4, "mention", "Alex &lt;x&gt; t'a mentionné dans la discussion de <b>Dîner</b>"]]);
+});
+
+test("E ⑪ une désinscription prévient l'organisation qui avait reçu la demande : une fois par demande, jamais s'il vient encore", async () => {
+  const decor = (x = {}) => ({
+    events: [{ id: "ev", author_id: B, organizer_id: B, title: "Rando", status: "active", date_at: new Date(T0 + 864e5).toISOString() }],
+    notifications: [{ id: "n_rv_1", from_id: A, user_id: B, kind: "event_join", ref_id: "ev", created_at: t(9000), push_le: t(9000) }], event_attendees: [], ...x,
+  });
+  const m = monde(decor());
+  await m.dire({ genre: "depart", refId: "ev" });
+  const l = m.lignes().at(-1);
+  assert.deepEqual([l.user_id, l.kind, l.ref_id, l.content], [B, "event_leave", "ev", "Alex &lt;x&gt; s'est désinscrit·e de <b>Rando</b>"]);
+  assert.equal(m.pushes[0].eventId, "ev");
+  assert.equal((await m.dire({ genre: "depart", refId: "ev" })).ecrites, 0, "la même demande ne se retire qu'une fois");
+  assert.equal((await monde(decor({ event_attendees: [{ event_id: "ev", user_id: A, rsvp: "going" }] })).dire({ genre: "depart", refId: "ev" })).ecrites, 0, "il vient toujours");
+  assert.equal((await monde(decor({ event_attendees: [{ event_id: "ev", user_id: A, rsvp: "maybe" }] })).dire({ genre: "depart", refId: "ev" })).ecrites, 1, "« peut-être » : il ne vient plus");
+  assert.equal((await monde(decor({ notifications: [] })).dire({ genre: "depart", refId: "ev" })).ecrites, 0, "sans demande, aucun départ à annoncer");
+  assert.equal((await monde(decor()).dire({ genre: "depart", refId: "ev" }, C)).ecrites, 0, "Chris n'avait rien demandé");
+});
+
+test("E ⑫ un groupe : le créateur, vers les membres qu'il vient d'ajouter — ni un tiers, ni la discussion d'une activité, ni le nom du groupe", async () => {
+  const decor = { conversations: [{ id: "g1", is_group: true, created_by: A, group_name: "Viens ici" }, { id: "evgrp_1", is_group: true, created_by: A }, { id: "dm", is_group: false, created_by: A }],
+    conv_members: ["g1", "evgrp_1", "dm"].flatMap((conv_id) => [A, B, C].map((user_id) => ({ conv_id, user_id }))) };
+  const m = monde(decor);
+  await m.dire({ genre: "groupe", refId: "g1", cibles: [B, D4] });
+  assert.deepEqual(m.lignes().map((l) => [l.user_id, l.kind, l.ref_id]), [[B, "group_add", "g1"]], "Dora n'est pas membre ; Chris y était déjà");
+  assert.ok(!JSON.stringify([m.lignes(), m.pushes]).includes("Viens ici"), "le nom du groupe est un texte libre");
+  for (const [ref, de] of [["g1", B], ["evgrp_1", A], ["dm", A]]) assert.equal((await monde(decor).dire({ genre: "groupe", refId: ref, cibles: [C] }, de)).ecrites, 0, ref);
+  assert.equal((await monde(decor).dire({ genre: "groupe", refId: "g1" })).ecrites, 0, "sans dire qui, personne");
+});
+
+test("E ⑬ une réaction à un message : son auteur, une fois par message ; retirée, à soi-même, hors du groupe ou conversation coupée : rien", async () => {
+  const react = (id, target, x = {}) => ({ id, conv_id: "dm", from_id: A, content: JSON.stringify({ type: "react", target, emoji: "❤️", op: "add", ...x }), created_at: t(5) });
+  const decor = (membreB = {}) => ({
+    conv_messages: [{ id: "mb", conv_id: "dm", from_id: B, content: "salut", created_at: t(900) }, { id: "ma", conv_id: "dm", from_id: A, content: "yo", created_at: t(900) }, { id: "mx", conv_id: "autre", from_id: B, content: "x", created_at: t(900) },
+      react("rx1", "mb"), react("rx2", "mb", { emoji: "🔥" }), react("rx3", "mb", { op: "remove" }), react("rx4", "ma"), react("rx5", "mx"), { ...react("rx6", "mb"), content: "pas du json" }],
+    conv_members: [{ conv_id: "dm", user_id: A }, { conv_id: "dm", user_id: B, muted: false, ...membreB }],
+  });
+  const m = monde(decor());
+  await m.dire({ genre: "message_reaction", refId: "rx1" });
+  assert.deepEqual(m.lignes().map((l) => [l.user_id, l.kind, l.ref_id]), [[B, "message_reaction", "dm"]]);
+  assert.equal((await m.dire({ genre: "message_reaction", refId: "rx2" })).ecrites, 0, "un autre emoji sur le même message");
+  // Chacun dans un monde NEUF : l'identifiant déterministe masquerait la règle.
+  for (const id of ["rx3", "rx4", "rx5", "rx6"]) assert.equal((await monde(decor()).dire({ genre: "message_reaction", refId: id })).ecrites, 0, id);
+  assert.equal((await monde(decor({ muted: true })).dire({ genre: "message_reaction", refId: "rx1" })).ecrites, 0, "conversation coupée");
+});
+
+test("E ⑭ un commentaire épinglé par qui tient le fil ; un vote SANS dire de qui", async () => {
+  const decor = {
+    posts: [{ id: "pa", author_id: A }, { id: "sond", author_id: B }], post_comments: [{ id: "cb", post_id: "pa", author_id: B }],
+    comment_interactions: [{ id: "ci1", kind: "pin", user_id: A, post_id: "pa", comment_id: "cb", payload: "1", created_at: t(5) }, { id: "ci2", kind: "pin", user_id: C, post_id: "pa", comment_id: "cb", payload: "1", created_at: t(5) }, { id: "ci3", kind: "pin", user_id: A, post_id: "pa", comment_id: "cb", payload: "0", created_at: t(5) }],
+    bobine_sondage_votes: [{ post_id: "sond", user_id: A, choix: 1, created_at: t(5) }],
+  };
+  const m = monde(decor);
+  await m.dire({ genre: "epingle", refId: "ci1" });
+  assert.deepEqual(m.lignes().map((l) => [l.user_id, l.kind]), [[B, "comment_pin"]]);
+  assert.equal((await monde(decor).dire({ genre: "epingle", refId: "ci2" }, C)).ecrites, 0, "Chris ne tient pas ce fil");
+  assert.equal((await monde(decor).dire({ genre: "epingle", refId: "ci3" })).ecrites, 0, "un retrait d'épingle");
+  await m.dire({ genre: "vote", refId: "sond" });
+  const vote = m.lignes().at(-1);
+  assert.deepEqual([vote.user_id, vote.kind, vote.from_id, vote.content], [B, "poll_vote", null, "Quelqu'un a voté à ton sondage"]);
+  assert.ok(!JSON.stringify([vote, m.pushes.at(-1)]).includes("Alex"));
+});
+
+test("E ⑮ écartés : le blocage dans un sens ou l'autre, le compte en suppression, un fait ancien ou d'un autre — et une lecture en panne n'écrit RIEN", async () => {
+  const posts = [{ id: "p1", author_id: A, content: "x", created_at: t(20) }, { id: "vieux", author_id: A, content: "x", created_at: t(3 * 86400) }];
+  const abonnes = [suivi(B, A), suivi(C, A), suivi(D4, A), suivi(E5, A)];
+  const m = monde({ posts, follows: abonnes, blocks: [{ blocker_id: B, blocked_id: A }, { blocker_id: A, blocked_id: C }], comptes_en_suppression: [{ user_id: D4, statut: "en_cours" }] });
+  await m.dire({ genre: "publication", refId: "p1" });
+  assert.deepEqual(versQui(m), [E5]);
+  assert.equal((await monde({ posts }).dire({ genre: "publication", refId: "vieux" })).ecrites, 0);
+  assert.equal((await monde({ posts }).dire({ genre: "publication", refId: "p1" }, B)).ecrites, 0, "B n'annonce pas la publication de A");
+  for (const table of ["posts", "follows", "blocks", "comptes_en_suppression"]) {
+    const p = monde({ posts });
+    p.base.panne = (r) => (r.table === table ? { code: "57014", message: "panne" } : null);
+    assert.equal((await p.dire({ genre: "publication", refId: "p1" })).ok, false, table);
+    assert.equal(p.lignes().length, 0, table);
+  }
+});
+
+test("E ⑯ le corps ne choisit ni destinataire ni texte : genre, référence, cible ou compte hors forme → refus ; le débit de la base arrête la suite sans rien casser", async () => {
+  const posts = [{ id: "p1", author_id: A, content: "x", created_at: t(20) }];
+  const m = monde({ posts });
+  for (const d of [null, "x", {}, { genre: "publication" }, { genre: "inconnu", refId: "p1" }, { genre: "constructor", refId: "p1" }, { genre: "publication", refId: "p1,or=(1)" }, { genre: "publication", refId: 12 }]) assert.equal((await m.dire(d)).ok, false, JSON.stringify(d));
+  assert.equal((await m.dire({ genre: "publication", refId: "p1" }, "pas-un-uuid")).ok, false);
+  assert.equal(m.lignes().length, 0);
+  assert.ok(GENRES_EVENEMENT.includes("avis") && Object.isFrozen(GENRES_EVENEMENT));
+  // 60 abonnés : MAX_ABONNES lignes au plus (la base refuse la 61e de la minute, service_role compris).
+  const foule = Array.from({ length: 60 }, (_, i) => String(i).padStart(8, "0") + "-0000-4000-8000-000000000000");
+  const f = monde({ posts, follows: foule.map((id) => suivi(id, A)) });
+  assert.equal((await f.dire({ genre: "publication", refId: "p1" })).ecrites, MAX_ABONNES);
+  // La base refuse le 3e paquet (débit) : les deux premiers sont écrits, et poussés.
+  const d = monde({ posts, follows: foule.map((id) => suivi(id, A)), push_subscriptions: foule.map(appareil) });
+  let paquets = 0;
+  d.base.panne = (r) => (r.table === "notifications" && r.type === "upsert" && ++paquets > 2 ? { code: "P0001", message: "rate limit" } : null);
+  const r = await d.dire({ genre: "publication", refId: "p1" });
+  assert.deepEqual([r.ecrites, r.envoyees], [20, 20]);
+  assert.equal(echapper(`<b onclick="x">'&`), "&lt;b onclick=&quot;x&quot;&gt;&#39;&amp;");
+  assert.notEqual(await identifiantEvenement(["a", "b"]), await identifiantEvenement(["a", "c"]));
+});
+
+// ─── R : l'envoi et le rattrapage de la veille ──────────────────────────────────────────────
+const enAttente = (x) => ({ id: "n_" + Math.random().toString(36).slice(2), from_id: A, user_id: B, kind: "comment", ref_id: "pb", seen: false, push_le: null, origine: "client", created_at: t(300), ...x });
+const rattraper = (m, options = {}, maintenant = T0) => pousserEnAttente(m.admin, async (sub, corps) => { m.pushes.push({ a: sub.endpoint.split("/").pop(), ...JSON.parse(corps) }); }, null, { maintenant, ...options });
+const FAIT = { posts: [{ id: "pb", author_id: B }], post_comments: [{ id: "c1", post_id: "pb", author_id: A, content: "x", created_at: t(301) }] };
+
+test("R ① la push perdue d'un commentaire repart au tour suivant, une seule fois", async () => {
+  const m = monde({ ...FAIT, notifications: [enAttente({ id: "n_perdue" })] });
+  assert.deepEqual(await rattraper(m), { vues: 1, envoyees: 1 });
+  assert.equal(m.pushes[0].text, "Alex <x> a commenté ta publication");
+  assert.deepEqual(await rattraper(m), { vues: 0, envoyees: 0 });
+  assert.equal(m.pushes.length, 1);
+});
+
+test("R ② la place libérée, le refus, l'activité supprimée : écrits par la base, aucun écran ne les poussait", async () => {
+  const m = monde({ notifications: [
+    enAttente({ id: "n_pa_ev_1", kind: "event_update", ref_id: "ev", origine: "serveur" }),
+    enAttente({ id: "n_sup_1", kind: "event_cancelled", ref_id: "ev", origine: "serveur" }),
+    enAttente({ id: "n_m_1", kind: "moderation", from_id: B, ref_id: "pb", origine: "serveur" }),
+  ] });
+  assert.equal((await rattraper(m)).envoyees, 3);
+  assert.deepEqual(m.pushes.map((p) => p.kind).sort(), ["event_cancelled", "event_update", "moderation"]);
+});
+
+test("R ③ ne repart pas : trop neuve (l'envoi direct y travaille), trop vieille (mise en service), lue, déjà poussée, réaction, confirmation (sa file), sans preuve, bloquée", async () => {
+  const cas = {
+    neuve: { created_at: t(AGE_MIN_MS / 1000 - 5) }, vieille: { created_at: t(FENETRE_RATTRAPAGE_MS / 1000 + 5) }, lue: { seen: true }, poussee: { push_le: t(200) },
+    reaction: { kind: "like" }, confirmation: { kind: "event_accepted", origine: "serveur" }, sansPreuve: { from_id: C }, demo: { user_id: "u_demo" },
+  };
+  for (const [nom, x] of Object.entries(cas)) {
+    const m = monde({ ...FAIT, notifications: [enAttente(x)] });
+    assert.equal((await rattraper(m)).envoyees, 0, nom);
+    assert.equal(m.pushes.length, 0, nom);
+  }
+  // Une réaction ou une confirmation (sa propre file) ne prend même pas une place du tour.
+  for (const x of [cas.reaction, cas.confirmation]) assert.equal((await rattraper(monde({ notifications: [enAttente(x)] }))).vues, 0, x.kind);
+  for (const b of [{ blocker_id: A, blocked_id: B }, { blocker_id: B, blocked_id: A }]) assert.equal((await rattraper(monde({ ...FAIT, notifications: [enAttente({})], blocks: [b] }))).envoyees, 0);
+  const panne = monde({ ...FAIT, notifications: [enAttente({})] });
+  panne.base.panne = (r) => (r.table === "blocks" ? { message: "panne" } : null);
+  assert.equal((await rattraper(panne)).envoyees, 0, "blocage illisible : pas de push");
+});
+
+test("R ④ `avis` : l'app fait sonner TOUT DE SUITE ce que la base vient d'écrire pour CETTE activité, et rien d'autre", async () => {
+  const m = monde({ ...FAIT, notifications: [
+    enAttente({ id: "n_pi_refus_1", kind: "event_update", ref_id: "ev", origine: "serveur", created_at: t(1) }),
+    enAttente({ id: "n_pi_refus_2", kind: "event_update", ref_id: "ailleurs", origine: "serveur", created_at: t(1) }),
+    enAttente({ id: "n_client", ref_id: "ev", created_at: t(1) }),
+  ] });
+  // N'importe quel compte peut le demander : cela n'avance que des envois que la veille ferait seule.
+  const r = await m.dire({ type: "evenement", genre: "avis", refId: "ev" }, C);
+  assert.deepEqual([r.ok, r.ecrites, r.envoyees], [true, 0, 1]);
+  assert.equal(m.pushes[0].text, "Ta demande de participation n'a pas été retenue");
+  assert.equal(m.pushes[0].eventId, "ev");
+  // Une ligne d'un AUTRE compte, preuve faite, à la seconde où son propre envoi part : laissée à lui.
+  const direct = monde({ ...FAIT, notifications: [enAttente({ created_at: t(1) })] });
+  assert.equal((await direct.dire({ genre: "avis", refId: "pb" }, C)).envoyees, 0);
+});
+
+test("R ⑤ une ligne d'événement repart au rattrapage sans refaire sa preuve ; un message d'une conversation coupée, jamais", async () => {
+  const id = await identifiantEvenement(["repost", "s1", B]);
+  const m = monde({
+    notifications: [enAttente({ id, kind: "repost", ref_id: "pb" }), enAttente({ id: "n_msg_1", kind: "message", ref_id: "dm", origine: "serveur" })],
+    conversations: [{ id: "dm", is_group: false }], conv_messages: [{ id: "msg", conv_id: "dm", from_id: A, created_at: t(301) }], conv_members: [{ conv_id: "dm", user_id: A }, { conv_id: "dm", user_id: B, muted: true }],
+  });
+  assert.equal((await rattraper(m)).envoyees, 1);
+  assert.equal(m.pushes[0].text, "Alex <x> a republié ta publication");
+  // Coupée ENTRE la réaction et le rattrapage : la ligne existe déjà, elle ne sonne pas.
+  const coupee = monde({ notifications: [enAttente({ id: await identifiantEvenement(["message_reaction", "mb", A, B]), kind: "message_reaction", ref_id: "dm" })], conv_members: [{ conv_id: "dm", user_id: B, muted: true }] });
+  assert.equal((await rattraper(coupee)).envoyees, 0);
+});
+
+test("R ⑥ pousserLignes : un appareil qui refuse n'arrête pas les autres, un abonnement mort s'oublie, et chaque genre a son emoji", async () => {
+  const m = monde({ notifications: [enAttente({ id: "n1" }), enAttente({ id: "n2", user_id: C })] });
+  const envoyer = async (sub) => { if (sub.endpoint.endsWith(B)) throw Object.assign(new Error("parti"), { statusCode: 410 }); m.pushes.push(sub.endpoint); };
+  const ligne = (id, user_id) => ({ id, user_id, from_id: A, kind: "comment", refId: "pb", texte: "x" });
+  assert.equal(await pousserLignes({ admin: m.admin, envoyer, lignes: [ligne("n1", B), ligne("n2", C)] }), 1);
+  assert.ok(!m.base.table("push_subscriptions").some((s) => s.user_id === B));
+  assert.ok(m.base.table("push_subscriptions").some((s) => s.user_id === C));
+  for (const g of GENRES_PUSH) if (!["message_groupe", "like", "follow_accept", "event_accepted"].includes(g)) assert.notEqual(emojiDePush(g), "🔔", g);
+  assert.equal(emojiDePush("constructor"), "🔔");
+});

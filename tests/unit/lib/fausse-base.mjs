@@ -148,10 +148,16 @@ class Requete {
         }
         lignes.push(...neuves);
       } else {
+        // `ignoreDuplicates` (« on conflict do nothing ») : la ligne en place reste intacte, et
+        // `return=representation` ne rend QUE les lignes entrées — comme PostgREST.
+        const entrees = [];
         for (const n of neuves) {
           const i = lignes.findIndex((l) => egal(l[conflit], n[conflit]));
+          if (i >= 0 && this.options.ignoreDuplicates) continue;
           if (i >= 0) lignes[i] = { ...lignes[i], ...n }; else lignes.push(n);
+          entrees.push(n);
         }
+        return { data: this.retour ? entrees.map((l) => projeter(l, this.retour)) : null, error: null, count: null };
       }
       return { data: this.retour ? neuves.map((l) => projeter(l, this.retour)) : null, error: null, count: null };
     }

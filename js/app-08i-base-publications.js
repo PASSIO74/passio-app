@@ -71,6 +71,9 @@ async function _publierAvecEssais(post, maxRetries) {
     // Pages pro (2026-12-17) : « publiée en tant que » une page — l'attribution
     // part une fois la publication EN BASE (js/pages-pro.js).
     if (ok === true) { try { if (window.PassioPages) PassioPages.apresPublication(post); } catch (e) {} }
+    // Mes abonnés, l'auteur d'une publication republiée, l'organisation d'une activité
+    // partagée (2026-12-28) : le serveur relit la publication et choisit.
+    if (ok === true) { try { _signalerEvenement("publication", post && post.id); } catch (e) {} }
     return ok;
   }
   // ── Politique `posts` : la passion est OBLIGATOIRE (ADR-010) ─────────────
@@ -1481,9 +1484,10 @@ async function supaEcrireInteraction(commentId, postId, kind, payload) {
     } catch (e) {}
     _cintCid = null;
   };
+  const _ciId = "ci_" + uid();
   try {
     const { error } = await supa.from("comment_interactions").insert({
-      id: "ci_" + uid(), comment_id: commentId, post_id: postId || null,
+      id: _ciId, comment_id: commentId, post_id: postId || null,
       // payload ≤ 500 : contrainte serveur ci_payload_len_check (migration_anti_flood_interactions).
       // Sans troncature, une réponse longue serait rejetée en silence (erreur avalée → return false).
       // ⚠️ slice(0,500) UTF-16 peut couper une paire de substitution en plein milieu
@@ -1498,6 +1502,14 @@ async function supaEcrireInteraction(commentId, postId, kind, payload) {
         indice: String(error.hint || ""), reseau: typeof estEchecReseau === "function" && estEchecReseau(error) };
     }
     _cintRegle(true);
+    // Qui tient le fil et qui est NOMMÉ dans une réponse ; l'auteur d'un commentaire épinglé
+    // (2026-12-28). Ici, au verdict, parce que toute réponse passe par ici — fil, bobine, GIF.
+    // `notifier_mentions` ne sait vérifier qu'un commentaire de premier niveau.
+    // Dans son propre `try` : une alerte qui échoue ne fait pas d'une réponse écrite un échec.
+    try {
+      if (kind === "reply") _signalerEvenement("reponse", _ciId, (typeof _idsMentionnes === "function") ? _idsMentionnes(String(payload || ""), (state.seed && state.seed.users) || []) : []);
+      else if (kind === "pin" && String(payload) !== "0") _signalerEvenement("epingle", _ciId);
+    } catch (e) {}
     return { ok: true };
   } catch (e) {
     _cintRegle(false, e);
@@ -1808,7 +1820,7 @@ async function _envoyerStory(story) {
     // restait « publiée » côté auteur et invisible pour tout le monde.
     if(res.error&&res.error.code!=="23505")_writeVerdict(res,{label:"publication de story"});
     const ok=await passioMediaProteges.verifierParent("stories",payload,res);
-    if(ok){passioMediaProteges.appliquerEnvoi(story,mediaProtege);saveState();renderStories();}
+    if(ok){passioMediaProteges.appliquerEnvoi(story,mediaProtege);saveState();renderStories();try{_signalerEvenement("story",story.id);}catch(e){}}
     // Les objets prives non lies et leur provision attendent la collecte revue ; aucun DELETE public par URL.
     try { window.tel && tel.settle(_cid, "saved", ok, res && res.error); } catch (e) {}
     return ok;

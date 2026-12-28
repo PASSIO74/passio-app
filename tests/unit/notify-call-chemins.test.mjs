@@ -85,16 +85,71 @@ const MODULES_DE = (appelsActifs) => ({
   "../_shared/confirmations.js": {
     pousserConfirmations: async (_admin, _envoyer, _accuse, cible) => banc.appels.push({ table: "confirmations", cible }),
   },
+  // 2026-12-28 : ce qui se passe dans l'app — la décision a ses bancs (lien-metier.test.mjs, E ① à E ⑯).
+  "../_shared/evenements.js": {
+    traiterEvenement: async (o) => { banc.appels.push({ table: "traiterEvenement", args: o }); return { ok: false, raison: "secret du banc", ecrites: 3, envoyees: 2 }; },
+  },
 });
 
 const gestionnaires = {};
 
-test("une confirmation désigne la sortie et les deux comptes, sans exposer les abonnements", async () => {
-  remettre({ env: { PASSIO_CONFIRMATIONS_PUSH: "1" } });
+test("une confirmation désigne la sortie et les deux comptes, sans exposer les abonnements — SANS interrupteur à poser (2026-12-28)", async () => {
+  // L'interrupteur n'avait jamais été posé en production : 19 confirmations en deux mois, aucune n'a sonné.
+  remettre();
   const r = await appeler({ type: "notif", kind: "event_accepted", eventId: "ev_1", toUserId: LUI });
   assert.deepEqual(r.corps, { ok: true });
   assert.deepEqual(banc.appels.filter(a => a.table === "confirmations").map(a => a.cible),
     [{ sortie: "ev_1", emetteur: MOI, membre: LUI }]);
+  // « 0 » coupe, et la réponse ne change pas.
+  remettre({ env: { PASSIO_CONFIRMATIONS_PUSH: "0" } });
+  assert.deepEqual((await appeler({ type: "notif", kind: "event_accepted", eventId: "ev_1", toUserId: LUI })).corps, { ok: true });
+  assert.equal(banc.appels.filter(a => a.table === "confirmations").length, 0);
+});
+
+test("E · un ÉVÉNEMENT (2026-12-28) : son propre seau, l'appelant AUTHENTIFIÉ, et une réponse qui n'apprend rien", async () => {
+  remettre();
+  const corps = { type: "evenement", genre: "publication", refId: "post_1", cibles: [LUI], de: LUI };
+  const r = await appeler(corps);
+  assert.equal(r.status, 200);
+  // Trois lignes écrites, deux envois, une raison : rien de tout cela ne ressort.
+  assert.deepEqual(r.corps, { ok: true });
+  const [appel] = banc.appels.filter((a) => a.table === "traiterEvenement");
+  assert.equal(appel.args.de, MOI, "jamais un émetteur lu dans le corps");
+  assert.deepEqual(appel.args.demande, corps);
+  assert.equal(typeof appel.args.envoyer, "function");
+  // Le seau des événements, et lui seul : une conversation ou un appel ne s'en trouvent pas privés.
+  const seaux = banc.appels.filter((a) => a.table === "plafond");
+  assert.deepEqual(seaux.map((s) => s.nom), ["notify-call-evenements"]);
+  assert.deepEqual(seaux[0].plafond, { parMinute: 30, parHeure: 300 });
+  // Rien du chemin « à un destinataire » n'a tourné : pas de blocage lu, pas de push directe.
+  assert.equal(banc.appels.filter((a) => a.table === "blocks" || a.table === "autoriserPushNotif" || a.table === "pousserAppareils").length, 0);
+});
+
+test("E · un événement refusé : sans session 401, seau plein 429, session anonyme et coupure `0` → rien n'est traité", async () => {
+  remettre({ user: null });
+  assert.equal((await appeler({ type: "evenement", genre: "story", refId: "s1" })).status, 401);
+  assert.equal(banc.appels.filter((a) => a.table === "traiterEvenement").length, 0);
+  remettre();
+  banc.plafond = { ok: false };
+  assert.equal((await appeler({ type: "evenement", genre: "story", refId: "s1" })).status, 429);
+  assert.equal(banc.appels.filter((a) => a.table === "traiterEvenement").length, 0);
+  remettre({ user: { id: MOI, is_anonymous: true } });
+  assert.deepEqual((await appeler({ type: "evenement", genre: "story", refId: "s1" })).corps, { ok: true });
+  assert.equal(banc.appels.filter((a) => a.table === "traiterEvenement").length, 0);
+  remettre({ env: { PASSIO_EVENEMENTS_PUSH: "0" } });
+  assert.deepEqual((await appeler({ type: "evenement", genre: "story", refId: "s1" })).corps, { ok: true });
+  assert.equal(banc.appels.filter((a) => a.table === "traiterEvenement").length, 0);
+});
+
+test("le GENRE annoncé par l'app choisit la ligne à pousser (2026-12-28) : il atteint la décision, borné", async () => {
+  remettre();
+  await appeler({ type: "notif", kind: "event_invite", toUserId: LUI });
+  const [d] = banc.appels.filter((a) => a.table === "autoriserPushNotif");
+  assert.equal(d.args[1], MOI); assert.equal(d.args[2], LUI);
+  assert.equal(d.args[4], "event_invite");
+  remettre();
+  await appeler({ type: "notif", kind: "x".repeat(200), toUserId: LUI });
+  assert.equal(banc.appels.find((a) => a.table === "autoriserPushNotif").args[4].length, 32);
 });
 
 function charger(appelsActifs) {

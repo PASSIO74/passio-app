@@ -365,6 +365,7 @@ async function supaStoryCommenter(storyId, texte) {
     var r = await supa.from("story_comments").insert({ story_id: String(storyId), author_id: MY_UID, content: texte }).select("id, created_at");
     if (!_storyIxNoter(r)) return { absente: true };
     if (r.error || !r.data || !r.data.length) { try { diagLog("story_commentaire_refus " + String((r.error && r.error.code) || "0")); } catch (_) {} return { ok: false }; }
+    try { _signalerEvenement("story_commentaire", r.data[0].id); } catch (e) {}
     return { ok: true, id: r.data[0].id, at: supaTs(r.data[0].created_at) };
   } catch (e) { return { ok: false }; }
 }
@@ -607,6 +608,9 @@ async function supaPromoteFromWaitlist(eventId, userId, opts) {
       const r = await supa.rpc("promouvoir_attente", { p_event_id: eventId, p_user_id: opts.auto ? null : (userId || null) });
       if (r && !r.error) {
         const d = (r.data && typeof r.data === "object") ? r.data : {};
+        // La base vient d'écrire « une place s'est libérée » : la faire sonner tout de suite.
+        // Sa ligne est au nom de l'organisation — celui qui part ne pouvait pas la pousser.
+        if (d.ok === true) { try { _signalerEvenement("avis", eventId); } catch (e) {} }
         if (d.ok === true && d.user_id) return { ok: true, userId: String(d.user_id), notifieeParServeur: true };
         if (d.ok === true) return { ok: true, userId: null, anonyme: true, notifieeParServeur: true };
         try { if (typeof diagLog === "function") diagLog("promotion refusée " + (d.motif || "?") + " " + eventId); } catch (e) {}

@@ -200,6 +200,9 @@ async function supaCreateGroup(groupName, memberIds, passionId, rapport) {
       if (r.error && m.user_id !== MY_UID) { anyMemberError = r.error; if (rapport) rapport.refuses.push(m.user_id); }
     }
     if (anyMemberError) console.warn("Group error (conv_members):", anyMemberError.message);
+    // « X t'a ajouté·e à un groupe » (2026-12-28) : le message de bienvenue ne prévenait personne.
+    // Le serveur ne garde que ceux que la base a vraiment acceptés.
+    try { _signalerEvenement("groupe", convId, members.map(m => m.user_id)); } catch (e) {}
     return convId;
   } catch(e) { return null; }
 }

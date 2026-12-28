@@ -14,13 +14,13 @@ Les notifications sont le moteur de ré-engagement n°1 des réseaux sociaux —
 
 ## Principes (FB/IG)
 1. **Pertinence d'abord** : notifier une interaction sur MON contenu > contenu générique. Grouper (« Marie et 3 autres ont aimé ») plutôt que N notifs.
-2. **Cadence maîtrisée** : jamais 2 push pour la même chose ; respecter les paliers ; jamais de prompt de permission non sollicité (demander sur un geste, ex. 1re ouverture de conversation).
+2. **Cadence maîtrisée** : jamais 2 push pour la même chose ; respecter les paliers ; la permission se demande seule à un COMPTE connecté, app installée et au repos (`js/app-08o-alertes-auto.js`, décision de Benjamin du 2026-12-28) — jamais à un visiteur, jamais après un refus.
 3. **Ré-engagement intelligent** : cibler les inactifs avec du contenu qui les concerne (activité de leurs follows, événements de leurs passions près d'eux).
 4. **Opt-out respecté** + télémétrie : mesurer taux d'ouverture par kind (`/kpi`), couper ce qui ne performe pas.
 
 ## Ajouter un type de notification
-1. `supaInsertNotif(...)` au bon endroit (échapper le pseudo si dynamique).
-2. Emoji dans `_notifEmoji`, routage dans `openNotifTarget`, éventuel push via `notify-call`.
+1. Un geste neuf : `_signalerEvenement(genre, refId)` APRÈS le verdict de l'écriture, et son FAIT dans `supabase/functions/_shared/evenements.js` (le serveur relit, choisit qui, vérifie que la personne peut ouvrir la cible). `supaInsertNotif` ne sert qu'aux genres historiques : un genre neuf est refusé au client.
+2. Gabarit dans `GABARITS_PUSH`, emoji des deux côtés (`_notifEmoji`, `EMOJIS` d'`envoi-lignes.js`), routage dans `openNotifTarget`.
 3. Instrumenter l'envoi ET l'ouverture (`/telemetry-event`).
 
 ## Rapport
