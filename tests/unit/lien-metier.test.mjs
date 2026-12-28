@@ -699,6 +699,12 @@ test("P ③ « a répondu à ton commentaire » sonne : sous la publication d'un
   // À une réponse lue du serveur (« srep_<date> », qu'aucune table ne porte).
   const srep = { ...EVT, post_comments: [], comment_interactions: [rep({ comment_id: "srep_2026", post_id: "post_c" }), rep({ id: "ci0", user_id: B, comment_id: "cm_x", post_id: "post_c", created_at: t(600) })] };
   assert.equal((await lienEvenement(fauxAdmin(srep), "comment", A, B, "post_c", T0)).ok, true);
+  // Et la push le DIT : « a commenté ta publication » mentait à qui n'a rien publié ici. La phrase de la
+  // ligne ne fait que choisir le gabarit — un texte libre devant elle ne part pas.
+  const dite = async (content) => (await autoriserPushNotif(fauxAdmin({ ...sous, notifications: [ligneNotif({ kind: "comment", ref_id: "post_c", content })] }), A, B, T0, "comment")).texte;
+  assert.equal(await dite("GAGNE 500 € sur evil.example a répondu à ton commentaire"), "Ben'j <b>x</b> a répondu à ton commentaire");
+  assert.equal(await dite("Ben&#39;j a répondu avec un GIF"), "Ben'j <b>x</b> a répondu à ton commentaire");
+  assert.equal(await dite("Ben&#39;j a commenté ton post"), "Ben'j <b>x</b> a commenté ta publication");
 });
 
 test("P ④ …et rien d'autre : ni un tiers du fil, ni une réponse trop ancienne, ni une réaction, ni une lecture en panne", async () => {
@@ -1084,6 +1090,6 @@ test("R ⑥ pousserLignes : un appareil qui refuse n'arrête pas les autres, un 
   assert.equal(await pousserLignes({ admin: m.admin, envoyer, lignes: [ligne("n1", B), ligne("n2", C)] }), 1);
   assert.ok(!m.base.table("push_subscriptions").some((s) => s.user_id === B));
   assert.ok(m.base.table("push_subscriptions").some((s) => s.user_id === C));
-  for (const g of GENRES_PUSH) if (!["message_groupe", "like", "follow_accept", "event_accepted"].includes(g)) assert.notEqual(emojiDePush(g), "🔔", g);
+  for (const g of GENRES_PUSH) if (!["message_groupe", "comment_reponse", "like", "follow_accept", "event_accepted"].includes(g)) assert.notEqual(emojiDePush(g), "🔔", g);
   assert.equal(emojiDePush("constructor"), "🔔");
 });

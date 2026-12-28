@@ -93,7 +93,8 @@ test("③ un navigateur qui exige un toucher rend « default » sans rien affich
   await page.waitForFunction(() => window.__demandes.length === 1, null, { timeout: 8000 });
   await page.waitForTimeout(1800);
   await expect(carte(page)).toHaveCount(0);
-  expect(await page.evaluate(() => PassioAlertes._verdict())).toBe("repos");
+  // Une fenêtre écartée vaut un « Plus tard » : trois jours, pas un.
+  expect(await page.evaluate(() => [PassioAlertes._verdict(), JSON.parse(localStorage.getItem("passio_alertes_auto_etat")).n])).toEqual(["repos", 1]);
 });
 
 test("④ « Plus tard » : 3, 7 puis 30 jours ; une carte ignorée revient le lendemain", async ({ page }) => {

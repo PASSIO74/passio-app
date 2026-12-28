@@ -119,6 +119,7 @@ const GABARITS_PUSH = {
   mention: "{nom} t'a mentionné",
   like: "{nom} a aimé ta publication",
   comment: "{nom} a commenté ta publication",
+  comment_reponse: "{nom} a répondu à ton commentaire",
   follow: "{nom} a commencé à te suivre",
   follow_request: "{nom} souhaite s'abonner à ton compte privé",
   follow_accept: "{nom} a accepté ta demande d'abonnement",
@@ -237,6 +238,10 @@ export async function autoriserLigne(admin, lien, fromUid, toUserId, maintenantM
     const conv = await unSeul(admin, "conversations", [["id", lien.refId]]);
     if (!conv.erreur && conv.ligne && conv.ligne.is_group === true) genre = "message_groupe";
   }
+  // Une RÉPONSE se dit comme telle (2026-12-28) : elle vise souvent la publication d'un AUTRE, et
+  // « a commenté ta publication » mentait. La phrase de la ligne (normalisée par la base,
+  // `notifications_texte_serveur`) CHOISIT entre deux gabarits ; elle ne part jamais elle-même.
+  if (genre === "comment" && / a répondu (?:à ton commentaire|avec un GIF)$/.test(String(lien.texte || ""))) genre = "comment_reponse";
   // MSG-C02, volet serveur (audit UX/UI du 2026-11-10) : un membre qui a COUPÉ
   // une conversation n'est pas réveillé par elle — ni message, ni mention.
   // Refus silencieux (même réponse qu'un blocage). Le message est livré.

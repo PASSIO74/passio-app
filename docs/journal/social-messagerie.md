@@ -1556,6 +1556,8 @@ story commentée, réaction à un message, ajout à un groupe, désinscription�
 - ⚠️ **Un avis de la BASE (origine serveur) porte sa preuve** : refus, retrait, place libérée, suppression étaient
   jugés comme une ligne client (« le destinataire n'est pas inscrit » — évidemment). L'identifiant dit lequel
   (`AVIS_SERVEUR`), le texte reste un gabarit : ni titre, ni montant.
+- Une réponse se DIT comme une réponse (`comment_reponse`) : « a commenté ta publication » mentait à qui n'avait rien
+  publié. La phrase de la ligne choisit entre deux gabarits, elle ne part jamais elle-même.
 - `PASSIO_CONFIRMATIONS_PUSH` attendait un `1` que personne n'avait posé : allumé par défaut, `0` coupe.
 
 **② Le rattrapage** (`_shared/envoi-lignes.js`, `pousserEnAttente`, lancé par la veille) : toute ligne non lue, écrite
@@ -1594,6 +1596,7 @@ introuvable ici ». Elle est lue en base, sous les droits de la personne, avant 
 discussion d'une activité (même référence). Une activité RÉACTIVÉE prévient ses inscrits, comme son annulation.
 
 Verrous : `tests/unit/lien-metier.test.mjs` (P, E, R), `notify-call-chemins`, `pilotage-chemins` (A-a à A-c),
+`tests/e2e/fonctions-reelles.spec.js` (⑤, sur la vraie base de la copie de test),
 `tests/e2e/notifications-partout.spec.js`, `tests/e2e/alertes-auto.spec.js`. Coupures : secrets `PASSIO_EVENEMENTS_PUSH=0`,
 `PASSIO_RATTRAPAGE_PUSH=0`, `PASSIO_CONFIRMATIONS_PUSH=0` ; appareil : `passio_alertes_auto_v1="0"`,
 `window.PASSIO_EVENEMENTS_PUSH=false`. Non mesuré : l'affichage sur un vrai téléphone de chacun des genres neufs.
