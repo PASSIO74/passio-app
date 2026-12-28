@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">PASSIO</string>
+    <!-- Même fond que manifest.json, jamais violet. -->
+    <color name="fond_clair">#F7F5FC</color>
+</resources>

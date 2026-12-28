@@ -1,0 +1,99 @@
+name: Envoi iPhone (TestFlight)
+
+# Signe l'app iPhone et l'envoie à App Store Connect (TestFlight). Rien n'est publié sur l'App Store :
+# la mise en vente reste un geste fait à la main dans App Store Connect.
+# Se déclenche UNIQUEMENT sur un push de la branche `ios-envoi`, poussée à la main (une étiquette
+# ne passe pas le proxy du poste de travail de Claude).
+# Quatre secrets, posés par Benjamin dans les réglages du dépôt (jamais dans le code) :
+#   APPLE_EQUIPE          identifiant d'équipe Apple (10 caractères)
+#   APPLE_CLE_ID          identifiant de la clé App Store Connect
+#   APPLE_CLE_EMETTEUR    identifiant de l'émetteur (Issuer ID)
+#   APPLE_CLE_P8          contenu du fichier .p8 de la clé
+on:
+  push:
+    branches:
+      - ios-envoi
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-envoi
+  cancel-in-progress: false
+
+jobs:
+  envoyer:
+    name: Signer et envoyer à TestFlight
+    # macos-15 : la file des machines macos-26 a annulé deux envois de suite faute de Mac libre
+    # (2026-12-21). L'envoi à Apple exige Xcode 26 : on le choisit ci-dessous, et on échoue s'il manque.
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Archiver, signer et envoyer
+        working-directory: ios
+        env:
+          APPLE_EQUIPE: ${{ secrets.APPLE_EQUIPE }}
+          APPLE_CLE_ID: ${{ secrets.APPLE_CLE_ID }}
+          APPLE_CLE_EMETTEUR: ${{ secrets.APPLE_CLE_EMETTEUR }}
+          APPLE_CLE_P8: ${{ secrets.APPLE_CLE_P8 }}
+          NUMERO: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          for nom in APPLE_EQUIPE APPLE_CLE_ID APPLE_CLE_EMETTEUR APPLE_CLE_P8; do
+            if [ -z "${!nom}" ]; then echo "Secret manquant : $nom"; exit 1; fi
+          done
+          cle="$RUNNER_TEMP/cle-apple.p8"
+          # La clé est RECONSTRUITE : un collage depuis le Bloc-notes de Windows apporte des retours
+          # chariot (Xcode répond « invalidPEMDocument »), et l'en-tête ou le pied se perdent à la copie
+          # (constaté le 2026-12-21 : 4 lignes, ni BEGIN ni END). On ne garde que le corps en base64,
+          # on le remet entre ses deux lignes, et on constate sa LONGUEUR sans rien montrer.
+          corps=$(printf '%s' "$APPLE_CLE_P8" | tr -d '\r' | grep -v -e '-----' | tr -d '[:space:]')
+          { echo "-----BEGIN PRIVATE KEY-----"; printf '%s\n' "$corps" | fold -w 64; echo "-----END PRIVATE KEY-----"; } > "$cle"
+          echo "Clé : corps de ${#corps} caractères (attendu : 200)"
+          if ! openssl pkey -in "$cle" -noout 2> /dev/null; then echo "La clé collée dans APPLE_CLE_P8 est incomplète ou abîmée."; exit 1; fi
+          xcode=$(ls -d /Applications/Xcode_26*.app 2> /dev/null | sort -V | tail -n 1)
+          if [ -z "$xcode" ]; then echo "Xcode 26 absent de cette machine"; ls /Applications | grep -i xcode; exit 1; fi
+          sudo xcode-select -s "$xcode"
+          xcodebuild -version
+          # L'archive est faite SANS signature : signer une archive demande un profil de développement,
+          # donc un iPhone enregistré dans le compte (« Your team has no devices », 2026-12-21). C'est
+          # l'export qui signe, avec le certificat de distribution géré par Apple, qui n'en demande pas.
+          xcodebuild -project PASSIO.xcodeproj -scheme PASSIO -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/PASSIO.xcarchive" \
+            CURRENT_PROJECT_VERSION="$NUMERO" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" archive -quiet
+          # L'export ne demande à Apple que les droits qu'il LIT dans la signature de l'archive : sans
+          # signature, il n'en lit aucun, et le droit « Se connecter avec Apple » disparaissait
+          # (envoi n° 6, 2026-12-21). On pose donc une signature locale (« - »), sans certificat ni
+          # iPhone enregistré, qui ne fait que PORTER les droits ; l'export la remplace par la vraie.
+          app="$RUNNER_TEMP/PASSIO.xcarchive/Products/Applications/PASSIO.app"
+          codesign --force --sign - --generate-entitlement-der --entitlements PASSIO/PASSIO.entitlements "$app"
+          codesign -d --entitlements - --xml "$app" 2> /dev/null | plutil -p -
+          cp outils/OptionsEnvoi.plist "$RUNNER_TEMP/OptionsEnvoi.plist"
+          /usr/libexec/PlistBuddy -c "Add :teamID string $APPLE_EQUIPE" \
+            -c "Set :destination export" "$RUNNER_TEMP/OptionsEnvoi.plist"
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/PASSIO.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/OptionsEnvoi.plist" -exportPath "$RUNNER_TEMP/envoi" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$cle" -authenticationKeyID "$APPLE_CLE_ID" \
+            -authenticationKeyIssuerID "$APPLE_CLE_EMETTEUR"
+          # Une archive faite sans signature peut perdre ses DROITS à l'export, sans erreur : l'app
+          # partirait alors chez Apple avec un bouton « Continuer avec Apple » qui échoue. On lit les
+          # droits de l'app SIGNÉE, et on n'envoie rien s'il en manque un.
+          ipa=$(ls "$RUNNER_TEMP"/envoi/*.ipa | head -n 1)
+          unzip -q "$ipa" -d "$RUNNER_TEMP/contenu"
+          codesign -d --entitlements - --xml "$RUNNER_TEMP/contenu/Payload/PASSIO.app" > "$RUNNER_TEMP/droits.plist" 2> /dev/null
+          plutil -p "$RUNNER_TEMP/droits.plist" | grep -v -e 'application-identifier' -e 'team-identifier' || true
+          for droit in $(/usr/libexec/PlistBuddy -c "Print" PASSIO/PASSIO.entitlements | grep -o 'com\.apple\.[A-Za-z.-]*\|aps-environment'); do
+            if ! grep -q "<key>$droit</key>" "$RUNNER_TEMP/droits.plist"; then echo "Droit perdu à la signature : $droit"; exit 1; fi
+          done
+          mkdir -p "$RUNNER_TEMP/cles"
+          cp "$cle" "$RUNNER_TEMP/cles/AuthKey_$APPLE_CLE_ID.p8"
+          trap 'rm -rf "$cle" "$RUNNER_TEMP/cles"' EXIT
+          API_PRIVATE_KEYS_DIR="$RUNNER_TEMP/cles" xcrun altool --upload-app -f "$ipa" -t ios \
+            --apiKey "$APPLE_CLE_ID" --apiIssuer "$APPLE_CLE_EMETTEUR"
+          echo "Version $NUMERO envoyée à App Store Connect."

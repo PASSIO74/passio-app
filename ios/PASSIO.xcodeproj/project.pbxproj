@@ -1,0 +1,193 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+		5A5500000000000000000001 /* PASSIO.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PASSIO.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		5A5500000000000000000002 /* Exceptions */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+				PASSIO.entitlements,
+			);
+			target = 5A5500000000000000000007 /* PASSIO */;
+		};
+		5A5500000000000000000003 /* PASSIO */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				5A5500000000000000000002 /* Exceptions */,
+			);
+			path = PASSIO;
+			sourceTree = "<group>";
+		};
+		5A5500000000000000000004 = {
+			isa = PBXGroup;
+			children = (
+				5A5500000000000000000003 /* PASSIO */,
+				5A5500000000000000000005 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		5A5500000000000000000005 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				5A5500000000000000000001 /* PASSIO.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		5A5500000000000000000007 /* PASSIO */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5A550000000000000000000D;
+			buildPhases = (
+				5A5500000000000000000008 /* Sources */,
+				5A5500000000000000000009 /* Frameworks */,
+				5A550000000000000000000A /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				5A5500000000000000000003 /* PASSIO */,
+			);
+			name = PASSIO;
+			productName = PASSIO;
+			productReference = 5A5500000000000000000001 /* PASSIO.app */;
+			productType = "com.apple.product-type.application";
+		};
+		5A5500000000000000000008 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5A5500000000000000000009 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5A550000000000000000000A /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5A550000000000000000000B /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastUpgradeCheck = 2600;
+			};
+			buildConfigurationList = 5A550000000000000000000C;
+			developmentRegion = fr;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				fr,
+				Base,
+			);
+			mainGroup = 5A5500000000000000000004;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 5A5500000000000000000005 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				5A5500000000000000000007 /* PASSIO */,
+			);
+		};
+		5A550000000000000000000E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.4;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				ONLY_ACTIVE_ARCH = YES;
+				ENABLE_TESTABILITY = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+			};
+			name = Debug;
+		};
+		5A550000000000000000000F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.4;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				VALIDATE_PRODUCT = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+			};
+			name = Release;
+		};
+		5A5500000000000000000010 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				CODE_SIGN_ENTITLEMENTS = PASSIO/PASSIO.entitlements;
+				INFOPLIST_FILE = PASSIO/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks");
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = fr.passio.app;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TARGETED_DEVICE_FAMILY = 1;
+				
+			};
+			name = Debug;
+		};
+		5A5500000000000000000011 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				CODE_SIGN_ENTITLEMENTS = PASSIO/PASSIO.entitlements;
+				INFOPLIST_FILE = PASSIO/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks");
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = fr.passio.app;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TARGETED_DEVICE_FAMILY = 1;
+				
+			};
+			name = Release;
+		};
+		5A550000000000000000000C = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5A550000000000000000000E /* Debug */,
+				5A550000000000000000000F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		5A550000000000000000000D = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5A5500000000000000000010 /* Debug */,
+				5A5500000000000000000011 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+	};
+	rootObject = 5A550000000000000000000B /* Project object */;
+}

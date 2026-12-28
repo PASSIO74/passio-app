@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>PASSIO</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>fr.passio.app</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>fr.passio.app</string>
+			</array>
+		</dict>
+	</array>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>NSCameraUsageDescription</key>
+	<string>PASSIO utilise l’appareil photo pour tes publications, tes stories et tes appels vidéo.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>PASSIO utilise ta position pour te montrer les activités près de toi.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>PASSIO utilise le micro pour tes vidéos, tes messages vocaux et tes appels.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>PASSIO enregistre dans tes photos les images que tu choisis de garder.</string>
+	<key>UILaunchScreen</key>
+	<dict>
+		<key>UIColorName</key>
+		<string>Fond</string>
+		<key>UIImageName</key>
+		<string>Logo</string>
+	</dict>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+	</array>
+	<key>WKAppBoundDomains</key>
+	<array>
+		<string>passio-app.netlify.app</string>
+	</array>
+</dict>
+</plist>

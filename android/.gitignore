@@ -1,0 +1,10 @@
+.gradle/
+build/
+local.properties
+# Clés de signature : JAMAIS dans ce dépôt public.
+*.jks
+*.keystore
+*.p12
+keystore.properties
+*.apk
+*.aab
