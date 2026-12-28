@@ -50,6 +50,7 @@ import {
 import { croissance } from "../_shared/croissance.js";
 import { envoyerRappels, MARQUE_UID } from "../_shared/rappels.js";
 import { pousserConfirmations } from "../_shared/confirmations.js";
+import { pousserEnAttente } from "../_shared/envoi-lignes.js";
 import {
   CLES_REGLAGES, COUPURES_AUTORISEES, normaliserReglage, normaliserMotif, decideDelestage, resumerReglages,
 } from "../_shared/reglages.js";
@@ -447,10 +448,17 @@ async function rappels(admin: Admin) {
   const pub = Deno.env.get("VAPID_PUBLIC_KEY"), priv = Deno.env.get("VAPID_PRIVATE_KEY");
   if (!pub || !priv) return { inactif: "VAPID absent" };
   webpush.setVapidDetails(Deno.env.get("VAPID_SUBJECT") || "mailto:passioadmin@gmail.com", pub, priv);
-  if (Deno.env.get("PASSIO_CONFIRMATIONS_PUSH") === "1") {
+  // Allumé par défaut depuis le 2026-12-28 (jamais posé, l'interrupteur tenait 19 confirmations muettes) : `0` coupe.
+  if (Deno.env.get("PASSIO_CONFIRMATIONS_PUSH") !== "0") {
     // Borné à part (sujet 156) : un rattrapage qui traîne ne consomme plus les 20 s des rappels.
     await avecDelai(pousserConfirmations(admin, webpush.sendNotification.bind(webpush), ACCUSE)
-      .catch(() => console.warn("confirmations : rattrapage indisponible")), 8_000, null);
+      .catch(() => console.warn("confirmations : rattrapage indisponible")), 5_000, null);
+  }
+  // Les notifications que personne n'a poussées (2026-12-28, _shared/envoi-lignes.js) : celles que
+  // la base écrit sans qu'un écran le sache, et celles dont l'appel du téléphone s'est perdu.
+  if (autoriser(POLITIQUE, "alertes_en_attente").ok && Deno.env.get("PASSIO_RATTRAPAGE_PUSH") !== "0") {
+    await avecDelai(pousserEnAttente(admin, webpush.sendNotification.bind(webpush), ACCUSE)
+      .catch(() => console.warn("alertes en attente : rattrapage indisponible")), 5_000, null);
   }
   // deno-lint-ignore no-explicit-any
   return envoyerRappels(admin, (sub: any, charge: string, opts: any) => webpush.sendNotification(sub, charge, opts), Date.now(), SECRET_GESTES, ACCUSE);

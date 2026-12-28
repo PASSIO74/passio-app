@@ -150,6 +150,7 @@ async function _setEventRsvpUn(id, rsvp, marquer, actuelle) {
       saveState();
       _majAdresseActivite(ev);
       if (prev === "going") signalerChangementSortie();
+      _signalerDepart(ev, prev);
     }
     toast("Désinscrit");
     // Une place se libère → on promeut le premier de la file (et on le prévient).
@@ -226,6 +227,7 @@ async function _setEventRsvpUn(id, rsvp, marquer, actuelle) {
   }
   if (rsvpOk === true) { _rsvpRegle(true); saveState(); _majAdresseActivite(ev); }
   if (rsvpOk === true && (prev === "going" || rsvp === "going")) signalerChangementSortie();
+  if (rsvpOk === true && rsvp !== "going") _signalerDepart(ev, prev);
   // ⚠️ TOUTE SORTIE DE « je viens » LIBÈRE UNE PLACE, pas seulement le retrait
   // (revue du 2026-11-03). Seule la branche « retirer ma réponse » promouvait :
   // passer de « je viens » à « je ne viens pas » ou à « peut-être » rendait la
@@ -273,6 +275,17 @@ async function _setEventRsvpUn(id, rsvp, marquer, actuelle) {
   // discussion en quittant « je viens ».
   if (rsvp === "going") _joinEventConversation(ev, { signaler: true });
   else _leaveEventConversation(ev);
+}
+
+// L'organisation apprend qu'une personne ne vient plus (2026-12-28) : elle recevait la
+// demande, jamais le désistement. Le serveur exige la demande d'origine et l'absence d'un
+// « je viens » (`depart`, _shared/evenements.js) — il tranche aussi pour une personne promue
+// de la file dont l'écran disait encore « liste d'attente ».
+function _signalerDepart(ev, prev) {
+  if (prev !== "going" && prev !== "waitlist") return;
+  try {
+    if (ev && ev.fromSupabase && !(typeof _canManageEvent === "function" && _canManageEvent(ev))) _signalerEvenement("depart", ev.id);
+  } catch (e) {}
 }
 
 // Promotion automatique du premier de la liste d'attente quand une place se

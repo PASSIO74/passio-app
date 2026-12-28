@@ -70,6 +70,37 @@ function _pousserPushNotif(toUserId, kind, texte, eventId) {
     }).catch(() => {});
   } catch (e) {}
 }
+// ⚠️ « UNE NOTIFICATION POUR TOUT CE QUI SE PASSE DANS L'APP » (Benjamin, 2026-12-28).
+// Republier, commenter une story, réagir à un message, ajouter à un groupe, se désinscrire,
+// nommer quelqu'un dans une réponse, publier pour ses abonnés : rien ne prévenait personne.
+// L'app ne dit au serveur QUE « il vient de se passer ceci, à cette référence » — ni texte,
+// ni destinataire libre : `notify-call` relit le fait en base, en déduit qui prévenir, écrit la
+// ligne de cloche et pousse (supabase/functions/_shared/evenements.js). Appelée APRÈS le verdict
+// positif de l'écriture, jamais à côté. `cibles` (facultatif) RESTREINT : les membres qu'on vient
+// d'ajouter, les personnes nommées. Rejouable : la même référence ne prévient qu'une fois.
+// Un seul réessai, 5 s plus tard et sous le même compte : une coupure ne doit pas effacer une
+// alerte, et le geste, lui, n'attend rien. Coupure : `window.PASSIO_EVENEMENTS_PUSH = false`.
+var EVENEMENT_REESSAI_MS = 5000;
+function _signalerEvenement(genre, refId, cibles) {
+  try {
+    if (!genre || !refId || window.PASSIO_EVENEMENTS_PUSH === false) return Promise.resolve(false);
+    if (typeof supa === "undefined" || !supa || !supa.functions || !window._supaReal || !_compteAuthReel()) return Promise.resolve(false);
+    const compte = MY_UID;
+    const corps = { type: "evenement", genre: genre, refId: String(refId) };
+    const ids = (cibles || []).filter(function (x) { return typeof x === "string" && RE_UID_COMPTE.test(x) && x !== compte; });
+    if (ids.length) corps.cibles = ids.slice(0, 50);
+    const envoyer = function () {
+      return Promise.resolve(supa.functions.invoke("notify-call", { body: corps }))
+        .then(function (r) { return !(r && r.error); }, function () { return false; });
+    };
+    return envoyer().then(function (ok) {
+      if (ok) return true;
+      return new Promise(function (fini) {
+        setTimeout(function () { if (MY_UID !== compte) fini(false); else envoyer().then(fini); }, EVENEMENT_REESSAI_MS);
+      });
+    });
+  } catch (e) { return Promise.resolve(false); }
+}
 // ⚠️ LES INSCRITS D'UNE ACTIVITÉ SONT PRÉVENUS PAR LA BASE (village à 100, 2026-11-22,
 // contrôle A3). Le navigateur de l'organisatrice écrivait UNE ligne par personne, en
 // parallèle et sans réessai : `trg_rate_limit` (60/min par émetteur) en refusait tout
@@ -821,6 +852,8 @@ function supaSubscribe() {
   if (!window._pushAbonnementTente) {
     window._pushAbonnementTente = true;
     try { if (typeof ensureCallPushSubscription === "function") ensureCallPushSubscription(); } catch(e) {}
+    // Pas encore autorisées ? La question se pose d'elle-même (js/app-08o-alertes-auto.js, 2026-12-28).
+    try { if (window.PassioAlertes) PassioAlertes.demarrer(); } catch(e) {}
   }
   // ── Topic privé `user:<moi>` : DANS TOUS LES MODES depuis R25 (2026-11-03) ──
   // Il porte les ajouts à une conversation et les notifications, poussés par

@@ -1052,7 +1052,7 @@ async function validerEventParticipant(id, uid, accepter, rouvrir) {
       if (rouvrir === false && _validationOuverte(id)) await openEventParticipantValidation(id, uid);
       return false;
     }
-    if (accepter) _pousserPushNotif(uid, "event_accepted", "", id);
+    if (accepter) _pousserPushNotif(uid, "event_accepted", "", id); else { try { _signalerEvenement("avis", id); } catch (e) {} }
     toast(accepter ? "Participation validée" : "Participant retiré");
     // La notification correspondante ne repropose plus ses boutons.
     try {

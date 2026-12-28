@@ -2725,6 +2725,7 @@ function addGroupMember(convId, userId) {
       return false;
     }
     _ajoutMembreLocal(c, convId, userId, name, true);
+    try { _signalerEvenement("groupe", convId, [userId]); } catch (e) {}
     return true;
   }, function(e) {
     toast("Pas de connexion : " + name + " n'a pas été ajouté·e. Réessaie quand le réseau revient.", "error");
@@ -4315,8 +4316,13 @@ function _envoyerCommentaireBobine(postId, op) {
   let notif = null;
   try {
     const cible = typeof findPostAnywhere === "function" ? findPostAnywhere(postId) : null;
-    if (cible && cible.authorId && cible.authorId !== MY_UID && cible.fromSupabase) {
-      notif = { to: cible.authorId, kind: "comment", text: "a commenté ta bobine" };
+    // Une RÉPONSE prévient l'auteur du commentaire visé (2026-12-28) : depuis une bobine, il
+    // ne l'apprenait jamais, seul l'auteur de la bobine l'était. Celui-ci est prévenu par le
+    // serveur au verdict de la réponse (`supaEcrireInteraction`, genre « reponse »).
+    const vise = op.type === "reply" ? ((cible && cible.comments) || []).find(c => c && c.id === op.parentId) : null;
+    const a = vise ? vise.authorId : (cible && cible.authorId);
+    if (cible && cible.fromSupabase && a && a !== MY_UID && (!vise || RE_UID_COMPTE.test(a))) {
+      notif = { to: a, kind: "comment", text: vise ? "a répondu à ton commentaire" : "a commenté ta bobine" };
     }
     // ASTRA-24 : les mentions partent depuis `supaAddComment`, une fois le commentaire en base.
   } catch (e) {}

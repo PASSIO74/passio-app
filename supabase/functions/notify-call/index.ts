@@ -54,6 +54,7 @@ import { adresseAccuse, TTL_NOTIFS_MS } from "../_shared/reception.js";
 import { APPELS_ACTIFS, pousserAppareils, serveursIceDepuisCloudflare, TTL_ICE_S, contexteIce, iceAutorise, PLAFOND_ICE } from "../_shared/appels.js";
 import { REVISION } from "../_shared/revision.js";
 import { pousserConfirmations } from "../_shared/confirmations.js";
+import { traiterEvenement } from "../_shared/evenements.js";
 // Pilote : les appels sont désactivés (ASTRA-60) — même interrupteur que le client
 // (`PASSIO_APPELS_ACTIFS`, app-05). `APPELS_ACTIFS` vit dans _shared/appels.js
 // depuis le 2026-11-07, pour que le pilotage dise « appels coupés » au lieu de
@@ -75,6 +76,10 @@ const PLAFOND = { parMinute: 20, parHeure: 200 };
 // Le corps ne fait que CHOISIR le seau : la diffusion ne pousse que des lignes que
 // la base a écrites pour un message de l'appelant (`lignesDiffusion`).
 const PLAFOND_MESSAGES = { parMinute: 30, parHeure: 600 };
+// Les ÉVÉNEMENTS ont le leur (2026-12-28, « une notification pour tout ») : réagir à cinq
+// messages puis publier ne doit pas faire refuser la push d'un commentaire. Le corps ne fait
+// que CHOISIR le seau : chaque événement repasse sa preuve en base (_shared/evenements.js).
+const PLAFOND_EVENEMENTS = { parMinute: 30, parHeure: 300 };
 
 /** Borne un champ texte affiché dans la notification ; `undefined` si vide. */
 function borne(v: unknown, max: number): string | undefined {
@@ -119,12 +124,15 @@ Deno.serve(async (req) => {
   try { corpsLu = await req.json(); } catch { corpsIllisible = true; }
   const deMessage = !!corpsLu && typeof corpsLu === "object"
     && (corpsLu as { type?: unknown }).type === "diffusion" && (corpsLu as { genre?: unknown }).genre === "message";
+  const deEvenement = !!corpsLu && typeof corpsLu === "object" && (corpsLu as { type?: unknown }).type === "evenement";
   const verdict = deMessage
     ? await verifierPlafondEnBase(admin, fromUid, "notify-call-messages", PLAFOND_MESSAGES)
+    : deEvenement
+    ? await verifierPlafondEnBase(admin, fromUid, "notify-call-evenements", PLAFOND_EVENEMENTS)
     : await verifierPlafondEnBase(admin, fromUid, "notify-call", PLAFOND);
   if (!verdict.ok) return reponsePlafond(verdict, corsHeaders);
 
-  let body: { toUserId?: string; eventId?: string; callId?: string; liveId?: string; kind?: string; fromName?: string; fromEmoji?: string; type?: string; text?: string; emoji?: string; genre?: string; refId?: string; msgId?: string };
+  let body: { toUserId?: string; eventId?: string; callId?: string; liveId?: string; kind?: string; fromName?: string; fromEmoji?: string; type?: string; text?: string; emoji?: string; genre?: string; refId?: string; msgId?: string; cibles?: unknown };
   if (corpsIllisible) return json({ error: "Body invalide" }, 400);
   body = corpsLu as typeof body;
   if (body?.type === "cle_web_push") return json({ publicKey: Deno.env.get("VAPID_PUBLIC_KEY") || null });
@@ -185,6 +193,20 @@ Deno.serve(async (req) => {
     if (mortsD.length) { try { await admin.from("push_subscriptions").delete().in("endpoint", mortsD); } catch (_e) { /* */ } }
     return json({ ok: true, diffusion: true, sent: sentD, reste: d.reste === true });
   }
+  // 1 quinquies. ÉVÉNEMENT (2026-12-28) — `{ type: "evenement", genre, refId, cibles? }` : ce qui
+  // se passe dans l'app et n'écrivait aucune notification (_shared/evenements.js). La fonction
+  // relit le fait, en déduit qui prévenir, écrit la ligne de cloche et pousse. La réponse est
+  // la même dans tous les cas : elle ne dit ni qui a été prévenu, ni pourquoi personne ne l'a été.
+  // Un ANCIEN déploiement rendait 400 (« toUserId requis ») : rien ne s'écrit, rien ne casse.
+  if (body?.type === "evenement") {
+    if (Deno.env.get("PASSIO_EVENEMENTS_PUSH") === "0" || userData.user.is_anonymous) return json({ ok: true });
+    const pubE = Deno.env.get("VAPID_PUBLIC_KEY");
+    const privE = Deno.env.get("VAPID_PRIVATE_KEY");
+    if (!pubE || !privE) return json({ error: "VAPID non configuré" }, 500);
+    webpush.setVapidDetails(Deno.env.get("VAPID_SUBJECT") || "mailto:passioadmin@gmail.com", pubE, privE);
+    await traiterEvenement({ admin, de: fromUid, demande: body, envoyer: webpush.sendNotification.bind(webpush), accuse: ACCUSE });
+    return json({ ok: true });
+  }
   const toUserId = borne(body.toUserId, 64);
   const callId = borne(body.callId, 80);
   const kind = borne(body.kind, 32);
@@ -223,7 +245,9 @@ Deno.serve(async (req) => {
 
   if (type === "notif" && kind === "event_accepted") {
     if (typeof body.eventId !== "string" || !/^[\w-]{1,100}$/.test(body.eventId)) return json({ error: "Activité invalide" }, 400);
-    if (Deno.env.get("PASSIO_CONFIRMATIONS_PUSH") === "1") {
+    // Allumé par défaut depuis le 2026-12-28 : l'interrupteur n'avait jamais été posé, et les
+    // 19 confirmations de deux mois sont restées dans la cloche. `0` coupe, sans redéploiement.
+    if (Deno.env.get("PASSIO_CONFIRMATIONS_PUSH") !== "0") {
       await pousserConfirmations(admin, webpush.sendNotification.bind(webpush), ACCUSE, { sortie: body.eventId, emetteur: fromUid, membre: toUserId });
     }
     return json({ ok: true });
@@ -243,7 +267,9 @@ Deno.serve(async (req) => {
     // jamais celui de la ligne. Une 'mention' n'est poussée que si SA ligne a
     // été écrite par le serveur (`notifier_mentions`). La décision vit dans
     // `autoriserPushNotif` (lien-metier.js), testée par Node.
-    const decision = await autoriserPushNotif(admin, fromUid, toUserId);
+    // Le genre annoncé par l'app CHOISIT la ligne à pousser (deux lignes peuvent naître du même
+    // geste : une invitation et le message qui la porte) ; il ne prouve rien (lien-metier.js).
+    const decision = await autoriserPushNotif(admin, fromUid, toUserId, Date.now(), kind);
     if (!decision.ok) return json({ ok: true, sent: 0, note: "aucun appareil abonné" });
     // ⚠️ `fromUid`, l'appelant AUTHENTIFIÉ — et non `uid`, jamais déclaré : de #753
     // (07/11) au 2026-11-09, la lecture levait une ReferenceError et TOUTE push

@@ -1090,6 +1090,7 @@ function storyVoterSondage(bouton) {
       toast(absente ? "Les sondages arrivent bientôt" : "Vote non enregistré — réessaie", "warning");
       return;
     }
+    if (!err) { try { _signalerEvenement("vote", s.id); } catch (e) {} }   // « Quelqu'un a voté » : jamais qui (2026-12-28)
     _storySondagePeindre(s);
   }).catch(function () { carte._envoi = false; toast("Vote non enregistré — vérifie ta connexion", "warning"); });
 }
@@ -1181,6 +1182,7 @@ function bobineVoterSondage(bouton) {
       toast(absente ? "Les sondages arrivent bientôt" : "Vote non enregistré — réessaie", "warning");
       return;
     }
+    if (!err) { try { _signalerEvenement("vote", id); } catch (e) {} }
     var actuelle = _bobineSondageCarte(id);
     if (actuelle) bobineSondagePeindre(actuelle.closest(".reel-item"));
   }).catch(function () { carte._envoi = false; toast("Vote non enregistré — vérifie ta connexion", "warning"); });

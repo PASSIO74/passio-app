@@ -147,6 +147,15 @@ export const POLITIQUE = Object.freeze({
       verification: "la marque `rappel_activite` existe ; un second tour ne renvoie rien", retour: "aucun nécessaire : un rappel ne modifie aucune donnée de l'utilisateur",
       escalade: "panne : marque `rappels_echec` (analytics_events)", appliquePar: "supabase/functions/_shared/rappels.js (envoyerRappels)",
     }),
+    alertes_en_attente: rb({
+      libelle: "Faire sonner une notification que personne n'a poussée", circuit: "A", autonome: true,
+      symptome: "une ligne `notifications` non lue, écrite il y a 90 s à 45 min, sans push (`push_le` nul)",
+      action: "un push au plus par ligne, au gabarit du serveur, vers les appareils de son destinataire ; oubli d'un abonnement refusé pour toujours (404/410)",
+      preconditions: ["clés VAPID posées", "la même preuve en base que l'envoi direct (`autoriserLigne`)", "aucun blocage, conversation non coupée", "réservation atomique AVANT l'envoi (idempotent)"],
+      limites: { parTour: 100, ageMinS: 90, ageMaxMin: 45, codesOubli: "404,410" },
+      verification: "`push_le` est posé ; un second tour ne renvoie rien", retour: "aucun nécessaire : la ligne existait déjà dans la cloche ; coupure : secret PASSIO_RATTRAPAGE_PUSH=0",
+      escalade: "aucune : la notification reste lisible dans la cloche", appliquePar: "supabase/functions/_shared/envoi-lignes.js (pousserEnAttente)",
+    }),
     rembourser_places: rb({
       libelle: "Rendre l'argent d'une activité qui n'aura pas lieu", circuit: "A", autonome: true,
       symptome: "une place payée porte `a_rendre_le` : activité annulée, supprimée avant son début, ou compte supprimé 24 h avant — marque posée par la BASE, jamais par un client",

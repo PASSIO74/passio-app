@@ -3038,6 +3038,9 @@ branche avec les jetons de deux vrais comptes, par `fonction-reelle.js` :
 - **export** : la ligne de profil du demandeur, ses abonnements, rien de l'autre compte, un seul instantané,
   aucune table en erreur ;
 - **assistant** : douze questions simultanées, huit acceptées et quatre refusées — le plafond compte en base.
+- **événements et rattrapage** (2026-12-28) : une publication prévient l'abonné une seule fois, une réponse et une
+  réaction sonnent, une ligne dont l'appel s'est perdu repart au second passage ; un identifiant du serveur reste
+  refusé à un client, et plus rien ne part après un blocage.
 
 **Imités** : le service push et l'API de l'assistant ; le reste du réseau est fermé. **Restent hors de ce
 filet** : `private-media` (sa fumée le sonde sur la copie), `pilotage` et `commercial` (appelées par

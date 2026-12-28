@@ -421,7 +421,8 @@ function _submitReply(arg) {
     var _ecritRep = supaCommentInteract(commentId, postId, "reply", text);
     if (_notifRep && typeof notifierApresEcriture === "function") notifierApresEcriture(_ecritRep, _notifRep.to, _notifRep.kind, postId, _notifRep.text);
   }
-  if (typeof _notifyCommentMentions === "function") _notifyCommentMentions(postId, text);
+  // Les personnes NOMMÉES sont prévenues au verdict de la réponse (`supaEcrireInteraction`,
+  // app-08i) : `notifier_mentions`, appelée ici, refusait toujours une réponse (2026-12-28).
   var w = inp.closest(".comment-reply-input"); if (w) w.remove();
   // Déplie automatiquement les réponses pour que la nouvelle soit visible.
   window._repliesExpanded = window._repliesExpanded || {}; window._repliesExpanded[commentId] = true;

@@ -68,8 +68,17 @@ export async function lienAppel(admin, fromUid, toUserId) {
  * Notification : une ligne `notifications` récente de l'émetteur vers le
  * destinataire. Rend le texte et le genre de CETTE ligne — la base est la
  * source, le corps de requête n'est qu'un signal.
+ *
+ * ⚠️ `genre` CHOISIT LA LIGNE, IL NE PROUVE RIEN (2026-12-28). On ne lisait que la
+ * ligne la PLUS RÉCENTE, quel que soit son genre : inviter quelqu'un écrit la ligne
+ * `event_invite` puis, 0,2 s après, celle du message qui porte la carte — c'est elle
+ * qui était jugée, déjà poussée, et l'invitation ne sonnait jamais (4 sur 6 en
+ * production). La ligne du genre demandé passe donc d'abord, et parmi elles une ligne
+ * PAS ENCORE POUSSÉE. Aucune du genre (« follow » demandé, « follow_request » écrit par
+ * la base) : la plus récente, comme avant. Chaque ligne garde sa preuve à faire.
  */
-export async function lienNotification(admin, fromUid, toUserId, maintenantMs, fenetreMs) {
+const LIGNES_LUES = 20;
+export async function lienNotification(admin, fromUid, toUserId, maintenantMs, fenetreMs, genre) {
   const maintenant = typeof maintenantMs === "number" ? maintenantMs : Date.now();
   const fenetre = typeof fenetreMs === "number" ? fenetreMs : FENETRE_NOTIF_MS;
   try {
@@ -79,13 +88,21 @@ export async function lienNotification(admin, fromUid, toUserId, maintenantMs, f
     // Absente, elle vaut 'client' : c'est le comportement de transition.
     const r = await admin.from("notifications").select("*")
       .eq("from_id", fromUid).eq("user_id", toUserId).gte("created_at", depuis)
-      .order("created_at", { ascending: false }).limit(1);
+      .order("created_at", { ascending: false }).limit(LIGNES_LUES);
     if (r.error) return { ok: false, raison: "lecture notifications" };
-    const ligne = (r.data || [])[0];
+    const lues = r.data || [];
+    const duGenre = genre ? lues.filter((l) => l.kind === genre) : [];
+    const retenues = duGenre.length ? duGenre : lues.slice(0, 1);
+    const ligne = retenues.find((l) => l.push_le == null) || retenues[0];
     if (!ligne) return { ok: false, raison: "aucune notification récente" };
-    return { ok: true, raison: "", id: ligne.id, texte: borneTexte(decoderEntites(ligne.content), 200), kind: borneTexte(ligne.kind, 32), refId: ligne.ref_id == null ? "" : String(ligne.ref_id),
-      origine: ligne.origine === "serveur" ? "serveur" : "client" };
+    return ligneDeNotification(ligne);
   } catch (_e) { return { ok: false, raison: "exception" }; }
+}
+
+/** Une ligne `notifications` telle que la base la rend → ce que la décision lit. */
+export function ligneDeNotification(ligne) {
+  return { ok: true, raison: "", id: ligne.id, texte: borneTexte(decoderEntites(ligne.content), 200), kind: borneTexte(ligne.kind, 32), refId: ligne.ref_id == null ? "" : String(ligne.ref_id),
+    origine: ligne.origine === "serveur" ? "serveur" : "client" };
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -102,6 +119,7 @@ const GABARITS_PUSH = {
   mention: "{nom} t'a mentionné",
   like: "{nom} a aimé ta publication",
   comment: "{nom} a commenté ta publication",
+  comment_reponse: "{nom} a répondu à ton commentaire",
   follow: "{nom} a commencé à te suivre",
   follow_request: "{nom} souhaite s'abonner à ton compte privé",
   follow_accept: "{nom} a accepté ta demande d'abonnement",
@@ -114,7 +132,49 @@ const GABARITS_PUSH = {
   event_cancelled: "{nom} a annulé une activité où tu es inscrit·e",
   event_invite: "{nom} t'invite à une activité",
   live_video: "{nom} est en direct",
+  // ── 2026-12-28 (Benjamin : « une notification pour tout ce qui se passe dans l'app »).
+  // Les lignes de ces genres sont écrites par `notify-call` (_shared/evenements.js), jamais
+  // par un client : `genres_reserves_au_serveur` les refuse. Un genre = UN gabarit.
+  repost: "{nom} a republié ta publication",
+  repost_story: "{nom} a partagé ta publication en story",
+  event_share: "{nom} a partagé ton activité",
+  story_comment: "{nom} a commenté ta story",
+  event_leave: "{nom} s'est désinscrit·e de ton activité",
+  group_add: "{nom} t'a ajouté·e à un groupe",
+  message_reaction: "{nom} a réagi à ton message",
+  comment_pin: "{nom} a épinglé ton commentaire",
+  poll_vote: "Quelqu'un a voté à ton sondage",
+  new_post: "{nom} vient de publier",
+  new_reel: "{nom} a publié une bobine",
+  new_story: "{nom} a publié une story",
+  event_new: "{nom} propose une nouvelle activité",
+  // Écrite par la base (`trg_reports_pretri`), jamais par un client.
+  moderation: "Une de tes publications est masquée, le temps d'une vérification",
 };
+
+// ⚠️ UN AVIS DE LA BASE PORTE SA PREUVE (2026-12-28). La base écrit ces lignes elle-même
+// (origine 'serveur' : `trg_notifications_origine` la pose, un client ne la forge pas ; ces
+// préfixes lui sont refusés par `identifiant_reserve_au_serveur`). Elles étaient jugées
+// comme une ligne client : « le destinataire n'est pas inscrit » — évidemment, il vient
+// d'être refusé ou retiré, ou l'activité n'existe plus. Aucune ne sonnait. L'identifiant dit
+// lequel, et le texte reste un GABARIT : ni titre d'activité, ni montant, ni contenu.
+const AVIS_SERVEUR = [
+  [/^n_pi_refus_/, "Ta demande de participation n'a pas été retenue"],
+  [/^n_pi_retrait_/, "Tu ne fais plus partie d'une activité : l'organisation t'en a retiré·e"],
+  [/^n_pa_/, "Une place s'est libérée dans une activité où tu attendais"],
+  [/^n_sup_/, "{nom} a supprimé une activité où tu étais inscrit·e"],
+  [/^n_pi_pay/, "Du nouveau pour le paiement d'une activité"],
+];
+export function texteAvisServeur(ligne, nom) {
+  if (!ligne || ligne.origine !== "serveur") return null;
+  const avis = AVIS_SERVEUR.find(([forme]) => forme.test(String(ligne.id || "")));
+  return avis ? avis[1].replace("{nom}", borneTexte(nom, 40) || "Quelqu'un") : null;
+}
+
+// Une ligne écrite par `notify-call` pour un événement qu'il a vérifié (_shared/evenements.js).
+// `n_pi_` est refusé aux clients par la policy d'insertion : l'identifiant est la preuve.
+const ID_EVENEMENT = /^n_pi_ev_[0-9a-f]{24}$/;
+export const estLigneEvenement = (id) => ID_EVENEMENT.test(String(id || ""));
 /**
  * Les genres qu'une push « notif » peut porter : ceux qui ont un gabarit, et
  * AUCUN autre (autoriserPushNotif refuse le reste). Une LISTE FERMÉE : la note
@@ -137,11 +197,26 @@ export function textePush(kind, nom, options) {
  * `notifier_mentions`, migration du 15/09) — et le texte DÉRIVÉ. Rend
  * { ok, raison, texte, kind } ; `ok:false` = même réponse qu'un blocage.
  */
-export async function autoriserPushNotif(admin, fromUid, toUserId, maintenantMs) {
-  const lien = await lienNotification(admin, fromUid, toUserId, maintenantMs);
+export async function autoriserPushNotif(admin, fromUid, toUserId, maintenantMs, genreDemande) {
+  const lien = await lienNotification(admin, fromUid, toUserId, maintenantMs, undefined, genreDemande);
   if (!lien.ok) return { ok: false, raison: lien.raison };
+  return autoriserLigne(admin, lien, fromUid, toUserId, maintenantMs);
+}
+
+/**
+ * La même décision pour UNE ligne déjà lue (`ligneDeNotification`) : c'est elle que rejoue
+ * le rattrapage de la veille (_shared/envoi-lignes.js), avec sa fenêtre — la preuve d'un
+ * commentaire écrit il y a une demi-heure n'est plus « récente » à dix minutes.
+ */
+export async function autoriserLigne(admin, lien, fromUid, toUserId, maintenantMs, fenetreMs) {
   const idn = await identiteAppelant(admin, fromUid);
-  if (lien.kind === "mention") {
+  const avis = texteAvisServeur(lien, idn.name);
+  if (avis) return { ok: true, raison: "", id: lien.id, texte: avis, kind: lien.kind, refId: lien.refId || null };
+  if (lien.kind === "moderation") {
+    if (lien.origine !== "serveur") return { ok: false, raison: "moderation d'origine client : refusée" };
+  } else if (estLigneEvenement(lien.id)) {
+    // L'événement a été vérifié AVANT que la ligne ne soit écrite ; reste la sourdine, plus bas.
+  } else if (lien.kind === "mention") {
     // Transition : une ligne 'mention' d'origine client (ancien client, ou
     // migration non appliquée) ne pousse RIEN — c'est le canal qu'on ferme.
     if (lien.origine !== "serveur") return { ok: false, raison: "mention d'origine client : refusée (ASTRA-24)" };
@@ -155,7 +230,7 @@ export async function autoriserPushNotif(admin, fromUid, toUserId, maintenantMs)
     if (lien.kind === "event_cancelled" && lien.origine !== "serveur") {
       return { ok: false, raison: "event_cancelled d'origine client : refusée" };
     }
-    const evenement = await lienEvenement(admin, lien.kind, fromUid, toUserId, lien.refId, maintenantMs);
+    const evenement = await lienEvenement(admin, lien.kind, fromUid, toUserId, lien.refId, maintenantMs, fenetreMs);
     if (!evenement.ok) return { ok: false, raison: evenement.raison };
   }
   let genre = lien.kind;
@@ -163,10 +238,14 @@ export async function autoriserPushNotif(admin, fromUid, toUserId, maintenantMs)
     const conv = await unSeul(admin, "conversations", [["id", lien.refId]]);
     if (!conv.erreur && conv.ligne && conv.ligne.is_group === true) genre = "message_groupe";
   }
+  // Une RÉPONSE se dit comme telle (2026-12-28) : elle vise souvent la publication d'un AUTRE, et
+  // « a commenté ta publication » mentait. La phrase de la ligne (normalisée par la base,
+  // `notifications_texte_serveur`) CHOISIT entre deux gabarits ; elle ne part jamais elle-même.
+  if (genre === "comment" && / a répondu (?:à ton commentaire|avec un GIF)$/.test(String(lien.texte || ""))) genre = "comment_reponse";
   // MSG-C02, volet serveur (audit UX/UI du 2026-11-10) : un membre qui a COUPÉ
   // une conversation n'est pas réveillé par elle — ni message, ni mention.
   // Refus silencieux (même réponse qu'un blocage). Le message est livré.
-  if ((lien.kind === "message" || lien.kind === "mention") && lien.refId
+  if ((lien.kind === "message" || lien.kind === "mention" || lien.kind === "message_reaction") && lien.refId
       && await membreEnSourdine(admin, lien.refId, toUserId)) {
     return { ok: false, raison: "conversation en sourdine" };
   }
@@ -179,7 +258,8 @@ export async function autoriserPushNotif(admin, fromUid, toUserId, maintenantMs)
 // d'ACTIVITÉ et un identifiant de la forme des liens. Le service worker n'ouvre que
 // `./#irl-event-<id>` ; tout le reste ouvre l'accueil, comme avant.
 const GENRES_ACTIVITE = new Set(["event_update", "event_cancelled", "event_comment", "event_join",
-  "event_invite", "event_accepted", "event_feedback", "event_reminder", "event_like", "event_reaction"]);
+  "event_invite", "event_accepted", "event_feedback", "event_reminder", "event_like", "event_reaction",
+  "event_leave", "event_new", "event_share"]);
 export function activiteDePush(kind, refId) {
   const r = String(refId == null ? "" : refId);
   return GENRES_ACTIVITE.has(String(kind || "")) && /^[\w-]{1,100}$/.test(r) ? r : null;
@@ -235,7 +315,9 @@ export async function reserverPush(admin, idNotification, toUserId, maxParHeure 
 //   · like     → un `post_likes` de l'appelant sur la publication `ref_id`,
 //                dont le destinataire est l'AUTEUR ;
 //   · comment  → un `post_comments` récent de l'appelant sur `ref_id`, auteur
-//                de la publication = destinataire ;
+//                de la publication = destinataire ; ou (2026-12-28) une RÉPONSE
+//                récente de l'appelant dans ce fil (`comment_interactions`), le
+//                destinataire étant l'auteur du commentaire visé, ou du fil ;
 //   · mention  → un message récent de l'appelant dans une conversation `ref_id`
 //                dont le destinataire est membre, ou un commentaire récent de
 //                l'appelant sur la publication `ref_id` (le mentionné n'en est
@@ -244,9 +326,12 @@ export async function reserverPush(admin, idNotification, toUserId, maxParHeure 
 //                organisateur de l'activité = destinataire ;
 //   · event_comment → `event_comments` récent (appelant, `ref_id`),
 //                organisateur = destinataire ;
-//   · event_update / event_invite → l'appelant ORGANISE `ref_id`, et le
-//                destinataire y est inscrit (invite : ou, à défaut, partage une
-//                conversation 1:1 avec lui — on n'invite que qui l'on peut joindre) ;
+//   · event_update → l'appelant ORGANISE `ref_id`, et le destinataire y est inscrit ;
+//   · event_invite → l'activité n'est pas annulée, et la règle de la BASE
+//                (`trg_notifications_preuve`) : l'appelant SUIT le destinataire
+//                (abonnement accepté). Une activité PRIVÉE exige l'organisation ET la
+//                ligne `event_invites`. À défaut, la règle d'avant : l'organisateur, vers
+//                un inscrit ou quelqu'un avec qui il partage une conversation 1:1 ;
 //   · event_cancelled → l'appelant ORGANISE `ref_id`, l'activité est ANNULÉE en
 //                base (`status = 'cancelled'`), et le destinataire y est inscrit
 //                (`going`, `maybe` ou `waitlist` : ceux que la base prévient) ;
@@ -294,12 +379,14 @@ async function organisateurDe(admin, eventId) {
   const r = await unSeul(admin, "events", [["id", eventId]]);
   if (r.erreur || !r.ligne) return null;
   return { author: r.ligne.author_id || null, organizer: r.ligne.organizer_id || null, co: Array.isArray(r.ligne.co_organizers) ? r.ligne.co_organizers : [],
-    status: r.ligne.status == null ? "" : String(r.ligne.status) };
+    status: r.ligne.status == null ? "" : String(r.ligne.status), privee: r.ligne.visibilite === "privee" };
 }
 // Les inscrits qu'une annulation prévient (`prevenir_inscrits_activite`) : une ligne
 // sans `rsvp` (colonne absente) reste une inscription, comme pour `event_update`.
 const RSVP_PREVENUS = ["going", "maybe", "waitlist"];
 const estOrganisateur = (o, uid) => !!o && (o.author === uid || o.organizer === uid || o.co.includes(uid));
+// Une ligne sans `status` (colonne absente) vaut acceptée, comme la base (`coalesce`).
+const abonnementAccepte = (l) => l.status == null || l.status === "accepted";
 
 // ⚠️ ASTRA-24 — UNE MENTION SANS DESTINATAIRE N'EST PAS UNE MENTION.
 // La branche « commentaire » n'exigeait QUE ceci : que l'appelant ait commenté
@@ -331,9 +418,50 @@ const estOrganisateur = (o, uid) => !!o && (o.author === uid || o.organizer === 
 // comptes peuvent porter le même nom, et tous deux passeront cette garde. Ce
 // n'est pas un contournement, c'est la sémantique du produit — la mention est
 // ambiguë à l'écriture. Ce qui est fermé, c'est le destinataire ARBITRAIRE.
-function mentionne(texte, nom) {
+export function mentionne(texte, nom) {
   if (typeof texte !== "string" || typeof nom !== "string" || !nom) return false;
   return texte.toLowerCase().indexOf("@" + nom.toLowerCase()) > -1;
+}
+
+/**
+ * Une RÉPONSE récente de l'appelant dans ce fil, qui concerne le destinataire (2026-12-28).
+ * « a répondu à ton commentaire » s'affichait dans la cloche et ne sonnait JAMAIS (0 sur 7 en
+ * 60 jours) : la preuve n'admettait qu'un commentaire de premier niveau, vers l'auteur de la
+ * publication. Même règle que la base (`trg_notifications_preuve`) : le commentaire visé est
+ * du destinataire — sous une publication, sous une activité, ou une autre réponse.
+ * Rend true / false, ou null sur une lecture en erreur (le refus revient à l'appelant).
+ */
+async function reponseVersLui(admin, ref, fromUid, toUserId, auteurDuFil, maintenant, fenetre) {
+  const r = await admin.from("comment_interactions").select("comment_id, created_at")
+    .eq("post_id", ref).eq("user_id", fromUid).eq("kind", "reply")
+    .order("created_at", { ascending: false }).limit(10);
+  if (!r || r.error) return null;
+  for (const rep of r.data || []) {
+    if (!recent(rep, "created_at", maintenant, fenetre)) continue;
+    if (auteurDuFil) return true;
+    const auteur = await auteurDuCommentaire(admin, rep.comment_id, ref);
+    if (auteur.erreur) return null;
+    if (auteur.id === toUserId) return true;
+    // Une réponse lue du serveur porte « srep_<date> », qu'aucune table ne porte (app-08) :
+    // la base la résout dans le fil — une réponse du destinataire, ici.
+    if (/^srep_/.test(String(rep.comment_id || ""))) {
+      const s = await unSeul(admin, "comment_interactions", [["post_id", ref], ["user_id", toUserId], ["kind", "reply"]]);
+      if (s.erreur) return null;
+      if (s.ligne) return true;
+    }
+  }
+  return false;
+}
+
+/** L'auteur d'un commentaire (publication, activité ou réponse) DANS ce fil : { id } ou { erreur }. */
+export async function auteurDuCommentaire(admin, commentId, ref) {
+  const id = String(commentId || "");
+  for (const [table, colFil, colAuteur] of [["post_comments", "post_id", "author_id"], ["event_comments", "event_id", "author_id"], ["comment_interactions", "post_id", "user_id"]]) {
+    const r = await unSeul(admin, table, [["id", id], [colFil, ref]]);
+    if (r.erreur) return { erreur: true };
+    if (r.ligne) return { id: r.ligne[colAuteur] || null };
+  }
+  return { id: null };
 }
 
 async function mentionDansUnCommentaire(admin, postId, fromUid, toUserId, maintenant, fenetre) {
@@ -386,13 +514,20 @@ export async function lienEvenement(admin, kind, fromUid, toUserId, refId, maint
       if (!ref) return { ok: false, raison: "ref_id absent" };
       const post = await unSeul(admin, "posts", [["id", ref]]);
       if (post.erreur) return { ok: false, raison: "lecture posts" };
-      if (!post.ligne || post.ligne.author_id !== toUserId) return { ok: false, raison: "le destinataire n'est pas l'auteur de la publication" };
-      const fait = k === "like"
-        ? await unSeul(admin, "post_likes", [["post_id", ref], ["user_id", fromUid]])
-        : await unSeul(admin, "post_comments", [["post_id", ref], ["author_id", fromUid]], "created_at");
-      if (fait.erreur) return { ok: false, raison: "lecture " + (k === "like" ? "post_likes" : "post_comments") };
-      if (fait.ligne && recent(fait.ligne, "created_at", maintenant, fenetre)) return { ok: true, raison: "" };
-      return { ok: false, raison: "aucun " + k + " récent de l'appelant sur cette publication" };
+      const auteurDuFil = !!post.ligne && post.ligne.author_id === toUserId;
+      if (auteurDuFil) {
+        const fait = k === "like"
+          ? await unSeul(admin, "post_likes", [["post_id", ref], ["user_id", fromUid]])
+          : await unSeul(admin, "post_comments", [["post_id", ref], ["author_id", fromUid]], "created_at");
+        if (fait.erreur) return { ok: false, raison: "lecture " + (k === "like" ? "post_likes" : "post_comments") };
+        if (fait.ligne && recent(fait.ligne, "created_at", maintenant, fenetre)) return { ok: true, raison: "" };
+      }
+      if (k === "comment") {
+        const reponse = await reponseVersLui(admin, ref, fromUid, toUserId, auteurDuFil, maintenant, fenetre);
+        if (reponse === null) return { ok: false, raison: "lecture des réponses" };
+        if (reponse) return { ok: true, raison: "" };
+      }
+      return { ok: false, raison: auteurDuFil ? "aucun " + k + " récent de l'appelant sur cette publication" : "le destinataire n'est pas l'auteur de la publication" };
     }
     if (k === "event_join" || k === "event_feedback" || k === "event_comment") {
       if (!ref) return { ok: false, raison: "ref_id absent" };
@@ -408,6 +543,19 @@ export async function lienEvenement(admin, kind, fromUid, toUserId, refId, maint
     if (k === "event_update" || k === "event_invite") {
       if (!ref) return { ok: false, raison: "ref_id absent" };
       const org = await organisateurDe(admin, ref);
+      if (k === "event_invite") {
+        if (!org) return { ok: false, raison: "activité introuvable" };
+        if (org.status === "cancelled") return { ok: false, raison: "l'activité est annulée" };
+        if (org.privee) {
+          if (!estOrganisateur(org, fromUid)) return { ok: false, raison: "activité privée : l'appelant ne l'organise pas" };
+          const invite = await unSeul(admin, "event_invites", [["event_id", ref], ["user_id", toUserId]]);
+          if (invite.erreur) return { ok: false, raison: "lecture event_invites" };
+          return invite.ligne ? { ok: true, raison: "" } : { ok: false, raison: "activité privée : le destinataire n'est pas invité" };
+        }
+        const suivi = await unSeul(admin, "follows", [["follower_id", fromUid], ["following_id", toUserId]]);
+        if (suivi.erreur) return { ok: false, raison: "lecture follows" };
+        if (suivi.ligne && abonnementAccepte(suivi.ligne)) return { ok: true, raison: "" };
+      }
       if (!estOrganisateur(org, fromUid)) return { ok: false, raison: "l'appelant n'organise pas cette activité" };
       const inscrit = await unSeul(admin, "event_attendees", [["event_id", ref], ["user_id", toUserId]]);
       if (inscrit.erreur) return { ok: false, raison: "lecture event_attendees" };
@@ -431,12 +579,15 @@ export async function lienEvenement(admin, kind, fromUid, toUserId, refId, maint
       return { ok: true, raison: "" };
     }
     if (k === "live_video") {
-      const live = await unSeul(admin, "video_lives", [["author_id", fromUid]]);
+      // La ligne la PLUS RÉCENTE (2026-12-28) : sans ordre, c'était le premier direct de la
+      // personne, trop vieux dès le deuxième — 1 push sur 5 en production.
+      const live = await unSeul(admin, "video_lives", [["author_id", fromUid]], "started_at");
       if (live.erreur) return { ok: false, raison: "lecture video_lives" };
       if (!live.ligne || !recent(live.ligne, "started_at", maintenant, fenetre)) return { ok: false, raison: "aucun live récent de l'appelant" };
+      if (live.ligne.status != null && live.ligne.status !== "live") return { ok: false, raison: "le direct est terminé" };
       const suit = await unSeul(admin, "follows", [["follower_id", toUserId], ["following_id", fromUid]]);
       if (suit.erreur) return { ok: false, raison: "lecture follows" };
-      return suit.ligne ? { ok: true, raison: "" } : { ok: false, raison: "le destinataire ne suit pas l'appelant" };
+      return suit.ligne && abonnementAccepte(suit.ligne) ? { ok: true, raison: "" } : { ok: false, raison: "le destinataire ne suit pas l'appelant" };
     }
     if (k === "follow" || k === "follow_request" || k === "follow_accept") {
       const a = await unSeul(admin, "follows", [["follower_id", fromUid], ["following_id", toUserId]]);

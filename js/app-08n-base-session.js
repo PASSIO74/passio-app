@@ -2,7 +2,10 @@
 // Emoji d'une notif dérivé de son `kind` (pas de jointure profiles : voir
 // supaLoadNotifications).
 function _notifEmoji(kind) {
-  return ({ comment: "💬", follow: "➕", follow_request: "🔒", message: "✉️", mention: "📣", event_join: "🤝", event_comment: "💬", event_update: "📝", event_cancelled: "🚫", event_reminder: "⏰", event_invite: "💌", event_feedback: "⭐", live_video: "🔴", cdv_live_step: "📍", moderation: "🛡️" })[kind] || "✨";
+  return ({ comment: "💬", follow: "➕", follow_request: "🔒", message: "✉️", mention: "📣", event_join: "🤝", event_comment: "💬", event_update: "📝", event_cancelled: "🚫", event_reminder: "⏰", event_invite: "💌", event_feedback: "⭐", live_video: "🔴", cdv_live_step: "📍", moderation: "🛡️",
+    // 2026-12-28 : les mêmes que côté serveur (`EMOJIS`, _shared/envoi-lignes.js).
+    repost: "🔁", repost_story: "🔁", event_share: "🔁", story_comment: "💬", event_leave: "👋", group_add: "👥", message_reaction: "😊", comment_pin: "📌", poll_vote: "📊",
+    new_post: "🆕", new_reel: "🎬", new_story: "✨", event_new: "📍" })[kind] || "✨";
 }
 
 async function supaLoadNotifications() {
