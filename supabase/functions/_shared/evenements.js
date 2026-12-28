@@ -120,7 +120,8 @@ async function publication({ admin, de, ref, maintenant }) {
     // L'annonce d'une activité par son organisation est dite par `activite` ; une activité
     // PRIVÉE ne s'annonce qu'à qui l'organise.
     if (!ev || organise(ev, de)) return [];
-    if (orga) annonces.push({ to: orga, kind: "event_share", ref: ev.id, corps: "a partagé ton activité" + (titre(ev) ? " " + titre(ev) : ""), cle: ["event_share", post.id] });
+    // Mon compte est privé et l'organisation ne le suit pas : elle ne peut pas lire ce partage, on ne le lui dit pas.
+    if (orga && await litLeCompte(admin, orga, de)) annonces.push({ to: orga, kind: "event_share", ref: ev.id, corps: "a partagé ton activité" + (titre(ev) ? " " + titre(ev) : ""), cle: ["event_share", post.id] });
     if (ev.visibilite === "privee") return annonces;
   }
   let lecteurs = (await abonnes(admin, de)).filter((id) => !annonces.some((a) => a.to === id));

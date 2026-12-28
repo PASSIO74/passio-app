@@ -837,6 +837,14 @@ test("E ④ partager une activité prévient son organisation ; l'annonce automa
   const avant = m.lignes().length;
   await m.dire({ genre: "publication", refId: "pe3" });
   assert.deepEqual(m.lignes().slice(avant).map((l) => l.user_id), [C]);
+  // Compte PRIVÉ que l'organisation ne suit pas : comme pour une republication, elle n'en sait rien ; mes abonnés, si.
+  const prive = monde({
+    events: [{ id: "ev1", author_id: C, organizer_id: C, title: "Rando", visibilite: "publique" }],
+    posts: [{ id: "pe1", author_id: A, shared_data: partage("ev1"), created_at: t(20) }],
+    profiles: [compte(A, "Alex", { is_private: true }), compte(B, "Léa"), compte(C, "Chris")], follows: [suivi(B, A)],
+  });
+  await prive.dire({ genre: "publication", refId: "pe1" });
+  assert.deepEqual(prive.lignes().map((l) => [l.user_id, l.kind]), [[B, "new_post"]]);
 });
 
 test("E ⑤ une story : ceux qui peuvent la VOIR — « amis proches » compris —, et une seule annonce par tranche de trois heures", async () => {
