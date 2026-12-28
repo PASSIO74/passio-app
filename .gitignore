@@ -55,6 +55,13 @@ dashboard/.claude/
 .passio/sauvegardes/
 # Les mêmes sauvegardes, chiffrées par la clé publique age (audit de sécurité du 06/11, H-13) : jamais dans un dépôt public.
 .passio/sauvegardes-chiffrees/
+# Sorties de sauvegarde posées hors de .passio/ : le dossier sauvegarde/ À LA RACINE
+# seulement, et les archives chiffrées à leur nom exact, à toute profondeur. Les autres
+# .age, les scripts, les tests et les documents restent visibles
+# (tests/unit/gitignore-sauvegardes.test.mjs).
+/sauvegarde/
+passio-sauvegarde-*.tar.gz.age
+medias-passio-sauvegarde-*.tar.gz.age
 
 # Netlify cache
 .netlify/
