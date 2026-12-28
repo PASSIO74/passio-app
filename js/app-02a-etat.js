@@ -463,10 +463,11 @@ function _syncableState() {
     return (p && typeof p === "object") ? Object.assign({}, p) : p;
   });
   stripLegacyEconomy(s);
-  // Le « focus » d'un rail de passions (appui long, app-06) est une mémoire de
+  // Le « focus » d'un rail de passions ou des envies (appui long, app-06) est une mémoire de
   // CET appareil : synchronisée, elle survivrait sur un autre appareil à une
   // sélection qu'il n'a jamais vue (l'hydratation n'efface pas une clé absente).
   delete s.feedFocus;
+  delete s.feedIntentFocus;
   if (s.user && typeof s.user === "object") delete s.user.profilePassionFocus;
   // Strip base64 photos from passion profiles : les images base64 peuvent dépasser
   // la limite de payload Supabase (~1 Mo) et bloquer TOUS les appels supaSaveUserState.

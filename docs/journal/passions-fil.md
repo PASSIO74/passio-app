@@ -34,6 +34,7 @@
 - 🔎 REVUE DE LA PR 1460 — COMMANDES DES CARTES SANS `onclick` (2026-12-25)
 - 🔎 REVUE FINALE DE LA PR 1486 — BOBINES SANS ATTRIBUT DE SCRIPT, CLAVIER CORRIGÉ (2026-12-26)
 - ✍️ PUBLIER DANS UNE PASSION QU'ON N'A PAS SUR SON PROFIL (2026-12-27)
+- 👆 APPUI LONG SUR UN MOOD = LUI SEUL, COMME UNE PASSION (2026-12-28)
 
 ---
 
@@ -1319,3 +1320,14 @@ Demande de Benjamin : « il faut pouvoir partager du contenu même si on n'a pas
 - Fil : une passion hors profil n'a pas de bulle, l'auteur n'aurait pas vu sa publication partir. Elle y entre pendant `FEED_MA_PUBLI_HEURES`, puis vit sur son profil et chez ceux qui ont la passion.
 - Inchangé : « Créer une activité » ne propose que les passions du profil (2026-11-15).
 Verrou : `tests/e2e/publier-hors-profil.spec.js` (7).
+
+## 👆 APPUI LONG SUR UN MOOD = LUI SEUL, COMME UNE PASSION (2026-12-28)
+
+Demande de Benjamin : « sur la sélection des moods, fais comme la sélection des profils passion. Quand on reste appuyé sur un mood, ça le sélectionne. Et quand on appuie dessus, ça revient comme [avant] ».
+- Le geste des bulles de passion (2026-11-29, `APPUI_LONG_BULLE_MS`, app-06) couvre aussi `#feedIntentSelector`. Appui long = ce mood seul. Le retoucher, ou un second appui long, rétablit la sélection d'avant. Un appui long sur un autre mood déplace le focus et garde la même mémoire. Toucher un autre mood sort du focus. L'appui court reste une bascule.
+- Mémoire à part, `state.feedIntentFocus`, sur l'appareil seulement (`_syncableState` la retire comme `feedFocus`). Une passion et un mood peuvent être en focus ensemble : défaire l'un ne défait pas l'autre.
+- **Un mood déjà seul ne mémorise rien.** Le mémoriser ferait du toucher suivant un retour sans effet, qui se lirait comme une panne. Le retoucher le décoche, donc rend tout le fil.
+- « Voir tout mon fil » (`setFeedIntent("for_you")`) décoche tout, il ne rétablit pas. L'ancien rail `#moodSelector` (coupure des envies) ne change pas.
+- Mesure : `feed_intent_selected` et `feed_intent_reset`, comme pour un toucher (`_poserEnvies`). Aucun événement neuf.
+- Piège de test : l'aide de l'appui long (`bulles_appui_long`) se pose SUR la rangée des moods et prend le geste à sa place ; la marquer vue avant de viser un mood.
+Verrou : `tests/e2e/appui-long-bulle-solo.spec.js` (7 cas « Moods »).

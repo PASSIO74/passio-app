@@ -554,18 +554,24 @@ function setupFeedIntentDelegation() {
 function setFeedIntent(intent) {
   if (!feedIntentsEnabled()) return;
   var requested = normalizeFeedIntent(intent);
+  // Toucher l'envie « focus » (appui long, app-06) rétablit la sélection d'avant.
+  if (typeof _tapFocusEnvie === "function" && _tapFocusEnvie(requested)) { try { toast("Sélection rétablie"); } catch (e) {} return; }
   var choisies = feedIntentsSelected();
-  var reset = (requested === "for_you");
-  if (reset) {
+  if (requested === "for_you") {
     choisies = [];
   } else if (choisies.indexOf(requested) > -1) {
     choisies = choisies.filter(function (x) { return x !== requested; });
-    reset = choisies.length === 0;
   } else {
     choisies = choisies.concat([requested]);
   }
+  _poserEnvies(choisies);
+}
+
+// Point de passage commun du toucher, de l'appui long et du retour (app-06) :
+// enregistre la sélection, la mesure, repeint. Liste vide = retour au neutre.
+function _poserEnvies(choisies) {
   setFeedIntents(choisies);
-  feedIntentTrack(reset ? "feed_intent_reset" : "feed_intent_selected", activeFeedIntent);
+  feedIntentTrack(choisies.length ? "feed_intent_selected" : "feed_intent_reset", activeFeedIntent);
   window._feedDomSig = null;
   renderFeed();
   syncFeedIntentUi();
