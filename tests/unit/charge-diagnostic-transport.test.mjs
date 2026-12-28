@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 
 import {verdictReponse} from '../../scripts/charge-verdict.mjs';
-import {Budget, LIMITES, compteurHead, LIKES_VISIBLES} from '../../scripts/lib/charge-realiste.mjs';
+import {codeTransport, Budget, LIMITES, compteurHead, LIKES_VISIBLES} from '../../scripts/lib/charge-realiste.mjs';
 
 const source = fs.readFileSync(new URL('../../scripts/charge-realiste.mjs', import.meta.url), 'utf8');
 const plain = x => JSON.parse(JSON.stringify(x));
@@ -21,7 +21,7 @@ function requests(fetchImpl = async () => new Response('[{"id":"synthetic"}]'), 
   const timers = new Map(), measurements = [], activeControllers = new Set(), budget = [];
   let timerId = 0, now = 0, called = 0, lastSignal;
   const pauses = [], cadences = [], nettoyageBudget = new Budget({...LIMITES, ...limites}, () => now);
-  const context = vm.createContext({
+  const context = vm.createContext({ codeTransport,
     AbortController, Buffer, URLSearchParams, verdictReponse, compteurHead, nettoyageBudget,
     sleep: async ms => { pauses.push(ms); now += ms; },
     cadencer: async (table, methode) => { cadences.push([table, methode]); },

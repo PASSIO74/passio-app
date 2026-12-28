@@ -49,6 +49,7 @@
 - 🔤 CHAQUE NOM UTILISÉ PAR L'APP EXISTE — L'AUDIT DES NOMS (2026-12-24)
 - 🛡️ REVUE AUDIT-PASSIO DE LA PR 1471 — CSP DES ÉLÉMENTS SCRIPT DE L'ACCUEIL, SECONDE LECTURE (2026-12-25)
 - 📵 UNE MISE À JOUR NE RECHARGE PLUS JAMAIS LA PAGE EN ARRIÈRE-PLAN, ET UNE INSTALLATION COUPÉE GARDE L'ANCIENNE VERSION (2026-12-27)
+- ⏱️ L'ESSAI LONG TOURNE SUR UNE AUTRE MACHINE, AVEC UN TÉMOIN RÉSEAU (2026-12-28)
 
 ---
 
@@ -3955,3 +3956,22 @@ arrivés ; une installation qui échoue toujours (stockage plein) est retentée 
 rechargement de mise à jour. S'il revient, regarder le lancement à froid avant l'exécution de la page.
 
 Tests : `pwa-maj-pendant-appel` ① ter (2), ① quater, ① quinquies, `sw-page-revalidee` « installation incomplète » (2), rouges avant.
+
+## ⏱️ L'ESSAI LONG TOURNE SUR UNE AUTRE MACHINE, AVEC UN TÉMOIN RÉSEAU (2026-12-28)
+
+**D'où ça part.** Le 24/12, 160 personnes simulées ont tenu 35 min sans erreur, puis 30 erreurs « internes ou
+réseau » sur 84 154 requêtes ont arrêté l'essai. Rien côté serveur (aucun 4xx, 5xx ni délai SQL dépassé) et une sonde
+GitHub perdue au même moment sur le poste qui mesurait : une coupure de ce poste est plausible, pas prouvée.
+
+**Ce qui est ajouté.** `charge-realiste.mjs --endurance` : un profil FIGÉ (160 personnes, 45 min, copie de test),
+lancé à la main par `essai-endurance.yml` et nulle part ailleurs (`verifierLieu`). Le banc ordinaire garde ses
+plafonds et son refus de la CI. Trois choses manquaient pour conclure : le bilan par tranches de cinq minutes,
+le code de l'erreur réseau (liste fermée), et un TÉMOIN (deux adresses hors Supabase) joint toutes les 15 s. Témoin et app
+en échec ensemble : la machine. App seule : notre côté ou le chemin vers Supabase. Une connexion temps réel perdue se rouvre et se compte,
+au lieu d'arrêter l'essai ; l'effacement a droit à un second passage.
+
+**Pièges.** Un jeton vit une heure : les sessions s'ouvrent après les fixtures, et l'essai refuse de démarrer si un
+jeton finirait avant lui. Le job tient le verrou de la copie : toute mise en ligne attend pendant ce temps, donc le
+soir, annoncé dans #1375. Dépôt public : le bilan ne porte que des nombres et des motifs fermés.
+
+**Résultat** : pas encore mesuré à l'écriture de cette fiche. Verrou : `tests/unit/charge-endurance.test.mjs`.
