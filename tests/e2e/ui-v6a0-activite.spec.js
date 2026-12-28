@@ -13,7 +13,9 @@
 //   ④ deux clics sur « Publier l'activité » = un seul envoi ;
 //   ⑤ coupé (`passio_ui_6a0="0"`), la modale d'avant revient, sans garde, et
 //      le module ne touche plus à la couverture ;
-//   ⑥ captures 320 / 390 / 430 pour la validation visuelle.
+//   ⑥ captures 320 / 390 / 430 pour la validation visuelle ;
+//   ⑦ ADR-014 : la mention « la couverture est visible par le lien, même
+//      privée » reste unique, visible et reliée au contrôle à chaque étape.
 // ═══════════════════════════════════════════════════════════
 const path = require("path");
 const { test, expect } = require("@playwright/test");
@@ -223,6 +225,59 @@ test.describe("UI-6A0 — Créer une activité", () => {
     expect(await zone.evaluate((z) => z.classList.contains("v6a0-cover-pleine")), "aucune classe du module").toBe(false);
   });
 
+  // ⑦ ADR-014 : la couverture ne suit pas la visibilité de l'activité. La mention
+  // reste là, une seule fois, reliée au contrôle, à chaque étape du choix — et
+  // aussi quand le module est coupé (version de base).
+  const MENTION = "Toute personne disposant du lien peut voir la photo de couverture, même si l’activité est privée.";
+  async function verifierMention(page, etape) {
+    const note = page.locator("#modalContent #evCoverVisibiliteNote");
+    await expect(note, `${etape} : une seule mention`).toHaveCount(1);
+    await expect(note, `${etape} : visible`).toBeVisible();
+    await expect(note, `${etape} : texte`).toHaveText(MENTION);
+    expect(await page.evaluate((t) => (document.getElementById("modalContent").textContent.split(t).length - 1), MENTION), `${etape} : pas de doublon`).toBe(1);
+    await expect(page.locator("#evCoverPreviewWrap"), `${etape} : reliée à la zone`).toHaveAttribute("aria-describedby", "evCoverVisibiliteNote");
+    await expect(page.locator("#evCoverFile"), `${etape} : reliée au champ fichier`).toHaveAttribute("aria-describedby", "evCoverVisibiliteNote");
+    // Près du choix : juste après la zone de couverture, avant le titre.
+    expect(await page.evaluate(() => {
+      const z = document.getElementById("evCoverPreviewWrap"), n = document.getElementById("evCoverVisibiliteNote"), t = document.getElementById("evTitle");
+      return !!(z.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING) && !!(n.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_FOLLOWING) && !z.contains(n);
+    }), `${etape} : entre la couverture et le titre`).toBe(true);
+  }
+  for (const coupe of [false, true]) {
+    test(`⑦ ADR-014 la mention de visibilité de la couverture tient à chaque étape${coupe ? " (version de base)" : ""}`, async ({ page }) => {
+      await boot(page, { coupe });
+      await ouvrir(page);
+      await verifierMention(page, "avant sélection");
+      await page.setInputFiles("#evCoverFile", FICHIER_COUV);
+      await expect(page.locator("#evCoverData")).toHaveValue(/^data:image\/png/);
+      await verifierMention(page, "avec photo");
+      await page.setInputFiles("#evCoverFile", { ...FICHIER_COUV, name: "couv2.png" });
+      await expect(page.locator("#evCoverData")).toHaveValue(/^data:image\/png/);
+      await verifierMention(page, "après remplacement");
+      await page.evaluate(() => removeEventCover());
+      await expect(page.locator("#evCoverData")).toHaveValue("");
+      await verifierMention(page, "après retrait");
+      await page.evaluate(() => closeModal());
+      await ouvrir(page);
+      await verifierMention(page, "après réouverture");
+      // Les actions du formulaire ne changent pas.
+      await expect(page.locator("#modalContent button.btn.primary")).toHaveCount(1);
+    });
+  }
+  test("⑦ bis ADR-014 en modification, la mention est là avec la couverture existante", async ({ page }) => {
+    await boot(page);
+    const png = "data:image/png;base64," + PNG_1PX.toString("base64");
+    await page.evaluate((coverUrl) => {
+      const ev = state.seed.events[0];
+      ev.coverUrl = coverUrl; ev.visibilite = "privee";
+      ev.organizerId = MY_UID; ev.authorId = MY_UID;
+      openCreateEvent(ev.id);
+    }, png);
+    await page.waitForSelector("#modalContent #evTitle");
+    await expect(page.locator("#evCoverRemoveBtn")).toBeVisible();
+    await verifierMention(page, "modification");
+  });
+
   for (const largeur of [320, 390, 430]) {
     test(`⑥ capture ${largeur} px, sans débordement horizontal`, async ({ page }, testInfo) => {
       await page.setViewportSize({ width: largeur, height: 900 });
@@ -233,6 +288,16 @@ test.describe("UI-6A0 — Créer une activité", () => {
         return m.scrollWidth > m.clientWidth + 1;
       });
       expect(deborde, "aucun débordement horizontal").toBe(false);
+      // ADR-014 : la mention de la couverture tient dans la largeur, lisible.
+      const mention = await page.evaluate(() => {
+        const n = document.getElementById("evCoverVisibiliteNote"), m = document.getElementById("modalContent");
+        if (!n) return null;
+        const r = n.getBoundingClientRect(), b = m.getBoundingClientRect();
+        return { dedans: r.left >= b.left - 1 && r.right <= b.right + 1, police: parseFloat(getComputedStyle(n).fontSize) };
+      });
+      expect(mention, "mention présente").not.toBeNull();
+      expect(mention.dedans, "mention dans la largeur de la fenêtre").toBe(true);
+      expect(mention.police, "mention lisible (≥ 12 px)").toBeGreaterThanOrEqual(12);
       // ⚠️ LES CAPTURES VERSIONNÉES NE SE RÉÉCRIVENT QUE SUR DEMANDE (2026-11-10, STAB-11) : jusque-là chaque
       // passage de la suite modifiait docs/captures/ui-6a0/*.png — un arbre sale après `npm run test:local`, et
       // trois images prêtes à partir dans le commit de quelqu'un d'autre. `PASSIO_CAPTURES=1` les régénère.
