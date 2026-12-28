@@ -273,3 +273,141 @@ test("Focus : la mémoire reste sur l'appareil — jamais envoyée au serveur", 
   });
   expect(r).toEqual({ local: true, envoyeFil: false, envoyeProfil: false, vivant: true });
 });
+
+// ── LES MOODS DU FIL SUIVENT LA MÊME RÈGLE (2026-12-28). Benjamin : « sur la
+// sélection des moods, fais comme la sélection des profils passion : quand on
+// reste appuyé sur un mood ça le sélectionne, et quand on appuie dessus ça
+// revient comme avant ». Rien de coché DIT « tous » : y revenir est un vrai retour.
+const mood = (cle) => '#feedIntentSelector [data-intent="' + cle + '"]';
+const selMoods = (page) => page.evaluate(() => {
+  const allumes = Array.from(document.querySelectorAll('#feedIntentSelector .feed-intent-btn[aria-pressed="true"]'))
+    .map((b) => b.getAttribute("data-intent")).sort();
+  const etat = feedIntentsSelected().slice().sort();
+  // L'écran et l'état disent la même chose, sinon on rend les deux.
+  return JSON.stringify(allumes) === JSON.stringify(etat) ? etat : { etat, allumes };
+});
+// L'aide de l'appui long se pose SUR la rangée des moods : déjà comprise ici,
+// sinon le geste tomberait sur elle.
+async function poserMoods(page) {
+  await poser(page);
+  await page.evaluate(() => {
+    state.hintsVus = { feed_auteur: true, bulles_appui_long: true }; saveState();
+    fermerHint();
+  });
+}
+async function toucher(page, selecteur) {
+  await page.locator(selecteur).click();
+  await page.waitForTimeout(300);
+}
+
+test("Moods : appui long = ce mood seul, passions intactes ; le toucher rétablit la sélection d'avant", async ({ page }) => {
+  await poserMoods(page);
+  await toucher(page, mood("create"));
+  await toucher(page, mood("meet"));
+  await appuiLong(page, mood("learn"));
+  expect(await selMoods(page)).toEqual(["learn"]);
+  await expect(page.locator("#toastStack .toast").last()).toHaveText("Seulement « Conseils » · touche-le pour revenir");
+  expect(await selFil(page), "un mood ne touche ni aux passions ni à « Suivis »")
+    .toEqual({ p: ["moto", "podcast", "voyage"], s: true });
+  await toucher(page, mood("learn"));
+  expect(await selMoods(page)).toEqual(["create", "meet"]);
+  await expect(page.locator("#toastStack .toast").last()).toHaveText("Sélection rétablie");
+  // Le retour est consommé : le toucher suivant est une bascule ordinaire.
+  await toucher(page, mood("learn"));
+  expect(await selMoods(page)).toEqual(["create", "learn", "meet"]);
+});
+
+test("Moods : rien de coché, appui long puis toucher = retour à tout le fil", async ({ page }) => {
+  await poserMoods(page);
+  const cartes = () => page.evaluate(() => Array.from(document.querySelectorAll("#feedList .post[data-postid]")).map((c) => c.getAttribute("data-postid")));
+  const avant = await cartes();
+  await appuiLong(page, mood("learn"));
+  expect(await selMoods(page)).toEqual(["learn"]);
+  expect(await cartes(), "le fil suit le mood").not.toEqual(avant);
+  await toucher(page, mood("learn"));
+  expect(await selMoods(page)).toEqual([]);
+  expect(await cartes()).toEqual(avant);
+});
+
+test("Moods : un second appui long rétablit ; déplacer le focus garde la mémoire, même après rechargement", async ({ page }) => {
+  await poserMoods(page);
+  await toucher(page, mood("create"));
+  await toucher(page, mood("meet"));
+  await appuiLong(page, mood("create"));
+  expect(await selMoods(page)).toEqual(["create"]);
+  await appuiLong(page, mood("create"));
+  expect(await selMoods(page)).toEqual(["create", "meet"]);
+  await appuiLong(page, mood("learn"));
+  await appuiLong(page, mood("discover"));
+  expect(await selMoods(page)).toEqual(["discover"]);
+  await page.reload();
+  await page.waitForFunction(() => typeof setFeedIntent === "function" && !!document.querySelector('#feedIntentSelector [aria-pressed="true"]'), null, { timeout: 20000 });
+  await page.waitForTimeout(1500);
+  expect(await selMoods(page)).toEqual(["discover"]);
+  await page.evaluate(() => setFeedIntent("discover"));
+  expect(await selMoods(page)).toEqual(["create", "meet"]);
+});
+
+test("Moods : toucher un AUTRE mood sort du focus ; « Voir tout mon fil » décoche tout", async ({ page }) => {
+  await poserMoods(page);
+  await toucher(page, mood("create"));
+  await toucher(page, mood("meet"));
+  await appuiLong(page, mood("learn"));
+  await toucher(page, mood("discover"));
+  expect(await selMoods(page)).toEqual(["discover", "learn"]);
+  await toucher(page, mood("learn"));
+  expect(await selMoods(page), "plus de focus : le toucher décoche, simplement").toEqual(["discover"]);
+  await appuiLong(page, mood("learn"));
+  await page.evaluate(() => setFeedIntent("for_you"));
+  expect(await selMoods(page)).toEqual([]);
+});
+
+// Un retour qui ne change rien se lirait comme une panne : un mood DÉJÀ seul ne
+// mémorise pas sa propre sélection, le retoucher le décoche.
+test("Moods : appui long sur un mood déjà seul, puis toucher = tout le fil (jamais un toucher sans effet)", async ({ page }) => {
+  await poserMoods(page);
+  await toucher(page, mood("learn"));
+  await appuiLong(page, mood("learn"));
+  expect(await selMoods(page)).toEqual(["learn"]);
+  await toucher(page, mood("learn"));
+  expect(await selMoods(page)).toEqual([]);
+  // Même chose quand on revient au mood de départ en déplaçant le focus.
+  await toucher(page, mood("meet"));
+  await appuiLong(page, mood("create"));
+  await appuiLong(page, mood("meet"));
+  expect(await selMoods(page)).toEqual(["meet"]);
+  await toucher(page, mood("meet"));
+  expect(await selMoods(page)).toEqual([]);
+});
+
+test("Moods : un glissé n'est pas un appui long ; un appui tenu 1,6 s ne rebascule pas au relâchement", async ({ page }) => {
+  await poserMoods(page);
+  await toucher(page, mood("create"));
+  const b = await page.locator(mood("learn")).boundingBox();
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2 - 14, b.y + b.height / 2, { steps: 4 });
+  await page.waitForTimeout(700);
+  expect(await selMoods(page), "rien ne se pose pendant un glissé").toEqual(["create"]);
+  await page.mouse.move(b.x + b.width / 2, b.y + 300);
+  await page.mouse.up();
+  await appuiLong(page, mood("learn"), 1600);
+  expect(await selMoods(page)).toEqual(["learn"]);
+});
+
+test("Moods et passions : deux focus indépendants, et la mémoire du mood reste sur l'appareil", async ({ page }) => {
+  await poserMoods(page);
+  await toucher(page, mood("create"));
+  await toucher(page, mood("meet"));
+  await appuiLong(page, '#profileStrip [data-passion-tile="moto"]');
+  await appuiLong(page, mood("learn"));
+  expect(await selFil(page)).toEqual({ p: ["moto"], s: false });
+  expect(await selMoods(page)).toEqual(["learn"]);
+  expect(await page.evaluate(() => ({ local: !!state.feedIntentFocus, envoye: "feedIntentFocus" in _syncableState() })))
+    .toEqual({ local: true, envoye: false });
+  await toucher(page, '#profileStrip [data-passion-tile="moto"]');
+  expect(await selFil(page)).toEqual({ p: ["moto", "podcast", "voyage"], s: true });
+  expect(await selMoods(page), "défaire le focus de la passion ne défait pas celui du mood").toEqual(["learn"]);
+  await toucher(page, mood("learn"));
+  expect(await selMoods(page)).toEqual(["create", "meet"]);
+});

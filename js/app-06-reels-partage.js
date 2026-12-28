@@ -5527,6 +5527,42 @@ function soloFeedFollowing() {
   return "solo";
 }
 
+// ── Envies du Fil, les « moods » (`#feedIntentSelector`, 2026-12-28) ──
+// Benjamin : « sur la sélection des moods, fais comme la sélection des profils
+// passion ». Même règle, mémoire À PART : une passion et une envie peuvent être
+// en focus ensemble, et défaire l'une ne défait pas l'autre.
+// ⚠️ Aucune envie cochée DIT « toutes » : un `avant` vide est un vrai retour.
+function _focusEnvieValide() {
+  var f = state.feedIntentFocus;
+  if (!f || !f.id || !Array.isArray(f.avant)) return null;
+  if (!_memesIds(feedIntentsSelected(), [f.id])) { state.feedIntentFocus = null; return null; }
+  return f;
+}
+function _restaurerFocusEnvie() {
+  var f = _focusEnvieValide(); if (!f) return false;
+  state.feedIntentFocus = null;
+  _poserEnvies(f.avant);
+  return true;
+}
+// Appelée par le TAP (`setFeedIntent`, app-02g) : vrai si le tap a défait le focus.
+function _tapFocusEnvie(intent) {
+  var f = _focusEnvieValide();
+  if (!f) return false;
+  if (f.id !== intent) { state.feedIntentFocus = null; return false; }
+  return _restaurerFocusEnvie();
+}
+function soloFeedIntent(intent) {
+  if (FEED_INTENT_SOURCES.indexOf(intent) < 0) return;
+  var f = _focusEnvieValide();
+  if (f && f.id === intent) { _restaurerFocusEnvie(); return "retour"; }
+  var avant = f ? f.avant : feedIntentsSelected();
+  // Déjà seule : la mémoriser ferait d'un toucher un retour SANS EFFET. Sans
+  // mémoire, la retoucher la décoche, donc rend tout le fil.
+  state.feedIntentFocus = _memesIds(avant, [intent]) ? null : { id: intent, avant: avant };
+  _poserEnvies([intent]);
+  return "solo";
+}
+
 // ── Mon profil ──
 function _focusProfilValide() {
   try {
@@ -5607,14 +5643,14 @@ function soloVisitedPassion(pid) {
 var APPUI_LONG_BULLE_MS = 500;
 (function () {
   if (typeof document === "undefined") return;
-  var RAILS = "#profileStrip, #v9ProfilePassions, #visitedPassions";
+  var RAILS = "#profileStrip, #v9ProfilePassions, #visitedPassions, #feedIntentSelector";
   // `arme` : l'appui long s'est déclenché, le doigt est encore posé.
   // `faitA` : instant du RELÂCHEMENT qui a suivi — la fenêtre qui avale le clic
   // de synthèse part de là, jamais du déclenchement (sinon un appui tenu plus
   // de 1,3 s laissait passer le clic, qui rebasculait la bulle aussitôt posée).
   var minuteur = null, depart = null, arme = false, faitA = 0;
   function bulle(t) {
-    var b = t && t.closest ? t.closest(".profile-tile[data-passion-tile]") : null;
+    var b = t && t.closest ? t.closest(".profile-tile[data-passion-tile], .feed-intent-btn[data-intent]") : null;
     return (b && b.parentElement && b.parentElement.matches(RAILS)) ? b : null;
   }
   function annuler() { clearTimeout(minuteur); minuteur = null; depart = null; }
@@ -5622,6 +5658,7 @@ var APPUI_LONG_BULLE_MS = 500;
     if (rail === "profileStrip") return (cle === "__suivis__") ? soloFeedFollowing() : soloFeedPassion(cle);
     if (rail === "v9ProfilePassions") return soloProfilePassion(cle);
     if (rail === "visitedPassions") return soloVisitedPassion(cle);
+    if (rail === "feedIntentSelector") return soloFeedIntent(cle);
   }
   document.addEventListener("pointerdown", function (e) {
     // Un nouveau geste commence : ce qui restait du précédent ne vaut plus.
@@ -5630,8 +5667,9 @@ var APPUI_LONG_BULLE_MS = 500;
     if (e.pointerType === "mouse" && e.button !== 0) return;
     annuler();
     depart = { x: e.clientX, y: e.clientY };
-    var rail = b.parentElement.id, cle = b.getAttribute("data-passion-tile");
-    var nom = b.getAttribute("title") || "";
+    var rail = b.parentElement.id, envie = rail === "feedIntentSelector";
+    var cle = b.getAttribute(envie ? "data-intent" : "data-passion-tile");
+    var nom = envie ? "« " + feedIntentLabel(cle) + " »" : (b.getAttribute("title") || "cette passion");
     minuteur = setTimeout(function () {
       minuteur = null; depart = null; arme = true;
       try { if (navigator.vibrate) navigator.vibrate(15); } catch (x) {}
@@ -5639,7 +5677,7 @@ var APPUI_LONG_BULLE_MS = 500;
       try { issue = solo(rail, cle); } catch (x) { if (typeof diagLog === "function") diagLog("appui_long_bulle " + (x && x.message)); return; }
       try {
         toast(issue === "retour" ? "Sélection rétablie"
-          : (cle === "__suivis__" ? "Seulement les comptes suivis" : ("Seulement " + (nom || "cette passion"))) + " · touche-la pour revenir");
+          : "Seulement " + (cle === "__suivis__" ? "les comptes suivis" : nom) + " · touche-" + (envie ? "le" : "la") + " pour revenir");
       } catch (x) {}
     }, APPUI_LONG_BULLE_MS);
   }, { passive: true });
