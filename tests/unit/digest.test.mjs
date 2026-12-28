@@ -102,6 +102,127 @@ test("médias : l’historique de 14 jours reste indépendant du compteur depuis
   assert.deepEqual(v.machines.archiveMedias, { etat: "recente", date: il_y_a(110) });
 });
 
+// Copie des DONNÉES, datée à part du compteur et de la copie avec médias.
+// Contrat : lireDonnees → archiveDonnees → composerDigest → machines.archiveDonnees
+// { etat, date? } ; actions `archive-donnees` (retard > 24 h) et
+// `intervalle-donnees` (écart > 24 h entre deux dépôts valides, terminé depuis
+// le précédent bilan). Données synthétiques, fetch simulé, aucun réseau.
+const donnees = (h, changements = {}) => fichier(h, { name: "passio-sauvegarde-2026-09-17.tar.gz.age", ...changements });
+const avant = (ms) => new Date(VENDREDI - ms).toISOString();
+const brut = (r) => ({ id: r.id, head_branch: r.branche, event: r.event, conclusion: r.conclusion, updated_at: r.updatedAt });
+async function digestSimule(t, { runs, artefacts, reponse, dernierDigest = il_y_a(24) }) {
+  const lus = [];
+  t.mock.method(globalThis, "fetch", async url => {
+    const { pathname, searchParams } = new URL(url);
+    if (pathname.endsWith("/actions/workflows/sauvegarde.yml/runs"))
+      return Response.json({ workflow_runs: searchParams.get("branch") ? runs.map(brut) : [] });
+    const m = pathname.match(/\/actions\/runs\/(\d+)\/artifacts$/);
+    if (m) { lus.push(Number(m[1])); return reponse?.(Number(m[1])) ?? Response.json({ artifacts: artefacts[m[1]] || [] }); }
+    if (searchParams.get("labels") === "digest") return Response.json([{ created_at: dernierDigest }]);
+    return Response.json([]);
+  });
+  const d = await lireDonnees({ GITHUB_REPOSITORY: "exemple/fixture", GH_TOKEN: "synthetique" }, VENDREDI);
+  const v = composerDigest(d, VENDREDI);
+  return { d, v, lus, cles: v.aFaire.map((a) => a.cle) };
+}
+
+test("données : retard strictement supérieur à 24 h → archive-donnees ; au seuil exact rien ; jamais intervalle-donnees", async t => {
+  const seuil = await digestSimule(t, { runs: [sauvegarde(24), sauvegarde(40)],
+    artefacts: { 24: [donnees(24)], 40: [donnees(40)] } });
+  assert.ok(seuil.d.archiveDonnees, "lireDonnees expose archiveDonnees");
+  assert.equal(seuil.v.machines.archiveDonnees.date, il_y_a(24));
+  assert.ok(!seuil.cles.includes("archive-donnees"));
+  assert.ok(!seuil.cles.includes("intervalle-donnees"));
+  assert.match(seuil.v.texte, /2026-09-17 06:30 UTC/);
+  t.mock.restoreAll();
+  const retard = await digestSimule(t, { runs: [sauvegarde(25), sauvegarde(40)],
+    artefacts: { 25: [donnees(0, { created_at: avant(24 * H + 1000) })], 40: [donnees(40)] } });
+  assert.equal(retard.v.machines.archiveDonnees.date, avant(24 * H + 1000));
+  assert.ok(retard.cles.includes("archive-donnees"));
+  assert.ok(!retard.cles.includes("intervalle-donnees"));
+});
+
+test("données : écart > 24 h entre deux dépôts valides terminé depuis le précédent bilan → intervalle-donnees seul ; seuil exact ; pas de doublon après un bilan plus récent", async t => {
+  // Le dépôt vide de 14 h ne coupe pas l'écart : seuls les dépôts valides comptent.
+  const ecart = (ancien) => ({ runs: [sauvegarde(2), sauvegarde(14), sauvegarde(27)],
+    artefacts: { 2: [donnees(2)], 14: [donnees(14, { size_in_bytes: 0 })], 27: [donnees(0, { created_at: ancien })] } });
+  const trou = await digestSimule(t, ecart(avant(26 * H + 1000)));
+  assert.equal(trou.v.machines.archiveDonnees.date, il_y_a(2));
+  assert.ok(trou.cles.includes("intervalle-donnees"));
+  assert.ok(!trou.cles.includes("archive-donnees"));
+  t.mock.restoreAll();
+  const seuil = await digestSimule(t, ecart(il_y_a(26)));
+  assert.ok(!seuil.cles.includes("intervalle-donnees"));
+  assert.ok(!seuil.cles.includes("archive-donnees"));
+  t.mock.restoreAll();
+  // Un bilan déjà composé APRÈS la fin de l'écart l'a signalé : pas une seconde fois.
+  const dejaVu = await digestSimule(t, { ...ecart(avant(26 * H + 1000)), dernierDigest: il_y_a(1) });
+  assert.ok(!dejaVu.cles.includes("intervalle-donnees"));
+  assert.ok(!dejaVu.cles.includes("archive-donnees"));
+});
+
+test("données : copie de 2 h vide ou expirée, copie médias valide de 50 h → médias datée à 50 h, retard des données seules", async t => {
+  for (const invalide of [{ size_in_bytes: 0 }, { expired: true }, { expires_at: il_y_a(1) }]) {
+    const { v, cles } = await digestSimule(t, { runs: [sauvegarde(2), sauvegarde(50)],
+      artefacts: { 2: [donnees(2, invalide)], 50: [fichier(50)] } });
+    assert.deepEqual(v.machines.archiveMedias, { etat: "recente", date: il_y_a(50) });
+    assert.equal(v.machines.archiveDonnees.date, il_y_a(50)); // le préfixe medias- est facultatif pour les données
+    assert.ok(cles.includes("archive-donnees"), JSON.stringify(invalide));
+    assert.ok(!cles.includes("archive-medias"));
+    assert.ok(!cles.includes("intervalle-donnees"));
+    t.mock.restoreAll();
+  }
+});
+
+test("données : succès sur main, programmé ou manuel ; un seul chargement par run ; borne de 16", async t => {
+  const tri = await digestSimule(t, {
+    runs: [sauvegarde(1, { conclusion: "failure" }), sauvegarde(2, { branche: "branche" }), sauvegarde(3, { event: "push" }),
+      sauvegarde(4, { event: "workflow_dispatch" })],
+    artefacts: { 1: [donnees(1)], 2: [donnees(2)], 3: [donnees(3)], 4: [donnees(4)] },
+  });
+  assert.equal(tri.v.machines.archiveDonnees.date, il_y_a(4));
+  assert.ok(!tri.lus.some((id) => id < 4));
+  assert.equal(new Set(tri.lus).size, tri.lus.length);
+  t.mock.restoreAll();
+  const relances = await digestSimule(t, { runs: Array.from({ length: 30 }, (_, i) => sauvegarde(i + 1)), artefacts: {} });
+  assert.equal(relances.lus.length, 16);
+  assert.equal(new Set(relances.lus).size, 16);
+  assert.equal(relances.v.machines.archiveDonnees.etat, "limitee");
+});
+
+test("un dépôt récent conserve sa date quand la mesure des intervalles est incomplète", async t => {
+  for (const cas of ["refus", "page partielle", "borne"]) {
+    const runs = Array.from({ length: 17 }, (_, i) => sauvegarde(i + 1));
+    const { v, cles, lus } = await digestSimule(t, {
+      runs, artefacts: { 1: [fichier(1)] },
+      reponse: id => {
+        if (id !== 2 || cas === "borne") return null;
+        return cas === "refus" ? new Response("détail confidentiel", { status: 403 }) :
+          Response.json({ total_count: 2, artifacts: [] });
+      },
+    });
+    assert.equal(v.machines.archiveDonnees.date, il_y_a(1));
+    assert.equal(v.machines.archiveMedias.date, il_y_a(1));
+    assert.ok(cles.includes("historique-donnees"));
+    assert.ok(!cles.includes("intervalle-donnees"));
+    assert.equal(lus.length, cas === "borne" ? 16 : 2);
+    assert.doesNotMatch(v.texte, /confidentiel/);
+    t.mock.restoreAll();
+  }
+});
+
+test("données indisponibles, dates impossibles et absence de dépôt restent distinctes", async t => {
+  for (const [lot, etat] of [[[], "absente"], [[donnees(-1)], "inconnue"],
+    [[donnees(1, { created_at: "horodatage illisible" })], "inconnue"]]) {
+    const { v, cles } = await digestSimule(t, { runs: [sauvegarde(1)], artefacts: { 1: lot } });
+    assert.deepEqual(v.machines.archiveDonnees, { etat });
+    assert.ok(cles.includes("archive-donnees"));
+    assert.ok(!cles.includes("intervalle-donnees"));
+    assert.doesNotMatch(v.texte, /horodatage illisible/);
+    t.mock.restoreAll();
+  }
+});
+
 test("estCritique : le périmètre est celui de deploy.yml, ni plus ni moins", () => {
   // Mutation : retirer `/^migrations\//` de FICHIERS_CRITIQUES → rougit.
   for (const f of [".github/workflows/deploy.yml", "migrations/x.sql", "dashboard/server/auth.js", "dashboard/server/sentinel.js", "scripts/run_migrations.js", "scripts/sauvegarde-donnees.js"]) assert.equal(estCritique(f), true, f);

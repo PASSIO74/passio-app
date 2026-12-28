@@ -221,6 +221,32 @@ export function composerDigest(d, now) {
     deploiements: compte("deploy"),
   };
 
+  const donnees = d?.archiveDonnees;
+  if (donnees) {
+    machines.archiveDonnees = donnees;
+    const lien = "https://github.com/PASSIO74/passio-app/actions/workflows/sauvegarde.yml";
+    if (donnees.etat !== "recente") aFaire.push({
+      cle: "archive-donnees",
+      titre: donnees.etat === "inconnue" ? "Suivi de la copie des données indisponible" :
+        donnees.etat === "limitee" ? "Historique des copies de données incomplet" :
+        donnees.etat === "ancienne" ? "Le dernier dépôt des données date de plus de 24 h" : "Aucune copie des données confirmée",
+      geste: "vérifie dans Actions la présence et la date du dépôt chiffré avant toute relance",
+      lien,
+    });
+    if (d.intervalleDonneesMs > J) aFaire.push({
+      cle: "intervalle-donnees",
+      titre: "Depuis le dernier bilan, un intervalle entre dépôts confirmés a dépassé 24 h",
+      geste: "vérifie les horaires et les résultats des sauvegardes dans Actions",
+      lien,
+    });
+    if (d.historiqueIncomplet) aFaire.push({
+      cle: "historique-donnees",
+      titre: "Vérification incomplète des intervalles entre dépôts de données",
+      geste: "contrôle les dépôts précédents dans Actions",
+      lien,
+    });
+  }
+
   // Le compteur quotidien inclut aussi les sauvegardes sans fichiers.
   const media = d?.archiveMedias;
   if (media) {
@@ -248,6 +274,9 @@ export function composerDigest(d, now) {
     "## Ce que les machines ont fait",
     `- Sentinelle autonome : ${fermees.length} enquête(s) fermée(s)${fermees.length ? ` (${fermees.map((i) => `#${i.number}`).join(", ")})` : ""}, ${prsFusionnees.length} PR de réparation fusionnée(s)`,
     `- Sauvegarde : ${machines.sauvegarde.erreur ? nonLus(machines.sauvegarde) : `${machines.sauvegarde.ok} ok / ${machines.sauvegarde.runs} run(s)${machines.sauvegarde.echecs ? `, ${machines.sauvegarde.echecs} en échec` : ""}`}`,
+    ...(donnees ? [`- Dernier dépôt des données confirmé par métadonnées ${donnees.date ? "le " + donnees.date.slice(0, 16).replace("T", " ") + " UTC" :
+      donnees.etat === "inconnue" ? "— suivi indisponible" : donnees.etat === "limitee" ? "— historique incomplet" :
+      "— aucun identifié sur les 14 derniers jours"}`] : []),
     ...(media ? [`- Dernière archive avec médias confirmée ${media.date ? "le " + media.date.slice(0, 16).replace("T", " ") + " UTC" :
       media.etat === "inconnue" ? "— suivi indisponible" : media.etat === "limitee" ? "— recherche limitée aux 16 derniers succès" :
       "— aucune identifiée sur les 14 derniers jours"}`] : []),
@@ -277,27 +306,61 @@ async function gh(env, chemin) {
 }
 const sur = async (f, repli) => { try { return await f(); } catch (e) { return repli(e); } };
 
-// Métadonnées uniquement. L'artefact peut avoir été déposé avant un échec du
-// contrôle final du DDL. À l'inverse, un succès seul ne dit rien des fichiers.
-export async function derniereArchiveMedias(runs, lire, now) {
+// Métadonnées uniquement. Un dépôt peut précéder un échec du contrôle du DDL.
+// Le workflow sérialise les exports. Une copie avec médias contient aussi les données.
+async function suivreDepots(runs, lire, now, depuis) {
   const inconnue = { etat: "inconnue" };
-  if (!Array.isArray(runs)) return inconnue;
-  const candidats = runs.filter(r => r.conclusion === "success" && r.branche === "main" &&
-    Number.isSafeInteger(r.id) && ["schedule", "workflow_dispatch"].includes(r.event))
+  const indisponible = { archiveMedias: inconnue, archiveDonnees: inconnue };
+  if (!Array.isArray(runs)) return indisponible;
+  const candidats = runs.filter(r => r?.conclusion === "success" && r.branche === "main" &&
+    Number.isSafeInteger(r.id) && r.id > 0 && ["schedule", "workflow_dispatch"].includes(r.event))
     .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
-  // Un seul export à la fois. Ne jamais sonder sans borne en cas de relances.
-  for (const r of candidats.slice(0, 16)) {
-    const liste = await sur(() => lire(r.id), () => null);
-    if (!Array.isArray(liste?.artifacts)) return inconnue;
-    for (const a of liste.artifacts) {
-      if (!/^medias-passio-sauvegarde-\d{4}-\d{2}-\d{2}\.tar\.gz\.(age|enc)$/.test(a.name) ||
-          a.expired !== false || !(a.size_in_bytes > 0) || !(Date.parse(a.expires_at) > now)) continue;
-      const date = Date.parse(a.created_at);
-      if (!Number.isFinite(date) || date > now) return inconnue;
-      if (date >= now - 14 * J) return { etat: now - date > 8 * J ? "ancienne" : "recente", date: new Date(date).toISOString() };
+  const ids = [...new Set(candidats.map(r => r.id))];
+  const depots = [];
+  let dernierMedia = null;
+  let defaut = { etat: ids.length > 16 ? "limitee" : "absente" };
+  // Une lecture par exécution, au plus seize. Si la lecture est interrompue,
+  // conserver les dépôts déjà confirmés, sans inventer un intervalle manquant.
+  recherche: for (const id of ids.slice(0, 16)) {
+    const liste = await sur(() => lire(id), () => null);
+    if (!Array.isArray(liste?.artifacts) || liste.total_count > liste.artifacts.length) {
+      defaut = inconnue;
+      break;
     }
+    let depot = null;
+    for (const a of liste.artifacts) {
+      if (typeof a?.name !== "string" || !/^(?:medias-)?passio-sauvegarde-\d{4}-\d{2}-\d{2}\.tar\.gz\.(age|enc)$/.test(a.name) ||
+          a.expired !== false || !Number.isSafeInteger(a.size_in_bytes) || a.size_in_bytes <= 0 ||
+          !(Date.parse(a.expires_at) > now)) continue;
+      const date = Date.parse(a.created_at);
+      if (!Number.isFinite(date) || date > now) {
+        defaut = inconnue;
+        break recherche;
+      }
+      if (date < now - 14 * J) continue;
+      depot = Math.max(depot, date);
+      if (a.name.startsWith("medias-")) dernierMedia = Math.max(dernierMedia, date);
+    }
+    if (depot !== null) depots.push(depot);
+    // Inclure le dernier dépôt antérieur au bilan pour mesurer l'intervalle
+    // qui le chevauche, même si le retard est déjà résorbé au moment du relevé.
+    if (dernierMedia !== null && depots.some(date => date <= depuis)) break;
   }
-  return { etat: candidats.length > 16 ? "limitee" : "absente" };
+  const qualifier = (date, seuil) => date == null ? defaut :
+    { etat: now - date > seuil ? "ancienne" : "recente", date: new Date(date).toISOString() };
+  depots.sort((a, b) => b - a);
+  let intervalleDonneesMs = 0;
+  for (let i = 1; i < depots.length && depots[i - 1] > depuis; i++) {
+    intervalleDonneesMs = Math.max(intervalleDonneesMs, depots[i - 1] - depots[i]);
+  }
+  // Un dépôt récent ne suffit pas à valider l'intervalle qui le précède.
+  const historiqueIncomplet = defaut.etat !== "absente" && depots.length > 0 && depots.at(-1) > depuis;
+  return { archiveMedias: qualifier(dernierMedia, 8 * J), archiveDonnees: qualifier(depots[0], J),
+    intervalleDonneesMs, historiqueIncomplet };
+}
+
+export async function derniereArchiveMedias(runs, lire, now) {
+  return (await suivreDepots(runs, lire, now, now)).archiveMedias;
 }
 
 export async function lireDonnees(env, now = Date.now()) {
@@ -346,7 +409,7 @@ export async function lireDonnees(env, now = Date.now()) {
   // Ne pas restreindre le bilan quotidien à main, ni en partager les 50 places
   // avec la recherche indépendante des dépôts de fichiers sur deux semaines.
   const historique = await lireRuns("sauvegarde.yml", "&exclude_pull_requests=true&branch=main&status=success", new Date(now - 14 * J).toISOString());
-  const archiveMedias = await derniereArchiveMedias(historique, id => gh(env, `repos/${repo}/actions/runs/${id}/artifacts`), now);
+  const depots = await suivreDepots(historique, id => gh(env, `repos/${repo}/actions/runs/${id}/artifacts`), now, depuisMs);
   runs.disponibilite = await lireRuns("disponibilite.yml", "&exclude_pull_requests=true");
   runs["veille-production"] = await lireRuns("veille-production.yml", "&exclude_pull_requests=true");
   runs.deploy = await lireRuns("deploy.yml", "&branch=main&event=push");
@@ -361,7 +424,7 @@ export async function lireDonnees(env, now = Date.now()) {
   }, (e) => ({ erreur: String(e && e.message).slice(0, 160), lignes: [] }));
 
   const usage = env.SUPABASE_ACCESS_TOKEN ? await mesurerUsage(env) : { erreur: "SUPABASE_ACCESS_TOKEN absent" };
-  return { prs, issues, runs, residus, usage, depuis, archiveMedias };
+  return { prs, issues, runs, residus, usage, depuis, ...depots };
 }
 
 const estPrincipal = process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href;
