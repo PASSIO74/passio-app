@@ -44,8 +44,13 @@ function gitDisponible() {
   return spawnSync("git", ["--version"], { encoding: "utf8" }).status === 0;
 }
 
-function depotIsole() {
+function depotIsole(t) {
   const bac = fs.mkdtempSync(path.join(os.tmpdir(), "passio-gitignore-"));
+  t.after(() => fs.rmSync(bac, { recursive: true, force: true }));
+  // Git pour Windows ne peut pas ouvrir os.devNull comme fichier de configuration.
+  // Un fichier vide hors du dépôt sert aussi de liste d’exclusions vide, sur tous les systèmes.
+  const vide = path.join(bac, "vide");
+  fs.writeFileSync(vide, "", { flag: "wx" });
   const maison = path.join(bac, "_maison");
   const depot = path.join(bac, "depot");
   fs.mkdirSync(maison);
@@ -56,10 +61,10 @@ function depotIsole() {
     HOME: maison,
     XDG_CONFIG_HOME: maison,
     GIT_CONFIG_NOSYSTEM: "1",
-    GIT_CONFIG_GLOBAL: os.devNull,
+    GIT_CONFIG_GLOBAL: vide,
     GIT_CEILING_DIRECTORIES: bac,
   });
-  const git = (...args) => spawnSync("git", ["-c", "core.excludesFile=" + os.devNull, ...args], { cwd: depot, env, encoding: "utf8" });
+  const git = (...args) => spawnSync("git", ["-c", "core.excludesFile=" + vide, ...args], { cwd: depot, env, encoding: "utf8" });
   const init = git("init", "-q");
   assert.equal(init.status, 0, init.stderr);
   fs.writeFileSync(path.join(depot, ".gitignore"), GITIGNORE);
@@ -67,13 +72,12 @@ function depotIsole() {
     fs.mkdirSync(path.join(depot, path.dirname(p)), { recursive: true });
     fs.writeFileSync(path.join(depot, p), "");
   }
-  return { bac, git };
+  return git;
 }
 
 test("le .gitignore exclut les sorties de sauvegarde et laisse visibles les témoins ordinaires", (t) => {
   if (!gitDisponible()) return t.skip("git absent de ce banc");
-  const { bac, git } = depotIsole();
-  t.after(() => fs.rmSync(bac, { recursive: true, force: true }));
+  const git = depotIsole(t);
 
   for (const p of IGNORES) {
     const r = git("check-ignore", "-q", "--", p);
