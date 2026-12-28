@@ -10,6 +10,58 @@ export function emailCapacite(campagne, index) {
 }
 export const LIMITES = Object.freeze({ octets: 180_000_000, octetsNettoyage: 20_000_000,
   messagesRealtime: 150_000, requetes: 20_000, dureeCampagneMs: 45 * 60_000 });
+// L'ESSAI LONG (2026-12-28, demandé par Benjamin) : UN profil figé, aucun réglage. Il ne tourne que dans SON
+// workflow (`essai-endurance.yml`, lancé à la main depuis main), qui tient le verrou de la copie : le banc
+// ordinaire garde ses plafonds ET son refus de la CI. Budgets = la mesure du 24/12 (84 154 requêtes en 37 min) + marge.
+export const ENDURANCE = Object.freeze({ palier: 160, dureeS: 2700, trancheS: 300, temoinS: 15,
+  workflow: "PASSIO74/passio-app/.github/workflows/essai-endurance.yml@refs/heads/main",
+  limites: Object.freeze({ octets: 1_500_000_000, octetsNettoyage: 60_000_000,
+    messagesRealtime: 400_000, requetes: 140_000, requetesNettoyage: 12_000, dureeCampagneMs: 75 * 60_000 }) });
+/** Où le banc a-t-il le droit de s'exécuter ? L'essai long dans son workflow, tout le reste hors CI. */
+export function verifierLieu(endurance, env = {}) {
+  const ci = !!(env.GITHUB_ACTIONS || env.CI);
+  if (!endurance) { if (ci) throw new Error("EXECUTION_CI_INTERDITE"); return; }
+  if (env.GITHUB_WORKFLOW_REF !== ENDURANCE.workflow || env.GITHUB_EVENT_NAME !== "workflow_dispatch") throw new Error("ENDURANCE_HORS_WORKFLOW");
+}
+/** L'essai par tranches de cinq minutes : c'est QUAND une erreur survient qui parle, pas la moyenne. */
+export function tranchesEndurance(mesures, debutMs, trancheS = ENDURANCE.trancheS) {
+  const out = [];
+  for (const m of mesures) {
+    if (m.type !== "http" || m.phase !== "mesure") continue;
+    const i = Math.max(0, Math.floor((Date.parse(m.date) - debutMs) / (trancheS * 1000)));
+    (out[i] ||= []).push(m);
+  }
+  return Array.from(out, (lot, i) => {
+    const s = statistiques(lot || []), transport = {};
+    for (const m of lot || []) if (!m.ok && m.codeTransport) transport[m.codeTransport] = (transport[m.codeTransport] || 0) + 1;
+    return { minute: Math.round(i * trancheS / 6) / 10, requetes: s.tentatives, erreurs: s.erreurs, p50Ms: s.p50Ms, p95Ms: s.p95Ms, p99Ms: s.p99Ms, motifs: s.motifs, transport };
+  });
+}
+/** Le bilan public : des nombres et des motifs fermés, jamais un identifiant (le dépôt et ses journaux sont publics). */
+export function bilanEndurance(rapport) {
+  const p = rapport.paliers?.[0], l = ["# Essai long : 160 personnes, 45 minutes, copie de test", ""];
+  if (!p) l.push("**Aucune mesure rendue.**");
+  else {
+    l.push(`**${p.verdict.ok ? "Tenu" : "Non tenu"}** — ${p.http.erreurs} erreur(s) sur ${p.http.tentatives} requêtes en ${Math.round(p.dureeMuraleMs / 60000)} min ; 95 % en ${p.http.p95Ms} ms, 99 % en ${p.http.p99Ms} ms.`);
+    if (!p.verdict.ok) l.push(`Motifs : ${p.verdict.motifs.join(", ")}`);
+    l.push(`Messages ${p.messages.succes}/${p.messages.tentatives}, publications ${p.publications.succes}/${p.publications.tentatives}.`);
+    l.push(`Témoin réseau (hors Supabase) : ${p.temoinReseau.echecs.length} échec(s) sur ${p.temoinReseau.sondes}${p.temoinReseau.echecs.map(e => ` · ${e.date} ${e.cible} ${e.code}`).join("")}`);
+    l.push("", "| Minute | Requêtes | Erreurs | p50 | p95 | p99 | Détail |", "|---:|---:|---:|---:|---:|---:|---|");
+    for (const t of p.tranches) l.push(`| ${t.minute} | ${t.requetes} | ${t.erreurs} | ${t.p50Ms} | ${t.p95Ms} | ${t.p99Ms} | ${[...Object.entries(t.motifs), ...Object.entries(t.transport)].map(([m, n]) => `${m} × ${n}`).join(", ")} |`);
+  }
+  const fermees = (rapport.connexionsRealtime || []).filter(c => c.erreur).sort((a, b) => String(a.erreurLe).localeCompare(String(b.erreurLe)));
+  if (fermees.length) l.push("", `Connexions temps réel en erreur : ${fermees.length} (première : ${fermees[0].erreur}, ${fermees[0].erreurLe}, code ${fermees[0].fermeture?.code ?? "aucun"}).`);
+  if (rapport.erreur) l.push("", `Arrêt : ${rapport.erreur}`);
+  l.push("", rapport.nettoyage?.ok ? "Nettoyage complet." : `⚠️ Nettoyage INCOMPLET, campagne ${rapport.campagne} : ${JSON.stringify((rapport.nettoyage?.erreurs || []).slice(0, 10))}`);
+  return l.join("\n") + "\n";
+}
+// Codes de Node et d'undici, liste FERMÉE : un message d'erreur libre n'entre jamais dans le rapport.
+const CODES_TRANSPORT = new Set(["ECONNRESET", "ECONNREFUSED", "EPIPE", "ETIMEDOUT", "EAI_AGAIN", "ENOTFOUND", "ENETUNREACH", "EHOSTUNREACH",
+  "UND_ERR_SOCKET", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT"]);
+export const codeTransport = e => {
+  const code = e?.cause?.code ?? e?.code;
+  return CODES_TRANSPORT.has(code) ? code : null;
+};
 // ⚠️ Le nom est un IDENTIFIANT de CLI (`--profil-realtime`), pas un compte. Depuis la
 // migration du 2026-11-09 (« 📴 ») qui VIDE la publication, le client de l'app ne
 // rejoint plus `realtime:db` du tout : le profil par défaut, `sans-cdc`, ne porte AUCUNE
@@ -42,7 +94,7 @@ export function optionsBanc(args) {
   const values = {};
   for (let i = 0; i < args.length; i++) {
     const name = args[i];
-    if (["--executer", "--plan", "--prevol"].includes(name)) values[name] = true;
+    if (["--executer", "--plan", "--prevol", "--endurance"].includes(name)) values[name] = true;
     else if (["--projet", "--paliers", "--duree", "--graine", "--sortie", "--scenario", "--pages", "--profil-realtime", "--compteurs-cadence", "--fraicheur-likes", "--lecture-cartes"].includes(name)) {
       if (!args[i + 1] || args[i + 1].startsWith("--")) throw new Error("VALEUR_MANQUANTE");
       values[name] = args[++i];
@@ -50,6 +102,11 @@ export function optionsBanc(args) {
   }
   if (values["--projet"] !== STAGING_REF) throw new Error("CIBLE_HORS_STAGING_AUTORISE");
   if (values["--plan"] && values["--executer"]) throw new Error("MODES_INCOMPATIBLES");
+  const endurance = !!values["--endurance"];
+  // Rien d'autre que la sortie et la graine : un essai long « un peu plus gros » serait un autre essai.
+  if (endurance && Object.keys(values).some(n => !["--projet", "--endurance", "--executer", "--plan", "--sortie", "--graine"].includes(n)))
+    throw new Error("ENDURANCE_FIGEE");
+  if (endurance) Object.assign(values, { "--paliers": "25", "--duree": "160", "--pages": "20" });
   const paliers = (values["--paliers"] || "25,50,100,200").split(",").map(Number);
   if (!paliers.length || paliers.some((n, i) => ![25, 50, 100, 125, 150, 175, 200].includes(n) || (i && n <= paliers[i - 1]))) throw new Error("PALIERS_INVALIDES");
   const duree = Number(values["--duree"] || 90);
@@ -74,6 +131,9 @@ export function optionsBanc(args) {
   if (!["fil", "independante"].includes(fraicheurLikes)) throw new Error("FRAICHEUR_LIKES_INVALIDE");
   const compteursCadence = values["--compteurs-cadence"] || CADENCE_COMPTEURS;
   if (!CADENCES_COMPTEURS.includes(compteursCadence)) throw new Error("CADENCE_COMPTEURS_INVALIDE");
+  if (endurance) return { projet: STAGING_REF, paliers: [ENDURANCE.palier], duree: ENDURANCE.dureeS, graine, pages: [20], endurance,
+    executer: !!values["--executer"], sortie: values["--sortie"] || null, scenario, profilRealtime, compteursCadence, fraicheurLikes, lectureCartes,
+    prevolSeulement: false, comptesDistincts: ENDURANCE.palier, limites: ENDURANCE.limites };
   return { projet: STAGING_REF, paliers, duree, graine, pages: pagesTexte.split(",").map(Number),
     executer: !!values["--executer"], sortie: values["--sortie"] || null, scenario, profilRealtime, compteursCadence, fraicheurLikes, lectureCartes,
     prevolSeulement: !!values["--prevol"],

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { createHash } from "node:crypto";
-import { optionsBanc, emailCapacite, DOMAINE_CAPACITE, STAGING_REF, LIMITES, Budget, comptesPourPalier, abonnements,
+import { codeTransport, optionsBanc, emailCapacite, DOMAINE_CAPACITE, STAGING_REF, LIMITES, Budget, comptesPourPalier, abonnements,
   partenaire, actionPrevue, pausePrevue, decalageInitial, statistiques, mixObserve, verdictPalier, Sondes,
   postPourLike, aimerEtRetirer, delaiFixture, DisponibiliteRealtime,
   PROFIL_REALTIME, LIKES_VISIBLES, compteurHead, pauseCompteurs, pauseCompteursAdaptative, compteursProchainPas,
@@ -308,7 +308,7 @@ test("le RPC groupé porte le JWT lecteur, compte les octets et refuse une répo
     phase: "mesure", stage: { taille: 25, page: 20 }, debut: Date.now(), arret: null,
     base: "https://staging.example.test", cleAnon: "anon-factice", cleService: "service-factice", controleurs: new Set(), originesInterruption: new WeakMap(), mesures,
     octets: x => Buffer.byteLength(x), compter: q => budget.compter(q),
-    attendreTableau: (min, champs) => ({ tableau: true, min, champs }), motifSur: e => e.message, URLSearchParams,
+    attendreTableau: (min, champs) => ({ tableau: true, min, champs }), motifSur: e => e.message, URLSearchParams, codeTransport,
     fetch: async (url, opt) => { appels.push({ url, opt }); return new Response(JSON.stringify(lignes), { status }); },
   };
   const lire = runInNewContext(source.slice(debut, fin) + "\nlireLikesVisibles;", ctx);

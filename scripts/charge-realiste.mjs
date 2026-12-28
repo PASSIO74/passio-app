@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Banc authentifié borné, staging exclusivement. Sans --executer : aucun réseau.
-import { readFileSync, existsSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
+import { appendFileSync, readFileSync, existsSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { homedir } from "node:os";
 import { monitorEventLoopDelay } from "node:perf_hooks";
@@ -11,7 +11,8 @@ import PassioCartesFil from "../js/fil-cartes.js";
 import { optionsBanc, emailCapacite, abonnements, actionPrevue, pausePrevue, decalageInitial,
   postPourLike, aimerEtRetirer, delaiFixture, DisponibiliteRealtime,
   PROFIL_REALTIME, LIKES_VISIBLES, compteurHead, pauseCompteurs, pauseCompteursAdaptative, compteursProchainPas, decalageInitialCompteurs, familleFrameRealtime,
-  partenaire, clePaire, comptesPourPalier, Budget, LIMITES, statistiques, mixObserve, verdictAvecCompteurs, Sondes } from "./lib/charge-realiste.mjs";
+  partenaire, clePaire, comptesPourPalier, Budget, statistiques, mixObserve, verdictAvecCompteurs, Sondes,
+  ENDURANCE, verifierLieu, tranchesEndurance, bilanEndurance, codeTransport } from "./lib/charge-realiste.mjs";
 
 const sleep = ms => new Promise(resolveSleep => setTimeout(resolveSleep, ms));
 // Le minuteur réel peut être réveillé par un « j’aime » confirmé pendant son attente.
@@ -36,7 +37,8 @@ export async function verifierPublicationLue(id, publier, lire) {
 export async function executer(options) {
   // Revérification même si cette fonction est importée : aucun appelant ne peut
   // substituer une cible ou relever les plafonds du parseur.
-  const o = optionsBanc(["--projet", options.projet, "--paliers", options.paliers.join(","),
+  const o = options.endurance ? optionsBanc(["--projet", options.projet, "--endurance", "--graine", String(options.graine),
+    ...(options.executer ? ["--executer", "--sortie", options.sortie] : [])]) : optionsBanc(["--projet", options.projet, "--paliers", options.paliers.join(","),
     "--duree", String(options.duree), "--graine", String(options.graine), "--scenario", options.scenario,
     "--pages", options.pages.join(","), "--profil-realtime", options.profilRealtime || PROFIL_REALTIME,
     ...(options.fraicheurLikes ? ["--fraicheur-likes", options.fraicheurLikes] : []),
@@ -44,11 +46,13 @@ export async function executer(options) {
     ...(options.compteursCadence ? ["--compteurs-cadence", options.compteursCadence] : []),
     ...(options.prevolSeulement ? ["--prevol"] : []), ...(options.executer ? ["--executer", "--sortie", options.sortie] : [])]);
   if (!o.executer) return { plan: true, ...o };
-  if (process.env.GITHUB_ACTIONS || process.env.CI) throw new Error("EXECUTION_CI_INTERDITE");
+  verifierLieu(o.endurance, process.env);
+  const limites = o.limites;
   const base = `https://${o.projet}.supabase.co`, destination = resolve(o.sortie);
   mkdirSync(dirname(destination), { recursive: true });
   const prefix = `capacite_${Date.now()}_${randomUUID().slice(0, 8)}`;
-  const budget = new Budget(); let nettoyageBudget = null;
+  if (o.endurance) console.log(`Campagne ${prefix} : si ce passage est interrompu, ses comptes portent ce préfixe sur la copie.`);
+  const budget = new Budget(limites); let nettoyageBudget = null;
   const debut = Date.now(), actifs = new Set(), controleurs = new Set();
   const originesInterruption = new WeakMap();
   const comptes = [], emailsAttendus = [], profilsFixture = [], postsFixture = [], convs = [], events = [], mesures = [], sondes = new Sondes();
@@ -103,7 +107,7 @@ export async function executer(options) {
       if (!c.signal.aborted) originesInterruption.set(c, "ARRET_CAMPAGNE");
       c.abort();
     }
-    for (const s of actifs) { try { s.close(); } catch {} }
+    for (const s of actifs) { s.fermetureBanc = true; try { s.close(); } catch {} }
   }
   const interruption = () => stop("INTERRUPTION");
   process.once("SIGINT", interruption); process.once("SIGTERM", interruption);
@@ -163,6 +167,8 @@ export async function executer(options) {
       current.diagnosticTransport = { etape: etapeRequete,
         interruption: originesInterruption.get(controller) || "AUCUNE", signalInterrompu: controller.signal.aborted };
       current.motif = motifSur(e);
+      if (phaseMesure === "mesure" && ["ATTENTE_ENTETES", "LECTURE_CORPS"].includes(etapeRequete))
+        current.codeTransport = originesInterruption.get(controller) === "ECHEANCE_12_S" ? "DELAI_12_S" : codeTransport(e) || "AUTRE";
       const echec = new Error(current.motif);
       // Le motif générique couvre aussi des erreurs locales. Ne jamais le
       // prendre pour preuve d'une coupure, ni propager le détail de fetch.
@@ -267,17 +273,22 @@ export async function executer(options) {
     const passions = await rest("fixture_passion", "passions", { select: "id", limit: "1", order: "sort_order.asc" });
     const passion = passions[0].id;
     for (let i = 0; i < o.comptesDistincts; i++) {
-      if (i) await sleep(2250); // <= 134 logins / 5 min, sans relance en boucle sur 429.
+      if (i && !o.endurance) await sleep(2250); // <= 134 logins / 5 min, sans relance en boucle sur 429.
       const password = randomUUID() + "aA!7", email = emailCapacite(prefix, i);
       emailsAttendus.push(email); sauvegarder(false);
       const user = await requete("fixture_auth_creation", "/auth/v1/admin/users", { methode: "POST", jwt: cleService,
         corps: { email, password, email_confirm: true }, attentes: { objet: true, champs: ["id"] } });
       const compte = { id: user.id, index: i }; comptes.push(compte); sauvegarder(false);
+      if (o.endurance) { compte.ouvrir = () => ouvrirSession(compte, email, password); continue; }
+      await ouvrirSession(compte, email, password);
+      if ((i + 1) % 25 === 0) console.log(`Preparation : ${i + 1}/${o.comptesDistincts} comptes distincts.`);
+    }
+    async function ouvrirSession(compte, email, password) {
       const session = await requete("fixture_auth_login", "/auth/v1/token?grant_type=password", { methode: "POST", jwt: cleAnon,
         corps: { email, password }, attentes: { objet: true, champs: ["access_token", "user"] } });
       if (session.user.id !== compte.id) throw new Error("IDENTITE_AUTH_INATTENDUE");
       compte.jwt = session.access_token;
-      if ((i + 1) % 25 === 0) console.log(`Preparation : ${i + 1}/${o.comptesDistincts} comptes distincts.`);
+      compte.jetonFinMs = Date.now() + Number(session.expires_in) * 1000;
     }
     profilsFixture.push(...comptes.map(c => c.id));
     // Le trigger anti-flood s'applique même au service_role : 120 posts ne
@@ -315,6 +326,13 @@ export async function executer(options) {
     await inserer("fixture_evenements", "events", events);
     await inserer("fixture_notifications", "notifications", comptes.map((c, i) => ({ id: `${prefix}_notif_${i}`, user_id: c.id,
       from_id: comptes[(i + 1) % comptes.length].id, kind: "follow", content: "Notification synthetique.", seen: false })));
+    // Essai long : les sessions s'ouvrent en DERNIER. Un jeton vit une heure ; ouvert avant les fixtures,
+    // celui du premier compte finirait pendant la mesure et l'essai mesurerait ses propres 401.
+    if (o.endurance) for (const [i, compte] of comptes.entries()) {
+      if (i) await sleep(2250);
+      await compte.ouvrir(); delete compte.ouvrir;
+      if ((i + 1) % 40 === 0) console.log(`Preparation : ${i + 1}/${comptes.length} sessions ouvertes.`);
+    }
     sauvegarder();
   }
   function cleSonde(uid, type, id) { return `${uid}:${type}:${id}`; }
@@ -335,7 +353,14 @@ export async function executer(options) {
     };
     await new Promise((resoudre, rejeter) => {
       const timer = setTimeout(() => echouer(disponibilite.expirer()), 15000);
-      const echouer = code => { trace.erreur ||= code; trace.erreurLe ||= new Date().toISOString(); clearTimeout(timer); rejeter(new Error(code)); if (pret && !ws.fermetureBanc && !fermetureVoulue && !arret) stop(code); };
+      const echouer = code => { trace.erreur ||= code; trace.erreurLe ||= new Date().toISOString(); clearTimeout(timer); rejeter(new Error(code)); if (pret && !ws.fermetureBanc && !fermetureVoulue && !arret) perdre(code); };
+      // Le banc ordinaire s'arrête à la première socket perdue. L'essai long fait ce que fait l'app : il se
+      // reconnecte, et la coupure reste comptée — sinon l'essai finirait au premier hoquet, sans rien apprendre.
+      const perdre = code => {
+        if (!o.endurance || phase !== "mesure") return stop(code);
+        ws.fermetureBanc = true; clearInterval(heartbeat); actifs.delete(ws); try { ws.close(); } catch {}
+        reconnecter(compte);
+      };
       ws.addEventListener("open", () => {
         try {
           // `sans-cdc` (le client d'après le 2026-11-09) ne rejoint pas `realtime:db`.
@@ -391,6 +416,14 @@ export async function executer(options) {
       ws.addEventListener("close", ev => { trace.fermeture = { code: ev.code, date: new Date().toISOString() }; clearInterval(heartbeat); actifs.delete(ws); if (!ws.fermetureBanc) echouer("REALTIME_SOCKET_FERMEE"); });
     });
     return ws;
+  }
+  async function reconnecter(compte) {
+    for (let essai = 0; essai < 10; essai++) {
+      await sleep(Math.min(30_000, 2000 * 2 ** essai));
+      if (arret || phase !== "mesure") return;
+      try { return await connecter(compte); } catch { /* tracé dans connexionsRealtime */ }
+    }
+    stop("RECONNEXION_IMPOSSIBLE");
   }
   async function fermerSockets() {
     fermetureVoulue = true;
@@ -642,7 +675,7 @@ export async function executer(options) {
       ok = true;
     } catch (e) { motif = motifSur(e); }
     mesures.push({ phase, palier: taille, page, type: "parcours", famille: nom, ok, motif, ms: Math.round(performance.now() - debutAction) });
-    if (!ok && ["HTTP_401", "HTTP_403", "HTTP_429", "REALTIME_TIMEOUT"].includes(motif)) stop(motif);
+    if (!ok && ["HTTP_401", "HTTP_403", "HTTP_429", ...(o.endurance ? [] : ["REALTIME_TIMEOUT"])].includes(motif)) stop(motif);
   }
   async function reinitialiser() {
     changerPhase("reinitialisation");
@@ -702,6 +735,24 @@ export async function executer(options) {
     if (retire !== avant) throw new Error("COMPTEUR_RETRAIT_NON_VISIBLE");
     return { avant, ajoute, retire, lecture: "jwt_destinataire", persistantJusquaLecture: true };
   }
+  // LE TÉMOIN : une adresse qui n'est PAS Supabase, jointe toutes les 15 s. Si elle tombe en même temps que l'app,
+  // c'est le réseau de la machine ; si elle tient, c'est ailleurs. C'est ce qui manquait le 24/12 pour conclure.
+  // Toute réponse HTTP compte pour un succès (un 403 a traversé le réseau) ; rien d'authentifié n'est envoyé.
+  function surveillerReseau() {
+    const resultat = { sondes: 0, echecs: [] }; let enCours = false;
+    const minuteur = setInterval(async () => {
+      if (enCours) return;
+      enCours = true; resultat.sondes++; const date = new Date().toISOString();
+      // Deux adresses : GitHub seul est voisin de la machine et ne dit rien de sa sortie vers Internet.
+      await Promise.all([["github", "https://api.github.com/"], ["cloudflare", "https://www.cloudflare.com/cdn-cgi/trace"]].map(async ([cible, url]) => {
+        try { const r = await fetch(url, { method: "HEAD", signal: AbortSignal.timeout(12000), redirect: "manual" }); await r.body?.cancel(); }
+        catch (e) { resultat.echecs.push({ date, cible, code: codeTransport(e) || (e?.name === "TimeoutError" ? "DELAI_12_S" : "AUTRE") }); }
+      }));
+      enCours = false;
+    }, ENDURANCE.temoinS * 1000);
+    minuteur.unref?.();
+    return { resultat, finir: () => clearInterval(minuteur) };
+  }
   async function palier(taille, page, empreinteAttendue, retardBoucle, attendre) {
     const selection = comptesPourPalier(comptes, taille);
     for (const c of selection) c.postsVisibles = postsFixture.slice(-LIKES_VISIBLES.maximum).reverse().map(p => p.id);
@@ -729,10 +780,12 @@ export async function executer(options) {
         else etat.partiels++;
         return etat;
       }, { conservationEntrePaliers: true, froids: 0, partiels: 0, chauds: 0 });
+      if (o.endurance && !selection.every(c => c.jetonFinMs > Date.now() + (o.duree + 60) * 1000)) throw new Error("JETONS_TROP_COURTS");
       changerPhase("mesure");
+      const temoin = o.endurance ? surveillerReseau() : null;
       retardBoucle?.enable();
       const start = performance.now(), debutMural = Date.now(), debutMesures = mesures.length, fin = start + o.duree * 1000;
-      const borneDure = setTimeout(() => { if (controleurs.size) stop("DUREE_PALIER_180_S"); }, 180000);
+      const borneDure = setTimeout(() => { if (controleurs.size) stop(o.endurance ? "DUREE_ENDURANCE" : "DUREE_PALIER_180_S"); }, o.endurance ? (o.duree + 20) * 1000 : 180000);
       const parcoursActeurs = selection.map(async c => {
         await sleep(decalageInitial(o.graine, c.index)); let tour = 0;
         while (performance.now() < fin && !arret) {
@@ -743,7 +796,7 @@ export async function executer(options) {
       });
       await Promise.all([...parcoursActeurs, ...selection.map(c => surveillerCompteurs(c, start, fin, attendre))]);
       retardBoucle?.disable();
-      clearTimeout(borneDure);
+      clearTimeout(borneDure); temoin?.finir();
       const dureeMs = Math.round(performance.now() - start), dureeMuraleMs = Date.now() - debutMural;
       const subset = mesures.slice(debutMesures).filter(m => m.phase === "mesure");
       const http = statistiques(subset.filter(m => m.type === "http")), parcours = statistiques(subset.filter(m => m.type === "parcours")), realtime = statistiques(subset.filter(m => m.type === "realtime"));
@@ -763,6 +816,7 @@ export async function executer(options) {
       const verdict = verdictAvecCompteurs({ http: httpPrincipal, parcours: parcoursPrincipaux, realtime, messages, posts: publications, connectes,
         attendus: taille, termine: !arret && dureeMs >= o.duree * 1000, fatal: arret, scenario: o.scenario,
         dureeAttendueMs: o.duree * 1000, dureeMs, dureeMuraleMs, echantillonsCompteurs: subset, graine: o.graine }, httpCompteurs, parcoursCompteurs, preuveCache);
+      if (o.endurance && rapport.connexionsRealtime.some(c => c.phase === "mesure")) { verdict.ok = false; verdict.motifs.push("CONNEXIONS_PERDUES"); }
       const resultat = { taille, comptesDistincts: new Set(selection.map(c => c.id)).size, page, empreinte,
         connectes, handlersParSocket: abonnements(selection[0].id, o.profilRealtime).length, canauxParSocket: abonnements(selection[0].id, o.profilRealtime).length ? 2 : 1,
         profilRealtime: o.profilRealtime, connexionMs: Math.round(debutChauffe - debutConnexion), echauffementMs: chauffeMs, comptesEchauffement: Math.min(4, taille),
@@ -783,6 +837,7 @@ export async function executer(options) {
         livraisonRealtimeQualifiee: verdict.validiteMesure.ok && o.scenario === "complet" && messages.succes > 0 && messages.erreurs === 0,
         familles: Object.fromEntries([...new Set(subset.filter(m => m.type !== "cache" && m.type !== "horloge").map(m => `${m.type}:${m.famille}`))].map(key => [key, statistiques(subset.filter(m => `${m.type}:${m.famille}` === key))])),
         framesRealtime: Object.values(rapport.framesRealtime).filter(f => f.phase === "mesure" && f.palier === taille && f.page === page), verdict };
+      if (o.endurance) Object.assign(resultat, { tranches: tranchesEndurance(subset, debutMural), temoinReseau: temoin.resultat });
       rapport.paliers.push(resultat); changerPhase("fin_mesure"); sauvegarder();
       console.log(`Palier ${taille} personnes / page ${page} : ${resultat.verdict.ok ? "valide dans ce scenario" : "arret"}, HTTP p95 ${http.p95Ms} ms, p99 ${http.p99Ms} ms, erreurs ${http.erreurs}/${http.tentatives}.`);
       return resultat;
@@ -790,12 +845,14 @@ export async function executer(options) {
   }
   async function nettoyer() {
     changerPhase("nettoyage");
-    nettoyageBudget = new Budget({ ...LIMITES, octets: LIMITES.octetsNettoyage, requetes: 2000 });
+    nettoyageBudget = new Budget({ ...limites, octets: limites.octetsNettoyage, requetes: limites.requetesNettoyage || 2000 });
     const erreurs = [];
     const essayer = async (label, fn) => { try { await fn(); } catch (e) { erreurs.push({ operation: label, motif: motifSur(e) }); } };
+    // `supprimer` refuse un lot de mille lignes : 45 minutes de messages demandent des lots plus petits.
+    const lot = o.endurance ? 10 : 50;
     // Uniquement les IDs consignés pour CETTE campagne ; jamais tous les charge_*.
-    for (let i = 0; i < convs.length; i += 50) {
-      const ids = convs.slice(i, i + 50).map(c => c.id);
+    for (let i = 0; i < convs.length; i += lot) {
+      const ids = convs.slice(i, i + lot).map(c => c.id);
       for (const table of ["conv_reads", "conv_messages", "conv_members"]) await essayer(table, () => supprimer("nettoyage_" + table, table, { conv_id: liste(ids) }));
       await essayer("conversations", () => supprimer("nettoyage_conversations", "conversations", { id: liste(ids) }));
     }
@@ -806,18 +863,20 @@ export async function executer(options) {
       await essayer("posts", () => supprimer("nettoyage_posts", "posts", { id: liste(ids) }));
     }
     if (events.length) await essayer("events", () => supprimer("nettoyage_evenements", "events", { id: liste(events.map(e => e.id)) }));
-    for (let i = 0; i < comptes.length; i += 50) {
-      const ids = comptes.slice(i, i + 50).map(c => c.id);
+    for (let i = 0; i < comptes.length; i += lot) {
+      const ids = comptes.slice(i, i + lot).map(c => c.id);
       for (const table of ["notifications", "user_state"]) await essayer(table, () => supprimer("nettoyage_" + table, table, { user_id: liste(ids) }));
     }
     // Inclure les profils Auth créés avant un éventuel échec du login.
     const profilsANettoyer = [...new Set([...profilsFixture, ...comptes.map(c => c.id)])];
     for (let i = 0; i < profilsANettoyer.length; i += 50) await essayer("profiles", () => supprimer("nettoyage_profils", "profiles", { id: liste(profilsANettoyer.slice(i, i + 50)) }));
-    for (const c of comptes) await essayer("auth", () => requete("nettoyage_auth", `/auth/v1/admin/users/${c.id}`, { methode: "DELETE", attentes: { objet: true } }));
+    for (const c of comptes) if (!c.efface) await essayer("auth", async () => {
+      await requete("nettoyage_auth", `/auth/v1/admin/users/${c.id}`, { methode: "DELETE", attentes: { objet: true } }); c.efface = true;
+    });
     const comptesCreationIncertaine = emailsAttendus.slice(comptes.length);
     rapport.nettoyage = { ok: erreurs.length === 0 && comptesCreationIncertaine.length === 0, erreurs, comptesCibles: comptes.length,
       comptesCreationIncertaine,
-      reserveOctets: LIMITES.octetsNettoyage, aVerifierSiInterruptionForcee: true };
+      reserveOctets: limites.octetsNettoyage, aVerifierSiInterruptionForcee: true };
   }
   try {
     sauvegarder(); await preparer(); await prevol();
@@ -836,7 +895,12 @@ export async function executer(options) {
   } catch (e) { rapport.erreur = motifSur(e); console.error(`Campagne arretee : ${rapport.erreur}.`); }
   finally {
     await fermerSockets();
-    try { await nettoyer(); } catch (e) { rapport.nettoyage = { ok: false, motif: motifSur(e) }; }
+    // Essai long : une coupure d'une minute pendant l'effacement laisserait des lignes que personne ne viendrait
+    // reprendre (machine jetable, manifeste perdu). Second passage, sur le même périmètre exact.
+    for (let passe = 0; passe < (o.endurance ? 2 : 1) && !rapport.nettoyage?.ok; passe++) {
+      if (passe) await sleep(60_000);
+      try { await nettoyer(); } catch (e) { rapport.nettoyage = { ok: false, motif: motifSur(e) }; }
+    }
     clearInterval(gardien); process.removeListener("SIGINT", interruption); process.removeListener("SIGTERM", interruption);
     rapport.comparaisons = o.pages.length !== 2 ? [] : o.paliers.map(taille => {
       const avant = rapport.paliers.find(p => p.taille === taille && p.page === 60), apres = rapport.paliers.find(p => p.taille === taille && p.page === 20);
@@ -859,6 +923,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     if (!o.executer) console.log(JSON.stringify({ plan: true, ...o, avertissement: "Aucun reseau. Ajouter --executer --sortie chemin.json uniquement apres revue." }, null, 2));
     else {
       const r = await executer(o);
+      if (o.endurance) {
+        const texte = bilanEndurance(r); console.log("\n" + texte);
+        if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, texte);
+      }
       if (r.erreur || !r.nettoyage?.ok || r.paliers.some(p => !p.verdict.ok)) process.exitCode = 1;
     }
   } catch (e) { console.error(motifSur(e)); process.exitCode = 1; }

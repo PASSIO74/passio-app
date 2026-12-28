@@ -1,0 +1,51 @@
+# ═══════════════════════════════════════════════════════════════════════════
+# L'ESSAI LONG — 160 personnes pendant 45 minutes, sur la COPIE DE TEST (2026-12-28).
+# Demandé par Benjamin après l'essai du 24/12, arrêté au bout de 37 minutes sur 30 erreurs réseau sans cause
+# prouvée : le poste qui mesurait avait peut-être perdu sa connexion. Ici, une autre machine, et un témoin
+# réseau hors Supabase qui départage les deux.
+#
+# À LA MAIN, DEPUIS MAIN, et rien d'autre : ni minuteur, ni push, ni PR. Aucune entrée : le profil est figé dans
+# `ENDURANCE` (scripts/lib/charge-realiste.mjs), et le banc refuse toute autre exécution en CI (`verifierLieu`).
+# ⚠️ Il tient le verrou de la copie 1 h 30 à 2 h : toute mise en ligne ATTEND pendant ce temps. Le lancer le soir,
+# et l'annoncer dans l'issue #1375 avant.
+# La production n'est jamais jointe : `optionsBanc` refuse tout projet qui n'est pas la copie.
+# ═══════════════════════════════════════════════════════════════════════════
+name: Essai long (à la demande)
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: passio-e2e-prod
+  cancel-in-progress: false
+  queue: max
+
+permissions: {}
+
+jobs:
+  endurance:
+    name: 160 personnes, 45 minutes, copie de test
+    if: github.repository == 'PASSIO74/passio-app' && github.actor == 'PASSIO74' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 160
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: '22' }
+
+      # Aucun paquet installé : le banc n'emploie que Node. Le rapport brut reste sur la machine jetable ;
+      # seul le bilan chiffré sort (dépôt public).
+      - name: L'essai, puis l'effacement de ses comptes
+        env:
+          CHARGE_SUPABASE_ANON_KEY: ${{ vars.STAGING_SUPABASE_ANON }}
+          CHARGE_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SERVICE_ROLE_KEY }}
+        # `exec` : à une annulation, le signal atteint Node. Ne pas annuler quand même : effacer demande ~25 min.
+        run: exec node scripts/charge-realiste.mjs --projet fcksxofaelcdmmifnwjo --endurance --executer --sortie "$RUNNER_TEMP/endurance.json"
