@@ -144,6 +144,57 @@ test("① quater — une publication ne se signale qu'une fois EN BASE ; quitter
   expect(r.depart).toEqual([["depart", "ev_9"]]);
 });
 
+test("① quinquies — membre ajouté, votes, « peut-être », invité et participant retirés, activité supprimée : chacun son signal", async ({ page }) => {
+  await demarrer(page);
+  const r = await page.evaluate(async (lea) => {
+    const pris = async (f) => { window.__signaux = []; await f(); await new Promise((x) => setTimeout(x, 20)); return window.__signaux.map(({ genre, refId, cibles }) => [genre, refId, cibles || null]); };
+    const out = {};
+    const convs = getConversations();
+    convs.unshift({ id: "conv_g", isGroup: true, groupName: "Rando", createdBy: MY_UID, userIds: [MY_UID], messages: [], lastAt: Date.now() });
+    saveConversationsNow();
+    out.membre = await pris(() => addGroupMember("conv_g", lea));
+
+    // Un vote : la visionneuse pour une story, le lecteur pour une bobine.
+    const bouton = '<div class="st-sondage"><button data-choix="1">B</button></div>';
+    const overlays = document.getElementById("storyOverlays");
+    document.getElementById("storyViewer").classList.add("active");
+    overlays.innerHTML = bouton;
+    storyGroups = [{ authorId: lea, stories: [{ id: "st_v", authorId: lea, fromSupabase: true }] }]; storyGroupIdx = 0; storyItemIdx = 0;
+    out.voteStory = await pris(() => storyVoterSondage(overlays.querySelector("button")));
+    document.getElementById("storyViewer").classList.remove("active"); overlays.innerHTML = "";
+    const liste = document.getElementById("reelsList"), items = reelsState.items;
+    liste.innerHTML = '<div class="reel-item" data-post-id="bob_v">' + bouton + "</div>";
+    reelsState.open = true; reelsState.items = [{ id: "bob_v", authorId: lea, fromSupabase: true, isReel: true }];
+    out.voteBobine = await pris(() => bobineVoterSondage(liste.querySelector("button")));
+    window.__refus = { bobine_sondage_votes: { code: "23505" } };
+    liste.innerHTML = '<div class="reel-item" data-post-id="bob_v">' + bouton + "</div>";
+    out.dejaVote = await pris(() => bobineVoterSondage(liste.querySelector("button")));
+    window.__refus = {}; reelsState.open = false; reelsState.items = items; liste.innerHTML = "";
+
+    // Passer de « je viens » à « peut-être » est un départ ; quitter un « peut-être » n'en est pas un.
+    const ev = (id, x) => Object.assign({ id, title: "Rando", date: Date.now() + 864e5, status: "active", fromSupabase: true, organizerId: lea, authorId: lea, attendees: [], maybes: [], waitlist: [] }, x);
+    state.seed.events = [ev("ev_v", { attendees: [MY_UID] }), ev("ev_m", { maybes: [MY_UID] }), ev("ev_d", { organizerId: MY_UID, authorId: MY_UID, attendees: [lea] })].concat(state.seed.events || []);
+    state.user.eventRsvp = { ev_v: "going", ev_m: "maybe" }; state.user.joinedEvents = ["ev_v"];
+    window.supaSetEventRsvp = async () => true; window.supaLeaveEvent = async () => true; window._promoteNextWaitlisted = async () => {};
+    out.peutEtre = await pris(() => setEventRsvp("ev_v", "maybe"));
+    out.quitteUnPeutEtre = await pris(() => setEventRsvp("ev_m", null));
+
+    // Les avis que la BASE écrit : invitation retirée, participant retiré, activité supprimée.
+    window.__rpcRend = { retirer_invite_activite: { data: true, error: null }, valider_participant: { data: true, error: null } };
+    out.invite = await pris(() => supaRetirerInviteActivite("ev_i", lea));
+    out.retire = await pris(() => validerEventParticipant("ev_p", lea, false, false));
+    window.confirmerAction = async () => true; window.supaDeleteEvent = async () => true; window.PassioPaiements = null;
+    out.supprimee = await pris(() => deleteEventConfirm("ev_d"));
+    return out;
+  }, LEA);
+  expect(r).toEqual({
+    membre: [["groupe", "conv_g", [LEA]]],
+    voteStory: [["vote", "st_v", null]], voteBobine: [["vote", "bob_v", null]], dejaVote: [],
+    peutEtre: [["depart", "ev_v", null]], quitteUnPeutEtre: [],
+    invite: [["avis", "ev_i", null]], retire: [["avis", "ev_p", null]], supprimee: [["avis", "ev_d", null]],
+  });
+});
+
 test("② une écriture REFUSÉE ne signale rien ; un visiteur non plus ; la coupure se tait", async ({ page }) => {
   await demarrer(page);
   const n = await page.evaluate(async () => {
