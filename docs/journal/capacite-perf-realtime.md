@@ -3974,4 +3974,14 @@ au lieu d'arrêter l'essai ; l'effacement a droit à un second passage.
 jeton finirait avant lui. Le job tient le verrou de la copie : toute mise en ligne attend pendant ce temps, donc le
 soir, annoncé dans #1375. Dépôt public : le bilan ne porte que des nombres et des motifs fermés.
 
-**Résultat** : pas encore mesuré à l'écriture de cette fiche. Verrou : `tests/unit/charge-endurance.test.mjs`.
+**Résultat (28/12, 19:08 → 19:53 UTC, run 52363062727, un seul passage).** 101 913 requêtes, **aucune erreur** ;
+messages 917/917, publications 460/460 ; témoins 0 échec sur 180. p95 stable d'une tranche à l'autre (225 à 246 ms),
+sans dérive. Nettoyage complet. Le job est pourtant ROUGE, sur un seul motif, `CONNEXIONS_PERDUES` : une connexion
+temps réel sur 160 s'est fermée (code 1006, 19:23:27 UTC), puis s'est rouverte sans nouvelle erreur. Cause non connue.
+
+**Ce que ça dit.** Les 30 erreurs du 24/12 ne se sont pas reproduites sur une durée plus longue et depuis une autre machine : la
+piste du poste qui mesurait se renforce, elle n'est pas prouvée. Médiane de 196 ms ici contre moins de 91 ms (p95) le
+24/12 : la distance entre la machine et la base l'explique probablement ; ne pas comparer les deux latences.
+Non mesuré : plus de 160 personnes sur la durée, les médias, le navigateur.
+
+ Verrou : `tests/unit/charge-endurance.test.mjs`.
