@@ -217,11 +217,11 @@ echo "── ②bis LECTURE TECHNIQUE : pg_read_all_data, droits resserrés (sim
 # LIMITE : la fixture (production du 2026-12-11) a DÉJÀ retiré l'attribution universelle
 # (`revoke all on all functions in schema public from public`). L'état « d'avant » est donc
 # reconstitué DANS la transaction annulée, jamais en dehors.
-SQLT() { printf '%s\n' "$1" | psql -h "$BASE" -p "$PORT" -U postgres -d "$DB" -tA -q -v ON_ERROR_STOP=1 2>&1; }
+SQLT() { printf '%s\n' "$1" | psql -X -v VERBOSITY=verbose -h "$BASE" -p "$PORT" -U postgres -d "$DB" -tA -q -v ON_ERROR_STOP=1 2>&1; }
 PIV="'public.post_is_visible(text)'::regprocedure"
 ACL_DEPART="$(Q "select coalesce(proacl::text, '∅') from pg_proc where oid = $PIV")"
 verifier "départ : ni PUBLIC ni pg_read_all_data n'exécutent post_is_visible" "false|false" "$(Q "select exists (select 1 from pg_proc, aclexplode(proacl) a where oid = $PIV and a.grantee = 0 and a.privilege_type = 'EXECUTE') || '|' || has_function_privilege('pg_read_all_data', $PIV, 'EXECUTE');")"
-verifier "pg_read_all_data : ni superutilisateur ni BYPASSRLS" "f|f" "$(Q "select rolsuper || '|' || rolbypassrls from pg_roles where rolname = 'pg_read_all_data';")"
+verifier "pg_read_all_data : ni superutilisateur ni BYPASSRLS" "false|false" "$(Q "select rolsuper || '|' || rolbypassrls from pg_roles where rolname = 'pg_read_all_data';")"
 LIRE_TECH="set local role pg_read_all_data;
 select 'role:' || current_user || '|' || row_security_active('public.post_comments') || '|' || row_security_active('public.post_likes');
 select 'lu:' || (select count(*) from public.post_comments where post_id = 'orig_public') || '|' || (select count(*) from public.post_likes where post_id = 'orig_public') || '|' || (select count(*) from public.post_comments where post_id = 'rep_prive');
@@ -234,16 +234,20 @@ grant execute on function public.post_is_visible(text) to public;
 $LIRE_TECH
 revoke execute on function public.post_is_visible(text) from public;
 grant execute on function public.post_is_visible(text) to pg_read_all_data;
+select 'acl:' || count(*) filter (where a.grantee = 0) || '|' || count(*) filter (where a.grantee = 'pg_read_all_data'::regrole)
+  from pg_proc p cross join lateral aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+  where p.oid = $PIV and a.privilege_type = 'EXECUTE';
 select 'apps:' || has_function_privilege('anon', $PIV, 'EXECUTE') || '|' || has_function_privilege('authenticated', $PIV, 'EXECUTE') || '|' || has_function_privilege('service_role', $PIV, 'EXECUTE');
 $LIRE_TECH
 rollback;")" || { echo "$sim"; echo "❌ la simulation a échoué (erreur SQL inattendue)"; exit 1; }
-verifier "rôle employé = pg_read_all_data, soumis à RLS (deux fois)" "role:pg_read_all_data|t|t role:pg_read_all_data|t|t" "$(printf '%s\n' "$sim" | grep '^role:' | tr '\n' ' ' | sed 's/ $//')"
+verifier "rôle employé = pg_read_all_data, soumis à RLS (deux fois)" "role:pg_read_all_data|true|true role:pg_read_all_data|true|true" "$(printf '%s\n' "$sim" | grep '^role:' | tr '\n' ' ' | sed 's/ $//')"
 verifier "avant (attribution universelle) : commentaire public, « j'aime » public lus ; repartage privé filtré pour Léa" "lu:1|1|0" "$(printf '%s\n' "$sim" | grep '^lu:' | sed -n 1p)"
 verifier "après (droit explicite seul) : mêmes résultats" "lu:1|1|0" "$(printf '%s\n' "$sim" | grep '^lu:' | sed -n 2p)"
+verifier "après : plus de droit PUBLIC, droit de lecture explicite" "acl:0|1" "$(printf '%s\n' "$sim" | grep '^acl:')"
 verifier "après : anon, authenticated, service_role exécutent toujours le prédicat" "apps:true|true|true" "$(printf '%s\n' "$sim" | grep '^apps:')"
 neg="$(SQLT "begin; set local role pg_read_all_data; set local request.jwt.claim.sub = '$LEA';
 select count(*) from public.post_comments where post_id = 'rep_prive'; rollback;")" && rc=0 || rc=$?
-verifier "témoin négatif : sans droit sur le prédicat, la lecture ÉCHOUE (pas un résultat vide)" "1|1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)|$(printf '%s\n' "$neg" | grep -c 'permission denied for function post_is_visible' || true)"
+verifier "témoin négatif : sans droit sur le prédicat, la lecture ÉCHOUE (pas un résultat vide)" "1|1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)|$(printf '%s\n' "$neg" | grep -Ec '42501: .*post_is_visible([^a-z_]|$)' || true)"
 verifier "après annulation : droits de post_is_visible identiques au départ" "$ACL_DEPART" "$(Q "select coalesce(proacl::text, '∅') from pg_proc where oid = $PIV")"
 verifier "après annulation : données fictives du banc inchangées" "0|0" "$(Q "select (select count(*) from public.post_comments where id = 'com_pub') || '|' || (select count(*) from public.post_likes where post_id = 'orig_public');")"
 
