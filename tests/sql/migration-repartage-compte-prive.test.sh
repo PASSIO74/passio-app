@@ -17,6 +17,10 @@
 #      publication ordinaire se lisent comme avant ; un compte qui devient privé
 #      après coup ferme ses repartages, et les rouvre en redevenant public ; une
 #      demande acceptée ouvre le repartage
+#   ②bis LECTURE TECHNIQUE (transaction annulée) : sous pg_read_all_data (soumis
+#      à RLS), commentaire et « j'aime » d'une publication publique se lisent
+#      pareil avant/après le passage de post_is_visible d'un droit universel à un
+#      droit explicite ; sans droit, la lecture échoue ; droits rendus à l'octet
 #   ③ MUTATIONS : une porte remise à sa définition d'avant → le VERDICT seul dit
 #      ECHEC sur sa ligne ; la migration la remplace de nouveau
 #   ④ RETOUR ARRIÈRE (gardé) : rend les définitions de production à l'octet
@@ -208,6 +212,40 @@ Q "insert into public.follows values ('$BEN', '$PAUL', 'accepted');" >/dev/null
 Q "update public.follows set status = 'accepted' where follower_id = '$NINA' and following_id = '$PAUL';" >/dev/null
 verifier "la demande de Nina est acceptée : elle lit le repartage" "1" "$(lit $NINA rep_prive)"
 Q "update public.follows set status = 'pending' where follower_id = '$NINA' and following_id = '$PAUL';" >/dev/null
+
+echo "── ②bis LECTURE TECHNIQUE : pg_read_all_data, droits resserrés (simulation annulée) ──"
+# LIMITE : la fixture (production du 2026-12-11) a DÉJÀ retiré l'attribution universelle
+# (`revoke all on all functions in schema public from public`). L'état « d'avant » est donc
+# reconstitué DANS la transaction annulée, jamais en dehors.
+SQLT() { printf '%s\n' "$1" | psql -h "$BASE" -p "$PORT" -U postgres -d "$DB" -tA -q -v ON_ERROR_STOP=1 2>&1; }
+PIV="'public.post_is_visible(text)'::regprocedure"
+ACL_DEPART="$(Q "select coalesce(proacl::text, '∅') from pg_proc where oid = $PIV")"
+verifier "départ : ni PUBLIC ni pg_read_all_data n'exécutent post_is_visible" "false|false" "$(Q "select exists (select 1 from pg_proc, aclexplode(proacl) a where oid = $PIV and a.grantee = 0 and a.privilege_type = 'EXECUTE') || '|' || has_function_privilege('pg_read_all_data', $PIV, 'EXECUTE');")"
+verifier "pg_read_all_data : ni superutilisateur ni BYPASSRLS" "f|f" "$(Q "select rolsuper || '|' || rolbypassrls from pg_roles where rolname = 'pg_read_all_data';")"
+LIRE_TECH="set local role pg_read_all_data;
+select 'role:' || current_user || '|' || row_security_active('public.post_comments') || '|' || row_security_active('public.post_likes');
+select 'lu:' || (select count(*) from public.post_comments where post_id = 'orig_public') || '|' || (select count(*) from public.post_likes where post_id = 'orig_public') || '|' || (select count(*) from public.post_comments where post_id = 'rep_prive');
+reset role;"
+sim="$(SQLT "begin;
+set local request.jwt.claim.sub = '$LEA';
+insert into public.post_comments values ('com_pub', 'orig_public', '$MARC', 'Belle lecture');
+insert into public.post_likes values ('orig_public', '$MARC');
+grant execute on function public.post_is_visible(text) to public;
+$LIRE_TECH
+revoke execute on function public.post_is_visible(text) from public;
+grant execute on function public.post_is_visible(text) to pg_read_all_data;
+select 'apps:' || has_function_privilege('anon', $PIV, 'EXECUTE') || '|' || has_function_privilege('authenticated', $PIV, 'EXECUTE') || '|' || has_function_privilege('service_role', $PIV, 'EXECUTE');
+$LIRE_TECH
+rollback;")" || { echo "$sim"; echo "❌ la simulation a échoué (erreur SQL inattendue)"; exit 1; }
+verifier "rôle employé = pg_read_all_data, soumis à RLS (deux fois)" "role:pg_read_all_data|t|t role:pg_read_all_data|t|t" "$(printf '%s\n' "$sim" | grep '^role:' | tr '\n' ' ' | sed 's/ $//')"
+verifier "avant (attribution universelle) : commentaire public, « j'aime » public lus ; repartage privé filtré pour Léa" "lu:1|1|0" "$(printf '%s\n' "$sim" | grep '^lu:' | sed -n 1p)"
+verifier "après (droit explicite seul) : mêmes résultats" "lu:1|1|0" "$(printf '%s\n' "$sim" | grep '^lu:' | sed -n 2p)"
+verifier "après : anon, authenticated, service_role exécutent toujours le prédicat" "apps:true|true|true" "$(printf '%s\n' "$sim" | grep '^apps:')"
+neg="$(SQLT "begin; set local role pg_read_all_data; set local request.jwt.claim.sub = '$LEA';
+select count(*) from public.post_comments where post_id = 'rep_prive'; rollback;")" && rc=0 || rc=$?
+verifier "témoin négatif : sans droit sur le prédicat, la lecture ÉCHOUE (pas un résultat vide)" "1|1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)|$(printf '%s\n' "$neg" | grep -c 'permission denied for function post_is_visible' || true)"
+verifier "après annulation : droits de post_is_visible identiques au départ" "$ACL_DEPART" "$(Q "select coalesce(proacl::text, '∅') from pg_proc where oid = $PIV")"
+verifier "après annulation : données fictives du banc inchangées" "0|0" "$(Q "select (select count(*) from public.post_comments where id = 'com_pub') || '|' || (select count(*) from public.post_likes where post_id = 'orig_public');")"
 
 echo "── ③ MUTATIONS : une porte remise à sa définition d'avant ──────────────"
 APPLIQUER_TEXTE "$(DEFINITION_PROD publication_masquee_pour_moi)" >/dev/null
