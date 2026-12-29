@@ -8,12 +8,17 @@
 -- l'usage ont chacun leur droit NOMMÉ (`anon`, `authenticated`, `service_role`) ;
 -- le droit universel n'ajoutait que les autres.
 --
--- Un seul autre rôle en a réellement besoin : `pg_read_all_data`. Il ne contourne
+-- Un seul autre rôle évalue ces prédicats : `pg_read_all_data`. Il ne contourne
 -- pas la RLS, et les policies de lecture de `post_comments`, `post_likes` et
--- `posts` valent pour tous les rôles (TO public) : une lecture technique sous ce
--- rôle évalue donc `post_is_visible` et `post_masque`. Il reçoit ces DEUX droits,
--- explicitement, AVANT le retrait. `comment_target_visible` n'est lue que par des
--- policies réservées à `anon` et `authenticated` : rien à lui donner.
+-- `posts` valent pour tous les rôles (TO public). Il reçoit donc, AVANT le retrait,
+-- un droit explicite sur `post_is_visible` (sans lui, ses lectures de
+-- `post_comments` et `post_likes`, qui passent aujourd'hui, échoueraient en 42501)
+-- et sur `post_masque`. ⚠️ Ce second droit ne rend PAS `posts` lisible sous ce
+-- rôle : mesuré en production le 2026-12-29, cette lecture échoue déjà, avant
+-- comme après, sur un autre prédicat (`abonne_accepte_non_bloque`). Il est donné
+-- pour ne pas y ajouter un second refus, et pour porter les mêmes droits que la
+-- copie de test. `comment_target_visible` n'est lue que par des policies réservées
+-- à `anon` et `authenticated` : rien à lui donner.
 --
 -- ORIGINE : même retrait que la paire « préproduction seule » de Codex (PR #1614,
 -- appliquée à la copie de test le 2026-12-29), avec les mêmes gardes — définition
@@ -135,6 +140,8 @@ with f(fonction, lecture) as (values
            and has_function_privilege('authenticated', p.oid, 'EXECUTE')
            and has_function_privilege('service_role', p.oid, 'EXECUTE') as roles_nommes,
          has_function_privilege('pg_read_all_data', p.oid, 'EXECUTE') as lecteur,
+         exists (select from aclexplode(p.proacl) a where a.grantee = 'pg_read_all_data'::regrole
+                   and a.privilege_type = 'EXECUTE' and not a.is_grantable) as lecteur_nomme,
          (select count(*) from aclexplode(p.proacl) a where a.grantee <> p.proowner and a.privilege_type = 'EXECUTE') as beneficiaires
     from f join pg_proc p on p.oid = f.fonction
 )
@@ -144,11 +151,11 @@ union all
 select 'anon, authenticated et service_role exécutent toujours les trois',
        case when (select count(*) = 3 and bool_and(roles_nommes) from d) then 'OK' else 'ECHEC' end
 union all
-select 'pg_read_all_data exécute post_is_visible et post_masque, par droit explicite',
-       case when (select count(*) = 2 and bool_and(lecteur) from d where lecture) then 'OK' else 'ECHEC' end
+select 'pg_read_all_data exécute post_is_visible et post_masque, par un droit à son nom',
+       case when (select count(*) = 2 and bool_and(lecteur and lecteur_nomme) from d where lecture) then 'OK' else 'ECHEC' end
 union all
 select 'pg_read_all_data n''exécute pas comment_target_visible',
-       case when (select count(*) = 1 and not bool_or(lecteur) from d where not lecture) then 'OK' else 'ECHEC' end
+       case when (select count(*) = 1 and not bool_or(lecteur or lecteur_nomme) from d where not lecture) then 'OK' else 'ECHEC' end
 union all
 select 'aucun autre bénéficiaire (3, 4 et 4 droits)',
        case when (select count(*) = 3 and bool_and(beneficiaires = case when lecture then 4 else 3 end) from d) then 'OK' else 'ECHEC' end;

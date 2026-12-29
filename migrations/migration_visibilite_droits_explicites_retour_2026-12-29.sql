@@ -4,7 +4,11 @@
 --   npm run migration:appliquer -- migrations/migration_visibilite_droits_explicites_retour_2026-12-29.sql --projet <ref>
 -- Rend à PUBLIC l'exécution de `comment_target_visible(text)`, `post_is_visible(text)`
 -- et `post_masque(text)`, puis retire à `pg_read_all_data` ses deux droits explicites
--- (il les retrouve par PUBLIC) : les droits d'avant, à l'identique.
+-- (il les retrouve par PUBLIC) : les bénéficiaires d'avant, ni plus ni moins.
+-- C'EST LE SEUL RETOUR UTILISABLE une fois l'aller passé par la copie de test : le
+-- retour de la PR #1614 exige que la dernière ligne du journal de la copie soit
+-- son propre aller, ce que le passage de celui-ci défait. Pour revenir sur la
+-- copie seule : `--projet fcksxofaelcdmmifnwjo`, avec une revue qui la nomme.
 -- Mêmes gardes que l'aller : définitions relues à l'empreinte, donneur, dépendances,
 -- et jamais un état à moitié fait. REJOUABLE : sur une base déjà revenue, elle ne
 -- change rien. À n'utiliser que si une lecture légitime se révèle refusée (42501
@@ -113,6 +117,8 @@ with f(fonction, lecture) as (values
            and has_function_privilege('authenticated', p.oid, 'EXECUTE')
            and has_function_privilege('service_role', p.oid, 'EXECUTE') as roles_nommes,
          has_function_privilege('pg_read_all_data', p.oid, 'EXECUTE') as lecteur,
+         exists (select from aclexplode(p.proacl) a where a.grantee = 'pg_read_all_data'::regrole
+                   and a.privilege_type = 'EXECUTE') as lecteur_nomme,
          (select count(*) from aclexplode(p.proacl) a where a.grantee <> p.proowner and a.privilege_type = 'EXECUTE') as beneficiaires
     from f join pg_proc p on p.oid = f.fonction
 )
@@ -122,8 +128,8 @@ union all
 select 'anon, authenticated et service_role exécutent toujours les trois',
        case when (select count(*) = 3 and bool_and(roles_nommes) from d) then 'OK' else 'ECHEC' end
 union all
-select 'pg_read_all_data lit toujours les trois, sans droit à son nom',
-       case when (select count(*) = 3 and bool_and(lecteur) from d) then 'OK' else 'ECHEC' end
+select 'pg_read_all_data exécute toujours les trois, par PUBLIC, sans droit à son nom',
+       case when (select count(*) = 3 and bool_and(lecteur and not lecteur_nomme) from d) then 'OK' else 'ECHEC' end
 union all
 select 'les bénéficiaires d''avant, ni plus ni moins (4 droits chacun)',
        case when (select count(*) = 3 and bool_and(beneficiaires = 4) from d) then 'OK' else 'ECHEC' end;

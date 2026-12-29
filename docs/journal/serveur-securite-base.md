@@ -3269,7 +3269,7 @@ Ce n'est pas une revue humaine. J'ai comparé le diff reçu dans la spécificati
 
 **Lot.** `migrations/migration_visibilite_droits_explicites_2026-12-29.sql`, son retour
 `migration_visibilite_droits_explicites_retour_2026-12-29.sql`, le banc
-`tests/sql/migration-visibilite-droits-explicites.test.sh` (45 vérifications) et sa fixture. Action 02 de l'audit de
+`tests/sql/migration-visibilite-droits-explicites.test.sh` (53 vérifications) et ses deux fixtures. Action 02 de l'audit de
 sécurité de décembre. **État à l'écriture de cette fiche : préparée, appliquée nulle part par ce fichier** — la copie de
 test porte déjà les mêmes droits par la paire « préproduction seule » de la PR #1614 ; la production attend l'accord de
 Benjamin et l'attestation.
@@ -3280,9 +3280,18 @@ droit universel ne servait qu'aux AUTRES rôles de la base, présents ou à veni
 
 **Ce qui est fait.** PUBLIC perd l'exécution des trois. `pg_read_all_data` reçoit, AVANT le retrait, un droit explicite
 sur `post_is_visible` et `post_masque` : il ne contourne pas la RLS, et les policies de lecture de `post_comments`,
-`post_likes` et `posts` valent pour tous les rôles — sans ce droit, une lecture technique sous ce rôle ne rend pas
-« rien », elle ÉCHOUE en 42501. `comment_target_visible` n'est lue que par des policies réservées à `anon` et
-`authenticated` : rien à lui donner.
+`post_likes` et `posts` valent pour tous les rôles. Sans le premier droit, ses lectures de `post_comments` et de
+`post_likes`, qui passent aujourd'hui, ne rendraient pas « rien » : elles ÉCHOUERAIENT en 42501. Le second ne rend PAS
+`posts` lisible sous ce rôle : mesuré en production le 29/12, cette lecture échoue déjà, avant comme après, sur
+`abonne_accepte_non_bloque` (trouvé par la contre-revue adverse — la première version de cette fiche disait le
+contraire). Il est donné pour ne pas ajouter un second refus et pour porter les mêmes droits que la copie.
+`comment_target_visible` n'est lue que par des policies réservées à `anon` et `authenticated` : rien à lui donner.
+
+**Ce que ça ferme, sans plus.** `anon` et `authenticated` gardent leur droit : les trois prédicats restent appelables
+par l'API avec la clé publique, comme avant. Ce qui disparaît, c'est l'exécution par les rôles qui n'ont rien à y
+faire (`authenticator`, `dashboard_user`, `pgbouncer`, les rôles d'administration de Supabase) et par tout rôle à venir.
+Après la migration, plus aucune fonction SECURITY DEFINER de `public` n'est exécutable par PUBLIC. Aucun autre rôle
+soumis à la RLS n'a de droit de lecture sur les quatre tables (mesuré le 29/12).
 
 **Pourquoi un second fichier après la PR #1614.** La paire de Codex porte la cible de la copie en dur et exige que le
 journal la nomme seule : elle ne peut pas partir en production, et c'était voulu. Celle-ci garde ses gardes
@@ -3301,10 +3310,26 @@ préconditions ont été mesurées sur la production le 29/12 par le canal ① :
   compte pas des lignes.
 - **`string_agg(x, ',' order by 1)` ne trie rien** (le `1` est une constante dans un agrégat) : trier sur l'expression.
   Le banc comparait deux listes de bénéficiaires dans l'ordre de l'ACL.
-- **Le verdict relit la base** après le bloc, et joué seul sur l'état d'avant il dit ECHEC sur trois lignes : c'est
-  ce qui distingue une mesure d'une récitation.
+- **Le verdict relit la base** après le bloc, et joué seul sur l'état d'avant il dit ECHEC sur quatre lignes : c'est
+  ce qui distingue une mesure d'une récitation. ⚠️ « Par un droit à son nom » se lit dans l'ACL (`aclexplode`),
+  jamais par `has_function_privilege`, qui dit vrai aussi par PUBLIC : la première version de la ligne disait OK sur
+  l'état d'avant, où aucun droit nommé n'existait.
+- **Une policy RESTRICTIVE ne se juge pas seule.** Le premier banc recréait les huit policies dépendantes en
+  permissives et sans leurs voisines : il « lisait » `posts` sous `pg_read_all_data`, que la production refuse. La
+  fixture porte maintenant les 27 policies des quatre tables, générées du catalogue, et les aides ont leurs droits
+  d'exécution de production.
 - **Échéance.** La veille tolère 72 h d'écart de structure entre la copie et la production
   (`scripts/lib/parite-schema.mjs`) : passé le 1er janvier 2027 vers 11 h 17 UTC, les trois écarts de droits sonnent.
-  Appliquer celle-ci en production les referme ; l'autre sortie est le retour de la PR #1614 sur la copie.
-- **Réinjections.** Sans le droit explicite de `pg_read_all_data`, le banc rougit (le verdict de la migration aussi) ;
-  sans la garde d'empreinte, « définition changée → refus » rougit.
+  Appliquer celle-ci en production les referme. ⚠️ La parité ne compare que PUBLIC, `anon`, `authenticated` et
+  `service_role` : l'égalité des droits de `pg_read_all_data` se mesure au canal ①, sur les deux bases.
+- **Le retour de la PR #1614 ne sert plus une fois ce lot passé par la copie** : il exige que la dernière ligne du
+  journal de la copie soit son propre aller, et le trajet de ce lot y écrit la sienne même sans rien changer. Le seul
+  retour est celui de ce lot ; il s'atteste en même temps que l'aller. Sur la copie seule :
+  `--projet fcksxofaelcdmmifnwjo`, avec une revue qui la nomme.
+- **Réinjections (six, chacune seule).** Sans le droit explicite de `pg_read_all_data`, 17 vérifications rougissent —
+  et la migration ne rend alors AUCUN verdict : son bloc lève, la transaction est annulée. Sans la garde d'empreinte
+  de l'aller, du retour, sans la conformité des policies, sans `prosecdef`, ou avec un verdict qui ne mesure plus le
+  droit nommé : la vérification qui les vise rougit.
+- **Deux gardes ne sont isolées par aucune vérification** (dit en tête du banc) : le donneur autre que le
+  propriétaire — PostgreSQL ne laisse pas fabriquer cet état sans droit transmissible, que la même garde refuse — et
+  les attributs de `pg_read_all_data`, rôle réservé.
