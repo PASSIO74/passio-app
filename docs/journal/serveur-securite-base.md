@@ -47,6 +47,7 @@
 - 🚦 UN CHANGEMENT DE BASE PASSE PAR LA COPIE DE TEST, PUIS PAR LA PRODUCTION (2026-12-22, le soir)
 - 🧪 LES FONCTIONS SERVEUR PASSENT PAR LA COPIE DE TEST — ELLE SERVAIT ENCORE LE CODE DU 18/11 (2026-12-23)
 - 🧪 TROIS FONCTIONS SERVEUR ÉPROUVÉES SUR UNE VRAIE BASE : EXPORT, NOTIFICATIONS, ASSISTANT (2026-12-24)
+- 🔐 LES TROIS PRÉDICATS DE VISIBILITÉ NE S'EXÉCUTENT PLUS PAR DROIT UNIVERSEL — UNE MIGRATION QUI VOYAGE, COPIE PUIS PRODUCTION (2026-12-29)
 
 ---
 
@@ -3261,3 +3262,49 @@ Ce n'est pas une revue humaine. J'ai comparé le diff reçu dans la spécificati
   aucune suite ni aucun audit (pas de droit `node`/`npm`) : la CI fait foi. Je n'ai consulté aucun service, aucune
   donnée et aucun secret. Je n'ai pas exécuté les exemples du diff, et il ne contenait aucune instruction adressée à
   l'agent.
+
+---
+
+## 🔐 LES TROIS PRÉDICATS DE VISIBILITÉ NE S'EXÉCUTENT PLUS PAR DROIT UNIVERSEL — UNE MIGRATION QUI VOYAGE, COPIE PUIS PRODUCTION (2026-12-29)
+
+**Lot.** `migrations/migration_visibilite_droits_explicites_2026-12-29.sql`, son retour
+`migration_visibilite_droits_explicites_retour_2026-12-29.sql`, le banc
+`tests/sql/migration-visibilite-droits-explicites.test.sh` (45 vérifications) et sa fixture. Action 02 de l'audit de
+sécurité de décembre. **État à l'écriture de cette fiche : préparée, appliquée nulle part par ce fichier** — la copie de
+test porte déjà les mêmes droits par la paire « préproduction seule » de la PR #1614 ; la production attend l'accord de
+Benjamin et l'attestation.
+
+**Le défaut.** `comment_target_visible(text)`, `post_is_visible(text)` et `post_masque(text)` sont SECURITY DEFINER et
+gardaient le droit d'exécution de PUBLIC, à côté des droits nommés d'`anon`, `authenticated` et `service_role`. Le
+droit universel ne servait qu'aux AUTRES rôles de la base, présents ou à venir.
+
+**Ce qui est fait.** PUBLIC perd l'exécution des trois. `pg_read_all_data` reçoit, AVANT le retrait, un droit explicite
+sur `post_is_visible` et `post_masque` : il ne contourne pas la RLS, et les policies de lecture de `post_comments`,
+`post_likes` et `posts` valent pour tous les rôles — sans ce droit, une lecture technique sous ce rôle ne rend pas
+« rien », elle ÉCHOUE en 42501. `comment_target_visible` n'est lue que par des policies réservées à `anon` et
+`authenticated` : rien à lui donner.
+
+**Pourquoi un second fichier après la PR #1614.** La paire de Codex porte la cible de la copie en dur et exige que le
+journal la nomme seule : elle ne peut pas partir en production, et c'était voulu. Celle-ci garde ses gardes
+(définition relue à l'empreinte SHA-256, donneur = propriétaire, droit non transmissible, seules les huit policies
+connues en dépendance, jamais un état à moitié fait) mais ne nomme aucune cible : elle suit le trajet ordinaire de
+l'outil, la copie d'abord. Sur la copie elle ne change rien et sort verte ; sur la production elle applique. Les
+préconditions ont été mesurées sur la production le 29/12 par le canal ① : les trois définitions, les trois états
+« universel », les dépendances et le rôle de lecture sont ceux que la garde attend.
+
+### Ce qu'on ne rouvre pas sans relire
+
+- **Retirer PUBLIC d'un prédicat appelé par une policy `TO public` casse les lecteurs techniques, pas les membres.**
+  Compter qui évalue la policy, pas qui appelle la fonction : un rôle soumis à RLS qui lit la table évalue le prédicat
+  sous son propre nom. Le banc le prouve avec un rôle membre de `pg_read_all_data` et un rôle quelconque.
+- **Un refus sur un prédicat de policy est une ERREUR, jamais une liste vide** : le banc lit le code (42501), il ne
+  compte pas des lignes.
+- **`string_agg(x, ',' order by 1)` ne trie rien** (le `1` est une constante dans un agrégat) : trier sur l'expression.
+  Le banc comparait deux listes de bénéficiaires dans l'ordre de l'ACL.
+- **Le verdict relit la base** après le bloc, et joué seul sur l'état d'avant il dit ECHEC sur trois lignes : c'est
+  ce qui distingue une mesure d'une récitation.
+- **Échéance.** La veille tolère 72 h d'écart de structure entre la copie et la production
+  (`scripts/lib/parite-schema.mjs`) : passé le 1er janvier 2027 vers 11 h 17 UTC, les trois écarts de droits sonnent.
+  Appliquer celle-ci en production les referme ; l'autre sortie est le retour de la PR #1614 sur la copie.
+- **Réinjections.** Sans le droit explicite de `pg_read_all_data`, le banc rougit (le verdict de la migration aussi) ;
+  sans la garde d'empreinte, « définition changée → refus » rougit.
