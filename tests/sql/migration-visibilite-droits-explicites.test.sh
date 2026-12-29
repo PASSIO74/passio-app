@@ -14,7 +14,7 @@
 #      celle qui ÉCHOUE déjà (`posts` sous pg_read_all_data, sur une autre aide)
 #   ① la migration s'applique (5 OK), se rejoue sans rien changer ; son verdict,
 #      joué SEUL sur l'état d'avant, dit ECHEC sur quatre lignes (il mesure) ; celui
-#      du retour, joué seul sur l'état d'après, sur trois
+#      du retour, joué seul sur l'état d'après puis sur un retour à moitié fait, aussi
 #   ② APRÈS : visiteur et membre lisent et écrivent exactement comme avant ; la
 #      lecture technique (pg_read_all_data, soumise à RLS) aussi, refus compris ;
 #      le rôle quelconque est refusé en 42501, sur l'appel direct et par la policy
@@ -193,7 +193,12 @@ APRES_ACL="$(ACL_BRUTE)"
 S2="$(APPLIQUER "$MIG")"
 verifier "rejouée : 5 OK" "5/0" "$(printf '%s\n' "$S2" | grep -c '|OK$' || true)/$(printf '%s\n' "$S2" | grep -c 'ECHEC' || true)"
 verifier "rejouée : les droits n'ont pas bougé d'un octet" "$APRES_ACL" "$(ACL_BRUTE)"
-verifier "le verdict du RETOUR, joué SEUL sur l'état d'après, dit ECHEC là où il le faut (le droit nommé compris)" "ECHEC OK ECHEC ECHEC" "$(VERDICT_SEUL "$RETOUR")"
+verifier "le verdict du RETOUR, joué SEUL sur l'état d'après, dit ECHEC là où il le faut" "ECHEC OK ECHEC ECHEC" "$(VERDICT_SEUL "$RETOUR")"
+# PUBLIC rendu SANS retirer les droits nommés : pg_read_all_data exécute les trois, mais garde un droit à son nom.
+Q "grant execute on function public.comment_target_visible(text), public.post_is_visible(text), public.post_masque(text) to public" >/dev/null
+verifier "…et sur un retour à moitié fait (PUBLIC rendu, droits nommés restés), il refuse « sans droit à son nom »" "OK OK ECHEC ECHEC" "$(VERDICT_SEUL "$RETOUR")"
+Q "revoke execute on function public.comment_target_visible(text), public.post_is_visible(text), public.post_masque(text) from public" >/dev/null
+verifier "…puis l'état d'après est rendu tel quel" "$APRES_DROITS" "$(DROITS)"
 
 echo "② APRÈS — rien ne change pour ceux qui lisent, tout se ferme pour les autres"
 verifier "visiteur : mêmes lectures" "$A_ANON" "$(LECTURES anon)"
