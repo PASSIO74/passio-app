@@ -300,11 +300,18 @@ npm install --package-lock-only --ignore-scripts --no-audit --no-fund --before=2
 ```
 
 - **Une seule entrée du lockfile change** : `node_modules/tar` 8.0.2 → 8.1.6 (empreinte relue sur le registre).
-  `npm audit --json` : zéro avis avant comme après — l'alerte venait de GitHub, pas de l'audit npm.
-- 8.1.6 est la PLUS ANCIENNE version que Dependabot donne pour saine ; les 8.2.x ont moins de 7 jours.
-- Le texte de l'alerte n'a pas été relu (l'accès de la session ne l'ouvre pas) : la version cible vient du
-  journal de Dependabot, pas de l'avis lui-même. Les deux consommateurs et leurs chemins sont inchangés (voir
-  le correctif du 2026-12-02) ; le test « vrai tar 8 sous edge-bundler » rejoue `create` et `list` sur 8.1.6.
+- `npm audit --json --package-lock-only`, **avant** : `tar` élevé (plage `<=8.1.5`), six avis — élevés
+  GHSA-qxp6-2fh7-hvwj (`<=8.1.4`) et GHSA-q6pp-gp3x-fc7h (`<=8.1.3`), modéré GHSA-5vw7-xqq4-x9hg (`<8.1.4`),
+  faibles GHSA-2h56-6pjq-xv8m (`<=8.1.5`), GHSA-9pfw-68pj-348w, GHSA-hjrx-998g-jwmr — plus neuf entrées
+  propagées. **Après : zéro avis.** ⚠️ La première version de cette note disait « zéro avant comme après » : une
+  mesure ratée, trouvée par la contre-revue. `netlify-compat.yml`, qui exige zéro avis, aurait rougi sur l'ancien
+  lockfile au premier passage.
+- 8.1.6 est la PREMIÈRE version hors des six plages (la plus haute est `<=8.1.5`), ce que Dependabot confirme.
+  À la date du correctif, les 8.2.x ont moins de 7 jours.
+- Le texte de l'alerte GitHub n'a pas été relu (l'accès de la session ne l'ouvre pas) : les avis ci-dessus sont
+  ceux du registre npm. Les deux consommateurs et leurs chemins sont inchangés (voir le correctif du 2026-12-02) ;
+  le test « vrai tar 8 sous edge-bundler » rejoue `create` et `list` sur 8.1.6, et la contre-revue a comparé les
+  archives produites par 8.0.2 et 8.1.6 avec les options de `tarball.js` : identiques à l'octet (Linux).
 
 ### Preuve de bundling Edge natif
 
