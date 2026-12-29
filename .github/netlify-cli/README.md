@@ -288,6 +288,24 @@ npm install --package-lock-only --ignore-scripts --no-audit --no-fund --before=2
   `tests/integration/outils-netlify-compat.test.mjs` : 16 verts, aucun skip (Linux, Node 22).
   Le bundling Edge natif (Deno 2.9.8) n'a pas été rejoué sur le poste : `netlify-compat.yml` le prouve.
 
+### Correctif du 2026-12-29 (alerte Dependabot tar)
+
+Dependabot a signalé `tar` < 8.1.6 dans ce dossier et sa mise à jour de sécurité a **échoué**
+(`security_update_not_possible`) : l'override global figeait 8.0.2, et netlify-cli 27.16.2 n'offre aucun autre
+chemin. Correctif refait à la main, par la même procédure (npm 11.13.0) :
+
+```sh
+# override tar 8.1.6, publiée le 2026-12-09 à 15:46 UTC (plus de 7 jours) :
+npm install --package-lock-only --ignore-scripts --no-audit --no-fund --before=2026-12-10T00:00:00Z
+```
+
+- **Une seule entrée du lockfile change** : `node_modules/tar` 8.0.2 → 8.1.6 (empreinte relue sur le registre).
+  `npm audit --json` : zéro avis avant comme après — l'alerte venait de GitHub, pas de l'audit npm.
+- 8.1.6 est la PLUS ANCIENNE version que Dependabot donne pour saine ; les 8.2.x ont moins de 7 jours.
+- Le texte de l'alerte n'a pas été relu (l'accès de la session ne l'ouvre pas) : la version cible vient du
+  journal de Dependabot, pas de l'avis lui-même. Les deux consommateurs et leurs chemins sont inchangés (voir
+  le correctif du 2026-12-02) ; le test « vrai tar 8 sous edge-bundler » rejoue `create` et `list` sur 8.1.6.
+
 ### Preuve de bundling Edge natif
 
 Le complément `tests/integration/outils-netlify-edge.test.mjs` appelle le **vrai bundle() de

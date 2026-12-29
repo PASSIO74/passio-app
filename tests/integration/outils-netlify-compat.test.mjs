@@ -59,7 +59,8 @@ test('résolutions corrigées exactes, sans abaisser les copies déjà saines', 
   assert.equal(version(req, 'cross-spawn'), '7.1.2');
   assert.equal(version(depuis('execa'), 'cross-spawn'), '7.1.2');
   assert.equal(version(depuis('glob'), 'minimatch'), '11.0.10');
-  assert.equal(version(depuis('@netlify/edge-bundler'), 'tar'), '8.0.2');
+  // 2026-12-29 : tar 8.1.6 — alerte Dependabot sur tar < 8.1.6 (mise à jour automatique impossible : l'override la figeait).
+  assert.equal(version(depuis('@netlify/edge-bundler'), 'tar'), '8.1.6');
   assert.equal(version(depuis('netlify-cli'), 'ws'), '8.23.0');
   assert.equal(version(depuis('netlify-cli'), 'http-proxy-middleware'), '3.0.11');
   assert.equal(version(req, 'netlify-cli'), '27.16.2');
@@ -233,7 +234,7 @@ test('vrai zip-it-and-ship-it : fichiers tracés et archive avec config/exclusio
 test('vrai tar 8 sous edge-bundler : create avec les options de tarball.js, archive relue', async () => {
   await charger('@netlify/edge-bundler/dist/node/formats/tarball.js');
   const r = depuis('@netlify/edge-bundler');
-  assert.equal(version(r, 'tar'), '8.0.2');
+  assert.equal(version(r, 'tar'), '8.1.6');
   const cjs = r('tar');
   const esm = await import(pathToFileURL(r.resolve('tar').replace(/commonjs([\\/])/, 'esm$1')).href);
   for (const [mode, tar] of [['esm', esm], ['cjs', cjs]]) {
