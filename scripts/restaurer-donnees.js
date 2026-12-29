@@ -139,6 +139,9 @@ async function contexte() {
   const archive = arg("--archive"), ref = arg("--projet");
   if (!ref || !/^[a-z]{20}$/.test(ref)) echec("usage : --archive <dossier> --projet <ref de 20 lettres>");
   if (ref === PROD_REF) echec("le projet cible est la PRODUCTION. On ne restaure jamais par-dessus la source.");
+  // Refuser une reprise interrompue avant le premier appel distant, y compris --verifier.
+  // Une purge dédiée garde ses propres vérifications et n'efface jamais le témoin.
+  if (!drapeau("--purger")) exigerRemise({ ref });
   const jeton = lireJeton();
   if (!jeton) echec("aucun jeton : `supabase login` sur ce poste, ou SUPABASE_ACCESS_TOKEN.");
   if (!/^sbp_/.test(jeton)) echec("le jeton ne ressemble pas à un jeton personnel (`sbp_…`).");
@@ -695,11 +698,43 @@ function limiteDuSeau(lignes, id) {
   return Number(valeur);
 }
 
+// Un arrêt brutal ne passe pas par finally. Le témoin est propre au projet
+// et au profil local, hors de l'archive, sans clé ni information de membre.
+// Le répertoire utilisé par les tests n'est jamais fourni par le manifeste.
+function cheminTemoin(ctx) {
+  const cible = crypto.createHash("sha256").update(ctx.ref).digest("hex");
+  return path.join(ctx.dossierTemoin ?? os.homedir(), ".passio-plafond-" + cible + ".attente");
+}
+function exigerRemise(ctx) {
+  const fichier = cheminTemoin(ctx);
+  // lstat signale aussi les liens cassés. Seule l'absence est acceptable.
+  if (fs.lstatSync(fichier, { throwIfNoEntry: false })) {
+    throw new Error("Plafond de stockage à contrôler avant reprise. Voir docs/RECUPERATION.md et le témoin " + fichier);
+  }
+}
+function marquerSuspension(ctx) {
+  const fichier = cheminTemoin(ctx);
+  const fd = fs.openSync(fichier, "wx", 0o600);
+  let initial;
+  try {
+    fs.fsyncSync(fd);
+    initial = fs.fstatSync(fd, { bigint: true });
+  } finally { fs.closeSync(fd); }
+  return () => {
+    const actuel = fs.lstatSync(fichier, { bigint: true });
+    if (!actuel.isFile() || actuel.dev !== initial.dev || actuel.ino !== initial.ino || actuel.size !== 0n) {
+      throw new Error("Témoin de suspension modifié");
+    }
+    fs.unlinkSync(fichier);
+  };
+}
+
 async function envoyerAvecLimite(ctx, id, taille, limite, envoyer) {
   if (limite === null || taille <= limite) return envoyer();
   const cible = " where id = " + litteral(id);
   // Même si la réponse se perd après validation en base, le finally doit
   // tenter la remise. Ne jamais écraser une autre valeur non nulle.
+  const retirerTemoin = marquerSuspension(ctx);
   let remiseNecessaire = true;
   try {
     const touches = await sql(ctx, "update storage.buckets set file_size_limit = null" + cible
@@ -723,10 +758,12 @@ async function envoyerAvecLimite(ctx, id, taille, limite, envoyer) {
       bilan(ctx).limitesNonRestaurees.push(id);
       throw new Error("reprise_limite_seau_non_retablie");
     }
+    retirerTemoin();
   }
 }
 
 async function medias(ctx) {
+  exigerRemise(ctx);
   const proteges = planMediasProteges(ctx);
   const base = path.join(ctx.archive, "_storage");
   if (sansMedias() || !fs.existsSync(base)) { console.log("④ médias : ignorés."); return true; }
@@ -777,6 +814,7 @@ async function medias(ctx) {
   }
   let envoyes = 0, refus = [];
   const limites = await lireLimites(ctx);
+  exigerRemise(ctx);
   // ⚠️ ASTRA-59 : LE FILET DE LA PHASE. L'index (ASTRA-55) dit ce que l'archive
   // DOIT contenir ; un fichier du disque qui n'y est pas, ou qui n'a pas la
   // taille et l'empreinte annoncées, N'EST PAS DÉPOSÉ — avec `x-upsert`, il
@@ -1135,6 +1173,11 @@ async function verdict(ctx) {
   // ni les éléments non vérifiés, ni les limites Storage non restaurées. Un
   // JSON `prouvee: true` pouvait donc être écrit par un processus qui sortait
   // en code 1 — personne ne doit plus recevoir ça.
+  // Inclure le témoin d'une autre exécution, même avec un bilan neuf.
+  try { exigerRemise(ctx); } catch {
+    const manquantes = bilan(ctx).limitesNonRestaurees;
+    if (!manquantes.length) manquantes.push("remise locale à contrôler");
+  }
   const g = RV.verdictGlobalReprise({
     ecarts, nonVerifies,
     refus: (ctx.bilan && ctx.bilan.refus) || [],
@@ -1204,7 +1247,7 @@ async function purger(ctx) {
 // (tests/unit/restaurer-phases.test.mjs) qui les exercent avec un faux `fetch`
 // — seules les interfaces EXTERNES (GoTrue, Storage, API de gestion) sont doublées.
 module.exports = { lots, litteral, ordreInsert, ordreLigneALigne, clauseConflit, canoniser, comparerLignes, comparerMedias, PROD_REF, LOT_OCTETS,
-  _phases: { comptes, tables, medias, verdict, rapprocherMediasProteges, integriteArchive, validerArchive, bilan, lireIndex, lireInventaire, lireNdjson, lignesCible, chargerTable, clesPrimaires, schema, purger } };
+  _phases: { cheminTemoin, comptes, tables, medias, verdict, rapprocherMediasProteges, integriteArchive, validerArchive, bilan, lireIndex, lireInventaire, lireNdjson, lignesCible, chargerTable, clesPrimaires, schema, purger } };
 if (require.main === module) (async () => {
   // La vérification relit archive et cible AU CHIFFRE PRÈS (scripts/lib/json-exact.js),
   // ce qui exige JSON.rawJSON. Sans lui, refuser AVANT toute lecture, en le disant :

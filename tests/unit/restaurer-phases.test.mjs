@@ -157,7 +157,7 @@ function monde(opts = {}) {
   return etat;
 }
 
-function contexte(a) { return { jeton: "sbp_x", ref: REF, url: URL_CIBLE, cle: "service", archive: a.dossier, man: a.man, nom: "jetable" }; }
+function contexte(a) { return { dossierTemoin: a.dossier, jeton: "sbp_x", ref: REF, url: URL_CIBLE, cle: "service", archive: a.dossier, man: a.man, nom: "jetable" }; }
 
 test("cycle synthétique : sauvegarde, reprise, lecture privée et détection d'une altération à taille égale", async (t) => {
   const { createPrivateMediaHandler } = await import("../../supabase/functions/_shared/medias-proteges.js");
@@ -628,6 +628,91 @@ test("ASTRA-46 ③ le chemin nominal reste prouvé : upload, propriétaires rend
   });
 });
 
+test("Action 05 · interruption réelle de la phase puis nouveau processus de vérification", async t => {
+  const a = archive();
+  t.after(() => fs.rmSync(a.dossier, { recursive: true, force: true }));
+  const ctx = contexte(a), chemin = R._phases.cheminTemoin(ctx);
+  // Processus isolé sans secret. La seule mutation possible est celle du faux.
+  const source = `
+    const R = require(process.argv[1]);
+    const d = process.argv[2];
+    const ctx = { ref: process.argv[3], archive: d, dossierTemoin: d,
+      man: JSON.parse(require("fs").readFileSync(require("path").join(d,"manifeste.json"))),
+      jeton: "fictif", cle: "fictif", url: "https://simulation.invalid" };
+    global.fetch = async (url, options) => {
+      if (String(url).endsWith("/storage/v1/bucket")) return Response.json([{id:"content",name:"content",public:false}]);
+      if (String(url).endsWith("/database/query")) {
+        const { query } = JSON.parse(options.body);
+        if (query.startsWith("select id, file_size_limit")) return Response.json([{id:"content",file_size_limit:2}]);
+        if (query === process.argv[4]) {
+          require("fs").writeFileSync(require("path").join(d,"limite-fictive.json"), "null", { flag:"wx" });
+          return Response.json([{id:"content"}]);
+        }
+      }
+      // Interruption durant le dépôt, après confirmation de la suspension par le faux.
+      if (String(url).endsWith("/storage/v1/object/content/photos/u/a.jpg") && options.method === "POST") process.exit(73);
+      throw new Error("appel inattendu");
+    };
+    if (!R._phases.integriteArchive(ctx).ok) process.exit(71);
+    R._phases.medias(ctx).then(() => process.exit(72)).catch(() => process.exit(74));
+  `;
+  const env = {};
+  for (const k of ["SystemRoot", "WINDIR"]) if (process.env[k]) env[k] = process.env[k];
+  const r = spawnSync(process.execPath, ["-e", source, require.resolve("../../scripts/restaurer-donnees.js"), a.dossier, REF, SUSPENSION_CONTENT],
+    { timeout: 10000, env, encoding: "utf8", windowsHide: true });
+  assert.ifError(r.error);
+  assert.equal(r.status, 73, r.stderr);
+  assert.equal(fs.statSync(chemin).size, 0);
+  // Le lanceur doit refuser le même projet avant la lecture des accès,
+  // même en vérification seule. Aucune configuration du vrai profil accessible.
+  for (const mode of [[], ["--verifier"]]) {
+    const relance = spawnSync(process.execPath, [require.resolve("../../scripts/restaurer-donnees.js"),
+      "--projet", REF, "--archive", a.dossier, ...mode], {
+      env: { ...env, HOME: a.dossier, USERPROFILE: a.dossier, SUPABASE_ACCESS_TOKEN: "invalide" },
+      timeout: 10000, encoding: "utf8", windowsHide: true,
+    });
+    assert.ifError(relance.error);
+    assert.equal(relance.status, 1, relance.stderr);
+    assert.match(relance.stderr, /Plafond de stockage à contrôler/);
+  }
+  // Même avec un contenu entièrement conforme, le témoin seul suffit au refus.
+  const suite = contexte(a), id = "11111111-1111-4111-8111-111111111111";
+  const m = monde({ objets: { "content/photos/u/a.jpg": { taille: 3, etag: md5("AAA"), owner: id, owner_id: id } } });
+  m.buckets.get("content").file_size_limit = JSON.parse(fs.readFileSync(path.join(a.dossier, "limite-fictive.json"), "utf8"));
+  assert.equal(m.buckets.get("content").file_size_limit, null);
+  await avec(m, async () => {
+    await assert.rejects(medias(suite), /Plafond de stockage à contrôler/);
+    assert.deepEqual(m.journal, []);
+    const { ok, preuve } = await sansComptes(() => verdictAvecPreuve(suite));
+    assert.equal(ok, false);
+    assert.equal(preuve.prouvee, false);
+    assert.equal(preuve.limites_stockage, "non_retablies_ou_inconnues");
+    assert.equal(preuve.ecarts, 0);
+    assert.equal(preuve.bloquants.length, 1, JSON.stringify(preuve.bloquants));
+    assert.ok(preuve.bloquants[0].includes("remise locale à contrôler"));
+  });
+  assert.ok(fs.existsSync(chemin));
+  assert.notEqual(chemin, R._phases.cheminTemoin({ ...suite, ref: "z".repeat(20) }));
+  assert.equal(chemin, R._phases.cheminTemoin({ ...suite, archive: "autre" }));
+});
+
+test("Action 05 · une remise confirmée enlève le témoin et autorise la relance", async t => {
+  const a = archive();
+  t.after(() => fs.rmSync(a.dossier, { recursive: true, force: true }));
+  const ctx = contexte(a), m = monde(), chemin = R._phases.cheminTemoin(ctx);
+  m.buckets.get("content").file_size_limit = 2;
+  await avec(m, async () => {
+    integriteArchive(ctx);
+    assert.equal(await medias(ctx), true);
+    assert.equal(m.buckets.get("content").file_size_limit, 2);
+    assert.equal(fs.existsSync(chemin), false);
+    const suite = contexte(a);
+    integriteArchive(suite);
+    assert.equal(await medias(suite), true);
+    assert.equal(fs.existsSync(chemin), false);
+  });
+});
+
 // ── Action 05 (audit de sécurité) : la remise des plafonds de stockage ──────
 // Contrat : suspension d'UN seau à la fois, seulement pour un fichier vérifié
 // au-dessus de son plafond, par un UPDATE conditionnel ; remise conditionnelle ;
@@ -667,6 +752,7 @@ test("Action 05 ② une remise qui répond 200 sans modifier de ligne est décel
     assert.equal(await medias(ctx), false, "une limite non remise ne laisse pas la phase réussir");
     assert.equal(m.buckets.get("content").file_size_limit, null, "le faux n'a rien remis : la relecture doit le voir");
     assert.deepEqual(ctx.bilan?.limitesNonRestaurees, ["content"]);
+    assert.ok(fs.existsSync(R._phases.cheminTemoin(ctx)), "le témoin persiste après deux remises sans effet");
     assert.equal(ctx.bilan.phases["propriétaires Storage"].ok, false);
     assert.equal(m.sql.filter(q => q === REMISE_CONTENT).length, 2);
     const iRemise = m.sql.lastIndexOf(REMISE_CONTENT);
