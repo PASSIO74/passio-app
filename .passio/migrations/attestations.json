@@ -3505,5 +3505,68 @@
       "fournisseur": "github",
       "auto_revue_mainteneur_unique": true
     }
+  },
+  {
+    "fichier": "migrations/migration_visibilite_droits_explicites_2026-12-29.sql",
+    "empreinte": "2dadbb297efd616ec1906ab94ad4493d9ec59f10c85610abbb7d7fffd2bb88e4",
+    "cibles": [
+      "njkiyoklssvefstljemx"
+    ],
+    "pr": "#1623",
+    "commit": "fd37c805322ca73a4fc5faac8f704b21940ef1be",
+    "revue_id": 6550946329,
+    "relecteur": "PASSIO74",
+    "revue_le": "2026-12-29",
+    "consigne_le": "2026-12-29",
+    "source": "https://github.com/PASSIO74/passio-app/pull/1623#pullrequestreview-6550946329",
+    "revue": {
+      "etat": "COMMENTED",
+      "soumise_le": "2026-12-29T20:25:32Z",
+      "auteur_pr": "PASSIO74",
+      "fournisseur": "github",
+      "auto_revue_mainteneur_unique": true
+    }
+  },
+  {
+    "fichier": "migrations/migration_visibilite_droits_explicites_retour_2026-12-29.sql",
+    "empreinte": "8ae3df5889c0c70b871ac955b8ca07820c85ca64f9abb328cc444492a5f467eb",
+    "cibles": [
+      "njkiyoklssvefstljemx"
+    ],
+    "pr": "#1623",
+    "commit": "fd37c805322ca73a4fc5faac8f704b21940ef1be",
+    "revue_id": 6550946329,
+    "relecteur": "PASSIO74",
+    "revue_le": "2026-12-29",
+    "consigne_le": "2026-12-29",
+    "source": "https://github.com/PASSIO74/passio-app/pull/1623#pullrequestreview-6550946329",
+    "revue": {
+      "etat": "COMMENTED",
+      "soumise_le": "2026-12-29T20:25:32Z",
+      "auteur_pr": "PASSIO74",
+      "fournisseur": "github",
+      "auto_revue_mainteneur_unique": true
+    }
+  },
+  {
+    "fichier": "migrations/migration_visibilite_droits_explicites_retour_2026-12-29.sql",
+    "empreinte": "8ae3df5889c0c70b871ac955b8ca07820c85ca64f9abb328cc444492a5f467eb",
+    "cibles": [
+      "fcksxofaelcdmmifnwjo"
+    ],
+    "pr": "#1623",
+    "commit": "fd37c805322ca73a4fc5faac8f704b21940ef1be",
+    "revue_id": 6550946329,
+    "relecteur": "PASSIO74",
+    "revue_le": "2026-12-29",
+    "consigne_le": "2026-12-29",
+    "source": "https://github.com/PASSIO74/passio-app/pull/1623#pullrequestreview-6550946329",
+    "revue": {
+      "etat": "COMMENTED",
+      "soumise_le": "2026-12-29T20:25:32Z",
+      "auteur_pr": "PASSIO74",
+      "fournisseur": "github",
+      "auto_revue_mainteneur_unique": true
+    }
   }
 ]
