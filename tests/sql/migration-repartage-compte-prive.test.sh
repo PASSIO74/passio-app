@@ -24,7 +24,7 @@
 #   ②ter LECTURE TECHNIQUE de post_masque(text) (transaction annulée) : même
 #      verdict (ordinaire = faux, masquée = vrai) sous pg_read_all_data avant/après
 #      le passage d'un droit PUBLIC à un droit explicite ; rôle sans droit → 42501 ;
-#      aucun droit ajouté ailleurs ; droits et données rendus à l'octet
+#      aucun droit ajouté ailleurs ; droits rétablis et données fictives retirées
 #   ③ MUTATIONS : une porte remise à sa définition d'avant → le VERDICT seul dit
 #      ECHEC sur sa ligne ; la migration la remplace de nouveau
 #   ④ RETOUR ARRIÈRE (gardé) : rend les définitions de production à l'octet
@@ -283,10 +283,10 @@ ETAT_PM="select count(*) filter (where a.grantee = 0) || '|' || count(*) filter 
 CONSERVES_DEPART="$(Q "$CONSERVES_PM")"
 AUTRES_DEPART="$(Q "$AUTRES_PRAD")"
 verifier "contrat : une seule post_masque, (p_id text) → boolean" "1|p_id text|boolean" "$(Q "select count(*) || '|' || min(pg_get_function_identity_arguments(oid)) || '|' || min(prorettype::regtype::text) from pg_proc where proname = 'post_masque' and pronamespace = 'public'::regnamespace;")"
-verifier "contrat : SECURITY DEFINER, STABLE, search_path vide" 'true|s|search_path=""' "$(Q "select prosecdef || '|' || provolatile || '|' || array_to_string(proconfig, ',') from pg_proc where oid = $PM;")"
+verifier "contrat : SECURITY DEFINER, STABLE, search_path vide" 'true|s|search_path=""' "$(Q "select prosecdef || '|' || provolatile::text || '|' || array_to_string(proconfig, ',') from pg_proc where oid = $PM;")"
 verifier "contrat : seule la policy restrictive de posts l'appelle" "1|RESTRICTIVE" "$(Q "select count(*) || '|' || min(permissive) from pg_policies where schemaname = 'public' and tablename = 'posts' and qual like '%post_masque(%';")"
 verifier "départ : ni PUBLIC ni pg_read_all_data n'exécutent post_masque ; anon, authenticated, service_role oui" "false|false|true|true|true" "$(Q "select exists (select 1 from pg_proc, aclexplode(proacl) a where oid = $PM and a.grantee = 0 and a.privilege_type = 'EXECUTE') || '|' || has_function_privilege('pg_read_all_data', $PM, 'EXECUTE') || '|' || has_function_privilege('anon', $PM, 'EXECUTE') || '|' || has_function_privilege('authenticated', $PM, 'EXECUTE') || '|' || has_function_privilege('service_role', $PM, 'EXECUTE');")"
-verifier "départ : pg_read_all_data n'exécute pas l'autre prédicat de posts (abonne_accepte_non_bloque)" "false" "$(Q "select has_function_privilege('pg_read_all_data', 'public.abonne_accepte_non_bloque(text)'::regprocedure, 'EXECUTE');")"
+verifier "départ : pg_read_all_data n'exécute pas l'autre prédicat de posts (abonne_accepte_non_bloque)" "false" "$(Q "select has_function_privilege('pg_read_all_data', 'public.abonne_accepte_non_bloque(text)'::regprocedure, 'EXECUTE')::text;")"
 LIRE_PM="set local role pg_read_all_data;
 select 'role:' || current_user;
 select 'pm:' || public.post_masque('pm_ordinaire') || '|' || public.post_masque('pm_masquee');
@@ -320,7 +320,7 @@ verifier "après : pas d'extension à un tiers, ni aux rôles applicatifs par ap
 verifier "après : aucun droit ajouté à pg_read_all_data sur les autres fonctions" "autres:$AUTRES_DEPART" "$(printf '%s\n' "$simpm" | grep '^autres:')"
 verifier "objection : pg_read_all_data ne lit pas contenus_masques en direct (RLS), avant et après" "direct:true|0 direct:true|0" "$(printf '%s\n' "$simpm" | grep '^direct:' | tr '\n' ' ' | sed 's/ $//')"
 negpm1="$(SQLT "begin; set local role pg_read_all_data; select public.post_masque('pm_masquee'); rollback;")" && rc=0 || rc=$?
-verifier "témoin négatif (départ, sans l'exception) : 42501 sur post_masque, aucune autre erreur" "3|1|1" "$rc|$(printf '%s\n' "$negpm1" | grep -c 'ERROR:' || true)|$(printf '%s\n' "$negpm1" | grep -Ec '42501: .*[^[:alnum:]_$]post_masque([^[:alnum:]_$]|$)' || true)"
+verifier "témoin négatif (départ, sans l'exception) : 42501 sur post_masque, aucune autre erreur" "3|1|1" "$rc|$(printf '%s\n' "$negpm1" | grep -Ec ':[[:space:]]+[0-9A-Z]{5}:[[:space:]]' || true)|$(printf '%s\n' "$negpm1" | grep -Ec '42501: .*[^[:alnum:]_$]post_masque([^[:alnum:]_$]|$)' || true)"
 negpm2="$(SQLT "begin;
 grant execute on function public.post_masque(text) to public;
 revoke execute on function public.post_masque(text) from public;
@@ -328,7 +328,7 @@ grant execute on function public.post_masque(text) to pg_read_all_data;
 create role $TIERS nologin;
 set local role $TIERS;
 select public.post_masque('pm_masquee'); rollback;")" && rc=0 || rc=$?
-verifier "témoin négatif (après, rôle tiers) : 42501 sur post_masque, aucune autre erreur" "3|1|1" "$rc|$(printf '%s\n' "$negpm2" | grep -c 'ERROR:' || true)|$(printf '%s\n' "$negpm2" | grep -Ec '42501: .*[^[:alnum:]_$]post_masque([^[:alnum:]_$]|$)' || true)"
+verifier "témoin négatif (après, rôle tiers) : 42501 sur post_masque, aucune autre erreur" "3|1|1" "$rc|$(printf '%s\n' "$negpm2" | grep -Ec ':[[:space:]]+[0-9A-Z]{5}:[[:space:]]' || true)|$(printf '%s\n' "$negpm2" | grep -Ec '42501: .*[^[:alnum:]_$]post_masque([^[:alnum:]_$]|$)' || true)"
 verifier "après annulation : droits de post_masque identiques au départ" "$ACL_PM_DEPART" "$(Q "select coalesce(proacl::text, '∅') from pg_proc where oid = $PM")"
 verifier "après annulation : droits de post_is_visible toujours identiques" "$ACL_DEPART" "$(Q "select coalesce(proacl::text, '∅') from pg_proc where oid = $PIV")"
 verifier "après annulation : autres fonctions de pg_read_all_data inchangées" "$AUTRES_DEPART" "$(Q "$AUTRES_PRAD")"
