@@ -13,7 +13,8 @@
 #      quelconque les appelle ; les lectures de référence sont relevées, y compris
 #      celle qui ÉCHOUE déjà (`posts` sous pg_read_all_data, sur une autre aide)
 #   ① la migration s'applique (5 OK), se rejoue sans rien changer ; son verdict,
-#      joué SEUL sur l'état d'avant, dit ECHEC sur quatre lignes (il mesure)
+#      joué SEUL sur l'état d'avant, dit ECHEC sur quatre lignes (il mesure) ; celui
+#      du retour, joué seul sur l'état d'après, sur trois
 #   ② APRÈS : visiteur et membre lisent et écrivent exactement comme avant ; la
 #      lecture technique (pg_read_all_data, soumise à RLS) aussi, refus compris ;
 #      le rôle quelconque est refusé en 42501, sur l'appel direct et par la policy
@@ -83,7 +84,7 @@ DROITS() { Q "select string_agg(p.proname || '=' || coalesce((select string_agg(
                from pg_proc p where p.oid in ('public.comment_target_visible(text)'::regprocedure, 'public.post_is_visible(text)'::regprocedure, 'public.post_masque(text)'::regprocedure)"; }
 ACL_BRUTE() { Q "select string_agg(proname || ':' || proacl::text, ' ' order by proname) from pg_proc where proname in ('comment_target_visible','post_is_visible','post_masque') and pronamespace = 'public'::regnamespace"; }
 # Le VERDICT seul (sans le bloc qui change les droits), pour prouver qu'il mesure.
-VERDICT_SEUL() { { echo "begin; set local search_path = pg_catalog, pg_temp;"; sed -n '/^with f(fonction, lecture) as (values$/,/^commit;$/p' "$MIG" | sed '$d'; echo "rollback;"; } \
+VERDICT_SEUL() { { echo "begin; set local search_path = pg_catalog, pg_temp;"; sed -n '/^with f(fonction, lecture) as (values$/,/^commit;$/p' "${1:-$MIG}" | sed '$d'; echo "rollback;"; } \
   | psql -h "$BASE" -p "$PORT" -U postgres -d "$DB" -tA -q 2>&1 | awk -F'|' 'NF==2{print $2}' | tr '\n' ' ' | sed 's/ $//'; }
 
 PAUL=11111111-1111-4111-8111-111111111111    # compte PRIVÉ
@@ -192,6 +193,7 @@ APRES_ACL="$(ACL_BRUTE)"
 S2="$(APPLIQUER "$MIG")"
 verifier "rejouée : 5 OK" "5/0" "$(printf '%s\n' "$S2" | grep -c '|OK$' || true)/$(printf '%s\n' "$S2" | grep -c 'ECHEC' || true)"
 verifier "rejouée : les droits n'ont pas bougé d'un octet" "$APRES_ACL" "$(ACL_BRUTE)"
+verifier "le verdict du RETOUR, joué SEUL sur l'état d'après, dit ECHEC là où il le faut (le droit nommé compris)" "ECHEC OK ECHEC ECHEC" "$(VERDICT_SEUL "$RETOUR")"
 
 echo "② APRÈS — rien ne change pour ceux qui lisent, tout se ferme pour les autres"
 verifier "visiteur : mêmes lectures" "$A_ANON" "$(LECTURES anon)"

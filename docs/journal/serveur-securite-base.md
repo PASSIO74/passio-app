@@ -3269,7 +3269,7 @@ Ce n'est pas une revue humaine. J'ai comparé le diff reçu dans la spécificati
 
 **Lot.** `migrations/migration_visibilite_droits_explicites_2026-12-29.sql`, son retour
 `migration_visibilite_droits_explicites_retour_2026-12-29.sql`, le banc
-`tests/sql/migration-visibilite-droits-explicites.test.sh` (53 vérifications) et ses deux fixtures. Action 02 de l'audit de
+`tests/sql/migration-visibilite-droits-explicites.test.sh` (54 vérifications) et ses deux fixtures. Action 02 de l'audit de
 sécurité de décembre. **État à l'écriture de cette fiche : préparée, appliquée nulle part par ce fichier** — la copie de
 test porte déjà les mêmes droits par la paire « préproduction seule » de la PR #1614 ; la production attend l'accord de
 Benjamin et l'attestation.
