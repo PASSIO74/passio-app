@@ -247,7 +247,7 @@ verifier "après : plus de droit PUBLIC, droit de lecture explicite" "acl:0|1" "
 verifier "après : anon, authenticated, service_role exécutent toujours le prédicat" "apps:true|true|true" "$(printf '%s\n' "$sim" | grep '^apps:')"
 neg="$(SQLT "begin; set local role pg_read_all_data; set local request.jwt.claim.sub = '$LEA';
 select count(*) from public.post_comments where post_id = 'rep_prive'; rollback;")" && rc=0 || rc=$?
-verifier "témoin négatif : sans droit sur le prédicat, la lecture ÉCHOUE (pas un résultat vide)" "1|1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)|$(printf '%s\n' "$neg" | grep -Ec '42501: .*post_is_visible([^a-z_]|$)' || true)"
+verifier "témoin négatif : sans droit sur le prédicat, la lecture ÉCHOUE (pas un résultat vide)" "3|1" "$rc|$(printf '%s\n' "$neg" | grep -Ec '42501: .*[^[:alnum:]_$]post_is_visible([^[:alnum:]_$]|$)' || true)"
 verifier "après annulation : droits de post_is_visible identiques au départ" "$ACL_DEPART" "$(Q "select coalesce(proacl::text, '∅') from pg_proc where oid = $PIV")"
 verifier "après annulation : données fictives du banc inchangées" "0|0" "$(Q "select (select count(*) from public.post_comments where id = 'com_pub') || '|' || (select count(*) from public.post_likes where post_id = 'orig_public');")"
 
