@@ -208,6 +208,7 @@ function _storyLigneVersStory(r, profs) {
     overlays: r.overlays || null, audience: r.audience === "proches" ? "proches" : "tous", fromSupabase: true };
 }
 async function chargerStoriesUne(uid, forcer) {
+  var lecture = passioMediaProteges.capture();
   uid = String(uid || "");
   if (!storyUneActif() || !RE_UID_STORY_LOT.test(uid) || !window._supaReal || typeof supa === "undefined" || !supa) return [];
   var c = _storiesUneCache[uid];
@@ -235,6 +236,7 @@ async function chargerStoriesUne(uid, forcer) {
       var st = parGroupe[g].slice().sort(function (a, b) { return (a.createdAt || 0) - (b.createdAt || 0); });
       return { titre: g, stories: st };
     });
+    if (!passioMediaProteges.courant(lecture)) return [];
     _storiesUneCache[uid] = { t: Date.now(), groupes: groupes };
     return groupes;
   } catch (e) { return []; }
@@ -248,7 +250,9 @@ async function chargerStoriesUne(uid, forcer) {
 async function peindreStoriesUne(hote, uid) {
   if (!hote) return;
   if (!storyUneActif()) { hote.hidden = true; hote.innerHTML = ""; return; }
+  var vue = passioMediaProteges.capture();
   var groupes = await chargerStoriesUne(uid);
+  if (!passioMediaProteges.courant(vue)) return;
   if (!hote.isConnected) return;
   hote.innerHTML = "";
   if (!groupes.length) { hote.hidden = true; return; }
@@ -274,7 +278,9 @@ async function peindreStoriesUne(hote, uid) {
 // compte (modale, au-dessus du lecteur), on ferme la modale et on y revient à
 // la fermeture du lecteur.
 async function ouvrirStoriesUne(uid, titre) {
+  var vue = passioMediaProteges.capture();
   var groupes = await chargerStoriesUne(uid);
+  if (!passioMediaProteges.courant(vue)) return;
   var g = groupes.find(function (x) { return x.titre === titre; });
   if (!g || !g.stories.length) { toast("Cette story n'est plus disponible"); return; }
   var s0 = g.stories[0];
@@ -300,7 +306,9 @@ async function choisirGroupeUne(storyId) {
     || ((storyGroups[storyGroupIdx] || {}).stories || []).find(function (x) { return x && x.id === storyId; });
   if (!s || !s.fromSupabase || (s.authorId !== MY_UID)) { toast("Seule une story publiée peut aller à la une"); return; }
   window._storyEnPause = true;
+  var vue = passioMediaProteges.capture();
   var groupes = await chargerStoriesUne(MY_UID, true);
+  if (!passioMediaProteges.courant(vue)) return;
   openModal('<div class="modal-handle"></div><div class="modal-title">Mettre à la une</div>'
     + '<div class="une-choix" id="uneChoixGroupes"></div>'
     + '<label class="une-nouveau-titre">Nouveau groupe<input type="text" class="input" id="uneNouveauTitre" maxlength="24" placeholder="Ex. Voyages" autocomplete="off"/></label>'

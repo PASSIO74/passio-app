@@ -351,6 +351,7 @@ function _surveillerAutresOnglets() {
   window._autresOngletsSurveilles = true;
   function couper() {
     _accountPurged = true;
+    try { passioMediaProteges.invalider(); } catch (_) {}
     try { discardPendingStateSave(); } catch (err) {}
     // Le lien de récupération est à usage unique et son fragment est consommé : recharger ici perdrait le
     // formulaire. Le verrou reste posé, et ce parcours recharge lui-même après le changement.
@@ -2921,6 +2922,32 @@ var passioMediaProteges = (function () {
       });
     } catch (_) {}
   }
+  // Fin des 24 h dans le lecteur ordinaire. Ne pas retenir un refus du
+  // serveur : la même story peut rester autorisée dans un groupe à la une.
+  function oublierImagesStory(id) {
+    function concerne(chemin) {
+      var ref = local(chemin);
+      return ref && ref.type === "stories" && ref.id === String(id);
+    }
+    if (media && concerne(media.path)) {
+      media.abort.abort();
+      retirer(media.entry);
+      media = null;
+      mediaSeq++;
+    }
+    imagesEnCours.forEach(function (travail, path) {
+      if (!concerne(path)) return;
+      imagesEnCours.delete(path);
+      if (travail.abort) travail.abort.abort();
+    });
+    images.forEach(function (entry, path) {
+      if (!concerne(path)) return;
+      images.delete(path);
+      imageOctets -= entry.bytes;
+      retirer(entry);
+      effacerCopies(entry.url);
+    });
+  }
   function rcRetirer(path, entry) {
     if (rcRefus.epoch !== epoch) rcRefus = { epoch: epoch, chemins: new Map() };
     if (rcRefus.chemins.size >= 64) rcRefus.chemins.delete(rcRefus.chemins.keys().next().value);
@@ -3035,13 +3062,14 @@ var passioMediaProteges = (function () {
       }
     } catch (_) { cpStats.erreurs++; } finally { cpPreuveArmee = false; if (cpPreuves.length) { cpPreuveArmee = true; setTimeout(cpPomperPreuves, 1200); } }
   }
-  async function telecharger(path, kind, element, attribut, imageAdmise) {
-    if (!local(path)) throw erreur();
+  async function telecharger(path, kind, element, attribut, imageAdmise, travail) {
+    if (!local(path) || (travail && imagesEnCours.get(path) !== travail)) throw erreur();
     var capture = epoch, abort = new AbortController(), seq = mediaSeq, bytes = 0;
+    if (travail) travail.abort = abort;
     controles.add(abort);
     if (kind !== "image") {
       if (media) { media.abort.abort(); retirer(media.entry); }
-      seq = ++mediaSeq; media = { abort: abort, entry: null };
+      seq = ++mediaSeq; media = { abort: abort, entry: null, path: path };
     }
     var timer = setTimeout(function () { abort.abort(); }, 120000);
     try {
@@ -3077,6 +3105,7 @@ var passioMediaProteges = (function () {
         chunks.push(item.value); bytes += item.value.byteLength;
         if (kind === "image") { volImages += item.value.byteLength; if (volImages > 2 * MAX) throw erreur(); }
       }
+      if (travail && imagesEnCours.get(path) !== travail) throw erreur();
       if (!bytes || (longueur !== null && bytes !== Number(longueur)) || (element && !element.isConnected)) throw erreur();
       var entry = { url: URL.createObjectURL(new Blob(chunks, { type: mime })), bytes: bytes, path:path, cibles: [] };
       cible(entry, element, attribut);
@@ -3127,7 +3156,7 @@ var passioMediaProteges = (function () {
       travail.promise = travail.promise.finally(function () { if (imagesEnCours.get(path)===courant) imagesEnCours.delete(path); });
       imagesEnCours.set(path, travail);
       travail.demarrer = function () {
-        file.push({ args:[path,kind,null,null,function () { return courant.autonome || courant.cibles.some(function (c) { return proche(c.element); }); }], resoudre:resoudre, rejeter:rejeter,
+        file.push({ args:[path,kind,null,null,function () { return courant.autonome || courant.cibles.some(function (c) { return proche(c.element); }); },courant], resoudre:resoudre, rejeter:rejeter,
           urgent:function () { return courant.autonome || courant.cibles.some(function (c) { return visible(c.element); }); } });
         pompe();
       };
@@ -3393,7 +3422,7 @@ var passioMediaProteges = (function () {
     charger:charger, jouer:jouer, arreterLecture:arreterLecture, pret:pret, installer:installer,avecSession:avecSession,capacites:capacites,
     capture:function(){return {uid:compte(),epoch:epochIdentite};},courant:function(c){return !!c&&c.uid===compte()&&c.epoch===epochIdentite;},
     surInvalidation:function(f){if(typeof f==="function")invalidations.push(f);},
-    purgerCaches:purgerCaches,
+    purgerCaches:purgerCaches, oublierImagesStory:oublierImagesStory,
     cachePhotos:{etat:function(){return Object.assign({ecartees:cpSans.size,enAttente:cpPreuves.length+(cpPreuveArmee?1:0),eteint:cpPanne},cpStats);},vider:cpVider,balayer:cpBalayer,oublierPublication:cpOublierPublication},
     attributImage:function(value){return parser(value)||local(value)||/media\.passio\.invalid/i.test(String(value||""))?"data-pmp-src":"src";},
     attributPoster:function(value){return parser(value)||local(value)||/media\.passio\.invalid/i.test(String(value||""))?"data-pmp-poster":"poster";},

@@ -134,3 +134,84 @@ test.describe("Stories et blocage", () => {
     expect(await page.evaluate(() => String(storyGroups[storyGroupIdx].authorId))).toBe(BLOQUE);
   });
 });
+
+// Toute story ordinaire quitte le rail et le lecteur à 24 h, même si le réseau
+// tombe et que le maintien suspend l'avancement. La une a son propre parcours.
+test("Story expirée hors ligne : fin de la pause et refus de la relecture", async ({ page, context }) => {
+  await bootOnboarded(page);
+  await context.setOffline(true);
+  try {
+    const debut = await page.evaluate(() => {
+      const auteur = "u_horloge";
+      const proche = { id: "limite", authorId: auteur, text: "Repère de pause", createdAt: Date.now() - 86400000 + 1500 };
+      state.seed.stories = [proche, { id: "locale", authorId: "u_locale", text: "Sans horodatage" }];
+      renderStories();
+      openStoryGroup(auteur);
+      window._storyEnPause = true;
+      return document.getElementById("storyViewer").classList.contains("active")
+        && document.getElementById("storyContent").textContent.includes(proche.text)
+        && !!document.querySelector('[data-story-author="u_horloge"]');
+    });
+    expect(debut).toBe(true);
+    await expect.poll(() => viewerOuvert(page), { timeout: 5000 }).toBe(false);
+    expect(await page.locator('[data-story-author="u_horloge"]').count()).toBe(0);
+    await expect(page.locator("#storyContent")).toBeEmpty();
+    await page.evaluate(() => openStoryGroup("u_horloge"));
+    expect(await viewerOuvert(page)).toBe(false);
+    await page.evaluate(() => openStoryGroup("u_locale"));
+    expect(await viewerOuvert(page)).toBe(true);
+    await expect(page.locator("#storyContent")).toContainText("Sans horodatage");
+  } finally { await context.setOffline(false); }
+});
+
+test("Story ancienne : le lecteur refuse un groupe périmé, la une reste lisible", async ({ page }) => {
+  await bootOnboarded(page);
+  await page.evaluate(() => {
+    const s = { id: "avant-hier", authorId: "u_horloge", text: "Conservée à la une", createdAt: Date.now() - 2 * 86400000 };
+    state.seed.stories = [s];
+    // Groupe calculé avant une mise en veille, rouvert après l'échéance.
+    storyGroups = [{ authorId: s.authorId, stories: [s] }];
+    openStoryViewerAt(0, 0);
+  });
+  expect(await viewerOuvert(page)).toBe(false);
+  await page.evaluate(async () => {
+    window.chargerStoriesUne = async () => [{ titre: "Souvenirs", stories: state.seed.stories.slice() }];
+    await ouvrirStoriesUne("u_horloge", "Souvenirs");
+    window._storyEnPause = true;
+  });
+  // Laisser passer plusieurs tours du minuteur du lecteur.
+  await page.waitForTimeout(300);
+  expect(await viewerOuvert(page)).toBe(true);
+  await expect(page.locator("#storyContent")).toContainText("Conservée à la une");
+});
+
+test("Appareil partagé hors ligne · une session terminée retire la story, le plein écran et la réponse tardive", async ({ page, context }) => {
+  await bootOnboarded(page);
+  await context.setOffline(true);
+  try {
+    const resultat = await page.evaluate(async () => {
+      const a = "00000000-0000-4000-8000-000000000001";
+      MY_UID = a;
+      const s = { id: "partage", authorId: "u_lecteur", text: "Contenu du premier compte", createdAt: Date.now() };
+      state.seed.stories = [s];
+      renderStories();
+      openStoryGroup(s.authorId);
+      window._storyEnPause = true;
+      const actif = () => document.querySelector("#storyViewer").classList.contains("active");
+      const texte = () => document.getElementById("storyContent").textContent;
+      const avant = actif() && texte().includes(s.text);
+      openFullImg("data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==");
+      const pleinEcran = !!document.getElementById("fullImgViewer");
+      let finir;
+      window.chargerStoriesUne = () => new Promise(resolve => { finir = resolve; });
+      const lecture = ouvrirStoriesUne(a, "Archives");
+      passioMediaProteges.authChanged(null, "SIGNED_OUT");
+      const retire = !actif() && !texte() && !document.getElementById("fullImgViewer");
+      MY_UID = "00000000-0000-4000-8000-000000000002";
+      finir([{ titre: "Archives", stories: [s] }]);
+      await lecture;
+      return { avant, pleinEcran, retire, ouvert: actif(), reste: texte(), groupes: storyGroups.length, rail: buildStoryGroups().length };
+    });
+    expect(resultat).toEqual({ avant: true, pleinEcran: true, retire: true, ouvert: false, reste: "", groupes: 0, rail: 0 });
+  } finally { await context.setOffline(false); }
+});

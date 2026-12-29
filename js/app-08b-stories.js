@@ -4,6 +4,15 @@ function _myStoryAuthorId() {
   return (typeof MY_UID !== "undefined" && MY_UID) ? MY_UID : "me";
 }
 
+// Le dernier bandeau reçu peut survivre à une coupure réseau. Les créations
+// locales sans date restent visibles. Les dates Supabase sont en millisecondes.
+function _storyEcheance(s) {
+  const date = s && s.createdAt;
+  if (date == null || date === "") return Infinity;
+  const ms = typeof date === "string" && !/^\d+$/.test(date) ? Date.parse(date) : Number(date);
+  return Number.isFinite(ms) ? ms + 86400000 : Infinity;
+}
+
 // Regroupe state.seed.stories PAR AUTEUR (façon Instagram) : une seule bulle par
 // profil, qui contient toutes ses stories. L'ordre des groupes suit l'activité
 // la plus récente (les stories sont déjà unshift => plus récentes en tête).
@@ -17,8 +26,9 @@ function buildStoryGroups() {
   // alors que `isBlocked` (app-02) annonçait en commentaire couvrir les stories
   // et l'appliquait déjà à dix-sept autres endroits. La garantie était écrite,
   // pas tenue.
+  const maintenant = Date.now();
   const stories = (state.seed.stories || []).filter(s =>
-    !(typeof isBlocked === "function" && isBlocked(s.authorId)));
+    s && _storyEcheance(s) > maintenant && !(typeof isBlocked === "function" && isBlocked(s.authorId)));
   const map = new Map();
   const order = [];
   stories.forEach(s => {
@@ -108,11 +118,19 @@ function _lierDirectsRail(racine, liaisons) {
   for (let i = 0; i < bulles.length && i < liaisons.length; i++) liaisons[i].lier(bulles[i]);
 }
 
+// Un seul réveil pour le rail, même sans rafraîchissement du fil.
+let storyFinRail = null;
 function renderStories() {
+  clearTimeout(storyFinRail);
   // Chercher #storiesRowFeed (feed) OU #storiesRow (explorer)
   const row = $("#storiesRowFeed") || $("#storiesRow");
   if (!row) return;
   const groups = buildStoryGroups();
+  let prochaine = Infinity;
+  groups.forEach(g => g.stories.forEach(s => { prochaine = Math.min(prochaine, _storyEcheance(s)); }));
+  if (Number.isFinite(prochaine)) {
+    storyFinRail = setTimeout(renderStories, Math.min(86400000, Math.max(0, prochaine - Date.now())));
+  }
   const myId = String(_myStoryAuthorId());
 
   // Mon groupe (toutes MES stories) : affiché UNE SEULE fois via la bulle "Ta story".
