@@ -83,6 +83,61 @@ test.describe('medias proteges client synthetique',()=>{
     expect(await other.evaluate(async url=>(await fetch(url,{method:'HEAD',headers:{'X-Passio-Media-Read':'1'}})).status,path(srv.B))).toBe(200);
   });
 
+  test("Miniature expirée · ne conserver que la couverture encore utilisée à la une", async ({page}) => {
+    const constat = await page.evaluate(async id => {
+      const chemin = "/private-media/stories/bulle/" + id + "/original";
+      const p = passioMediaProteges, el = document.createElement("img");
+      const b = document.createElement("button");
+      b.className = "une-bulle"; el.width = 48; el.height = 48; b.append(el); document.body.append(b);
+      const blob = await p.charger(chemin, "image", el);
+      el.src = blob;
+      p.oublierImagesStory("bulle", true);
+      const reste = el.src === blob && p.etat().imageBytes > 0;
+      b.remove();
+      p.oublierImagesStory("bulle", true);
+      let revoquee = false;
+      try { await fetch(blob); } catch { revoquee = true; }
+      return { reste, revoquee, memoire: p.etat().imageBytes };
+    }, srv.A);
+    expect(constat).toEqual({reste:true, revoquee:true, memoire:0});
+  });
+
+  test("Expiration de story · retrait ciblé de la vidéo et de l’image en vol, relecture fraîche possible", async ({page}) => {
+    const resultat = await page.evaluate(async id => {
+      const chemin = type => "/private-media/stories/" + type + "/" + id + "/original";
+      const p = passioMediaProteges;
+      const image = p.route(chemin("photo")), el = document.createElement("video");
+      document.querySelector("#content").append(el);
+      const blob = await p.charger(chemin("video"), "media", el);
+      el.src = blob;
+      const avant = p.etat().mediaResident;
+      p.oublierImagesStory("autre");
+      const conserve = p.etat().mediaResident;
+      p.oublierImagesStory("video");
+      let revoque = false;
+      try { await fetch(blob); } catch { revoque = true; }
+      const retire = !el.getAttribute("src") && !p.etat().mediaResident;
+      const originale = window.fetch;
+      let arrivee, rendre;
+      const attente = new Promise(resolve => { arrivee = resolve; });
+      const pause = new Promise(resolve => { rendre = resolve; });
+      window.fetch = async (...args) => {
+        const reponse = await originale(...args);
+        if (args[0] === image) { arrivee(); await pause; }
+        return reponse;
+      };
+      const tardive = p.charger(image, "image").then(() => true, () => false);
+      try {
+        await Promise.race([attente, tardive.then(() => { throw new Error("réponse non interceptée"); })]);
+        p.oublierImagesStory("photo");
+      } finally { window.fetch = originale; rendre(); }
+      const revenue = await tardive, memoire = p.etat().imageBytes;
+      const relue = await p.charger(image, "image");
+      return { avant, conserve, revoque, retire, revenue, memoire, nouvelle: relue.startsWith("blob:") };
+    }, srv.A);
+    expect(resultat).toEqual({avant:true,conserve:true,revoque:true,retire:true,revenue:false,memoire:0,nouvelle:true});
+  });
+
   test('video passe par Blob authentifie et seule residence est revoquee',async({page,browserName})=>{
     const result=await page.evaluate(async({url,id,decode})=>{
       const video=document.createElement('video');video.controls=true;document.querySelector('#content').append(video);

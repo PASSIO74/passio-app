@@ -714,6 +714,7 @@ function _storyMusiqueSuivrePause(enPause) {
 document.addEventListener("visibilitychange", function () {
   if (!document.hidden) {
     var sv = document.getElementById("storyViewer");
+    _storiesAuReveil();
     if (sv && sv.classList.contains("active")) _storyMusiqueSuivrePause(false);
     return;
   }
@@ -2055,7 +2056,7 @@ function openStoryViewerAt(groupIdx, itemIdx) {
 function openStoryViewer(idx) {
   const stories = state.seed.stories || [];
   const target = stories[idx];
-  if (!target) return;
+  if (!target || _storyEcheance(target) <= Date.now()) return;
   openStoryGroup(target.authorId);
 }
 
@@ -2180,12 +2181,81 @@ function _storyOverlaysHtml(overlays, opts) {
   }).join("");
 }
 
+// Fermer le lecteur ne suffit pas à effacer le texte ou un pixel déjà décodé.
+function _viderLectureStories() {
+  const sv = document.getElementById("storyViewer");
+  if (sv) {
+    sv.classList.remove("active", "story-maintenu");
+    sv.querySelectorAll("#storyActionsBar,#storyReplyBar,#storyReportBtn,#storyOptionsBtn,#storySoundBtn,#storyProchesPastille,[data-video-public-play]").forEach(n => n.remove());
+    sv.querySelectorAll("#storyAuthor,#storyTime,#storyAvatar,#storyMedia,#storyContent,#storyOverlays,#storyProgressRow").forEach(n => {
+      n.onclick = null;
+      n.replaceChildren();
+      n.style.background = "";
+    });
+    const carte = document.getElementById("storyCard");
+    if (carte) carte.style.background = "";
+  }
+  storyGroups = [];
+  storyGroupIdx = storyItemIdx = 0;
+  window._storyPrecharge = null;
+}
+
+// L'onglet masqué peut avoir passé l'échéance sans exécuter de minuteur.
+function _storiesAuReveil() {
+  const maintenant = Date.now();
+  const sv = document.getElementById("storyViewer");
+  if (sv && sv.classList.contains("active")) {
+    const g = storyGroups[storyGroupIdx], s = g && g.stories[storyItemIdx];
+    if (s && g.une == null && _storyEcheance(s) <= maintenant) return _retirerStoryExpiree(s);
+  }
+  for (const fin of storyEcheancesRail.values()) {
+    if (fin <= maintenant) return renderStories();
+  }
+}
+window.addEventListener("pageshow", e => { if (e.persisted) _storiesAuReveil(); });
+
+function _retirerStoryExpiree(s) {
+  try { closeStoryViewer({ versAutreEcran: true }); }
+  finally {
+    _viderLectureStories();
+    passioMediaProteges.oublierImagesStory(s.id);
+  }
+}
+
+// Le renouvellement du transport seul ne déclenche pas ce rappel.
+passioMediaProteges.surInvalidation(function viderAffichagesCompte() {
+  try {
+    if (typeof MY_UID !== "string" || !MY_UID || typeof document === "undefined") return;
+    try { if (typeof fermerVisionneuseImage === "function") fermerVisionneuseImage(); } catch (_) {}
+    const plein = document.getElementById("fullImgViewer");
+    if (plein) plein.remove();
+    clearTimeout(storyFinRail);
+    storyEcheancesRail.clear();
+    _storiesUneCache = {};
+    if (typeof _lectureBandeauStories !== "undefined") ++_lectureBandeauStories;
+    if (state && state.seed) state.seed.stories = [];
+    const sv = document.getElementById("storyViewer");
+    if (sv && sv.classList.contains("active")) {
+      try { closeStoryViewer({ versAutreEcran: true }); } catch (_) {}
+    }
+    _viderLectureStories();
+    ["storiesRowFeed", "storiesRow", "mainStoriesUne", "visitedStoriesUne"].forEach(id => {
+      const rail = document.getElementById(id);
+      if (rail) { rail.replaceChildren(); delete rail._lastHtml; }
+    });
+  } catch (_) { /* Un écran absent ne doit pas interrompre la révocation des médias. */ }
+});
+
 function playCurrentStory() {
   clearInterval(storyTimer);
   const group = storyGroups[storyGroupIdx];
   if (!group) return closeStoryViewer();
   const stories = group.stories;
   if (!stories[storyItemIdx]) return closeStoryViewer();
+  // Le groupe peut avoir été préparé avant la mise en veille. Seul
+  // ouvrirStoriesUne fournit une collection explicitement mise à la une.
+  const limite = group.une != null ? Infinity : _storyEcheance(stories[storyItemIdx]);
+  if (Date.now() >= limite) return _retirerStoryExpiree(stories[storyItemIdx]);
   const s = passioMediaProteges.contextualiser(stories[storyItemIdx],{type:"stories",id:stories[storyItemIdx].id});
   // Priorité aux infos embarquées dans la story (Supabase), sinon fallback userById
   const uLocal = userById(s.authorId);
@@ -2325,6 +2395,8 @@ function playCurrentStory() {
     let attentePub = 0, ecoule = 0, dernierTour = Date.now(), derniereT = 0, vueEntiere = false;
     storyTimer = setInterval(() => {
       const maintenant = Date.now(), pas = maintenant - dernierTour;
+      // Le maintien suspend la progression, jamais l'expiration.
+      if (maintenant >= limite) return _retirerStoryExpiree(s);
       dernierTour = maintenant;
       // En mode économe/manuel, on attend le geste : la story ne disparaît pas
       // avant d'avoir été regardée. Une page masquée ne consomme pas les stories.
@@ -2897,7 +2969,7 @@ function _storyPrecharger() {
       var gi = _groupeStoryVoisin(storyGroupIdx, +1);
       suiv = gi > -1 && storyGroups[gi] ? storyGroups[gi].stories[0] : null;
     }
-    if (!suiv || !suiv.media || suiv.mediaType === "video") return;
+    if (!suiv || !suiv.media || suiv.mediaType === "video" || (g.une == null && _storyEcheance(suiv) <= Date.now())) return;
     var src = passioMediaProteges.route(String(suiv.media),{type:"stories",id:suiv.id});
     if (window._storyPrecharge === src || /^(javascript|data:text)/i.test(src)) return;
     window._storyPrecharge = src;
