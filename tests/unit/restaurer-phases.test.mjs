@@ -688,6 +688,8 @@ test("Action 05 · interruption réelle de la phase puis nouveau processus de v�
     assert.equal(preuve.prouvee, false);
     assert.equal(preuve.limites_stockage, "non_retablies_ou_inconnues");
     assert.equal(preuve.ecarts, 0);
+    assert.equal(preuve.temoin_plafond_local, "present");
+    assert.deepEqual(suite.bilan.limitesNonRestaurees, []);
     assert.equal(preuve.bloquants.length, 1, JSON.stringify(preuve.bloquants));
     assert.ok(preuve.bloquants[0].includes("remise locale à contrôler"));
   });
@@ -710,6 +712,38 @@ test("Action 05 · une remise confirmée enlève le témoin et autorise la relan
     integriteArchive(suite);
     assert.equal(await medias(suite), true);
     assert.equal(fs.existsSync(chemin), false);
+  });
+});
+
+test("Action 05 · dossier de témoin indisponible, aucune suspension ni aucun envoi", async t => {
+  const a = archive();
+  t.after(() => fs.rmSync(a.dossier, { recursive: true, force: true }));
+  const ctx = contexte(a), m = monde();
+  m.buckets.get("content").file_size_limit = 2;
+  ctx.dossierTemoin = path.join(a.dossier, "absent");
+  await avec(m, async () => {
+    integriteArchive(ctx);
+    assert.equal(await medias(ctx), false);
+    assert.equal(ctx.bilan.phases.medias.motif, "témoin local indisponible avant suspension");
+    assert.equal(m.buckets.get("content").file_size_limit, 2);
+    assert.equal(m.envois.length, 0);
+    assert.ok(!m.sql.includes(SUSPENSION_CONTENT));
+  });
+});
+
+test("Action 05 · état du témoin illisible, diagnostic distinct et verdict bloqué", async t => {
+  const a = archive();
+  t.after(() => fs.rmSync(a.dossier, { recursive: true, force: true }));
+  const ctx = contexte(a), m = monde();
+  ctx.dossierTemoin = "invalide" + String.fromCharCode(0);
+  await avec(m, async () => {
+    await assert.rejects(medias(ctx), /témoin de reprise illisible/);
+    assert.deepEqual(m.journal, []);
+    const { ok, preuve } = await sansComptes(() => verdictAvecPreuve(ctx));
+    assert.equal(ok, false);
+    assert.equal(preuve.temoin_plafond_local, "illisible");
+    assert.ok(preuve.bloquants.some(s => s.includes("état du témoin local illisible")));
+    assert.deepEqual(ctx.bilan.limitesNonRestaurees, []);
   });
 });
 

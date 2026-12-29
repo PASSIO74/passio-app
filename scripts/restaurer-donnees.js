@@ -705,10 +705,17 @@ function cheminTemoin(ctx) {
   const cible = crypto.createHash("sha256").update(ctx.ref).digest("hex");
   return path.join(ctx.dossierTemoin ?? os.homedir(), ".passio-plafond-" + cible + ".attente");
 }
+function etatTemoin(ctx) {
+  try {
+    return fs.lstatSync(cheminTemoin(ctx), { throwIfNoEntry: false }) ? "present" : "absent";
+  } catch { return "illisible"; }
+}
 function exigerRemise(ctx) {
   const fichier = cheminTemoin(ctx);
   // lstat signale aussi les liens cassés. Seule l'absence est acceptable.
-  if (fs.lstatSync(fichier, { throwIfNoEntry: false })) {
+  const etat = etatTemoin(ctx);
+  if (etat === "illisible") throw new Error("État du témoin de reprise illisible. Contrôler le profil local et " + fichier);
+  if (etat === "present") {
     throw new Error("Plafond de stockage à contrôler avant reprise. Voir docs/RECUPERATION.md et le témoin " + fichier);
   }
 }
@@ -720,6 +727,12 @@ function marquerSuspension(ctx) {
     fs.fsyncSync(fd);
     initial = fs.fstatSync(fd, { bigint: true });
   } finally { fs.closeSync(fd); }
+  // Sur POSIX, persister aussi l'entrée du répertoire avant la suspension.
+  // Une panne de courant reste hors garantie, notamment sous Windows.
+  if (process.platform !== "win32") {
+    const dossier = fs.openSync(path.dirname(fichier), "r");
+    try { fs.fsyncSync(dossier); } finally { fs.closeSync(dossier); }
+  }
   return () => {
     const actuel = fs.lstatSync(fichier, { bigint: true });
     if (!actuel.isFile() || actuel.dev !== initial.dev || actuel.ino !== initial.ino || actuel.size !== 0n) {
@@ -734,7 +747,9 @@ async function envoyerAvecLimite(ctx, id, taille, limite, envoyer) {
   const cible = " where id = " + litteral(id);
   // Même si la réponse se perd après validation en base, le finally doit
   // tenter la remise. Ne jamais écraser une autre valeur non nulle.
-  const retirerTemoin = marquerSuspension(ctx);
+  let retirerTemoin;
+  try { retirerTemoin = marquerSuspension(ctx); }
+  catch { throw new Error("reprise_temoin_creation"); }
   let remiseNecessaire = true;
   try {
     const touches = await sql(ctx, "update storage.buckets set file_size_limit = null" + cible
@@ -758,7 +773,8 @@ async function envoyerAvecLimite(ctx, id, taille, limite, envoyer) {
       bilan(ctx).limitesNonRestaurees.push(id);
       throw new Error("reprise_limite_seau_non_retablie");
     }
-    retirerTemoin();
+    try { retirerTemoin(); }
+    catch { throw new Error("reprise_temoin_retrait"); }
   }
 }
 
@@ -849,11 +865,14 @@ async function medias(ctx) {
             method: "POST", headers: entetes(ctx.cle, { "Content-Type": mime, "x-upsert": "true" }), body: buf,
           }));
         if (r.ok) envoyes++; else refus.push(`${seau}/${rel} : HTTP ${r.status} ${(await r.text()).slice(0, 120)}`);
-      } catch {
-        refus.push(`${seau} : envoi interrompu ou plafond non confirmé`);
+      } catch (e) {
+        const motif = e?.message === "reprise_temoin_creation" ? "témoin local indisponible avant suspension"
+          : e?.message === "reprise_temoin_retrait" ? "plafond relu, retrait du témoin local impossible"
+          : "envoi interrompu ou plafond non confirmé";
+        refus.push(`${seau} : ${motif}`);
         const b = bilan(ctx);
         for (const x of refus) b.refus.push("médias : " + x);
-        b.phases.medias = { ok: false, motif: "envoi interrompu ou plafond non confirmé" };
+        b.phases.medias = { ok: false, motif };
         b.phases["propriétaires Storage"] = { ok: false, motif: "phase interrompue avant remise des propriétaires" };
         return false;
       }
@@ -1174,9 +1193,11 @@ async function verdict(ctx) {
   // JSON `prouvee: true` pouvait donc être écrit par un processus qui sortait
   // en code 1 — personne ne doit plus recevoir ça.
   // Inclure le témoin d'une autre exécution, même avec un bilan neuf.
-  try { exigerRemise(ctx); } catch {
-    const manquantes = bilan(ctx).limitesNonRestaurees;
-    if (!manquantes.length) manquantes.push("remise locale à contrôler");
+  const temoin = etatTemoin(ctx);
+  preuve.temoin_plafond_local = temoin;
+  if (temoin !== "absent") {
+    bilan(ctx).phases.temoin_plafond_local = { ok: false,
+      motif: temoin === "present" ? "remise locale à contrôler" : "état du témoin local illisible" };
   }
   const g = RV.verdictGlobalReprise({
     ecarts, nonVerifies,
@@ -1186,7 +1207,7 @@ async function verdict(ctx) {
   });
   preuve.ecarts = ecarts; preuve.non_verifies = nonVerifies; preuve.bloquants = g.bloquants; preuve.prouvee = g.prouvee;
   // Un contrôle séparé ne dispose pas des valeurs d'avant la reprise.
-  preuve.limites_stockage = (ctx.bilan?.limitesNonRestaurees?.length)
+  preuve.limites_stockage = (temoin !== "absent" || ctx.bilan?.limitesNonRestaurees?.length)
     ? "non_retablies_ou_inconnues"
     : ctx.bilan?.phases?.medias?.ok ? "aucun_ecart_pendant_la_phase" : "hors_perimetre";
   const fichierPreuve = arg("--preuve");
