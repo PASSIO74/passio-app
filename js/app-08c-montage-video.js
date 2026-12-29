@@ -714,6 +714,7 @@ function _storyMusiqueSuivrePause(enPause) {
 document.addEventListener("visibilitychange", function () {
   if (!document.hidden) {
     var sv = document.getElementById("storyViewer");
+    _storiesAuReveil();
     if (sv && sv.classList.contains("active")) _storyMusiqueSuivrePause(false);
     return;
   }
@@ -2199,6 +2200,20 @@ function _viderLectureStories() {
   window._storyPrecharge = null;
 }
 
+// L'onglet masqué peut avoir passé l'échéance sans exécuter de minuteur.
+function _storiesAuReveil() {
+  const maintenant = Date.now();
+  const sv = document.getElementById("storyViewer");
+  if (sv && sv.classList.contains("active")) {
+    const g = storyGroups[storyGroupIdx], s = g && g.stories[storyItemIdx];
+    if (s && g.une == null && _storyEcheance(s) <= maintenant) return _retirerStoryExpiree(s);
+  }
+  for (const fin of storyEcheancesRail.values()) {
+    if (fin <= maintenant) return renderStories();
+  }
+}
+window.addEventListener("pageshow", e => { if (e.persisted) _storiesAuReveil(); });
+
 function _retirerStoryExpiree(s) {
   try { closeStoryViewer({ versAutreEcran: true }); }
   finally {
@@ -2215,6 +2230,7 @@ passioMediaProteges.surInvalidation(function viderAffichagesCompte() {
     const plein = document.getElementById("fullImgViewer");
     if (plein) plein.remove();
     clearTimeout(storyFinRail);
+    storyEcheancesRail.clear();
     _storiesUneCache = {};
     if (typeof _lectureBandeauStories !== "undefined") ++_lectureBandeauStories;
     if (state && state.seed) state.seed.stories = [];

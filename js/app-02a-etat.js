@@ -2924,24 +2924,28 @@ var passioMediaProteges = (function () {
   }
   // Fin des 24 h dans le lecteur ordinaire. Ne pas retenir un refus du
   // serveur : la même story peut rester autorisée dans un groupe à la une.
-  function oublierImagesStory(id) {
+  function oublierImagesStory(id, miniature) {
+    // Une couverture à la une peut employer le même fichier que le rail.
+    function utilisee(c) {
+      return c.element && c.element.isConnected && (miniature || c.element.closest(".une-bulle"));
+    }
     function concerne(chemin) {
       var ref = local(chemin);
       return ref && ref.type === "stories" && ref.id === String(id);
     }
-    if (media && concerne(media.path)) {
+    if (!miniature && media && concerne(media.path)) {
       media.abort.abort();
       retirer(media.entry);
       media = null;
       mediaSeq++;
     }
     imagesEnCours.forEach(function (travail, path) {
-      if (!concerne(path)) return;
+      if (!concerne(path) || travail.cibles.some(utilisee)) return;
       imagesEnCours.delete(path);
       if (travail.abort) travail.abort.abort();
     });
     images.forEach(function (entry, path) {
-      if (!concerne(path)) return;
+      if (!concerne(path) || entry.cibles.some(utilisee)) return;
       images.delete(path);
       imageOctets -= entry.bytes;
       retirer(entry);

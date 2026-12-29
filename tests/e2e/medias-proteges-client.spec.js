@@ -83,6 +83,25 @@ test.describe('medias proteges client synthetique',()=>{
     expect(await other.evaluate(async url=>(await fetch(url,{method:'HEAD',headers:{'X-Passio-Media-Read':'1'}})).status,path(srv.B))).toBe(200);
   });
 
+  test("Miniature expirée · ne conserver que la couverture encore utilisée à la une", async ({page}) => {
+    const constat = await page.evaluate(async id => {
+      const chemin = "/private-media/stories/bulle/" + id + "/original";
+      const p = passioMediaProteges, el = document.createElement("img");
+      const b = document.createElement("button");
+      b.className = "une-bulle"; el.width = 48; el.height = 48; b.append(el); document.body.append(b);
+      const blob = await p.charger(chemin, "image", el);
+      el.src = blob;
+      p.oublierImagesStory("bulle", true);
+      const reste = el.src === blob && p.etat().imageBytes > 0;
+      b.remove();
+      p.oublierImagesStory("bulle", true);
+      let revoquee = false;
+      try { await fetch(blob); } catch { revoquee = true; }
+      return { reste, revoquee, memoire: p.etat().imageBytes };
+    }, srv.A);
+    expect(constat).toEqual({reste:true, revoquee:true, memoire:0});
+  });
+
   test("Expiration de story · retrait ciblé de la vidéo et de l’image en vol, relecture fraîche possible", async ({page}) => {
     const resultat = await page.evaluate(async id => {
       const chemin = type => "/private-media/stories/" + type + "/" + id + "/original";

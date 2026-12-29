@@ -120,14 +120,21 @@ function _lierDirectsRail(racine, liaisons) {
 
 // Un seul réveil pour le rail, même sans rafraîchissement du fil.
 let storyFinRail = null;
+let storyEcheancesRail = new Map();
 function renderStories() {
   clearTimeout(storyFinRail);
   // Chercher #storiesRowFeed (feed) OU #storiesRow (explorer)
   const row = $("#storiesRowFeed") || $("#storiesRow");
   if (!row) return;
+  const maintenant = Date.now();
   const groups = buildStoryGroups();
+  const echeances = new Map();
   let prochaine = Infinity;
-  groups.forEach(g => g.stories.forEach(s => { prochaine = Math.min(prochaine, _storyEcheance(s)); }));
+  groups.forEach(g => g.stories.forEach(s => {
+    const fin = _storyEcheance(s);
+    if (Number.isFinite(fin)) echeances.set(s.id, fin);
+    prochaine = Math.min(prochaine, fin);
+  }));
   if (Number.isFinite(prochaine)) {
     storyFinRail = setTimeout(renderStories, Math.min(86400000, Math.max(0, prochaine - Date.now())));
   }
@@ -207,6 +214,12 @@ function renderStories() {
     if (repeintFeed) { rowFeed.innerHTML = html; rowFeed._lastHtml = html; _lierDirectsRail(rowFeed, liaisonsDirects); }
     _lierRailStories(rowFeed, repeintFeed);
   }
+  // Attendre que le rendu débranche les miniatures. Une couverture encore
+  // utilisée à la une conserve son image et son autorisation propres.
+  storyEcheancesRail.forEach((fin, id) => {
+    if (fin <= maintenant && !echeances.has(id)) passioMediaProteges.oublierImagesStory(id, true);
+  });
+  storyEcheancesRail = echeances;
 }
 
 // ======== CRÉATION DE STORY ========

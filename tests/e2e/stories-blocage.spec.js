@@ -164,6 +164,31 @@ test("Story expirée hors ligne : fin de la pause et refus de la relecture", asy
   } finally { await context.setOffline(false); }
 });
 
+test("Retour de veille · retirer la story avant le prochain tour du minuteur", async ({ page }) => {
+  await bootOnboarded(page);
+  const constat = await page.evaluate(() => {
+    const origine = Date.now, maintenant = origine();
+    const s = { id: "reveil", authorId: "u_reveil", text: "Avant la veille", createdAt: maintenant - 86400000 + 10000 };
+    const t = { ...s, id: "bulle", authorId: "u_bulle" };
+    state.seed.stories = [s, t];
+    renderStories();
+    openStoryGroup(s.authorId);
+    window._storyEnPause = true;
+    const actif = () => document.getElementById("storyViewer").classList.contains("active");
+    const bulle = () => !!document.querySelector('[data-story-author="u_bulle"]');
+    const avant = actif() && bulle();
+    const oublis = [], oublier = passioMediaProteges.oublierImagesStory;
+    passioMediaProteges.oublierImagesStory = (id, rail) => { if (rail) oublis.push(id); oublier(id, rail); };
+    try {
+      // Même tâche JS, aucun intervalle ne peut masquer un défaut au réveil.
+      Date.now = () => maintenant + 20000;
+      document.dispatchEvent(new Event("visibilitychange"));
+      return { avant, actif: actif(), bulle: bulle(), retiree: oublis.includes(t.id) };
+    } finally { Date.now = origine; passioMediaProteges.oublierImagesStory = oublier; }
+  });
+  expect(constat).toEqual({avant:true, actif:false, bulle:false, retiree:true});
+});
+
 test("Story ancienne : le lecteur refuse un groupe périmé, la une reste lisible", async ({ page }) => {
   await bootOnboarded(page);
   await page.evaluate(() => {
