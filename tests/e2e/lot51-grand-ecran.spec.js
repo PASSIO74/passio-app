@@ -11,9 +11,20 @@
 //   ③ le menu latéral navigue, et referme la conversation ouverte à côté ;
 //   ④ une fiche de publication reste sous l'en-tête, à droite du menu ;
 //   ⑤ une fenêtre est un dialogue centré, plus une feuille collée en bas.
+//
+// ⚠️ DEPUIS LE 2026-12-30, CETTE DISPOSITION EST CELLE DU LOT COUPÉ. Sur
+// ordinateur, l'application se sert en colonnes (`js/ordinateur-colonnes.js`,
+// bloc ORDINATEUR-COLONNES, verrou `ordinateur-colonnes.spec.js`). Le menu
+// latéral du 2026-11-14 reste ce que rend la coupure `passio_pc_colonnes="0"` :
+// cette suite la pose au démarrage et GARDE toutes ses assertions — elle prouve
+// que le drapeau rend bien l'état d'avant, à la mesure près.
 // ═══════════════════════════════════════════════════════════════════════════
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
+
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => { try { localStorage.setItem("passio_pc_colonnes", "0"); } catch (e) {} });
+});
 
 async function mesure(page) {
   return page.evaluate(() => {

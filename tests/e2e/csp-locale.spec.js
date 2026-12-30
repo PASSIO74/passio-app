@@ -94,7 +94,7 @@ test("site principal : mesurer localement les scripts et attributs intégrés du
   console.log("Mesure CSP locale du HTML initial", JSON.stringify(mesures));
   expect(mesures.bases).toBe(0);
   // Comparer les textes que le navigateur a réellement analysés, sans
-  // réutiliser la lecture de balises du build. Les 48 scripts restent bloqués
+  // réutiliser la lecture de balises du build. Les 49 scripts restent bloqués
   // ici par la politique HTTP indépendante de cette seule page de mesure.
   const conforme = await page.evaluate(async ([sources, SUFFIXE_ATTRIBUTS]) => {
     const metas = document.querySelectorAll('meta[http-equiv="Content-Security-Policy" i]');
@@ -110,7 +110,11 @@ test("site principal : mesurer localement les scripts et attributs intégrés du
   expect(conforme).toBe(true);
 
   // La migration peut réduire ces deux plafonds jusqu'à zéro.
-  expect(mesures.scriptsIntegres).toBeLessThanOrEqual(48);
+  // 49 depuis le 2026-12-30 : `js/ordinateur-colonnes.js` (un `<script src="js/…">`
+  // de plus dans index.html, que le build intègre et empreinte comme les autres —
+  // même nombre que `attendus` dans scripts/build.js). Il ne monte qu'avec un
+  // module nommé ici, jamais « pour faire passer ».
+  expect(mesures.scriptsIntegres).toBeLessThanOrEqual(49);
   expect(mesures.attributsEvenement).toBe(0);
   await expect.poll(() => page.evaluate(() =>
     window.scriptsIntegresBloques
