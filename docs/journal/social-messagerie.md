@@ -1607,7 +1607,7 @@ Verrous : `tests/unit/lien-metier.test.mjs` (P, E, R), `notify-call-chemins`, `p
 Demande de Benjamin : « Nous n'avons plus les likes sur le contenu, par contre rajoute tout le même système que
 LinkedIn avec les impressions, mets les statistiques, fais pareil. » Côté écran : `docs/lots-ui/44-STATISTIQUES-2026-12-30.md`.
 
-**Migration `migration_impressions_statistiques_2026-12-30.sql`** (état au 2026-12-30 : relue au banc, à appliquer AVANT la fusion du client — la mesurer ensuite au canal ①).
+**Migration `migration_impressions_statistiques_2026-12-30.sql`** (**appliquée en production** le 2026-12-30, avant la fusion de la PR #1626 ; mesurée au canal ① : 3 tables sans policy ni droit client, 5 fonctions, tâche `purge_vues_detail` à 03:47 UTC, index `idx_posts_partage`, `anon` sans exécution).
 
 - **Trois tables, aucun droit client, aucune policy** : `post_impressions` (publication, compte, jour → `n`,
   `visites_profil`), `post_statistiques` (totaux à vie par publication), `profil_vues` (profil, compte, jour).
