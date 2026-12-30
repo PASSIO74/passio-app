@@ -99,6 +99,11 @@ const EXCEPTIONS = {
   // supprimés depuis le relevé conservé. L'export lit le même instantané.
   "media_reservations.owner_id": "clé étrangère vers profiles(id) ON DELETE CASCADE : le registre part avec le profil après le relevé Storage par propriété ; suppression physique ensuite via le relevé conservé ; export explicite dans export_compte_instantane (migration_export_medias_proteges_go_2026-11-16.sql)",
   "media_assets.owner_id": "clé étrangère vers profiles(id) ON DELETE CASCADE : asset et media_objects dépendants partent avec le profil purgé ; export explicite des trois registres sous le même instantané",
+  // Impressions et statistiques (2026-12-30, migration_impressions_statistiques_2026-12-30.sql) :
+  // comme `story_likes`, la base les emporte elle-même. Aucun client ne lit ces lignes (ni policy,
+  // ni droit) : l'auteur ne reçoit que des nombres. Le détail est en outre purgé à 13 mois.
+  "post_impressions.user_id": "clé étrangère vers profiles(id) ON DELETE CASCADE (et posts(id) ON DELETE CASCADE) : ce qu'un compte a eu à l'écran part avec son profil purgé, sans passer par la purge ; détail effacé à 13 mois par purger_vues_detail",
+  "profil_vues.user_id": "clé étrangère vers profiles(id) ON DELETE CASCADE (visiteur ET profil visité) : la vue part avec l'un ou l'autre profil purgé, sans passer par la purge ; détail effacé à 13 mois par purger_vues_detail",
   "signalements_preuves.auteur_id": "preuve de modération d'un tiers : vit avec le signalement (report_id → reports(id) on delete cascade), survit à la suppression du compte de l'auteur comme reports.reporter_id ; durée de conservation des signalements traités à fixer côté juridique",
 };
 
