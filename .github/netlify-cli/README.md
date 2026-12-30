@@ -288,6 +288,31 @@ npm install --package-lock-only --ignore-scripts --no-audit --no-fund --before=2
   `tests/integration/outils-netlify-compat.test.mjs` : 16 verts, aucun skip (Linux, Node 22).
   Le bundling Edge natif (Deno 2.9.8) n'a pas été rejoué sur le poste : `netlify-compat.yml` le prouve.
 
+### Correctif du 2026-12-29 (alerte Dependabot tar)
+
+Dependabot a signalé `tar` < 8.1.6 dans ce dossier et sa mise à jour de sécurité a **échoué**
+(`security_update_not_possible`) : l'override global figeait 8.0.2, et netlify-cli 27.16.2 n'offre aucun autre
+chemin. Correctif refait à la main, par la même procédure (npm 11.13.0) :
+
+```sh
+# override tar 8.1.6, publiée le 2026-12-09 à 15:46 UTC (plus de 7 jours) :
+npm install --package-lock-only --ignore-scripts --no-audit --no-fund --before=2026-12-10T00:00:00Z
+```
+
+- **Une seule entrée du lockfile change** : `node_modules/tar` 8.0.2 → 8.1.6 (empreinte relue sur le registre).
+- `npm audit --json --package-lock-only`, **avant** : `tar` élevé (plage `<=8.1.5`), six avis — élevés
+  GHSA-qxp6-2fh7-hvwj (`<=8.1.4`) et GHSA-q6pp-gp3x-fc7h (`<=8.1.3`), modéré GHSA-5vw7-xqq4-x9hg (`<8.1.4`),
+  faibles GHSA-2h56-6pjq-xv8m (`<=8.1.5`), GHSA-9pfw-68pj-348w, GHSA-hjrx-998g-jwmr — plus neuf entrées
+  propagées. **Après : zéro avis.** ⚠️ La première version de cette note disait « zéro avant comme après » : une
+  mesure ratée, trouvée par la contre-revue. `netlify-compat.yml`, qui exige zéro avis, aurait rougi sur l'ancien
+  lockfile au premier passage.
+- 8.1.6 est la PREMIÈRE version hors des six plages (la plus haute est `<=8.1.5`), ce que Dependabot confirme.
+  À la date du correctif, les 8.2.x ont moins de 7 jours.
+- Le texte de l'alerte GitHub n'a pas été relu (l'accès de la session ne l'ouvre pas) : les avis ci-dessus sont
+  ceux du registre npm. Les deux consommateurs et leurs chemins sont inchangés (voir le correctif du 2026-12-02) ;
+  le test « vrai tar 8 sous edge-bundler » rejoue `create` et `list` sur 8.1.6, et la contre-revue a comparé les
+  archives produites par 8.0.2 et 8.1.6 avec les options de `tarball.js` : identiques à l'octet (Linux).
+
 ### Preuve de bundling Edge natif
 
 Le complément `tests/integration/outils-netlify-edge.test.mjs` appelle le **vrai bundle() de

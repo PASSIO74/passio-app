@@ -91,7 +91,9 @@ const PORTEE_OVERRIDES = {
 // (<=11.0.7), GHSA-hqmv-qgp3-jx75 (11.0.3–11.0.7), GHSA-cf2h-pxjq-68xw (11.0.0–11.0.6) visaient aussi la
 // copie 11.0.5 sous glob, que les substitutions par parent ne touchaient pas. tar 8.0.2 : dix-sept avis tar
 // (GHSA-7c32-79xj-j3jp <8.0.2, les autres <8.0.0), sans correctif en 7.x — 8 est une réécriture (voir README).
-const OVERRIDES_GLOBAUX = { "cross-spawn": "7.1.2", "minimatch": "11.0.10", "tar": "8.0.2" };
+// 2026-12-29 : tar 8.1.6 — Dependabot signale tar < 8.1.6 et ne peut pas monter seul (l'override figeait 8.0.2) ;
+// 8.1.6 est la plus ancienne version saine, publiée le 2026-12-09 (plus de 7 jours).
+const OVERRIDES_GLOBAUX = { "cross-spawn": "7.1.2", "minimatch": "11.0.10", "tar": "8.1.6" };
 const OVERRIDES_NETLIFY = {
   ...Object.fromEntries(Object.entries(PORTEE_OVERRIDES).map(([parent, p]) => [parent, { [p.dep]: p.cible }])),
   ...OVERRIDES_GLOBAUX,
@@ -776,7 +778,7 @@ const MUTATIONS = [
   },
   { nom: "retour du minimatch vulnérable malgré l'override global", muter: (f) => avecLock(f, (l) => (l.packages["node_modules/minimatch"].version = "11.0.9")), attendu: /force minimatch@11\.0\.10, le lockfile installe node_modules\/minimatch@11\.0\.9/ },
   { nom: "retour d'une copie imbriquée de minimatch (sous glob)", muter: (f) => avecLock(f, (l) => (l.packages["node_modules/glob/node_modules/minimatch"] = { ...l.packages["node_modules/minimatch"], version: "11.0.5", resolved: "https://registry.npmjs.org/minimatch/-/minimatch-11.0.5.tgz" })), attendu: /force minimatch@11\.0\.10, le lockfile installe node_modules\/glob\/node_modules\/minimatch@11\.0\.5/ },
-  { nom: "retour du tar vulnérable malgré l'override global", muter: (f) => avecLock(f, (l) => (l.packages["node_modules/tar"].version = "7.5.22")), attendu: /force tar@8\.0\.2, le lockfile installe node_modules\/tar@7\.5\.22/ },
+  { nom: "retour du tar vulnérable malgré l'override global", muter: (f) => avecLock(f, (l) => (l.packages["node_modules/tar"].version = "7.5.22")), attendu: /force tar@8\.1\.6, le lockfile installe node_modules\/tar@7\.5\.22/ },
   { nom: "retour du glob vulnérable malgré les substitutions ciblées", muter: (f) => avecLock(f, (l) => (l.packages["node_modules/glob"].version = "14.0.4")), attendu: /force glob@14\.0\.7/ },
   { nom: "retour du cross-spawn vulnérable malgré l'override global", muter: (f) => avecLock(f, (l) => (l.packages["node_modules/cross-spawn"].version = "7.0.6")), attendu: /force cross-spawn@7\.1\.2, le lockfile installe node_modules\/cross-spawn@7\.0\.6/ },
   {
