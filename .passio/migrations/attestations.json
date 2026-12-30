@@ -3568,5 +3568,26 @@
       "fournisseur": "github",
       "auto_revue_mainteneur_unique": true
     }
+  },
+  {
+    "fichier": "migrations/migration_impressions_statistiques_2026-12-30.sql",
+    "empreinte": "3dbe8724bd6cf37639ab581a783144fc3763d8de0752912918b1f8fbadb32b37",
+    "cibles": [
+      "njkiyoklssvefstljemx"
+    ],
+    "pr": "#1626",
+    "commit": "61cfa76de52a8daa3597f4c20fc8bdfd250b5795",
+    "revue_id": 6563630050,
+    "relecteur": "PASSIO74",
+    "revue_le": "2026-12-30",
+    "consigne_le": "2026-12-30",
+    "source": "https://github.com/PASSIO74/passio-app/pull/1626#pullrequestreview-6563630050",
+    "revue": {
+      "etat": "COMMENTED",
+      "soumise_le": "2026-12-30T17:02:22Z",
+      "auteur_pr": "PASSIO74",
+      "fournisseur": "github",
+      "auto_revue_mainteneur_unique": true
+    }
   }
 ]

@@ -52,6 +52,7 @@
 - 🏅 LES BADGES D'ASSIDUITÉ SONT RETIRÉS — le moteur tournait encore, sans aucun écran (2026-12-26)
 - 📌 ACCROCHE EN GRAS ET PUBLICATION DANS MA STORY (2026-12-27)
 - 🔔 UNE NOTIFICATION POUR TOUT CE QUI SE PASSE, ET LA QUESTION POSÉE À L'INSTALLATION (2026-12-28)
+- 📊 IMPRESSIONS ET STATISTIQUES, FAÇON LINKEDIN — les likes partis, les auteurs ont des chiffres (2026-12-30)
 
 ## 🔒 SUIVRE UN COMPTE PRIVÉ — « quand je clique dessus il ne se passe rien » (2026-09-22)
 
@@ -1600,3 +1601,40 @@ Verrous : `tests/unit/lien-metier.test.mjs` (P, E, R), `notify-call-chemins`, `p
 `tests/e2e/notifications-partout.spec.js`, `tests/e2e/alertes-auto.spec.js`. Coupures : secrets `PASSIO_EVENEMENTS_PUSH=0`,
 `PASSIO_RATTRAPAGE_PUSH=0`, `PASSIO_CONFIRMATIONS_PUSH=0` ; appareil : `passio_alertes_auto_v1="0"`,
 `window.PASSIO_EVENEMENTS_PUSH=false`. Non mesuré : l'affichage sur un vrai téléphone de chacun des genres neufs.
+
+## 📊 IMPRESSIONS ET STATISTIQUES, FAÇON LINKEDIN — les likes partis, les auteurs ont des chiffres (2026-12-30)
+
+Demande de Benjamin : « Nous n'avons plus les likes sur le contenu, par contre rajoute tout le même système que
+LinkedIn avec les impressions, mets les statistiques, fais pareil. » Côté écran : `docs/lots-ui/44-STATISTIQUES-2026-12-30.md`.
+
+**Migration `migration_impressions_statistiques_2026-12-30.sql`** (état au 2026-12-30 : relue au banc, à appliquer AVANT la fusion du client — la mesurer ensuite au canal ①).
+
+- **Trois tables, aucun droit client, aucune policy** : `post_impressions` (publication, compte, jour → `n`,
+  `visites_profil`), `post_statistiques` (totaux à vie par publication), `profil_vues` (profil, compte, jour).
+  Personne ne lit « qui a vu quoi » — ni l'auteur, ni le lecteur. C'est la différence avec `story_views`, où
+  l'auteur lit « Vu par » : ici, des nombres, comme LinkedIn.
+- **Un seul chemin d'écriture, `enregistrer_vues(impressions[], visites[], profils[])`** (SECURITY DEFINER). Le
+  serveur relit tout : compte connecté et pas en suppression, publication visible pour lui (`post_is_visible` :
+  compte privé, blocage, masquage) et qui n'est pas la sienne, profil qui n'est pas le sien et hors blocage. Bornes :
+  50 publications et 10 profils par appel, 30 appels par minute (`debit_compter`), 10 par jour et par couple
+  (compte, publication). ⚠️ Le plafond du jour s'applique AUSSI au total : sans cela, le détail s'arrêtait à 10 et
+  le total continuait de monter.
+- **Trois lectures pour l'AUTEUR** : `impressions_de_mes_publications(ids[])`, `statistiques_publication(id)`
+  (rend NULL à qui n'est pas l'auteur), `statistiques_createur(7|28|90)`.
+- **Un lot s'écrit dans l'ordre des identifiants** (`order by`) : deux comptes qui envoient les mêmes publications
+  dans un ordre différent s'interbloquaient (40P01 mesuré par la contre-revue : 84 sur 2 400 appels à 8 connexions), et
+  le lot perdant n'est jamais rejoué.
+- **Seuil de 5 personnes** avant la part d'abonnés et toute répartition par passion : en dessous, elles désigneraient presque
+  quelqu'un. Une passion archivée ne compte pas.
+- **« Abonnés gagnés » est une attribution** : un abonnement accepté dont l'abonné est venu sur le profil depuis
+  cette publication le même jour (heure de Paris). Ce n'est pas une preuve, et la page le dit.
+- **Rétention** : le détail par compte vit 13 mois (`purger_vues_detail`, tâche `purge_vues_detail`, 03:47 UTC) ; les
+  totaux restent. Après la purge, un compte qui revoit une vieille publication est recompté dans « personnes ».
+  La politique de confidentialité le dit (§3 bis, §8, version 2026-12-30).
+- **Suppression de compte** : clés étrangères en cascade vers `profiles` et `posts` (exceptions écrites dans
+  `scripts/audit-tables-compte.js`). Le détail n'entre pas dans l'export du compte, comme `story_likes`.
+- **Jour = Europe/Paris** (les courbes sont lues par des personnes), là où les compteurs de débit sont en UTC.
+- **Pièges rencontrés** : `least()` n'est pas une fonction de `pg_catalog` (42883 à l'exécution, pas à la création :
+  seul le banc l'a vu) ; une CTE qui écrit s'exécute même si rien ne la lit, c'est ce qui tient le total ; dans un
+  banc, une fonction `stable` relit l'instantané d'AVANT l'écriture faite dans la même instruction.
+- **Verrous** : `tests/sql/migration-impressions-statistiques.test.sh` (72 cas), `tests/e2e/statistiques.spec.js` (12).

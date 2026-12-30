@@ -557,6 +557,9 @@ function goTo(screen) {
   window._postRetourProfil = null; // une navigation ne rouvre pas le profil visité
   try { if (typeof closePost === "function") closePost(); } catch (e) {}
   try { if (typeof closeEventDetail === "function") closeEventDetail(); } catch (e) {}
+  // La page des statistiques (2026-12-30) : même règle — une notification ou un lien profond
+  // changeait l'écran DESSOUS, la page restait affichée.
+  try { if (window.PassioStatistiques && typeof PassioStatistiques.fermerTout === "function") PassioStatistiques.fermerTout(); } catch (e) {}
   // ⚠️ ET LA CONVERSATION, SUR ORDINATEUR (2026-11-14, disposition pleine page).
   // À partir de 1024 px la conversation n'occupe plus que la zone de contenu :
   // le menu latéral reste visible et cliquable à côté d'elle. Sans ceci, un clic
@@ -803,6 +806,16 @@ function closeCurrentOverlay() {
     else convPleinePage.classList.remove("active");
     return true;
   }
+
+  // La page des statistiques (2026-12-30, js/app-03b-statistiques.js) : z-index 210, au-dessus
+  // de la fiche d'activité et de la page d'une publication. Le retour recule d'UN
+  // cran — de la publication au tableau de bord, puis la page se ferme.
+  try {
+    if (window.PassioStatistiques && typeof PassioStatistiques.pageOuverte === "function" && PassioStatistiques.pageOuverte()) {
+      PassioStatistiques.retour();
+      return true;
+    }
+  } catch (e) {}
 
   const ficheActivite = document.getElementById("eventDetailPage");
   if (ficheActivite && ficheActivite.style.display !== "none" && ficheActivite.style.display !== "") {

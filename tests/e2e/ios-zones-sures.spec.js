@@ -51,6 +51,7 @@ const HAUT = [
   [".reels-header",         "la croix qui ferme le viewer Bobines"],
   [".reel-sound-btn",       "coupure du son d'une bobine"],
   [".inv-apercu-x",         "la croix qui ferme une invitation privée"],
+  [".stats-tete",           "la flèche qui ferme la page des statistiques"],
   // « .reel-tag-mood » retirée (LOT-14, BOB-C14) : l'envie rejoint la ligne de passion, sous le nom.
 ];
 
@@ -64,6 +65,7 @@ const BAS = [
   [".reels-hint",           "indice de défilement des Bobines"],
   [".reel-comments-panel",  "saisie des commentaires d'une bobine"],
   [".inv-apercu-corps",     "participer / se connecter / installer depuis une invitation privée"],
+  [".stats-corps",          "la fin de la page des statistiques (classement, note)"],
 ];
 
 test.describe("iPhone — zones sûres des panneaux plein écran", () => {
@@ -131,8 +133,12 @@ test.describe("iPhone — zones sûres des panneaux plein écran", () => {
     expect(panneaux.length,
       "un panneau plein écran a été ajouté ou retiré : vérifie que ses commandes " +
       "de bord d'écran portent env(safe-area-inset-*), puis ajuste ce nombre.\n" +
-      panneaux.join("\n")).toBe(18);
+      panneaux.join("\n")).toBe(19);
   });
+
+  // 📊 19ᵉ panneau (2026-12-30), arbitré : `.stats-page`, la page des statistiques
+  // (js/app-03b-statistiques.js). Sa flèche de retour vit dans `.stats-tete`, qui porte
+  // l'inset du haut ; son contenu défile dans `.stats-corps`, qui porte celui du bas.
 
   // 🔒 18ᵉ panneau (2026-12-18), arbitré : `.inv-apercu`, la page d'une invitation
   // privée sans compte. Sa croix et son corps portent les insets (HAUT et BAS).
