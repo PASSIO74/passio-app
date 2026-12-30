@@ -99,7 +99,11 @@ test.describe("ASTRA-09 — responsable du traitement à la collecte", () => {
     // 2026-12-16 : §2 et §2 ter, vrai prénom et vrai nom (fin de l'anonymat).
     // 2026-12-24 : §1, éditeur à titre professionnel (entrepreneur individuel).
     // 2026-12-25 : §2 ter, médias protégés des publications et stories, limites des liens directs.
-    expect(r.version).toBe("2026-12-25");
+    // 2026-12-30 : §3 bis, les affichages enregistrés pour les statistiques des auteurs — des nombres, jamais des noms.
+    expect(r.version).toBe("2026-12-30");
+    expect(r.texte).toMatch(/3 bis\. Les affichages, pour les statistiques des auteurs\./);
+    expect(r.texte).toMatch(/PASSIO ne donne à personne la liste des comptes qui ont vu une publication ou un profil/);
+    expect(r.texte).toMatch(/Le détail des affichages du point 3 bis : <strong[^>]*>13 mois<\/strong>/);
     expect(r.texte).toContain(r.version);
   });
 });
