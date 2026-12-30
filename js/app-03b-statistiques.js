@@ -550,6 +550,13 @@
     var p = page();
     // Une aide contextuelle ancrée à l'écran d'en dessous ne flotte pas sur la page.
     try { if (typeof fermerHint === "function") fermerHint(); } catch (e) {}
+    // Une modale ouverte passe DEVANT la page (10001 contre 210) : une de mes cartes affichée
+    // dans une modale (ma Page pro, un profil) ouvrait les statistiques derrière elle — rien
+    // ne bougeait à l'écran. On la ferme d'abord, comme le fait `openPost`.
+    try {
+      var fond = document.getElementById("modalBackdrop");
+      if (fond && fond.classList.contains("active") && typeof closeModal === "function") closeModal();
+    } catch (e) { fail("modale", e); }
     if (!pageOuverte()) { vues = []; focusAvant = document.activeElement; }
     vues.push(vue);
     try { if (typeof pushOverlayHistory === "function") pushOverlayHistory("stats", "#stats"); } catch (e) { fail("historique", e); }
@@ -642,7 +649,8 @@
       var qui = section("Qui a vu ta publication");
       var touchees = Number(s.personnes_recentes) || 0;
       var seuil = Number(s.seuil_audience) || 5;
-      if (touchees > 0) {
+      // La part d'abonnés suit le même seuil que les passions : le serveur la rend nulle en dessous.
+      if (touchees > 0 && s.abonnes_touches != null) {
         var abonnes = Math.min(touchees, Number(s.abonnes_touches) || 0);
         var part = abonnes / touchees;
         var ligne = el("div", "stats-partage");
@@ -666,7 +674,7 @@
         });
         qui.appendChild(liste);
       } else {
-        qui.appendChild(el("p", "stats-section-sous", "Les passions des personnes touchées s'affichent à partir de " + seuil + " personnes."));
+        qui.appendChild(el("p", "stats-section-sous", "La part d'abonnés et les passions des personnes touchées s'affichent à partir de " + seuil + " personnes."));
       }
       corps.appendChild(qui);
       corps.appendChild(noteConfidentialite());
@@ -854,6 +862,8 @@
     pageOuverte: pageOuverte,
     retour: retour,
     fermer: fermer,
+    // Une navigation (onglet, lien profond, notification) referme la page entière, sans toucher à l'historique.
+    fermerTout: function () { while (pageOuverte()) retour(); },
     rafraichirProfil: function () { rafraichirCarteProfil(true); },
     // Pour les suites : envoyer tout de suite ce qui attend, lire ce qui attend, repartir de zéro.
     _envoyer: envoyer,

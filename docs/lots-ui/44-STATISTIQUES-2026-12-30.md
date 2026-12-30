@@ -46,8 +46,8 @@ LinkedIn avec les impressions, mets les statistiques, fais pareil. » Captures v
 
 ## Verrous
 
-- `tests/e2e/statistiques.spec.js` (10).
-- `tests/sql/migration-impressions-statistiques.test.sh` (68 cas sous identités simulées).
+- `tests/e2e/statistiques.spec.js` (12).
+- `tests/sql/migration-impressions-statistiques.test.sh` (72 cas sous identités simulées).
 
 ## Pas fait (à décider)
 

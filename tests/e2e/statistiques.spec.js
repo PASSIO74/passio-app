@@ -20,6 +20,8 @@
 //     publication, et le retour d'UN cran à la fois
 //  ⑨ un libellé de passion hostile s'affiche comme du texte
 //  ⑩ ce qu'un compte a vu ne part jamais sous le nom du compte suivant
+//  ⑪ depuis une modale, la page s'ouvre DEVANT ; un changement d'écran la referme
+//  ⑫ sous le seuil de 5 personnes : ni part d'abonnés, ni passions
 // ============================================================================
 const { test, expect } = require("@playwright/test");
 const { bootOnboarded } = require("./app-helper");
@@ -151,6 +153,9 @@ test.describe("Impressions et statistiques", () => {
     await feuille.locator("#statsRetour").click();
     await expect(feuille).toBeHidden();
     await expect(page.locator("#screen-feed")).toHaveClass(/active/);
+    // La flèche REND l'entrée d'historique posée à l'ouverture : on est revenu sur celle du fil,
+    // sans entrée morte qui avalerait le prochain retour.
+    await expect.poll(() => page.evaluate(() => _navOverlayDepth + "/" + ((history.state || {}).screen || "?"))).toBe("0/feed");
 
     // Rouverte, puis fermée par le retour du navigateur : on reste sur le fil.
     await carte(page, "p_moi1").locator(".post-stats-ligne").click();
@@ -283,6 +288,16 @@ test.describe("Impressions et statistiques", () => {
     await page.goBack();
     await expect(feuille).toBeHidden();
     await expect(page.locator("#screen-profiles")).toHaveClass(/active/);
+
+    // Les deux crans à la flèche : chaque fermeture rend son entrée, il n'en reste aucune.
+    await carteProfil.locator(".profil-stats-voir").click();
+    await feuille.locator(".stats-publication").first().click();
+    await expect(feuille.locator("#statsTitre")).toHaveText("Statistiques de la publication");
+    await feuille.locator("#statsRetour").click();
+    await expect(feuille.locator("#statsTitre")).toHaveText("Statistiques");
+    await feuille.locator("#statsRetour").click();
+    await expect(feuille).toBeHidden();
+    await expect.poll(() => page.evaluate(() => _navOverlayDepth + "/" + ((history.state || {}).screen || "?"))).toBe("0/profiles");
   });
 
   test("⑩ ce qu'un compte a vu ne part jamais sous le nom du suivant", async ({ page }) => {
@@ -297,6 +312,49 @@ test.describe("Impressions et statistiques", () => {
     await page.waitForTimeout(300);
     expect(appels(journal, "enregistrer_vues")).toEqual([]);
     expect(await page.evaluate(() => PassioStatistiques._enAttente().impressions)).toEqual([]);
+  });
+
+  test("⑪ depuis une modale, la page s'ouvre DEVANT ; un changement d'écran la referme", async ({ page }) => {
+    const journal = [];
+    await servirStatistiques(page, journal);
+    await bootOnboarded(page);
+    await installer(page);
+    // Une de mes cartes peinte dans une modale, comme sur ma Page pro.
+    await page.evaluate(() => {
+      openModal('<div id="__boite">' + renderPostHTML(findPostAnywhere("p_moi1")) + "</div>", "essai");
+      _lierCartesFil(document.getElementById("__boite"));
+    });
+    const ligne = page.locator("#__boite .post-stats-ligne");
+    await expect(ligne).toHaveCount(1);
+    await ligne.click();
+    await expect(page.locator("#statsPage")).toBeVisible();
+    await expect(page.locator("#modalBackdrop")).not.toHaveClass(/active/);
+    const dessus = await page.evaluate(() => { const e = document.elementFromPoint(195, 300); return !!e && !!e.closest("#statsPage"); });
+    expect(dessus).toBe(true);
+    // Une navigation (onglet, notification, lien profond) ne laisse pas la page par-dessus l'écran suivant.
+    await page.evaluate(() => goTo("messages"));
+    await expect(page.locator("#statsPage")).toBeHidden();
+    await expect(page.locator("#screen-messages")).toHaveClass(/active/);
+    expect(await page.evaluate(() => PassioStatistiques.pageOuverte())).toBe(false);
+  });
+
+  test("⑫ sous le seuil, ni part d'abonnés ni passions : le serveur n'en rend pas, la page le dit", async ({ page }) => {
+    const journal = [];
+    await servirStatistiques(page, journal);
+    // Posée APRÈS : Playwright évalue les routes de la dernière à la première.
+    await page.route(/\/rest\/v1\/rpc\/statistiques_publication(\?|$)/, (route) => route.fulfill({
+      status: 200, contentType: "application/json",
+      body: JSON.stringify(Object.assign({}, PUBLICATION, { impressions: 3, personnes: 1, personnes_recentes: 1, abonnes_touches: null, passions: null })),
+    }));
+    await bootOnboarded(page);
+    await installer(page);
+    await page.evaluate(() => PassioStatistiques.ouvrirPublication("p_moi1"));
+    const feuille = page.locator("#statsPage");
+    await expect(feuille.locator(".stats-duo .stats-tuile-valeur").first()).toHaveText("3");
+    await expect(feuille.locator(".stats-partage")).toHaveCount(0);
+    await expect(feuille.locator(".stats-passions")).toHaveCount(0);
+    await expect(feuille.locator(".stats-section", { hasText: "Qui a vu ta publication" }).locator(".stats-section-sous"))
+      .toHaveText("La part d'abonnés et les passions des personnes touchées s'affichent à partir de 5 personnes.");
   });
 
   test("⑨ un libellé de passion hostile s'affiche comme du texte", async ({ page }) => {

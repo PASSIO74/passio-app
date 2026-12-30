@@ -98,10 +98,10 @@ select banc.cas('le visiteur n''exécute pas enregistrer_vues', banc.val(null, $
 -- ── Les bornes ───────────────────────────────────────────────────────────────────────────────
 select banc.cas('un lot de 51 publications est refusé', banc.val(banc.id('B'), $s$select public.enregistrer_vues((select array_agg('p' || g) from generate_series(1, 51) g))::text$s$), 'err:22023');
 select banc.cas('un lot de 11 profils est refusé', banc.val(banc.id('B'), $s$select public.enregistrer_vues('{}', '{}', (select array_agg('u' || g) from generate_series(1, 11) g))::text$s$), 'err:22023');
--- Le plafond du jour : 50 par compte et par publication. Posé directement (le banc écrit en administrateur).
-insert into public.post_impressions (post_id, user_id, jour, n) values ('pA2', banc.id('C'), banc.auj(), 50);
-insert into public.post_statistiques (post_id, impressions, personnes) values ('pA2', 50, 1);
-select banc.cas('au-delà de 50 dans la journée, l''affichage ne compte plus', banc.val(banc.id('C'), $s$select public.enregistrer_vues(array['pA2'])::text$s$) || ' ' || banc.detail('pA2', 'C') || ' ' || banc.total('pA2'), '0 50/0 50/1');
+-- Le plafond du jour : 10 par compte et par publication, atteint par le chemin réel.
+select banc.cas('C voit pA2 dix fois : 10 impressions, 1 personne', (select sum(banc.val(banc.id('C'), $s$select public.enregistrer_vues(array['pA2'])::text$s$)::int)::text from generate_series(1, 10)) || ' ' || banc.detail('pA2', 'C') || ' ' || banc.total('pA2'), '10 10/0 10/1');
+select banc.cas('au-delà de 10 dans la journée, l''affichage ne compte plus — ni au détail, ni au total', banc.val(banc.id('C'), $s$select public.enregistrer_vues(array['pA2'])::text$s$) || ' ' || banc.detail('pA2', 'C') || ' ' || banc.total('pA2'), '0 10/0 10/1');
+select banc.cas('une ligne de détail au-delà de 10 est refusée par la table elle-même', (select case when exists (select 1 from pg_constraint where conname = 'post_impressions_n_borne' and pg_get_constraintdef(oid) like '%10%') then 'bornée' else 'libre' end), 'bornée');
 -- Le débit : 30 appels par minute et par compte (la minute en cours ET la suivante, pour ne pas dépendre de l'horloge).
 insert into public.debit_ecritures (minute, table_nom, source, n)
   select date_trunc('minute', now()) + (g || ' minute')::interval, 'enregistrer_vues', banc.id('E'), 30 from generate_series(0, 1) g;
@@ -127,7 +127,7 @@ select banc.cas('B n''écrit pas une impression en direct', banc.sous(banc.id('B
 select banc.cas('A ne gonfle pas ses totaux en direct', banc.sous(banc.id('A'), $s$update public.post_statistiques set impressions = 100000 where post_id = 'pA'$s$), 'err:42501');
 
 -- ── La ligne sous mes publications ───────────────────────────────────────────────────────────
-select banc.cas('A lit les impressions de SES publications', banc.val(banc.id('A'), $s$select string_agg(post_id || '=' || impressions, ',' order by post_id) from public.impressions_de_mes_publications(array['pA','pA2','pP'])$s$), 'pA=4,pA2=50');
+select banc.cas('A lit les impressions de SES publications', banc.val(banc.id('A'), $s$select string_agg(post_id || '=' || impressions, ',' order by post_id) from public.impressions_de_mes_publications(array['pA','pA2','pP'])$s$), 'pA=4,pA2=10');
 select banc.cas('B ne lit pas celles de A', banc.val(banc.id('B'), $s$select count(*)::text from public.impressions_de_mes_publications(array['pA','pA2'])$s$), '0');
 select banc.cas('le visiteur n''exécute pas la lecture', banc.val(null, $s$select count(*)::text from public.impressions_de_mes_publications(array['pA'])$s$), 'err:42501');
 
@@ -139,6 +139,7 @@ select banc.cas('A : 2 personnes touchées', banc.stat('A', 'pA', 'personnes'), 
 select banc.cas('A : 1 visite du profil depuis la publication', banc.stat('A', 'pA', 'visites_profil'), '1');
 select banc.cas('A : la courbe porte le jour', banc.val(banc.id('A'), $s$select (public.statistiques_publication('pA') -> 'par_jour' -> 0 ->> 'impressions') || '@' || ((public.statistiques_publication('pA') -> 'par_jour' -> 0 ->> 'jour') = ((now() at time zone 'Europe/Paris')::date)::text)$s$), '4@true');
 select banc.cas('2 personnes : pas de répartition par passion (seuil de 5)', banc.stat('A', 'pA', 'passions'), 'nul');
+select banc.cas('2 personnes : pas de part d''abonnés non plus', banc.stat('A', 'pA', 'abonnes_touches'), 'nul');
 -- Trois lecteurs de plus : C, D, F.
 select banc.cas('C, D et F la voient', banc.val(banc.id('C'), $s$select public.enregistrer_vues(array['pA'])::text$s$) || banc.val(banc.id('D'), $s$select public.enregistrer_vues(array['pA'])::text$s$) || banc.val(banc.id('F'), $s$select public.enregistrer_vues(array['pA'])::text$s$), '111');
 select banc.cas('5 personnes : la répartition apparaît, sans la passion ARCHIVÉE de F', banc.val(banc.id('A'), $s$select string_agg((e ->> 'id') || '=' || (e ->> 'personnes'), ',' order by (e ->> 'personnes')::int desc) from jsonb_array_elements(public.statistiques_publication('pA') -> 'passions') e$s$), 'moto=3,cuisine=2');
@@ -155,15 +156,17 @@ select banc.cas('1 partage', banc.stat('A', 'pA', 'partages'), '1');
 
 -- ── Le tableau de bord de l'auteur ───────────────────────────────────────────────────────────
 insert into public.post_impressions (post_id, user_id, jour, n) values ('pA', banc.id('C'), banc.auj() - 8, 6);
+-- L'ordre d'écriture d'un lot : celui des identifiants, quel que soit l'ordre reçu (pas d'interblocage entre comptes).
+select banc.cas('un lot écrit ses lignes dans l''ordre des identifiants', (select (position('order by a.id' in prosrc) > 0)::text || '/' || (position('order by pr.id' in prosrc) > 0)::text from pg_proc where proname = 'enregistrer_vues'), 'true/true');
 insert into public.profil_vues (profil_id, user_id, jour, n) values (banc.id('A'), banc.id('C'), banc.auj() - 9, 2);
-select banc.cas('7 jours : 57 impressions (pA 7 + pA2 50)', banc.createur('A', 7, 'impressions'), '57');
+select banc.cas('7 jours : 17 impressions (pA 7 + pA2 10)', banc.createur('A', 7, 'impressions'), '17');
 select banc.cas('7 jours précédents : 6', banc.createur('A', 7, 'impressions_avant'), '6');
-select banc.cas('28 jours : 63, la période englobe les deux', banc.createur('A', 28, 'impressions'), '63');
+select banc.cas('28 jours : 23, la période englobe les deux', banc.createur('A', 28, 'impressions'), '23');
 select banc.cas('personnes touchées sur 7 jours : 5', banc.createur('A', 7, 'personnes'), '5');
 select banc.cas('abonnés : 2, tous nouveaux', banc.createur('A', 7, 'abonnes') || '/' || banc.createur('A', 7, 'abonnes_nouveaux'), '2/2');
 select banc.cas('vues du profil : 3 sur 7 jours, 2 avant', banc.createur('A', 7, 'vues_profil') || '/' || banc.createur('A', 7, 'vues_profil_avant'), '3/2');
 select banc.cas('une durée inconnue retombe sur 7 jours', banc.createur('A', 5, 'jours'), '7');
-select banc.cas('les publications les plus vues, dans l''ordre', banc.val(banc.id('A'), $s$select string_agg((e ->> 'post_id') || '=' || (e ->> 'impressions'), ',') from jsonb_array_elements(public.statistiques_createur(7) -> 'publications') e$s$), 'pA2=50,pA=7');
+select banc.cas('les publications les plus vues, dans l''ordre', banc.val(banc.id('A'), $s$select string_agg((e ->> 'post_id') || '=' || (e ->> 'impressions'), ',') from jsonb_array_elements(public.statistiques_createur(7) -> 'publications') e$s$), 'pA2=10,pA=7');
 select banc.cas('B a son propre tableau, vide', banc.createur('B', 7, 'impressions') || '/' || banc.createur('B', 7, 'vues_profil'), '0/0');
 select banc.cas('le visiteur ne l''exécute pas', banc.val(null, $s$select public.statistiques_createur(7)::text$s$), 'err:42501');
 

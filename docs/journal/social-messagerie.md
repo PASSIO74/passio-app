@@ -1616,12 +1616,15 @@ LinkedIn avec les impressions, mets les statistiques, fais pareil. » Côté éc
 - **Un seul chemin d'écriture, `enregistrer_vues(impressions[], visites[], profils[])`** (SECURITY DEFINER). Le
   serveur relit tout : compte connecté et pas en suppression, publication visible pour lui (`post_is_visible` :
   compte privé, blocage, masquage) et qui n'est pas la sienne, profil qui n'est pas le sien et hors blocage. Bornes :
-  50 publications et 10 profils par appel, 30 appels par minute (`debit_compter`), 50 par jour et par couple
-  (compte, publication). ⚠️ Le plafond du jour s'applique AUSSI au total : sans cela, le détail s'arrêtait à 50 et
+  50 publications et 10 profils par appel, 30 appels par minute (`debit_compter`), 10 par jour et par couple
+  (compte, publication). ⚠️ Le plafond du jour s'applique AUSSI au total : sans cela, le détail s'arrêtait à 10 et
   le total continuait de monter.
 - **Trois lectures pour l'AUTEUR** : `impressions_de_mes_publications(ids[])`, `statistiques_publication(id)`
   (rend NULL à qui n'est pas l'auteur), `statistiques_createur(7|28|90)`.
-- **Seuil de 5 personnes** avant toute répartition par passion : en dessous, la répartition désignerait presque
+- **Un lot s'écrit dans l'ordre des identifiants** (`order by`) : deux comptes qui envoient les mêmes publications
+  dans un ordre différent s'interbloquaient (40P01 mesuré par la contre-revue : 84 sur 2 400 appels à 8 connexions), et
+  le lot perdant n'est jamais rejoué.
+- **Seuil de 5 personnes** avant la part d'abonnés et toute répartition par passion : en dessous, elles désigneraient presque
   quelqu'un. Une passion archivée ne compte pas.
 - **« Abonnés gagnés » est une attribution** : un abonnement accepté dont l'abonné est venu sur le profil depuis
   cette publication le même jour (heure de Paris). Ce n'est pas une preuve, et la page le dit.
@@ -1634,4 +1637,4 @@ LinkedIn avec les impressions, mets les statistiques, fais pareil. » Côté éc
 - **Pièges rencontrés** : `least()` n'est pas une fonction de `pg_catalog` (42883 à l'exécution, pas à la création :
   seul le banc l'a vu) ; une CTE qui écrit s'exécute même si rien ne la lit, c'est ce qui tient le total ; dans un
   banc, une fonction `stable` relit l'instantané d'AVANT l'écriture faite dans la même instruction.
-- **Verrous** : `tests/sql/migration-impressions-statistiques.test.sh` (68 cas), `tests/e2e/statistiques.spec.js` (10).
+- **Verrous** : `tests/sql/migration-impressions-statistiques.test.sh` (72 cas), `tests/e2e/statistiques.spec.js` (12).

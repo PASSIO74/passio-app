@@ -10,8 +10,9 @@
 -- CE QUI CHANGE :
 --   ① `post_impressions` (post_id, user_id, jour) : le DÉTAIL — combien de fois un compte a eu une
 --      publication à l'écran un jour donné (`n`), et combien de fois il est allé de cette publication
---      au profil de son auteur (`visites_profil`). AUCUN droit client, aucune policy : personne ne lit
---      « qui a vu quoi » — ni l'auteur, ni le lecteur, ni un tiers. Comme LinkedIn : des nombres.
+--      au profil de son auteur (`visites_profil`). AUCUN droit client, aucune policy : aucune liste
+--      « qui a vu quoi » n'est servie — ni à l'auteur, ni au lecteur, ni à un tiers. Comme LinkedIn :
+--      des nombres (et ce que de petits nombres laissent deviner est écrit aux résidus).
 --   ② `post_statistiques` (post_id) : les TOTAUX à vie (impressions, personnes touchées). Aucun droit
 --      client. C'est eux que lit la ligne « N impressions » sous une publication ; ils survivent à la
 --      purge du détail.
@@ -20,14 +21,16 @@
 --      relit tout : un compte connecté, pas en suppression ; une publication qu'il a le droit de voir
 --      (`post_is_visible` : compte privé, blocage, masquage) et qui n'est pas la sienne ; un profil qui
 --      n'est pas le sien et avec lequel il n'est pas en blocage. Bornes : 50 publications et 10 profils
---      par appel, 30 appels par minute et par compte (`debit_compter`), 50 par jour et par couple
---      (compte, publication) — un compte ne gonfle pas les chiffres d'un autre.
+--      par appel, 30 appels par minute et par compte (`debit_compter`), 10 par jour et par couple
+--      (compte, publication) : un compte seul ajoute au plus 10 affichages par jour à une publication,
+--      et une seule « personne touchée ». Les lots s'écrivent dans l'ordre des identifiants : deux
+--      comptes qui envoient les mêmes publications dans un ordre différent ne s'interbloquent pas.
 --   ⑤ Trois lectures, réservées à l'AUTEUR, qui ne rendent que des nombres :
 --        `impressions_de_mes_publications(ids[])` — la ligne sous chacune de mes publications ;
 --        `statistiques_publication(id)` — impressions, personnes touchées, commentaires, partages,
---           visites du profil, abonnés gagnés, courbe des 28 derniers jours, part d'abonnés, et les
---           passions les plus représentées À PARTIR DE 5 PERSONNES touchées (en dessous, une
---           répartition désignerait presque quelqu'un) ;
+--           visites du profil, abonnés gagnés, courbe des 28 derniers jours, et — À PARTIR DE
+--           5 PERSONNES touchées seulement — la part d'abonnés et les passions les plus représentées
+--           (en dessous, une répartition désignerait presque quelqu'un) ;
 --        `statistiques_createur(jours)` — 7, 28 ou 90 jours : impressions, personnes, abonnés, vues du
 --           profil, chacune avec la période précédente, la courbe et les publications les plus vues.
 --   ⑥ `purger_vues_detail(interval)` + tâche `purge_vues_detail` (chaque jour, 03:47 UTC) : le détail
@@ -38,6 +41,11 @@
 -- compte ne compte pas (aucun droit `anon`).
 --
 -- RÉSIDUS ASSUMÉS :
+--   · DE PETITS NOMBRES LAISSENT DEVINER : `follows` se lit avec sa date, donc « abonnés gagnés : 1 »
+--     le jour où un seul compte s'est abonné dit à l'auteur que ce compte est venu par cette
+--     publication ; l'auteur d'un compte privé à un seul abonné sait qui est sa « 1 personne
+--     touchée » ; relever les passions à 5 puis à 6 personnes donne par différence celles de la
+--     sixième (qui sont publiques sur son profil). Inhérent au modèle ; aucune liste n'est servie ;
 --   · « abonnés gagnés » est une ATTRIBUTION, pas une preuve : un abonnement compté est celui d'un
 --     compte venu sur le profil depuis la publication le même jour (heure de Paris) ;
 --   · après la purge du détail (13 mois), un compte qui revoit une vieille publication est recompté
@@ -58,6 +66,7 @@
 --| drop table if exists public.profil_vues;
 --| drop table if exists public.post_statistiques;
 --| drop table if exists public.post_impressions;
+--| drop index if exists public.idx_posts_partage;
 --| notify pgrst, 'reload schema';
 --| commit;
 -- ═════════════════════════════════════════════════════════════════════════════════════════════════
@@ -69,14 +78,16 @@ create table if not exists public.post_impressions (
   user_id        text not null references public.profiles(id) on delete cascade,
   jour           date not null,
   n              integer not null default 0
-                   constraint post_impressions_n_borne check (n between 0 and 50),
+                   constraint post_impressions_n_borne check (n between 0 and 10),
   visites_profil integer not null default 0
-                   constraint post_impressions_visites_borne check (visites_profil between 0 and 50),
+                   constraint post_impressions_visites_borne check (visites_profil between 0 and 10),
   primary key (post_id, user_id, jour)
 );
 create index if not exists post_impressions_post_jour_idx on public.post_impressions (post_id, jour);
 create index if not exists post_impressions_user_idx on public.post_impressions (user_id);
 create index if not exists post_impressions_jour_idx on public.post_impressions (jour);
+-- « Partages » d'une publication : sans cet index, chaque ouverture des statistiques balaie `posts`.
+create index if not exists idx_posts_partage on public.posts (shared_from_post_id) where shared_from_post_id is not null;
 alter table public.post_impressions enable row level security;
 revoke all on public.post_impressions from public, anon, authenticated;
 
@@ -94,7 +105,7 @@ create table if not exists public.profil_vues (
   profil_id text not null references public.profiles(id) on delete cascade,
   user_id   text not null references public.profiles(id) on delete cascade,
   jour      date not null,
-  n         integer not null default 1 constraint profil_vues_n_borne check (n between 1 and 50),
+  n         integer not null default 1 constraint profil_vues_n_borne check (n between 1 and 10),
   primary key (profil_id, user_id, jour)
 );
 create index if not exists profil_vues_user_idx on public.profil_vues (user_id);
@@ -131,8 +142,8 @@ begin
   ), admis as (
     select p.id,
            -- Le plafond du jour : au-delà, l'affichage ne compte plus (ni au détail, ni au total).
-           case when coalesce(t.n, 0) < 50 then e.vu else 0 end as vu,
-           case when coalesce(t.visites_profil, 0) < 50 then e.visite else 0 end as visite,
+           case when coalesce(t.n, 0) < 10 then e.vu else 0 end as vu,
+           case when coalesce(t.visites_profil, 0) < 10 then e.visite else 0 end as visite,
            not exists (select 1 from public.post_impressions d
                         where d.post_id = p.id and d.user_id = moi and d.n > 0) as premiere
       from entrees e
@@ -142,14 +153,16 @@ begin
        and public.post_is_visible(p.id)
   ), detail as (
     insert into public.post_impressions as i (post_id, user_id, jour, n, visites_profil)
-    select a.id, moi, auj, a.vu, a.visite from admis a where a.vu + a.visite > 0
+    -- ⚠️ `order by` : les verrous se prennent dans le même ordre pour tous les comptes (sinon 40P01
+    --    entre deux lots qui partagent des publications, et le lot perdant n'est pas rejoué).
+    select a.id, moi, auj, a.vu, a.visite from admis a where a.vu + a.visite > 0 order by a.id
     on conflict (post_id, user_id, jour) do update
-      set n = least(i.n + excluded.n, 50),
-          visites_profil = least(i.visites_profil + excluded.visites_profil, 50)
+      set n = least(i.n + excluded.n, 10),
+          visites_profil = least(i.visites_profil + excluded.visites_profil, 10)
     returning 1
   ), total as (
     insert into public.post_statistiques as s (post_id, impressions, personnes)
-    select a.id, a.vu, case when a.premiere then 1 else 0 end from admis a where a.vu > 0
+    select a.id, a.vu, case when a.premiere then 1 else 0 end from admis a where a.vu > 0 order by a.id
     on conflict (post_id) do update
       set impressions = s.impressions + excluded.impressions,
           personnes = s.personnes + excluded.personnes
@@ -165,7 +178,8 @@ begin
    where pr.id = any (coalesce(p_profils, '{}'::text[]))
      and pr.id <> moi
      and not public.is_blocked_with(pr.id)
-  on conflict (profil_id, user_id, jour) do update set n = pv.n + 1 where pv.n < 50;
+   order by pr.id
+  on conflict (profil_id, user_id, jour) do update set n = pv.n + 1 where pv.n < 10;
   get diagnostics v = row_count;
   return ecrits + coalesce(v, 0);
 end $fn$;
@@ -230,18 +244,20 @@ begin
                   where r.shared_from_post_id = p_post_id and r.author_id <> moi),
     'visites_profil', coalesce((select pg_catalog.sum(i.visites_profil) from public.post_impressions i
                                  where i.post_id = p_post_id), 0),
-    'abonnes_gagnes', (select pg_catalog.count(*) from public.follows f
-                        where f.following_id = moi and f.status = 'accepted'
-                          and exists (select 1 from public.post_impressions i
-                                       where i.post_id = p_post_id and i.user_id = f.follower_id
-                                         and i.visites_profil > 0
-                                         and i.jour = (f.created_at at time zone 'Europe/Paris')::date)),
+    -- On part des visites (peu nombreuses), pas de tous mes abonnés.
+    'abonnes_gagnes', (select pg_catalog.count(distinct i.user_id) from public.post_impressions i
+                        join public.follows f on f.follower_id = i.user_id and f.following_id = moi
+                                             and f.status = 'accepted'
+                                             and (f.created_at at time zone 'Europe/Paris')::date = i.jour
+                       where i.post_id = p_post_id and i.visites_profil > 0),
     'personnes_recentes', touchees,
-    'abonnes_touches', (select pg_catalog.count(distinct i.user_id) from public.post_impressions i
-                         where i.post_id = p_post_id and i.n > 0
-                           and exists (select 1 from public.follows f
-                                        where f.follower_id = i.user_id and f.following_id = moi
-                                          and f.status = 'accepted')),
+    -- Même seuil que les passions : « 1 personne, 100 % d'abonnés » nommerait presque le seul abonné.
+    'abonnes_touches', case when touchees >= seuil then
+                         (select pg_catalog.count(distinct i.user_id) from public.post_impressions i
+                           where i.post_id = p_post_id and i.n > 0
+                             and exists (select 1 from public.follows f
+                                          where f.follower_id = i.user_id and f.following_id = moi
+                                            and f.status = 'accepted')) end,
     'par_jour', coalesce((select pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
                                    'jour', j.jour, 'impressions', j.n) order by j.jour)
                             from (select i.jour, pg_catalog.sum(i.n) as n
