@@ -885,6 +885,13 @@ function fusionnerEvenementsServeur(evs) {
     if (typeof _refreshEventDetailIfOpen === "function") _refreshEventDetailIfOpen(window._openEventDetailId);
     else window.PassioUIV4B?.refresh();
   }
+  // Ordinateur en colonnes (2026-12-30) : la carte « Prochaines sorties » lit
+  // cette même liste et rien ne la repeignait hors de « Rencontrer » — arrivées
+  // après la première peinture du fil, les activités du serveur laissaient les
+  // EXEMPLES à l'écran. Toute fusion passe par ici, et elle n'enregistre pas
+  // l'état (`saveState`, app-02, prévient pour tout le reste) : c'est d'ici que
+  // la carte suit. Inerte sous 1024 px et sous coupure.
+  if (change) { try { if (window.PassioOrdinateur) window.PassioOrdinateur.rafraichir(); } catch (e) {} }
   return change;
 }
 

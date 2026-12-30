@@ -14057,6 +14057,11 @@ body.passio-hors-ligne #conv-fullpage .conv-fp-head::after {
    et le contenu se cale dans une largeur de lecture.
    CSS seul : aucun nœud n'est créé ni déplacé, aucun calcul de l'app ne lit la
    largeur de la coque. Sous 1024 px, rien ne change.
+   ⚠️ DEPUIS LE 2026-12-30, CE BLOC EST LE SOCLE : le bloc ORDINATEUR-COLONNES
+   (fin de feuille, classe racine `passio-pc-colonnes`) remonte la navigation
+   dans l'en-tête et met la page en colonnes. Ce qui est écrit ici reste ce que
+   l'on sert quand ce lot est coupé (`passio_pc_colonnes="0"`), et ce dont il
+   hérite (fenêtres en dialogues, accueil, inscription, fiches sous l'en-tête).
    ═══════════════════════════════════════════════════════════════════════════ */
 @media (min-width: 1024px) {
   :root {
@@ -16104,3 +16109,747 @@ label.field > span.ev-champ-erreur {
 .stats-publication-nombre { display: flex; flex-direction: column; align-items: flex-end; flex-shrink: 0; font-variant-numeric: tabular-nums; }
 .stats-publication-nombre strong { font-size: 17px; font-weight: 800; }
 .stats-publication-nombre small { font-size: 11px; color: var(--text-dim); }
+
+/* ═══ ORDINATEUR-COLONNES:DEBUT ══════════════════════════════════════════════
+   Demande de Benjamin du 2026-12-30 : « il faut retravailler la page web de
+   l'app sur PC, fais une refonte complète, inspire-toi de LinkedIn », puis
+   « travaille uniquement sur la version PC, on ne touche pas la version mobile ».
+   À partir de 1024 px, et seulement quand `js/ordinateur-colonnes.js` a posé la
+   classe racine `passio-pc-colonnes` :
+     · la navigation monte dans l'en-tête, à droite d'un champ de recherche —
+       `#appNavV2` reste où il est dans le DOM, il est POSÉ PAR-DESSUS la ligne
+       de l'en-tête par la grille de la coque ;
+     · le contenu tient dans une page centrée de 1180 px, en colonnes : ma carte
+       et mes passions à gauche, l'écran au centre, « à découvrir » à droite ;
+     · Messages se lit en deux volets (la liste, la conversation).
+   Ce bloc COMPLÈTE le bloc ORDINATEUR-PLEINE-PAGE (2026-11-14), qui reste la
+   disposition servie quand ce lot est coupé : toutes ses règles sont préfixées
+   par la classe racine, aucune ne vit hors de la requête de largeur.
+   ⚠️ Sous 1024 px, RIEN de ce bloc ne s'applique, et le module ne pose ni la
+   classe ni un seul nœud : le téléphone n'est pas touché.
+   ⚠️ Les couleurs passent par les variables (`--accent`, `--bg-card`…) : le
+   panneau « Affichage » continue de régler la teinte et la police.
+   Fiche : docs/lots-ui/45-ORDINATEUR-COLONNES-2026-12-30.md
+   ═══════════════════════════════════════════════════════════════════════════ */
+/* Les nœuds du lot n'existent que sur ordinateur ; hors de la disposition en
+   colonnes ils ne prennent aucune place (le temps d'un changement de largeur). */
+.pc-col, .pc-composer, .pc-volet-vide, .pc-recherche-mot { display: none; }
+
+@media (min-width: 1024px) {
+  :root.passio-pc-colonnes {
+    --pc-rail: 0px;            /* plus de menu latéral : ce qui se calait dessus part du bord */
+    --pc-tete: 60px;           /* hauteur de l'en-tête */
+    --pc-page: 1180px;         /* largeur utile du site */
+    --pc-barre: 10px;          /* la barre de défilement du contenu */
+    --pc-marge: max(20px, calc((100vw - var(--pc-barre) - var(--pc-page)) / 2));
+    --pc-col-g: 236px;         /* colonne de gauche */
+    --pc-col-d: 308px;         /* colonne de droite */
+    --pc-ecart: 24px;
+    --pc-item: 88px;           /* une destination de l'en-tête */
+    --pc-outil: 40px;          /* cloche, menu */
+    --pc-creer: 108px;         /* le bouton « Créer » */
+    --pc-fond: #f3f2f7;
+    --pc-filet: rgba(24, 18, 48, 0.1);
+    --pc-rayon: 14px;
+    --pc-liste: 372px;         /* Messages : le volet de la liste */
+  }
+  :root.passio-pc-colonnes,
+  :root.passio-pc-colonnes body { background: var(--pc-fond); }
+
+  /* ── La coque : l'en-tête, puis le contenu ───────────────────────────────── */
+  :root.passio-pc-colonnes .app-shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: var(--pc-tete) minmax(0, 1fr);
+    background: var(--pc-fond);
+  }
+  :root.passio-pc-colonnes .app-shell > .app-topbar {
+    grid-column: 1;
+    grid-row: 1;
+    height: var(--pc-tete);
+    padding: 0 calc(var(--pc-marge) + var(--pc-barre)) 0 var(--pc-marge);
+    gap: 16px;
+    justify-content: flex-start;
+    background: var(--bg-card);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    border-bottom: 1px solid var(--pc-filet);
+  }
+  :root.passio-pc-colonnes .app-topbar .topbar-left { flex: 0 0 auto; }
+  :root.passio-pc-colonnes .app-topbar .brand-logo { width: 34px; height: 34px; box-shadow: 0 0 0 1.5px rgba(124, 58, 237, 0.18); }
+  :root.passio-pc-colonnes .app-topbar .brand-name { font-size: 17px; }
+  /* À droite du logo : la recherche, puis — tout au bout — la cloche et le menu.
+     Les marges réservent la place des destinations et de « Créer », qui vivent
+     dans la barre de navigation posée par-dessus. */
+  :root.passio-pc-colonnes .app-topbar .topbar-right {
+    flex: 1 1 auto;
+    min-width: 0;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-right: calc(var(--pc-creer) + 12px);
+  }
+  :root.passio-pc-colonnes #topbarExplorer {
+    order: -1;
+    flex: 0 1 340px;
+    min-width: 40px;
+    width: auto;
+    height: 38px;
+    margin-right: auto;
+    padding: 0 12px;
+    gap: 9px;
+    justify-content: flex-start;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    background: var(--bg-soft);
+    color: var(--muted);
+    transition: border-color 140ms ease, background 140ms ease;
+  }
+  :root.passio-pc-colonnes #topbarExplorer:hover,
+  :root.passio-pc-colonnes #topbarExplorer:focus-visible { border-color: var(--accent); background: var(--bg-card); }
+  :root.passio-pc-colonnes #topbarExplorer svg { flex: 0 0 auto; }
+  :root.passio-pc-colonnes #topbarExplorer::after { content: none; }
+  :root.passio-pc-colonnes #topbarExplorer .pc-recherche-mot {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 14px;
+    font-weight: 500;
+  }
+  :root.passio-pc-colonnes #topbarNotifications {
+    /* la place des quatre destinations, à sa gauche */
+    margin-left: calc(4 * var(--pc-item) + 24px);
+  }
+  :root.passio-pc-colonnes #topbarNotifications,
+  :root.passio-pc-colonnes #topbarParametres {
+    flex: 0 0 var(--pc-outil);
+    width: var(--pc-outil);
+    height: var(--pc-outil);
+    border-radius: 999px;
+    border: 0;
+    background: none;
+    color: var(--text-dim);
+    transition: background 140ms ease, color 140ms ease;
+  }
+  :root.passio-pc-colonnes #topbarNotifications:hover,
+  :root.passio-pc-colonnes #topbarParametres:hover { background: var(--accent-wash); color: var(--accent); }
+  :root.passio-pc-colonnes #topbarNotifications svg { width: 22px !important; height: 22px !important; }
+  :root.passio-pc-colonnes #topbarNotifications .bell-dot { top: 2px; right: 0; }
+  :root.passio-pc-colonnes #topbarParametres { display: inline-flex; align-items: center; justify-content: center; font-size: 22px; line-height: 1; }
+
+  /* ── La navigation, dans l'en-tête ──────────────────────────────────────────
+     Même nœud, mêmes écouteurs, même pastille de messages non lus. Le conteneur
+     ne prend aucun clic : seul ce qu'il contient en prend, et le « trou » laissé
+     avant « Créer » montre la cloche et le menu de l'en-tête, dessous. */
+  :root.passio-pc-colonnes #appNavV2.app-nav-v2 {
+    grid-column: 1;
+    grid-row: 1;
+    justify-self: end;
+    align-self: stretch;
+    z-index: 11;
+    display: flex;
+    flex-direction: row;
+    align-items: stretch;
+    gap: 0;
+    min-height: 0;
+    height: var(--pc-tete);
+    margin: 0 calc(var(--pc-marge) + var(--pc-barre)) 0 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    overflow: visible;
+    pointer-events: none;
+  }
+  :root.passio-pc-colonnes #appNavV2 .nav-v2-item {
+    pointer-events: auto;
+    flex: 0 0 var(--pc-item);
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+    min-height: 0;
+    padding: 4px 4px 0;
+    border-radius: 0;
+    color: var(--muted);
+    background: none;
+    transition: color 140ms ease;
+  }
+  :root.passio-pc-colonnes #appNavV2 .nav-icon { width: 24px; height: 24px; }
+  :root.passio-pc-colonnes #appNavV2 .nav-icon svg { width: 23px; height: 23px; }
+  :root.passio-pc-colonnes #appNavV2 .nav-label {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0;
+    text-align: center;
+  }
+  :root.passio-pc-colonnes #appNavV2 .nav-v2-item:hover { background: none; color: var(--text); }
+  :root.passio-pc-colonnes #appNavV2 .nav-v2-item.active { background: none; color: var(--accent); }
+  :root.passio-pc-colonnes #appNavV2 .nav-v2-item.active::before {
+    display: block;
+    top: auto;
+    bottom: 0;
+    left: 6px;
+    right: 6px;
+    width: auto;
+    height: 3px;
+    border-radius: 3px 3px 0 0;
+    background: var(--accent);
+  }
+  :root.passio-pc-colonnes #appNavV2 .nav-v2-item:focus-visible { outline-offset: -4px; border-radius: 10px; }
+  :root.passio-pc-colonnes #appNavV2 .nav-msg-badge { top: 6px; right: 22px; }
+  /* « Créer » : le bouton principal, au bout de la barre. */
+  :root.passio-pc-colonnes #appNavV2 .nav-v2-cta {
+    order: 10;
+    flex: 0 0 var(--pc-creer);
+    align-self: center;
+    flex-direction: row;
+    gap: 6px;
+    height: 38px;
+    /* le trou : la cloche et le menu (2 × outil + 8) entre deux écarts de 12 px */
+    margin: 0 0 0 calc(2 * var(--pc-outil) + 8px + 24px);
+    padding: 0 14px 0 10px;
+    border-radius: 999px;
+    background: var(--grad-hero);
+    color: #fff;
+    box-shadow: 0 4px 12px rgba(124, 58, 237, 0.24);
+  }
+  :root.passio-pc-colonnes #appNavV2 .nav-v2-cta:hover { background: var(--grad-hero); color: #fff; filter: brightness(1.07); }
+  :root.passio-pc-colonnes #appNavV2 .nav-v2-cta .nav-icon { width: 20px; height: 20px; margin: 0; border-radius: 0; background: none; box-shadow: none; }
+  :root.passio-pc-colonnes #appNavV2 .nav-v2-cta .nav-icon svg { width: 20px; height: 20px; stroke-width: 2.4; }
+  :root.passio-pc-colonnes #appNavV2 .nav-v2-cta .nav-label { color: #fff; font-size: 14px; font-weight: 700; }
+
+  /* ── Le contenu : une page centrée, en colonnes ─────────────────────────────
+     Rangée 1 : la carte « Partager » (le Fil seulement) ; rangée 2 : l'écran. */
+  :root.passio-pc-colonnes .app-shell > .app-main {
+    grid-column: 1;
+    grid-row: 2;
+    display: grid;
+    grid-template-columns: var(--pc-col-g) minmax(0, 1fr) var(--pc-col-d);
+    grid-template-rows: auto 1fr;
+    column-gap: var(--pc-ecart);
+    align-content: start;
+    align-items: start;
+    padding: 24px var(--pc-marge) 64px;
+    scrollbar-gutter: stable;
+  }
+  :root.passio-pc-colonnes .app-main > .screen {
+    grid-column: 2;
+    grid-row: 2;
+    min-width: 0;
+    max-width: none;
+    margin: 0;
+  }
+  /* Les colonnes occupent toute la hauteur de la page : leur pile se colle en
+     haut si elle tient à l'écran, par le bas sinon (`--pc-colle`, posé par le
+     module quand la hauteur change — jamais au défilement). */
+  :root.passio-pc-colonnes .app-main > .pc-col {
+    display: block;
+    grid-row: 1 / span 2;
+    align-self: stretch;
+    min-width: 0;
+  }
+  :root.passio-pc-colonnes .app-main > .pc-gauche { grid-column: 1; }
+  :root.passio-pc-colonnes .app-main > .pc-droite { grid-column: 3; }
+  :root.passio-pc-colonnes .pc-pile {
+    position: sticky;
+    top: var(--pc-colle, 0px);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  /* ⚠️ `overflow: visible` : dans une grille de hauteur bornée, un élément qui
+     rogne son contenu compte pour ZÉRO dans la hauteur de sa rangée — la carte
+     recouvrait alors le haut du fil. */
+  :root.passio-pc-colonnes .app-main > .pc-composer { grid-column: 2; grid-row: 1; margin: 0 0 12px; overflow: visible; }
+
+  /* Chaque écran prend la place qui lui va. `:has()` lit l'écran actif : aucun
+     script ne suit la navigation. Sans `:has()` (navigateur ancien), tout reste
+     en trois colonnes — étroit, jamais cassé. */
+  :root.passio-pc-colonnes .app-main:has(> #screen-feed.active) > .pc-composer:not([hidden]):not(:empty) { display: block; }
+  :root.passio-pc-colonnes .app-main:has(> #screen-irl.active) > .screen,
+  :root.passio-pc-colonnes .app-main:has(> #screen-explore.active) > .screen { grid-column: 2 / span 2; }
+  :root.passio-pc-colonnes .app-main:has(> #screen-irl.active) > .pc-droite,
+  :root.passio-pc-colonnes .app-main:has(> #screen-explore.active) > .pc-droite { display: none; }
+  :root.passio-pc-colonnes .app-main:has(> #screen-profiles.active) > .screen { grid-column: 1 / span 2; }
+  :root.passio-pc-colonnes .app-main:has(> #screen-profiles.active) > .pc-gauche { display: none; }
+  :root.passio-pc-colonnes .app-main:has(> #screen-studio.active) > .screen { grid-column: 1 / -1; width: 100%; max-width: 760px; justify-self: center; }
+  :root.passio-pc-colonnes .app-main:has(> #screen-messages.active) > .screen { grid-column: 1 / -1; }
+  :root.passio-pc-colonnes .app-main:has(> #screen-studio.active) > .pc-col,
+  :root.passio-pc-colonnes .app-main:has(> #screen-messages.active) > .pc-col { display: none; }
+
+  /* ── Les cartes des colonnes ─────────────────────────────────────────────── */
+  :root.passio-pc-colonnes .pc-carte {
+    position: relative;
+    overflow: hidden;
+    border: 1px solid var(--pc-filet);
+    border-radius: var(--pc-rayon);
+    background: var(--bg-card);
+  }
+  :root.passio-pc-colonnes .pc-carte[hidden],
+  :root.passio-pc-colonnes .pc-carte:empty { display: none; }   /* pas de cadre vide avant la première peinture */
+  :root.passio-pc-colonnes .pc-titre {
+    margin: 0;
+    padding: 14px 16px 6px;
+    font-family: var(--v2-titre, inherit);
+    font-size: 15.5px;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+    color: var(--text);
+  }
+  :root.passio-pc-colonnes .pc-note,
+  :root.passio-pc-colonnes .pc-vide { margin: 0; padding: 2px 16px 12px; font-size: 13px; line-height: 1.45; color: var(--muted); }
+  :root.passio-pc-colonnes .pc-bouton { width: auto; margin: 0 16px 14px; min-height: 40px; }
+  :root.passio-pc-colonnes .pc-liste { display: flex; flex-direction: column; padding: 0 6px 6px; }
+  :root.passio-pc-colonnes .pc-ligne {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    width: 100%;
+    min-height: 48px;
+    padding: 6px 10px;
+    border-radius: 10px;
+    text-align: left;
+    color: var(--text);
+    transition: background 140ms ease;
+  }
+  :root.passio-pc-colonnes .pc-ligne:hover { background: var(--accent-wash); }
+  :root.passio-pc-colonnes .pc-ligne:focus-visible,
+  :root.passio-pc-colonnes .pc-pied-carte:focus-visible,
+  :root.passio-pc-colonnes .pc-chiffre:focus-visible,
+  :root.passio-pc-colonnes .pc-composer-champ:focus-visible,
+  :root.passio-pc-colonnes .pc-composer-geste:focus-visible,
+  :root.passio-pc-colonnes .pc-pied-lien:focus-visible,
+  :root.passio-pc-colonnes .pc-identite-nom:focus-visible,
+  :root.passio-pc-colonnes .pc-identite-photo:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  :root.passio-pc-colonnes .pc-ligne-corps { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  :root.passio-pc-colonnes .pc-ligne-titre {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1.3;
+  }
+  :root.passio-pc-colonnes .pc-ligne-sous {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12.5px;
+    line-height: 1.3;
+    color: var(--muted);
+  }
+  :root.passio-pc-colonnes .pc-ico { flex: 0 0 auto; display: inline-flex; width: 18px; height: 18px; color: var(--muted-2); }
+  :root.passio-pc-colonnes .pc-ico svg { width: 100%; height: 100%; display: block; }
+  :root.passio-pc-colonnes .pc-bulle {
+    position: relative;
+    flex: 0 0 36px;
+    width: 36px;
+    height: 36px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    border-radius: 12px;
+    background: var(--bg-tint) center / cover no-repeat;
+    font-size: 18px;
+    line-height: 1;
+    color: #fff;
+  }
+  :root.passio-pc-colonnes .pc-bulle-ronde { flex-basis: 40px; width: 40px; height: 40px; border-radius: 999px; }
+  :root.passio-pc-colonnes .pc-voir {
+    flex: 0 0 auto;
+    padding: 5px 12px;
+    border: 1.5px solid var(--accent);
+    border-radius: 999px;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--accent);
+  }
+  :root.passio-pc-colonnes .pc-personne:hover .pc-voir { background: var(--accent); color: #fff; }
+  :root.passio-pc-colonnes .pc-pied-carte {
+    display: block;
+    width: 100%;
+    padding: 11px 16px;
+    border-top: 1px solid var(--pc-filet);
+    text-align: left;
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--text-dim);
+    transition: background 140ms ease, color 140ms ease;
+  }
+  :root.passio-pc-colonnes .pc-pied-carte:hover { background: var(--accent-wash); color: var(--accent); }
+
+  /* Ma carte */
+  :root.passio-pc-colonnes .pc-identite { text-align: center; }
+  :root.passio-pc-colonnes .pc-identite-couv {
+    height: 62px;
+    background:
+      radial-gradient(130% 140% at 12% -10%, var(--accent-5) 0%, transparent 55%),
+      radial-gradient(120% 130% at 95% 15%, var(--accent-soft) 0%, transparent 60%),
+      linear-gradient(135deg, var(--accent-2), var(--accent-3));
+    background-size: cover;
+    background-position: center;
+  }
+  :root.passio-pc-colonnes .pc-identite-photo {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 76px;
+    height: 76px;
+    margin: -38px auto 0;
+    position: relative;
+    border: 3px solid var(--bg-card);
+    border-radius: 999px;
+    background: var(--grad-hero) center / cover no-repeat;
+    font-family: var(--v2-titre, inherit);
+    font-size: 26px;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+    color: #fff;
+  }
+  :root.passio-pc-colonnes .pc-identite-corps { padding: 10px 16px 14px; }
+  :root.passio-pc-colonnes .pc-identite-nom {
+    display: block;
+    width: 100%;
+    font-family: var(--v2-titre, inherit);
+    font-size: 17px;
+    font-weight: 800;
+    line-height: 1.25;
+    letter-spacing: -0.01em;
+    color: var(--text);
+    overflow-wrap: anywhere;
+  }
+  :root.passio-pc-colonnes button.pc-identite-nom:hover { color: var(--accent); text-decoration: underline; }
+  :root.passio-pc-colonnes .pc-identite-ident { margin-top: 2px; font-size: 12.5px; color: var(--muted); }
+  :root.passio-pc-colonnes .pc-identite-bio {
+    margin: 6px 0 0;
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--text-dim);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  :root.passio-pc-colonnes .pc-identite-visiteur .pc-identite-corps { padding-top: 14px; }
+  :root.passio-pc-colonnes .pc-identite-visiteur .pc-identite-bio { -webkit-line-clamp: 4; }
+  :root.passio-pc-colonnes .pc-identite-visiteur .pc-bouton { margin: 12px 0 6px; width: 100%; }
+  :root.passio-pc-colonnes .pc-lien { padding: 6px; font-size: 13px; font-weight: 700; color: var(--accent); }
+  :root.passio-pc-colonnes .pc-lien:hover { text-decoration: underline; }
+  :root.passio-pc-colonnes .pc-chiffres { border-top: 1px solid var(--pc-filet); padding: 6px; display: flex; flex-direction: column; }
+  :root.passio-pc-colonnes .pc-chiffre {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 7px 10px;
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-dim);
+    transition: background 140ms ease;
+  }
+  :root.passio-pc-colonnes .pc-chiffre:hover { background: var(--accent-wash); }
+  :root.passio-pc-colonnes .pc-chiffre-n { font-weight: 800; color: var(--accent); font-variant-numeric: tabular-nums; }
+
+  /* « Partager » */
+  :root.passio-pc-colonnes .pc-composer { padding: 14px 16px 6px; }
+  :root.passio-pc-colonnes .pc-composer-haut { display: flex; align-items: center; gap: 12px; }
+  :root.passio-pc-colonnes .pc-composer-photo {
+    flex: 0 0 46px;
+    width: 46px;
+    height: 46px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 999px;
+    background: var(--grad-hero) center / cover no-repeat;
+    font-family: var(--v2-titre, inherit);
+    font-size: 16px;
+    font-weight: 800;
+    color: #fff;
+  }
+  :root.passio-pc-colonnes .pc-composer-champ {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 46px;
+    padding: 0 18px;
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    background: var(--bg-card);
+    text-align: left;
+    font-size: 14.5px;
+    font-weight: 600;
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    transition: background 140ms ease, border-color 140ms ease;
+  }
+  :root.passio-pc-colonnes .pc-composer-champ:hover { background: var(--bg-soft); border-color: var(--accent); }
+  :root.passio-pc-colonnes .pc-composer-gestes { display: flex; justify-content: space-between; gap: 4px; margin-top: 8px; }
+  :root.passio-pc-colonnes .pc-composer-geste {
+    flex: 1 1 0;
+    min-width: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    height: 44px;
+    border-radius: 10px;
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--text-dim);
+    transition: background 140ms ease;
+  }
+  :root.passio-pc-colonnes .pc-composer-geste:hover { background: var(--accent-wash); }
+  :root.passio-pc-colonnes .pc-composer-geste .pc-ico { width: 21px; height: 21px; color: var(--accent); }
+  :root.passio-pc-colonnes .pc-composer-geste > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* Prochaines sorties : la date en tuile */
+  :root.passio-pc-colonnes .pc-sortie { min-height: 58px; }
+  :root.passio-pc-colonnes .pc-date {
+    flex: 0 0 44px;
+    width: 44px;
+    height: 46px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    border-radius: 10px;
+    background: #fff1ee;
+    color: #b93822;
+    line-height: 1;
+  }
+  :root.passio-pc-colonnes .pc-date-jour { font-family: var(--v2-titre, inherit); font-size: 18px; font-weight: 800; }
+  :root.passio-pc-colonnes .pc-date-mois { margin-top: 3px; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+
+  /* Le pied de page, sous la colonne de droite */
+  :root.passio-pc-colonnes .pc-pied { padding: 6px 12px 0; text-align: center; }
+  :root.passio-pc-colonnes .pc-pied-liens { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 12px; }
+  :root.passio-pc-colonnes .pc-pied-lien { padding: 3px 0; font-size: 12px; color: var(--muted); }
+  :root.passio-pc-colonnes .pc-pied-lien:hover { color: var(--accent); text-decoration: underline; }
+  :root.passio-pc-colonnes .pc-pied-marque { margin-top: 8px; font-size: 12px; color: var(--muted); }
+  :root.passio-pc-colonnes .pc-pied-nom { font-weight: 800; letter-spacing: 0.1em; color: var(--accent-2); }
+
+  /* ── Messages : deux volets ─────────────────────────────────────────────────
+     La liste à gauche, la conversation à droite. La conversation reste le
+     panneau `#conv-fullpage` (frère du contenu) : il se pose sur le volet de
+     droite, par-dessus le volet vide. */
+  :root.passio-pc-colonnes .app-main:has(> #screen-messages.active) {
+    grid-template-columns: var(--pc-liste) minmax(0, 1fr);
+    padding-bottom: 24px;
+    overflow: hidden;
+  }
+  :root.passio-pc-colonnes .app-main:has(> #screen-messages.active) > #screen-messages {
+    grid-column: 1;
+    height: calc(var(--app-vh, 100vh) - var(--pc-tete) - 48px);
+    overflow-y: auto;
+    padding: 16px 12px;
+    border: 1px solid var(--pc-filet);
+    border-radius: var(--pc-rayon);
+    background: var(--bg-card);
+    scrollbar-width: thin;
+  }
+  :root.passio-pc-colonnes .app-main:has(> #screen-messages.active) > .pc-volet-vide {
+    grid-column: 2;
+    grid-row: 2;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: calc(var(--app-vh, 100vh) - var(--pc-tete) - 48px);
+    padding: 24px;
+    border: 1px solid var(--pc-filet);
+    border-radius: var(--pc-rayon);
+    background: var(--bg-card);
+    text-align: center;
+  }
+  :root.passio-pc-colonnes .pc-volet-vide .pc-ico { width: 44px; height: 44px; padding: 10px; border-radius: 999px; background: var(--accent-wash); color: var(--accent); box-sizing: content-box; }
+  :root.passio-pc-colonnes .pc-volet-titre { margin-top: 8px; font-family: var(--v2-titre, inherit); font-size: 19px; font-weight: 800; color: var(--text); }
+  :root.passio-pc-colonnes .pc-volet-texte { margin: 0; max-width: 320px; font-size: 14px; line-height: 1.45; color: var(--muted); }
+
+  /* La conversation : sur Messages, le volet de droite ; ouverte depuis un
+     autre écran (un profil, une notification), une page centrée. Plus de
+     glissement latéral : elle apparaît à sa place. */
+  :root.passio-pc-colonnes #conv-fullpage {
+    top: calc(var(--pc-tete) + 24px);
+    bottom: 24px;
+    left: max(var(--pc-marge), calc((100vw - var(--pc-barre) - 880px) / 2));
+    right: calc(max(var(--pc-marge), calc((100vw - var(--pc-barre) - 880px) / 2)) + var(--pc-barre));
+    max-height: none;
+    border: 1px solid var(--pc-filet);
+    border-radius: var(--pc-rayon);
+    background: var(--bg-card);
+    /* ⚠️ REFERMÉE, ELLE SORT DU CADRE PAR LA DROITE, comme sur téléphone : un
+       champ resté rempli dans un panneau fermé ne doit pas retenir une mise à
+       jour, et `saisieEnCours` (pwa-detect.js) lit sa position HORIZONTALE
+       (verrou : pwa-maj-pendant-appel ⑧). Elle ne glisse pas pour autant : elle
+       s'efface à sa place, puis saute hors champ. */
+    transform: translateX(100vw);
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 140ms ease, transform 0s linear 140ms, visibility 0s linear 140ms;
+  }
+  :root.passio-pc-colonnes #conv-fullpage.active {
+    transform: none;
+    opacity: 1;
+    visibility: visible;
+    transition: opacity 140ms ease, transform 0s, visibility 0s;
+  }
+  :root.passio-pc-colonnes .app-shell:has(#screen-messages.active) > #conv-fullpage {
+    left: calc(var(--pc-marge) + var(--pc-liste) + var(--pc-ecart));
+    right: calc(var(--pc-marge) + var(--pc-barre));
+  }
+  :root.passio-pc-colonnes #conv-fullpage > .conv-fp-head,
+  :root.passio-pc-colonnes #conv-fullpage > .conv-fp-thread,
+  :root.passio-pc-colonnes #conv-fullpage > .conv-issue,
+  :root.passio-pc-colonnes #conv-fullpage > .conv-toolbar,
+  :root.passio-pc-colonnes #conv-fullpage > #convTypingBar,
+  :root.passio-pc-colonnes #conv-fullpage > #voiceRecordBar { padding-left: 20px; padding-right: 20px; }
+  :root.passio-pc-colonnes #conv-fullpage > .conv-fp-head { background: var(--bg-card); }
+
+  /* ── Fiches (publication, activité) : des pages du site, sous l'en-tête ─────
+     `--pc-rail` vaut 0 : les règles du bloc ORDINATEUR-PLEINE-PAGE les font
+     partir du bord gauche. Ici, seulement l'habillage. */
+  :root.passio-pc-colonnes #postDetailPage { background: var(--pc-fond) !important; border-left: 0; }
+  :root.passio-pc-colonnes #postDetailPage > :first-child { background: var(--pc-fond) !important; border-bottom-color: transparent !important; }
+  :root.passio-pc-colonnes #eventDetailPage.event-detail-page { background: var(--pc-fond); border-left: 0; }
+  :root.passio-pc-colonnes #eventDetailPage .event-detail-hero {
+    width: min(680px, calc(100% - 48px));
+    margin: 20px auto 0;
+    border-radius: var(--pc-rayon);
+    overflow: hidden;
+  }
+
+  /* ── Le Fil ─────────────────────────────────────────────────────────────────
+     Ses commandes (passions à afficher, envie du moment) tiennent dans une
+     carte ; les stories dans la leur ; les publications sont des cartes nettes. */
+  :root.passio-pc-colonnes #screen-feed > #feedPassionsBlock {
+    padding: 8px 8px 4px;
+    border: 1px solid var(--pc-filet);
+    border-radius: var(--pc-rayon);
+    background: var(--bg-card);
+  }
+  :root.passio-pc-colonnes #screen-feed:has(> .mood-selector:not([hidden])) > #feedPassionsBlock {
+    border-bottom: 0;
+    border-radius: var(--pc-rayon) var(--pc-rayon) 0 0;
+  }
+  :root.passio-pc-colonnes #screen-feed > .mood-selector:not([hidden]) {
+    margin: 0;
+    padding: 0 12px;
+    border: 1px solid var(--pc-filet);
+    border-top: 0;
+    border-radius: 0 0 var(--pc-rayon) var(--pc-rayon);
+    background: var(--bg-card);
+  }
+  :root.passio-pc-colonnes #screen-feed > #feedIntentSelector .feed-intent-btn { border-bottom-color: transparent; font-size: 13.5px; }
+  :root.passio-pc-colonnes #screen-feed > #storiesRowFeed {
+    margin: 12px 0;
+    padding: 12px 14px;
+    border: 1px solid var(--pc-filet);
+    border-radius: var(--pc-rayon);
+    background: var(--bg-card);
+  }
+  :root.passio-pc-colonnes #screen-feed > #storiesRowFeed:empty { display: none; }
+  :root.passio-pc-colonnes #feedList { margin-top: 12px; }
+  :root.passio-pc-colonnes #screen-feed > #storiesRowFeed + #feedList { margin-top: 0; }
+  :root.passio-pc-colonnes .app-main .post {
+    border-color: var(--pc-filet);
+    border-radius: var(--pc-rayon);
+    box-shadow: none;
+  }
+  :root.passio-pc-colonnes .app-main .post:hover { box-shadow: 0 6px 20px rgba(24, 18, 48, 0.07); }
+
+  /* ── Profil ─────────────────────────────────────────────────────────────────
+     La répartition « tout tient sur une page » du téléphone n'a pas d'objet
+     ici : une couverture de hauteur fixe, des écarts réguliers. */
+  :root.passio-pc-colonnes #screen-profiles { --couverture-profil: 212px; --espace-profil: 12px; }
+  :root.passio-pc-colonnes #screen-profiles .main-profile-card {
+    border: 1px solid var(--pc-filet);
+    border-radius: var(--pc-rayon);
+    box-shadow: none;
+  }
+  :root.passio-pc-colonnes #screen-profiles .main-profile-body { padding: 0 24px 16px; }
+  :root.passio-pc-colonnes #screen-profiles .main-profile-username { font-size: 24px; line-height: 1.2; }
+  :root.passio-pc-colonnes #screen-profiles .main-profile-bio { font-size: 14px; }
+  :root.passio-pc-colonnes #screen-profiles .main-profile-stats { justify-content: flex-start; gap: 8px; }
+  :root.passio-pc-colonnes #screen-profiles .main-profile-stat { flex: 0 0 auto; min-width: 112px; }
+  :root.passio-pc-colonnes #screen-profiles #v9ProfilePassions.v9-profile-strip {
+    margin: 12px 0 0;
+    padding: 12px 16px 8px;
+    border: 1px solid var(--pc-filet);
+    border-radius: var(--pc-rayon);
+    background: var(--bg-card);
+  }
+  /* La barre d'onglets collée se pose au ras de l'en-tête : le repère du collage
+     est le haut du contenu, 24 px sous l'en-tête. */
+  :root.passio-ui-7.passio-pc-colonnes #screen-profiles #v7ProfileTabs { top: -24px; }
+
+  /* ── Studio : le formulaire dans une carte ──────────────────────────────── */
+  :root.passio-pc-colonnes .app-main > #screen-studio {
+    padding: 24px 28px 28px;
+    border: 1px solid var(--pc-filet);
+    border-radius: var(--pc-rayon);
+    background: var(--bg-card);
+  }
+
+  /* ── Explorer : le champ de l'en-tête dit où l'on est ───────────────────── */
+  :root.passio-pc-colonnes .app-shell:has(#screen-explore.active) #topbarExplorer { border-color: var(--accent); background: var(--bg-card); color: var(--accent); }
+
+  /* ── Rencontrer : le pied « Afficher N résultats » du panneau Filtres tient
+     sous la colonne de l'écran, plus sur toute la fenêtre. */
+  :root.passio-pc-colonnes.passio-ui-4a5[data-v4a5-vue="filtres"] .v4a5-pied {
+    left: calc(var(--pc-marge) + var(--pc-col-g) + var(--pc-ecart));
+    right: calc(var(--pc-marge) + var(--pc-barre));
+    bottom: 0;
+    padding: 14px 0 16px;
+    background: linear-gradient(to top, var(--pc-fond) 62%, rgba(243, 242, 247, 0));
+  }
+
+  /* ── Paramètres : le panneau s'ouvre sous son bouton ────────────────────── */
+  :root.passio-pc-colonnes .dev-panel {
+    top: calc(var(--pc-tete) + 6px);
+    right: calc(var(--pc-marge) + var(--pc-barre) + var(--pc-creer) + 12px);
+    width: 300px;
+    max-height: calc(var(--app-vh, 100vh) - var(--pc-tete) - 30px);
+  }
+}
+
+/* Écran tactile large (tablette en paysage) : pas de barre de défilement à
+   réserver, et des cibles de 44 px pour les petits liens. */
+@media (min-width: 1024px) and (pointer: coarse) {
+  :root.passio-pc-colonnes { --pc-barre: 0px; }
+  :root.passio-pc-colonnes .pc-chiffre,
+  :root.passio-pc-colonnes .pc-lien,
+  :root.passio-pc-colonnes .pc-pied-carte { min-height: 44px; }
+  :root.passio-pc-colonnes .pc-pied-lien { padding: 13px 4px; }
+}
+
+/* À partir de 1200 px, la colonne de droite porte la carte « Passionnés à
+   découvrir ». Le fil en insère déjà un module du même nom (UI-2, après la
+   quatrième publication) : quand la carte est peinte, le module du fil se
+   retire — un seul « Passionnés à découvrir » par écran. Sans carte (personne de
+   réel à proposer : elle est `hidden`), le module du fil reste ; sous 1200 px,
+   où la colonne de droite n'existe pas, aussi. */
+@media (min-width: 1200px) {
+  :root.passio-pc-colonnes .app-main:has(> .pc-droite .pc-gens:not([hidden]):not(:empty)) #feedList [data-v2-module="people"] { display: none; }
+}
+
+/* Entre 1024 et 1199 px : la colonne de droite se retire, le reste tient. */
+@media (min-width: 1024px) and (max-width: 1199px) {
+  :root.passio-pc-colonnes { --pc-col-g: 220px; --pc-ecart: 20px; --pc-item: 80px; --pc-liste: 320px; }
+  :root.passio-pc-colonnes .app-shell > .app-main { grid-template-columns: var(--pc-col-g) minmax(0, 1fr); }
+  :root.passio-pc-colonnes .app-main > .pc-droite { display: none; }
+  :root.passio-pc-colonnes .app-main:has(> #screen-irl.active) > .screen,
+  :root.passio-pc-colonnes .app-main:has(> #screen-explore.active) > .screen { grid-column: 2; }
+  :root.passio-pc-colonnes .app-main:has(> #screen-profiles.active) > .screen { grid-column: 1 / -1; }
+}
+/* ═══ ORDINATEUR-COLONNES:FIN ═══ */

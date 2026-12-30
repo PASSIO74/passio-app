@@ -419,6 +419,15 @@ function saveState() {
   // Réplique l'état personnel vers Supabase (debounced) → retrouvable sur tout
   // appareil. Ignoré pendant l'hydratation (évite la boucle) et hors session.
   try { if (!window._hydratingState) _scheduleStateSync(); } catch (e) {}
+  // Ordinateur en colonnes (2026-12-30) : les cartes des colonnes lisent `state`
+  // (abonnements, demandes, blocages, publications, réponses aux sorties) et
+  // rien ne les repeignait quand il changeait sans que le fil bouge — un
+  // abonnement ne repeint que ses boutons, et la personne qu'on venait de suivre
+  // restait proposée « à découvrir ». Tout changement d'état finit par un
+  // enregistrement (geste, verdict du serveur, retour arrière, lecture en base) :
+  // c'est d'ici qu'elles suivent, plutôt que d'un crochet par chemin d'écriture.
+  // Inerte sous 1024 px et sous coupure : `rafraichir` y sort à la première ligne.
+  try { if (window.PassioOrdinateur) window.PassioOrdinateur.rafraichir(); } catch (e) {}
 }
 
 // Sauvegarde immédiate (fermeture/rechargement de page, actions critiques).
@@ -427,6 +436,7 @@ function saveStateNow() {
   clearTimeout(_saveStateTimer);
   _writeStateNow();
   try { if (!window._hydratingState) _scheduleStateSync(); } catch (e) {}
+  try { if (window.PassioOrdinateur) window.PassioOrdinateur.rafraichir(); } catch (e) {}   // voir `saveState`
 }
 window.addEventListener("pagehide", function () { if (!_accountPurged && _saveStateTimer) _writeStateNow(); });
 window.addEventListener("beforeunload", function () { if (!_accountPurged && _saveStateTimer) _writeStateNow(); });
@@ -2024,6 +2034,9 @@ function _applyUserState(data) {
       });
     })();
   } finally { window._hydratingState = false; }
+  // L'état vient d'être REMPLACÉ sans passer par `saveState` (rejeu d'une file
+  // hors ligne, hydratation) : les cartes des colonnes le relisent — voir `saveState`.
+  try { if (window.PassioOrdinateur) window.PassioOrdinateur.rafraichir(); } catch (e) {}
 }
 
 // Charge l'état du compte depuis Supabase au boot/connexion. Si le serveur a une

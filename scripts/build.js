@@ -543,7 +543,7 @@ function protegerAccueil(page) {
   const debut = /^<!DOCTYPE html>[\t\n\f\r ]*<html lang="fr">[\t\n\f\r ]*<head>[\t\n\f\r ]*<meta name="passio-agenda" content="vues\/agenda-[a-f0-9]{10}\.js" data-integrity="sha384-[A-Za-z0-9+/]{64}">[\t\n\f\r ]*<meta charset="UTF-8" ?\/?>/.exec(page);
   if (!debut || Buffer.byteLength(debut[0]) > 1024) throw new Error("CSP accueil : préambule non géré");
   const scripts = scriptsAccueil(page);
-  const attendus = cibleUrl ? 49 : 48;
+  const attendus = cibleUrl ? 50 : 49;
   if (scripts.length !== attendus) throw new Error("CSP accueil : " + scripts.length + " scripts, " + attendus + " attendus");
   const sommes = scripts.map(texte => "'sha256-" + crypto.createHash("sha256").update(texte, "utf8").digest("base64") + "'");
   const meta = '<meta http-equiv="Content-Security-Policy" content="' + sourcesElements + " " + sommes.join(" ") + "; " + attributsAccueil + '">';

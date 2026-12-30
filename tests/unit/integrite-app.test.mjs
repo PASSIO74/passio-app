@@ -287,7 +287,8 @@ test("③ la minification du build : chaque empreinte devient celle des octets m
   }
   const sansEmpreintes = (h) => h.replace(/"sha384-[A-Za-z0-9+/]+={0,2}"/g, '"…"')
     .replace(/"vues\/agenda-[0-9a-f]{10}\.js"/g, '"vues/agenda-….js"');
-  assert.equal(sansEmpreintes(verifierElements(mini.html, 48)), sansEmpreintes(fauxPage(verifierElements(brut.html, 48))));
+  // 49 depuis le 2026-12-30 (`js/ordinateur-colonnes.js`) : même nombre que `attendus` dans scripts/build.js.
+  assert.equal(sansEmpreintes(verifierElements(mini.html, 49)), sansEmpreintes(fauxPage(verifierElements(brut.html, 49))));
 });
 
 // STAB-10 (2026-11-12) : la PAGE est minifiée par le build, plus par le seul job de
@@ -325,7 +326,7 @@ test("⑧ la politique d'aperçu couvre aussi le script de configuration fictive
   });
   const html = fs.readFileSync(path.join(dossier, "index.html"), "utf8");
   assert.match(html, /window\.PASSIO_SUPABASE_CIBLE=/);
-  verifierElements(html, 49);
+  verifierElements(html, 50);
 });
 
 test("⑨ le build refuse les scripts inattendus, y compris au début du document ou après minification", () => {
