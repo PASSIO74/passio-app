@@ -16,8 +16,15 @@
 // La disposition vit dans le bloc ORDINATEUR-COLONNES de `styles.css`, ancré
 // à la classe racine que ce module pose.
 //
-// ⚠️ SOUS 1024 px, CE MODULE NE FAIT RIEN : ni classe, ni nœud, ni observateur.
-// Le téléphone et la tablette restent ceux d'avant, à l'octet près.
+// ⚠️ SUR UN APPAREIL AU DOIGT, OU DONT L'ÉCRAN FAIT MOINS DE 1024 px (téléphone,
+// tablette), CE MODULE NE FAIT RIEN : ni classe, ni nœud, ni observateur. Ils
+// restent ceux d'avant, à l'octet près.
+// ⚠️ SOUS 1024 px IL N'AGIT QUE SUR UN ORDINATEUR (2026-12-30, soir : « quand la
+// fenêtre est petite il y a encore la formule mobile ») — une souris ET un écran
+// d'ordinateur, fenêtre de 500 px au moins. La disposition du site y tient en
+// RÉÉCRIVANT les conditions de largeur de la feuille chargée (classe racine
+// `passio-pc-etroit`) : voir « La fenêtre étroite », plus bas, AVANT d'écrire une
+// requête `@media` de 1024, 1023 ou 599 px où que ce soit dans `styles.css`.
 // ⚠️ IL N'ÉCRIT JAMAIS : ni état, ni localStorage, ni base. Chaque carte lit ce
 // que l'application sait déjà (`state`, `allEvents()`, le fil peint) et chaque
 // geste rouvre une porte existante (`goTo`, `openEventDetails`, `openUserProfile`…).
@@ -28,6 +35,9 @@
 // alors la disposition du 2026-11-14 : en-tête, menu latéral, colonne de lecture) :
 //   window.PASSIO_PC_COLONNES === false
 //   localStorage.passio_pc_colonnes === "0"
+// Et pour la seule fenêtre étroite (la formule téléphone revient sous 1024 px) :
+//   window.PASSIO_PC_ETROIT === false
+//   localStorage.passio_pc_etroit === "0"
 // Fiche : docs/lots-ui/45-ORDINATEUR-COLONNES-2026-12-30.md
 // Verrou : tests/e2e/ordinateur-colonnes.spec.js
 // ══════════════════════════════════════════════════════════════════════════
@@ -37,6 +47,26 @@
   var CLASSE = "passio-pc-colonnes";
   var CLE = "passio_pc_colonnes";
   var REQUETE = "(min-width: 1024px)";
+  // ── La fenêtre ÉTROITE d'un ordinateur (2026-12-30, soir) ──────────────────
+  // Demande de Benjamin, capture à l'appui (l'application installée, dans une
+  // fenêtre de 980 px) : « ça marche en grand écran mais quand la fenêtre est
+  // petite il y a encore la formule mobile, fais en sorte que ça fonctionne même
+  // en petit écran ». Sur un ORDINATEUR, la disposition du site tient donc aussi
+  // sous 1024 px ; un téléphone et une tablette gardent la leur.
+  // Un ordinateur, ici : une SOURIS (`hover` et pointeur fin, pointeur PRINCIPAL)
+  // ET un ÉCRAN d'ordinateur (l'écran, pas la fenêtre). Les deux : un téléphone à
+  // stylet se dit parfois « pointeur fin », et aucun téléphone n'a 1024 px
+  // d'écran ; un grand écran au doigt garde la formule tablette. ⚠️ Une GRANDE
+  // tablette (écran de 1024 px ou plus) pilotée à la souris, si son navigateur
+  // déclare la souris comme pointeur principal, est donc un ordinateur ici — c'est
+  // voulu (une souris, un grand écran), et ce n'est mesuré sur aucun appareil réel.
+  // Sous 500 px de fenêtre, la formule téléphone reste la bonne, même sur
+  // ordinateur (un navigateur d'ordinateur ne descend d'ailleurs pas en dessous).
+  var CLASSE_ETROIT = "passio-pc-etroit";
+  var CLE_ETROIT = "passio_pc_etroit";
+  var REQUETE_SOURIS = "(hover: hover) and (pointer: fine)";
+  var REQUETE_PLANCHER = "(min-width: 500px)";
+  var ECRAN_ORDINATEUR = 1024;
   var SORTIES_MAX = 3;      // prochaines sorties montrées
   var PASSIONS_MAX = 8;     // mes passions, dans la colonne de gauche
   var DECOUVRIR_MAX = 5;    // passions à découvrir
@@ -74,7 +104,28 @@
   function barreV2() {
     try { return !(window.PassioUIV2 && typeof PassioUIV2.isEnabled === "function" && !PassioUIV2.isEnabled()); } catch (e) { return true; }
   }
-  function enService() { return large() && actif() && barreV2(); }
+  // Coupure propre à la fenêtre étroite (elle ne sait qu'ENLEVER : on retrouve la
+  // formule téléphone sous 1024 px, et les colonnes au-delà) :
+  //   window.PASSIO_PC_ETROIT === false · localStorage.passio_pc_etroit === "0"
+  function etroitPermis() {
+    try { if (window.PASSIO_PC_ETROIT === false) return false; } catch (e) {}
+    try { if (localStorage.getItem(CLE_ETROIT) === "0") return false; } catch (e) {}
+    return true;
+  }
+  var souris = null, plancher = null;
+  function ordinateur() {
+    try {
+      if (!window.matchMedia) return false;
+      if (!souris) souris = window.matchMedia(REQUETE_SOURIS);
+      if (!plancher) plancher = window.matchMedia(REQUETE_PLANCHER);
+      return souris.matches && plancher.matches && !!window.screen && window.screen.width >= ECRAN_ORDINATEUR;
+    } catch (e) { return false; }
+  }
+  // Sous 1024 px, mais sur un ordinateur : la disposition du site tient quand même.
+  // `ordinateur()` d'abord : sur un téléphone il rend faux à la première lecture,
+  // sans toucher au stockage (`rafraichir` passe par ici à chaque enregistrement).
+  function etroit() { return !large() && ordinateur() && etroitPermis(); }
+  function enService() { return (large() || etroit()) && actif() && barreV2(); }
   function fail(etape, e) {
     try { if (typeof diagLog === "function") diagLog("pc_colonnes " + etape + " : " + (e && e.message)); } catch (x) {}
   }
@@ -762,6 +813,103 @@
     }
   }
   function auPremierPlan() { try { if (!document.hidden) planifier(); } catch (e) {} }
+
+  // ── Fenêtre étroite : « ordinateur » ne se lit plus à la seule largeur ─────
+  // Toute la feuille dit « ordinateur » par `@media (min-width: 1024px)`,
+  // « téléphone ou tablette » par `@media (max-width: 1023px)` et « téléphone »
+  // par `@media (max-width: 599px)` : quatre blocs pour le premier (le tiroir
+  // des filtres, ORDINATEUR-PLEINE-PAGE, le pied de la fiche d'activité,
+  // ORDINATEUR-COLONNES), deux pour le deuxième (la feuille des filtres
+  // recentrée, la barre du bas en pilule), six pour le troisième (les
+  // publications d'un bord à l'autre, la barre de défilement masquée). Les
+  // recopier sous une classe ferait deux exemplaires de chaque règle, à tenir
+  // d'accord à la main.
+  // Dans la fenêtre étroite d'un ordinateur, on RÉÉCRIT donc ces conditions-là,
+  // dans la feuille chargée : `(min-width: 1024px)` tombe (la règle s'applique),
+  // `(max-width: 1023px)` et `(max-width: 599px)` deviennent `not all` (elles ne
+  // s'appliquent plus). La cascade est alors EXACTEMENT celle d'au-delà de
+  // 1024 px — celle qui est éprouvée — et le bloc ORDINATEUR-COLONNES n'y ajoute
+  // que ce qu'une fenêtre plus étroite demande (`:root.passio-pc-etroit`).
+  // ⚠️ Ce sont ces trois textes-là, et eux seuls, que la réécriture reconnaît
+  // (joints par `and` à d'autres conditions, ils le sont aussi). Une règle
+  // écrite pour l'ordinateur s'écrit donc `@media (min-width: 1024px)`, une
+  // règle écrite pour le téléphone `(max-width: 1023px)` ou `(max-width: 599px)`
+  // — et une règle propre à la fenêtre étroite ne peut PAS s'écrire avec l'une
+  // de ces deux dernières (elle s'éteindrait elle-même).
+  // ⚠️ Tout est remis à l'identique dès que la fenêtre n'est plus étroite, que
+  // le lot est coupé ou que la souris disparaît : le texte d'origine est gardé.
+  // ⚠️ UNE FEUILLE PEUT ARRIVER APRÈS COUP. En production, la reprise d'intégrité
+  // (scripts/build.js, étape 2) REMPLACE le <link> de `styles.css` quand un cache
+  // en gardait une autre version : la feuille qu'on avait réécrite s'en va, celle
+  // qui la remplace ne l'est pas — la classe serait posée sur une feuille de
+  // téléphone. On ne retient donc jamais « c'est fait » : chaque passage relit les
+  // feuilles PRÉSENTES, oublie celles qui sont parties et réécrit les nouvelles ;
+  // et tout <link> de feuille qui finit de charger fait refaire le point (plus bas).
+  var reecrites = [];            // [règle, texte d'origine, feuille]
+  var lues = [];                 // feuilles déjà parcourues, encore présentes
+  function sansEspace(t) { return String(t).replace(/\s+/g, "").toLowerCase(); }
+  function transposer(texte) {
+    var change = false;
+    var requetes = String(texte).split(",").map(function (requete) {
+      var termes = requete.trim().split(/\s+and\s+/i);
+      var nus = termes.map(sansEspace);
+      if (nus.indexOf("(max-width:1023px)") > -1 || nus.indexOf("(max-width:599px)") > -1) { change = true; return "not all"; }
+      var gardes = termes.filter(function (t, i) { return nus[i] !== "(min-width:1024px)"; });
+      if (gardes.length === termes.length) return requete.trim();
+      change = true;
+      return gardes.length ? gardes.join(" and ") : "all";
+    });
+    return change ? requetes.join(", ") : null;
+  }
+  function parcourir(regles, feuille) {
+    for (var i = 0; i < regles.length; i++) {
+      var r = regles[i];
+      if (r.media && typeof r.media.mediaText === "string" && r.cssRules) {
+        var d = r.media.mediaText, neuf = transposer(d);
+        if (neuf !== null) { reecrites.push([r, d, feuille]); r.media.mediaText = neuf; }
+      }
+      if (r.cssRules && r.cssRules.length) parcourir(r.cssRules, feuille);
+    }
+  }
+  function reecrire() {
+    try {
+      var presentes = Array.prototype.slice.call(document.styleSheets);
+      // Une feuille partie n'est plus une feuille réécrite : ce qui compte, c'est
+      // ce que la page applique maintenant.
+      lues = lues.filter(function (f) { return presentes.indexOf(f) > -1; });
+      reecrites = reecrites.filter(function (paire) { return presentes.indexOf(paire[2]) > -1; });
+      presentes.forEach(function (feuille) {
+        if (lues.indexOf(feuille) > -1) return;
+        var regles = null;
+        try { regles = feuille.cssRules; } catch (e) { regles = null; }   // autre origine, ou pas finie de charger
+        if (!regles || !regles.length) return;                             // on y reviendra quand elle sera là
+        lues.push(feuille);
+        parcourir(regles, feuille);
+      });
+    } catch (e) { fail("réécriture", e); retablir(); return false; }
+    // Sans une seule règle réécrite (feuille illisible, pas encore chargée), la
+    // disposition ne tiendrait pas debout : on garde la formule téléphone.
+    return reecrites.length > 0;
+  }
+  function retablir() {
+    reecrites.forEach(function (paire) { try { paire[0].media.mediaText = paire[1]; } catch (e) {} });
+    reecrites = [];
+    lues = [];
+  }
+  // Pose ou retire tout ce qui fait la fenêtre étroite ; rend vrai si la
+  // disposition en colonnes peut s'appliquer à cette fenêtre.
+  function regler() {
+    var racine = document.documentElement;
+    if (enService() && etroit()) {
+      if (reecrire()) { racine.classList.add(CLASSE_ETROIT); return true; }
+      racine.classList.remove(CLASSE_ETROIT);
+      return false;
+    }
+    racine.classList.remove(CLASSE_ETROIT);
+    retablir();
+    return enService();
+  }
+
   function deposer() {
     observateurs.forEach(function (o) { try { o.disconnect(); } catch (e) {} });
     observateurs = [];
@@ -774,12 +922,14 @@
     });
     noeuds = {};
     document.documentElement.classList.remove(CLASSE);
+    document.documentElement.classList.remove(CLASSE_ETROIT);
+    retablir();
   }
 
   // ── Activation ────────────────────────────────────────────────────────────
   function appliquer() {
     var racine = document.documentElement;
-    if (!enService()) { deposer(); return false; }
+    if (!regler()) { deposer(); return false; }
     racine.classList.add(CLASSE);
     try {
       if (!construire()) return false;
@@ -791,23 +941,55 @@
 
   // La classe est posée DÈS le chargement du script (avant la première image de
   // l'application) ; les colonnes se construisent dès que `#appMain` existe.
-  try { if (enService()) document.documentElement.classList.add(CLASSE); } catch (e) {}
+  try { if (regler()) document.documentElement.classList.add(CLASSE); } catch (e) {}
   function demarrer() { essais = 0; try { appliquer(); } catch (e) { fail("demarrage", e); } }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", demarrer, { once: true });
   else demarrer();
   // En production le bloc app n'est injecté qu'après coup : on repart de zéro.
   window.addEventListener("passio:app-ready", demarrer);
   window.addEventListener("passio:coupures", demarrer);
-  try {
-    var mql = window.matchMedia(REQUETE);
-    if (mql.addEventListener) mql.addEventListener("change", demarrer);
-    else if (mql.addListener) mql.addListener(demarrer);
-  } catch (e) {}
+  // La largeur franchit 1024 px, une souris arrive ou s'en va : on refait le
+  // point. L'écouteur tourne AVANT le calcul des styles de l'image suivante : la
+  // fenêtre qu'on rétrécit ne montre jamais la formule téléphone entre deux.
+  // (Le plancher de 500 px et l'écran se relisent au redimensionnement, plus bas.)
+  [REQUETE, REQUETE_SOURIS].forEach(function (requete) {
+    try {
+      var mql = window.matchMedia(requete);
+      if (mql.addEventListener) mql.addEventListener("change", demarrer);
+      else if (mql.addListener) mql.addListener(demarrer);
+    } catch (e) {}
+  });
+
+  // LE PLANCHER ET L'ÉCRAN SE RELISENT AU REDIMENSIONNEMENT. L'écran n'a pas
+  // d'événement à lui : une fenêtre qui passe d'un grand moniteur à un écran de
+  // moins de 1024 px, un zoom qui change `screen.width` — aucune requête ne bouge,
+  // et la classe resterait posée sur une feuille réécrite alors que `enService()`
+  // dit non (les cartes ne se repeindraient plus). On compare donc ce qui est POSÉ
+  // à ce qui devrait l'être — deux lectures de requête dans le cas courant,
+  // téléphone compris. `resize` part, comme `change`, avant le calcul des styles.
+  window.addEventListener("resize", function () {
+    try {
+      var pose = document.documentElement.classList.contains(CLASSE_ETROIT);
+      if (pose === (!large() && ordinateur())) return;
+      if (pose !== (enService() && etroit())) demarrer();
+    } catch (e) {}
+  });
+
+  // Une feuille de style qui finit de charger (`load` ne remonte pas : on l'écoute
+  // en capture). Sur un téléphone et au-delà de 1024 px, `etroit()` rend faux à la
+  // première lecture : rien d'autre ne se passe.
+  document.addEventListener("load", function (e) {
+    var l = e && e.target;
+    try {
+      if (l && l.tagName === "LINK" && /(^|\s)stylesheet(\s|$)/i.test(l.rel || "") && etroit()) demarrer();
+    } catch (x) {}
+  }, true);
 
   // Surface publique unique (aucun global de premier niveau).
   window.PassioOrdinateur = {
     actif: actif,
     enService: enService,
+    etroit: function () { return document.documentElement.classList.contains(CLASSE_ETROIT); },
     appliquer: appliquer,
     rafraichir: planifier,
   };

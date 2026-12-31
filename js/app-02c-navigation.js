@@ -568,11 +568,16 @@ function goTo(screen) {
   // surface. Sur téléphone la conversation recouvre la barre d'onglets : rien ne
   // change. `_convOrigine` est vidé AVANT : on va où le clic le demande, pas d'où
   // la conversation venait (sinon `closeConversation` relancerait un `goTo`).
+  // ⚠️ « Sur ordinateur » ne se lit plus à la seule largeur (2026-12-30, soir) :
+  // dans la fenêtre ÉTROITE d'un ordinateur, la navigation reste dans l'en-tête,
+  // au-dessus de la conversation (classe racine `passio-pc-etroit`, posée par
+  // js/ordinateur-colonnes.js). Même règle, donc.
   try {
     var _convOuverte = document.getElementById("conv-fullpage");
     if (_convOuverte && _convOuverte.classList.contains("active")
         && typeof closeConversation === "function"
-        && window.matchMedia && window.matchMedia("(min-width: 1024px)").matches) {
+        && ((window.matchMedia && window.matchMedia("(min-width: 1024px)").matches)
+            || document.documentElement.classList.contains("passio-pc-etroit"))) {
       window._convOrigine = null;
       closeConversation();
     }

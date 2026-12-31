@@ -16124,9 +16124,15 @@ label.field > span.ev-champ-erreur {
      · Messages se lit en deux volets (la liste, la conversation).
    Ce bloc COMPLÈTE le bloc ORDINATEUR-PLEINE-PAGE (2026-11-14), qui reste la
    disposition servie quand ce lot est coupé : toutes ses règles sont préfixées
-   par la classe racine, aucune ne vit hors de la requête de largeur.
-   ⚠️ Sous 1024 px, RIEN de ce bloc ne s'applique, et le module ne pose ni la
-   classe ni un seul nœud : le téléphone n'est pas touché.
+   par la classe racine, et vivent dans la requête de largeur — ou, pour la
+   fenêtre étroite d'un ordinateur, sous la classe `passio-pc-etroit` (fin du bloc).
+   ⚠️ Sur un téléphone et une tablette, RIEN de ce bloc ne s'applique, et le
+   module ne pose ni classe ni nœud : ils ne sont pas touchés.
+   ⚠️ SOUS 1024 px SUR UN ORDINATEUR (2026-12-30, soir), le module RÉÉCRIT les
+   conditions `(min-width: 1024px)`, `(max-width: 1023px)` et `(max-width: 599px)`
+   de TOUTE la feuille : une règle « ordinateur » s'écrit `@media (min-width:
+   1024px)`, une règle « téléphone » avec l'une des deux autres — jamais avec
+   un autre seuil voisin, que la réécriture ne connaîtrait pas.
    ⚠️ Les couleurs passent par les variables (`--accent`, `--bg-card`…) : le
    panneau « Affichage » continue de régler la teinte et la police.
    Fiche : docs/lots-ui/45-ORDINATEUR-COLONNES-2026-12-30.md
@@ -16722,8 +16728,10 @@ label.field > span.ev-champ-erreur {
   :root.passio-pc-colonnes #postDetailPage { background: var(--pc-fond) !important; border-left: 0; }
   :root.passio-pc-colonnes #postDetailPage > :first-child { background: var(--pc-fond) !important; border-bottom-color: transparent !important; }
   :root.passio-pc-colonnes #eventDetailPage.event-detail-page { background: var(--pc-fond); border-left: 0; }
+  /* 32 px : les deux marges de 16 px du corps de la fiche. Au-delà de 712 px l'image
+     fait 680 px comme le contenu ; en dessous (fenêtre étroite) elle suit ses bords. */
   :root.passio-pc-colonnes #eventDetailPage .event-detail-hero {
-    width: min(680px, calc(100% - 48px));
+    width: min(680px, calc(100% - 32px));
     margin: 20px auto 0;
     border-radius: var(--pc-rayon);
     overflow: hidden;
@@ -16851,5 +16859,110 @@ label.field > span.ev-champ-erreur {
   :root.passio-pc-colonnes .app-main:has(> #screen-irl.active) > .screen,
   :root.passio-pc-colonnes .app-main:has(> #screen-explore.active) > .screen { grid-column: 2; }
   :root.passio-pc-colonnes .app-main:has(> #screen-profiles.active) > .screen { grid-column: 1 / -1; }
+}
+
+/* ── LA FENÊTRE ÉTROITE D'UN ORDINATEUR (2026-12-30, soir) ─────────────────────
+   Demande de Benjamin, capture à l'appui (l'application installée, dans une
+   fenêtre de 980 px) : « ça marche en grand écran mais quand la fenêtre est
+   petite il y a encore la formule mobile, fais en sorte que ça fonctionne même
+   en petit écran ».
+   Sur un ORDINATEUR (une souris ET un écran d'ordinateur), le module garde la
+   disposition du site sous 1024 px, jusqu'à 500 px de fenêtre. Il le fait en
+   RÉÉCRIVANT, dans la feuille chargée, les conditions `(min-width: 1024px)`,
+   `(max-width: 1023px)` et `(max-width: 599px)` : toutes les règles
+   « ordinateur » de la feuille s'appliquent alors, celles du téléphone (barre
+   du bas en pilule, publications d'un bord à l'autre…) plus du tout. La
+   cascade est celle d'au-delà de 1024 px ; ce qui suit n'y ajoute que ce qu'une
+   fenêtre plus étroite demande, sous la classe `passio-pc-etroit`.
+   ⚠️ Un appareil au doigt, ou dont l'écran fait moins de 1024 px, ne porte
+   JAMAIS cette classe : rien de ce qui suit n'atteint un téléphone ni une
+   tablette tenue en main.
+   ⚠️ Aucune règle d'ici ne peut s'écrire `@media (max-width: 1023px)` ni
+   `(max-width: 599px)` : ce sont les textes que la réécriture éteint. Les
+   seuils d'ici : 899, 799, 759, 719, 619 et 559 px.
+   ⚠️ Les autres seuils de la feuille (`min-width: 600px`, `900px`, les petits
+   `max-width` des téléphones) continuent de suivre la largeur RÉELLE : une
+   règle « à partir de 900 px » qui compte au-delà de 1024 px n'atteint pas une
+   fenêtre de 800 px — si elle doit y valoir, elle se reprend ici, sous la
+   classe (c'est le cas de la fiche d'une activité, juste en dessous).
+   ⚠️ Les largeurs du « trou » de l'en-tête (`--pc-item`, `--pc-outil`,
+   `--pc-creer`) restent lues des DEUX côtés : on ne change qu'elles.
+   Coupure : `passio_pc_etroit="0"` / `window.PASSIO_PC_ETROIT=false` (la formule
+   téléphone revient sous 1024 px ; les colonnes restent au-delà). */
+:root.passio-pc-colonnes.passio-pc-etroit .modal-backdrop,
+:root.passio-pc-colonnes.passio-pc-etroit .v2-sheet-backdrop { padding: 20px; }
+/* Deux règles « quand il y a la place » de la feuille ne commencent qu'à 600 et
+   900 px de large ; au-delà de 1024 px elles valent donc toujours. La fenêtre
+   étroite les reprend à son compte : la fiche d'une activité garde sa colonne de
+   lecture, alignée sur son image (sans quoi le contenu s'étirait d'un bord à
+   l'autre entre 700 et 899 px), et la feuille de confirmation reste au milieu,
+   comme les autres fenêtres du site. */
+:root.passio-pc-colonnes.passio-pc-etroit #eventDetailContent,
+:root.passio-pc-colonnes.passio-pc-etroit #eventDetailCta { max-width: 680px; margin-left: auto; margin-right: auto; width: 100%; box-sizing: border-box; }
+:root.passio-pc-colonnes.passio-pc-etroit .feuille-conf-ov { align-items: center; }
+:root.passio-pc-colonnes.passio-pc-etroit .feuille-conf { border-radius: 20px; }
+
+/* Sous 900 px : une seule colonne — la carte de gauche se retire à son tour. */
+@media (max-width: 899px) {
+  :root.passio-pc-colonnes.passio-pc-etroit { --pc-item: 72px; --pc-liste: 300px; }
+  /* La recherche : la loupe seule, comme un outil de l'en-tête. */
+  :root.passio-pc-colonnes.passio-pc-etroit #topbarExplorer { flex: 0 0 var(--pc-outil); width: var(--pc-outil); height: var(--pc-outil); padding: 0; justify-content: center; border-radius: 999px; }
+  :root.passio-pc-colonnes.passio-pc-etroit #topbarExplorer .pc-recherche-mot { display: none; }
+  :root.passio-pc-colonnes.passio-pc-etroit .app-shell > .app-main { grid-template-columns: minmax(0, 1fr); }
+  :root.passio-pc-colonnes.passio-pc-etroit .app-main > .pc-gauche { display: none; }
+  :root.passio-pc-colonnes.passio-pc-etroit .app-main > .screen,
+  :root.passio-pc-colonnes.passio-pc-etroit .app-main > .pc-composer,
+  :root.passio-pc-colonnes.passio-pc-etroit .app-main:has(> #screen-irl.active) > .screen,
+  :root.passio-pc-colonnes.passio-pc-etroit .app-main:has(> #screen-explore.active) > .screen,
+  :root.passio-pc-colonnes.passio-pc-etroit .app-main:has(> #screen-profiles.active) > .screen,
+  :root.passio-pc-colonnes.passio-pc-etroit .app-main:has(> #screen-studio.active) > .screen { grid-column: 1; }
+  /* Rencontrer : le pied « Afficher N résultats » du panneau Filtres part du bord
+     de l'écran — la colonne de gauche, sur laquelle il se calait, n'est plus là. */
+  :root.passio-pc-colonnes.passio-pc-etroit.passio-ui-4a5[data-v4a5-vue="filtres"] .v4a5-pied { left: var(--pc-marge); }
+  /* Le Fil et « Partager » gardent une largeur de lecture, au milieu. */
+  :root.passio-pc-colonnes.passio-pc-etroit .app-main > #screen-feed,
+  :root.passio-pc-colonnes.passio-pc-etroit .app-main > .pc-composer { width: 100%; max-width: 680px; justify-self: center; }
+  /* L'accueil : une colonne, comme une page d'entrée de site qu'on rétrécit. */
+  :root.passio-pc-colonnes.passio-pc-etroit .landing { padding: 24px max(24px, calc((100% - 560px) / 2)) 32px; }
+  :root.passio-pc-colonnes.passio-pc-etroit .landing.active { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-auto-rows: auto; row-gap: 22px; align-content: start; }
+  /* Dans l'ordre d'une page : l'en-tête, le titre, les deux boutons, puis les arguments. */
+  :root.passio-pc-colonnes.passio-pc-etroit .landing-header { grid-column: 1; grid-row: 1; align-self: auto; }
+  :root.passio-pc-colonnes.passio-pc-etroit .landing-hero { grid-column: 1; grid-row: 2; align-self: auto; }
+  :root.passio-pc-colonnes.passio-pc-etroit .landing-cta { grid-column: 1; grid-row: 3; align-self: auto; }
+  :root.passio-pc-colonnes.passio-pc-etroit .landing-pillars { grid-column: 1; grid-row: 4; align-self: auto; }
+  :root.passio-pc-colonnes.passio-pc-etroit .landing-title { font-size: clamp(32px, 6vw, 42px); margin: 8px 0 14px; }
+  :root.passio-pc-colonnes.passio-pc-etroit .landing-subtitle { font-size: 19px; margin-bottom: 8px; }
+  :root.passio-pc-colonnes.passio-pc-etroit .landing-cta { max-width: none; }
+}
+@media (max-width: 799px) {
+  :root.passio-pc-colonnes.passio-pc-etroit .app-topbar .brand-name { display: none; }
+}
+/* Sous 760 px : Messages en un seul volet (la conversation recouvre la liste),
+   et les sorties sur une colonne. */
+@media (max-width: 759px) {
+  :root.passio-pc-colonnes.passio-pc-etroit .app-main:has(> #screen-messages.active) { grid-template-columns: minmax(0, 1fr); }
+  :root.passio-pc-colonnes.passio-pc-etroit .app-main:has(> #screen-messages.active) > .pc-volet-vide { display: none; }
+  :root.passio-pc-colonnes.passio-pc-etroit .app-shell:has(#screen-messages.active) > #conv-fullpage { left: var(--pc-marge); }
+  :root.passio-pc-colonnes.passio-pc-etroit #eventList { grid-template-columns: minmax(0, 1fr); }
+}
+/* Sous 720 px : « Créer » n'est plus que son « + ». */
+@media (max-width: 719px) {
+  :root.passio-pc-colonnes.passio-pc-etroit { --pc-creer: 40px; }
+  :root.passio-pc-colonnes.passio-pc-etroit #appNavV2 .nav-v2-cta { gap: 0; padding: 0; justify-content: center; }
+  :root.passio-pc-colonnes.passio-pc-etroit #appNavV2 .nav-v2-cta .nav-label { display: none; }
+}
+/* Sous 620 px : les destinations sans leur libellé (il reste lu : `aria-label`),
+   et la conversation prend toute la page, sous l'en-tête. */
+@media (max-width: 619px) {
+  :root.passio-pc-colonnes.passio-pc-etroit { --pc-item: 52px; --pc-marge: 12px; }
+  :root.passio-pc-colonnes.passio-pc-etroit .app-shell > .app-topbar { gap: 8px; }
+  :root.passio-pc-colonnes.passio-pc-etroit #appNavV2 .nav-label { display: none; }
+  :root.passio-pc-colonnes.passio-pc-etroit #appNavV2 .nav-msg-badge { right: 6px; }
+  :root.passio-pc-colonnes.passio-pc-etroit .pc-composer-geste { font-size: 13px; gap: 6px; padding-left: 6px; padding-right: 6px; }
+  :root.passio-pc-colonnes.passio-pc-etroit #conv-fullpage { top: var(--pc-tete); bottom: 0; left: 0; right: 0; border-radius: 0; border-width: 0; }
+  :root.passio-pc-colonnes.passio-pc-etroit .app-shell:has(#screen-messages.active) > #conv-fullpage { left: 0; right: 0; }
+}
+@media (max-width: 559px) {
+  :root.passio-pc-colonnes.passio-pc-etroit { --pc-item: 48px; --pc-outil: 36px; }
 }
 /* ═══ ORDINATEUR-COLONNES:FIN ═══ */
