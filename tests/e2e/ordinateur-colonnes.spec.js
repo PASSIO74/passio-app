@@ -42,7 +42,7 @@
 //   ㉑ une construction qui échoue ne laisse ni classe ni feuille réécrite ;
 //   ㉒ une feuille qui arrive après coup (reprise d'intégrité) est réécrite aussi ;
 //   ㉓ l'accueil sur une colonne ; ㉔ l'écran qui change sans franchir un seuil ;
-//   ㉕ la souris qui s'en va puis revient.
+//   ㉕ la souris qui s'en va.
 // La disposition d'avant (menu latéral, 2026-11-14) est tenue par
 // `lot51-grand-ecran.spec.js`, qui pose la coupure.
 // ═══════════════════════════════════════════════════════════════════════════
@@ -956,7 +956,7 @@ test.describe("ordinateur, fenêtre étroite", () => {
     expect([m.colonnes, m.coque, m.nav.h]).toEqual([true, 735, 0]);
   });
 
-  test("㉕ la souris s'en va puis revient (clavier détaché, rattaché) : la formule tablette, puis de nouveau le site", async ({ page }) => {
+  test("㉕ la souris s'en va (clavier détaché) : la formule tablette, la feuille rendue", async ({ page }) => {
     await demarrerOrdinateur(page, 735);
     await expect.poll(async () => (await disposition(page)).etroit).toBe(true);
     const origine = await page.evaluate(() => { window.PASSIO_PC_ETROIT = false; PassioOrdinateur.appliquer(); return null; });
@@ -968,17 +968,16 @@ test.describe("ordinateur, fenêtre étroite", () => {
     await sessions.get(page).send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
     await expect.poll(() => page.evaluate(() => matchMedia("(hover: hover) and (pointer: fine)").matches)).toBe(false);   // la prémisse
     await expect.poll(async () => (await disposition(page)).colonnes).toBe(false);
-    let m = await disposition(page);
+    const m = await disposition(page);
     expect([m.etroit, m.noeuds]).toEqual([false, 0]);
     expect(m.coque).toBeLessThanOrEqual(540);
     expect(await requetes(page)).toEqual(feuilleDuFichier);
+    expect(m.nav.h).toBeGreaterThan(600);
     expect(await page.evaluate(() => [window.innerWidth, window.screen.width])).toEqual([735, GRAND_ECRAN.width]);
-    // La souris revient : la disposition du site aussi.
-    await sessions.get(page).send("Emulation.setTouchEmulationEnabled", { enabled: false });
-    await expect.poll(() => page.evaluate(() => matchMedia("(hover: hover) and (pointer: fine)").matches)).toBe(true);
-    await expect.poll(async () => (await disposition(page)).etroit).toBe(true);
-    m = await disposition(page);
-    expect([m.colonnes, m.coque, m.nav.h]).toEqual([true, 735, 0]);
+    // ⚠️ Le retour de la souris ne se mesure PAS ici : `setTouchEmulationEnabled(false)` rend le
+    // pointeur fin sur le Chromium du poste (1243), pas sur celui de la CI — trois essais rouges
+    // sur la PRÉMISSE, tranche 4/6 du 31/12. Le chemin du retour (disposition déposée, puis
+    // reposée) est tenu par ⑱ (499 → 620 px), ⑳ (coupure levée) et ㉔ (l'écran revient).
   });
 
   test("⑱ les seuils (499, 500, 1024 px) : la réécriture des requêtes de largeur est défaite à l'identique", async ({ page }) => {
