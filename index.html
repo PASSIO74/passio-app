@@ -1977,13 +1977,17 @@
      window.PASSIO_PAIEMENTS=false. -->
 <script src="js/paiements.js"></script>
 
-<!-- ORDINATEUR EN COLONNES (2026-12-30) — à partir de 1024 px de large seulement.
+<!-- ORDINATEUR EN COLONNES (2026-12-30) — sur ordinateur seulement.
      Composant autonome (IIFE window.PassioOrdinateur) : il pose la classe racine
      `passio-pc-colonnes` (bloc ORDINATEUR-COLONNES de styles.css : navigation dans
      l'en-tête, trois colonnes) et peint les deux colonnes latérales et la carte
-     « Partager ». Sous 1024 px il ne fait RIEN (ni classe, ni nœud) : le téléphone
-     n'est pas touché. Coupé par localStorage.passio_pc_colonnes="0" ou
-     window.PASSIO_PC_COLONNES=false (on retrouve le menu latéral du 2026-11-14). -->
+     « Partager ». À partir de 1024 px de large ; et, sur un ORDINATEUR (souris +
+     écran d'ordinateur), jusqu'à 500 px de fenêtre — il réécrit alors les requêtes
+     de largeur de la feuille (classe `passio-pc-etroit`). Sur un appareil au doigt,
+     ou dont l'écran fait moins de 1024 px, il ne fait RIEN (ni classe, ni nœud). Coupé par
+     localStorage.passio_pc_colonnes="0" ou window.PASSIO_PC_COLONNES=false (on
+     retrouve le menu latéral du 2026-11-14) ; la fenêtre étroite seule, par
+     localStorage.passio_pc_etroit="0" ou window.PASSIO_PC_ETROIT=false. -->
 <script src="js/ordinateur-colonnes.js"></script>
 
 <!-- ══ LOT flat_passions_v1 — référentiel PLAT des passions ═══════════════════

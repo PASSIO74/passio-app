@@ -24,6 +24,25 @@
 //      arrivées du serveur, abonnement, retour arrière sur un refus ;
 //   ⑭ « Passionnés à découvrir » n'est écrit qu'une fois par écran : quand la
 //      colonne en porte la carte, le module du fil (UI-2) se retire.
+//
+// LA FENÊTRE ÉTROITE D'UN ORDINATEUR (2026-12-30, soir — « quand la fenêtre est
+// petite il y a encore la formule mobile ») :
+//   ⑮ 980 px sur un ordinateur (la fenêtre de la capture) : la disposition du
+//      site, pas la colonne de téléphone ;
+//   ⑯ de 860 à 500 px : une colonne, l'en-tête tient, chaque commande se touche
+//      et mène quelque part ; ⑯ bis : à toutes les largeurs, de part et d'autre
+//      de chaque seuil ;
+//   ⑰ Messages en un volet, la navigation referme la conversation ; ⑰ bis en deux
+//      volets à 860 px ;
+//   ⑱ les seuils (499, 500, 1024 px) et la réécriture des requêtes de largeur,
+//      défaite à l'identique ;
+//   ⑲ un téléphone et une tablette ne changent pas — écran de téléphone, ou
+//      écran d'ordinateur SANS souris ;
+//   ⑳ les deux coupures ;
+//   ㉑ une construction qui échoue ne laisse ni classe ni feuille réécrite ;
+//   ㉒ une feuille qui arrive après coup (reprise d'intégrité) est réécrite aussi ;
+//   ㉓ l'accueil sur une colonne ; ㉔ l'écran qui change sans franchir un seuil ;
+//   ㉕ la souris qui s'en va.
 // La disposition d'avant (menu latéral, 2026-11-14) est tenue par
 // `lot51-grand-ecran.spec.js`, qui pose la coupure.
 // ═══════════════════════════════════════════════════════════════════════════
@@ -586,3 +605,581 @@ test("⑭ « Passionnés à découvrir » n'est écrit qu'une fois : la colonne 
     return { module: !!module && getComputedStyle(module).display !== "none", carte: !!document.querySelector("#pcDroite") };
   })).toEqual({ module: true, carte: false });
 });
+
+// ═════════════════════════════════════════════════════════════════════════════
+// LA FENÊTRE ÉTROITE D'UN ORDINATEUR (2026-12-30, soir)
+// Demande de Benjamin, capture à l'appui (l'application installée, dans une
+// fenêtre de 980 px) : « ça marche en grand écran mais quand la fenêtre est
+// petite il y a encore la formule mobile, fais en sorte que ça fonctionne même
+// en petit écran ».
+// Un ORDINATEUR, pour le module : une souris ET un écran d'ordinateur (l'écran,
+// pas la fenêtre). Dans un contexte d'essai sans option `screen`, l'écran EST
+// la fenêtre : tous les cas d'avant — et toutes les autres suites — restent
+// donc des téléphones et des tablettes sous 1024 px, sans rien y changer.
+// ═════════════════════════════════════════════════════════════════════════════
+const ETROIT = "passio-pc-etroit";
+const COMMANDES = ["#topbarFil", "#topbarExplorer", '#appNavV2 [data-screen="feed"]', '#appNavV2 [data-screen="irl"]', '#appNavV2 [data-screen="messages"]',
+  '#appNavV2 [data-screen="profiles"]', "#topbarNotifications", "#topbarParametres", "#appNavV2 .nav-v2-cta"];
+
+// Ce qui fait la disposition, lu dans la page.
+function disposition(page) {
+  return page.evaluate(({ classe, etroit, noeuds, commandes }) => {
+    const r = (s) => { const e = document.querySelector(s); if (!e) return null; const b = e.getBoundingClientRect(); return { g: Math.round(b.left), h: Math.round(b.top), d: Math.round(b.right), b: Math.round(b.bottom), l: Math.round(b.width) }; };
+    const vu = (s) => { const e = document.querySelector(s); return !!e && getComputedStyle(e).display !== "none" && e.getBoundingClientRect().width > 0; };
+    const touche = (s) => { const e = document.querySelector(s); const b = e.getBoundingClientRect(); const c = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return !!(c && (c === e || e.contains(c))); };
+    const racine = document.documentElement, main = document.getElementById("appMain");
+    const boites = commandes.map((s) => r(s));
+    // Deux commandes de l'en-tête ne se recouvrent jamais (de gauche à droite, dans l'ordre).
+    const chevauchements = boites.slice(1).filter((b, i) => b.g < boites[i].d - 0.5).length;
+    return {
+      colonnes: racine.classList.contains(classe), etroit: racine.classList.contains(etroit), noeuds: document.querySelectorAll(noeuds).length,
+      fenetre: window.innerWidth, coque: r(".app-shell").l, tete: r(".app-topbar"), nav: r("#appNavV2"),
+      gauche: vu("#pcGauche"), droite: vu("#pcDroite"), composer: r("#pcComposer"), fil: r("#screen-feed"),
+      intouchables: commandes.filter((s) => !touche(s)), chevauchements, dernier: boites[boites.length - 1].d, ecartLogo: boites[1].g - boites[0].d,
+      libelles: document.querySelector('#appNavV2 [data-screen="feed"] .nav-label').getBoundingClientRect().width > 0,
+      debord: racine.scrollWidth > window.innerWidth + 1 || main.scrollWidth > main.clientWidth + 1,
+    };
+  }, { classe: CLASSE, etroit: ETROIT, noeuds: NOEUDS, commandes: COMMANDES });
+}
+// Tous les textes de requêtes `@media` de la feuille, dans l'ordre.
+function requetes(page) {
+  return page.evaluate(() => {
+    const vus = [];
+    const marcher = (regles) => { for (const r of regles) { if (r.media && r.cssRules) vus.push(r.media.mediaText); if (r.cssRules) marcher(r.cssRules); } };
+    for (const f of document.styleSheets) { try { marcher(f.cssRules); } catch (e) {} }
+    return vus;
+  });
+}
+// ⚠️ `page.setViewportSize` remet l'ÉCRAN à la taille de la fenêtre : Playwright range
+// `screen: viewport` à chaque appel, option `screen` du contexte ou non (mesuré : `screen.width`
+// valait 735 après l'appel, pas 1920). Une fenêtre étroite sur un grand écran se demande donc
+// au navigateur lui-même — le projet `local` est Chromium, comme `profil-ergonomie` qui lui parle déjà.
+const sessions = new WeakMap();
+const GRAND_ECRAN = { width: 1920, height: 1080 };
+async function fenetre(page, largeur, hauteur, ecran) {
+  if (!sessions.has(page)) sessions.set(page, await page.context().newCDPSession(page));
+  await sessions.get(page).send("Emulation.setDeviceMetricsOverride", {
+    width: largeur, height: hauteur || 760, deviceScaleFactor: 1, mobile: false, screenWidth: (ecran || GRAND_ECRAN).width, screenHeight: (ecran || GRAND_ECRAN).height,
+  });
+}
+async function demarrerOrdinateur(page, largeur, hauteur) {
+  await fenetre(page, largeur, hauteur);
+  await bootOnboarded(page, undefined, 2, {});
+  // La prémisse, mesurée : sans elle, le cas passerait au vert sur un « téléphone ».
+  expect(await page.evaluate(() => [window.innerWidth, window.screen.width, matchMedia("(hover: hover) and (pointer: fine)").matches])).toEqual([largeur, GRAND_ECRAN.width, true]);
+}
+// L'allure de la navigation de l'en-tête : les propriétés que la pilule flottante du téléphone
+// (`@media (max-width: 1023px)`, bloc NAV-PILULE) réécrit toutes. Si une seule de ces règles
+// restait en vigueur dans la fenêtre étroite, l'en-tête ne serait plus celui du grand écran.
+function allure(page) {
+  return page.evaluate(() => {
+    const lire = (s, props, pseudo) => { const cs = getComputedStyle(document.querySelector(s), pseudo || null); return props.map((p) => cs.getPropertyValue(p)); };
+    return {
+      barre: lire("#appNavV2", ["position", "z-index", "height", "padding-top", "padding-left", "column-gap", "align-items", "border-top-left-radius", "border-top-width", "background-color", "box-shadow", "backdrop-filter", "margin-top", "margin-bottom"]),
+      actif: lire("#appNavV2 .nav-v2-item.active", ["height", "min-height", "padding-top", "row-gap", "border-top-left-radius", "color", "background-color", "transition-property"]),
+      autre: lire("#appNavV2 .nav-v2-item:not(.active):not(.nav-v2-cta)", ["height", "border-top-left-radius", "color", "background-color"]),
+      libelle: lire("#appNavV2 .nav-v2-item.active .nav-label", ["display", "font-size"]),
+      icone: lire("#appNavV2 .nav-v2-item.active .nav-icon", ["width", "height", "transform"]),
+      trait: lire("#appNavV2 .nav-v2-item.active .nav-icon svg", ["width", "height", "stroke-width"]),
+      creer: lire("#appNavV2 .nav-v2-cta .nav-icon", ["width", "height", "margin-top", "border-top-left-radius", "box-shadow"]),
+      apres: lire("#appMain", ["content", "display", "height"], "::after"),
+      marque: lire("#appNavV2 .nav-v2-item.active", ["content", "display"], "::before"),
+    };
+  });
+}
+// Messages : la liste, le volet vide, la conversation.
+function volets(page) {
+  return page.evaluate(() => {
+    const r = (s) => { const e = document.querySelector(s); const b = e.getBoundingClientRect(); return { g: Math.round(b.left), d: Math.round(b.right), l: Math.round(b.width) }; };
+    const vide = document.getElementById("pcVoletVide");
+    return { liste: r("#screen-messages"), vide: !!vide && getComputedStyle(vide).display !== "none", conv: r("#conv-fullpage"), ouverte: document.getElementById("conv-fullpage").classList.contains("active") };
+  });
+}
+async function semerConversation(page) {
+  await page.evaluate(() => {
+    const convs = getConversations();
+    convs.unshift({ id: "c_pc_etroit", userId: "u2", userName: "Clara Jensen", userEmoji: "🚴", userColor: "#8b5cf6", messages: [{ from: "them", text: "Bonjour", time: Date.now() - 60000 }], unread: 0 });
+    saveConversations();
+    goTo("messages"); renderMessages();
+  });
+}
+// Rencontrer, panneau Filtres : l'écart entre les bords du pied « Afficher N résultats » et
+// ceux de l'écran. Le pied est posé sur la coque, hors de l'écran : il se cale par ses
+// propres règles — sur la colonne de gauche au-delà de 900 px, sur le bord en dessous.
+async function piedFiltres(page) {
+  await page.evaluate(() => goTo("irl"));
+  await page.locator("#irlToolsBtn").click();
+  await expect.poll(() => page.evaluate(() => document.documentElement.getAttribute("data-v4a5-vue"))).toBe("filtres");
+  return page.evaluate(() => {
+    const p = document.querySelector(".v4a5-pied").getBoundingClientRect(), e = document.getElementById("screen-irl").getBoundingClientRect();
+    return { affiche: getComputedStyle(document.querySelector(".v4a5-pied")).display !== "none" && p.width > 0, gauche: Math.round(p.left - e.left), droite: Math.round(p.right - e.right) };
+  });
+}
+const TELEPHONE = (t) => /^\(max-width: (1023|599)px\)/.test(t) || / and \(max-width: (1023|599)px\)/.test(t);
+const ORDINATEUR = (t) => /\(min-width: 1024px\)/.test(t);
+
+test.describe("ordinateur, fenêtre étroite", () => {
+
+  test("⑮ 980 px sur un ordinateur (la fenêtre de la capture) : la disposition du site, pas la colonne de téléphone", async ({ page }) => {
+    await demarrerOrdinateur(page, 980);
+    await expect(page.locator("#pcGauche .pc-identite-nom")).toBeVisible();
+    const m = await disposition(page);
+    expect(m.colonnes).toBe(true);
+    expect(m.etroit).toBe(true);
+    expect(await page.evaluate(() => PassioOrdinateur.etroit())).toBe(true);
+    // La coque prend la fenêtre (elle faisait 440 px, au milieu, avec la barre en bas).
+    expect(m.coque).toBe(980);
+    expect(m.tete.h).toBe(0);
+    expect(m.tete.l).toBe(980);
+    // La navigation est dans l'en-tête, avec ses libellés.
+    expect(m.nav.h).toBe(0);
+    expect(m.nav.b).toBe(m.tete.b);
+    expect(m.libelles).toBe(true);
+    expect(m.intouchables).toEqual([]);
+    expect(m.chevauchements).toBe(0);
+    // Deux colonnes, comme entre 1024 et 1199 px : ma carte, puis le fil sous « Partager ».
+    expect(m.gauche).toBe(true);
+    expect(m.droite).toBe(false);
+    expect(m.composer.g).toBeGreaterThan(220);
+    expect(m.fil.g).toBe(m.composer.g);
+    expect(m.debord).toBe(false);
+    // Rencontrer, panneau Filtres : le pied a les bords de l'écran (à droite de ma carte).
+    expect(await piedFiltres(page)).toEqual({ affiche: true, gauche: 0, droite: 0 });
+  });
+
+  for (const largeur of [860, 735, 620, 500]) {
+    test(`⑯ ${largeur} px sur un ordinateur : une colonne, l'en-tête tient, chaque commande se touche`, async ({ page }) => {
+      await demarrerOrdinateur(page, largeur);
+      await expect(page.locator("#pcComposer")).toBeVisible();
+      const m = await disposition(page);
+      expect(m.colonnes).toBe(true);
+      expect(m.etroit).toBe(true);
+      expect(m.coque).toBe(largeur);
+      expect(m.nav.h).toBe(0);
+      expect(m.nav.b).toBe(m.tete.b);
+      // Une seule colonne : la carte de gauche s'est retirée à son tour, le fil garde une largeur de lecture.
+      expect(m.gauche).toBe(false);
+      expect(m.droite).toBe(false);
+      expect(m.fil.l).toBeLessThanOrEqual(680);
+      expect(m.fil.g).toBe(m.composer.g);
+      expect(m.fil.g).toBeGreaterThanOrEqual(12);
+      expect(Math.abs((m.fil.g + m.fil.d) - (largeur - 10))).toBeLessThanOrEqual(2);   // centré (10 px de barre de défilement)
+      // L'en-tête : tout y est, rien ne se recouvre, rien ne sort de la fenêtre.
+      expect(m.intouchables).toEqual([]);
+      expect(m.chevauchements).toBe(0);
+      expect(m.ecartLogo).toBeGreaterThanOrEqual(8);
+      expect(m.dernier).toBeLessThanOrEqual(largeur);
+      expect(m.libelles).toBe(largeur >= 620);                    // sous 620 px, les destinations n'ont plus que leur icône
+      expect(m.debord).toBe(false);
+      // Chaque destination mène à son écran, et l'écran tient dans la fenêtre.
+      for (const ecran of ["irl", "messages", "profiles", "feed"]) {
+        await page.locator(`#appNavV2 [data-screen="${ecran}"]`).click();
+        await expect(page.locator(`#screen-${ecran}`)).toHaveClass(/active/);
+        const e = await page.evaluate((id) => {
+          const b = document.getElementById(id).getBoundingClientRect(), main = document.getElementById("appMain");
+          return { g: Math.round(b.left), d: Math.round(b.right), debord: main.scrollWidth > main.clientWidth + 1 };
+        }, "screen-" + ecran);
+        expect(e.g).toBeGreaterThanOrEqual(0);
+        expect(e.d).toBeLessThanOrEqual(largeur);
+        expect(e.debord).toBe(false);
+      }
+      // La loupe ouvre Explorer ; le nom accessible des commandes reste là quand leur libellé s'efface.
+      await page.locator("#topbarExplorer").click();
+      await expect(page.locator("#screen-explore")).toHaveClass(/active/);
+      const noms = await page.evaluate((cs) => cs.map((s) => { const e = document.querySelector(s); return (e.getAttribute("aria-label") || e.textContent || "").trim().length > 0; }), COMMANDES);
+      expect(noms.every(Boolean)).toBe(true);
+      // La fiche d'une activité garde sa colonne de lecture, alignée sur son image : dans la
+      // feuille, cette règle ne commence qu'à 900 px (le contenu s'étirait d'un bord à l'autre).
+      await page.evaluate((ev) => { state.seed.events = [ev].concat(state.seed.events); openEventDetails(ev.id); }, sortie());
+      await expect(page.locator("#eventDetailPage")).toBeVisible();
+      await expect(page.locator("#eventDetailHeroTitle")).toContainText("Sortie de la colonne");
+      const fiche = await page.evaluate(() => {
+        const r = (s) => { const b = document.querySelector(s).getBoundingClientRect(); return { g: Math.round(b.left), d: Math.round(b.right), l: Math.round(b.width) }; };
+        return { image: r("#eventDetailHero"), contenu: r("#eventDetailContent"), pied: r("#eventDetailCta"), bouton: r("#eventDetailCta .btn, #eventDetailCta button") };
+      });
+      // Une colonne de 680 px au plus, au milieu de la fenêtre ; l'image et le contenu ont les mêmes bords.
+      expect(fiche.contenu.l).toBe(Math.min(680, largeur - 32));
+      expect(Math.abs(fiche.contenu.g - (largeur - fiche.contenu.d))).toBeLessThanOrEqual(1);
+      expect(Math.abs(fiche.image.g - fiche.contenu.g)).toBeLessThanOrEqual(1);
+      expect(Math.abs(fiche.image.d - fiche.contenu.d)).toBeLessThanOrEqual(1);
+      // Le pied ne s'étire pas plus que la colonne, et son bouton reste entre les bords du contenu.
+      expect(fiche.pied.l).toBe(Math.min(680, largeur));
+      expect(Math.abs(fiche.pied.g - (largeur - fiche.pied.d))).toBeLessThanOrEqual(1);
+      expect(fiche.bouton.g).toBeGreaterThanOrEqual(fiche.contenu.g - 1);
+      expect(fiche.bouton.d).toBeLessThanOrEqual(fiche.contenu.d + 1);
+      // La feuille de confirmation reste au milieu de la fenêtre, comme les autres fenêtres du
+      // site (sous 600 px la feuille d'origine la collait en bas, coins du bas à angle droit).
+      const conf = await page.evaluate(() => {
+        ouvrirFeuilleConfirmation({ titre: "Quitter cette sortie ?", actions: [{ libelle: "Quitter", agir: function () {} }] });
+        const f = document.querySelector("#feuilleConfirmation .feuille-conf"), b = f.getBoundingClientRect();
+        const m = { haut: Math.round(b.top), bas: Math.round(window.innerHeight - b.bottom), rayon: getComputedStyle(f).borderBottomLeftRadius, g: Math.round(b.left), d: Math.round(b.right) };
+        window._fermerFeuilleConf();
+        return m;
+      });
+      expect(Math.abs(conf.haut - conf.bas)).toBeLessThanOrEqual(2);
+      expect(conf.rayon).toBe("20px");
+      expect(conf.g).toBeGreaterThanOrEqual(0);
+      expect(conf.d).toBeLessThanOrEqual(largeur);
+      // Rencontrer, panneau Filtres : le pied « Afficher N résultats » a les bords de l'écran.
+      // Il se calait sur la colonne de gauche, qui n'est plus là : à 500 px il ne couvrait que
+      // la moitié droite (contre-revue du 31/12).
+      await page.evaluate(() => closeEventDetail());
+      expect(await piedFiltres(page)).toEqual({ affiche: true, gauche: 0, droite: 0 });
+    });
+  }
+
+  test("⑯ bis de 500 à 1023 px, de part et d'autre de chaque seuil : l'en-tête tient à toutes les largeurs", async ({ page }) => {
+    await demarrerOrdinateur(page, 980);
+    await expect(page.locator("#pcComposer")).toBeVisible();
+    // Chaque seuil de la feuille (559, 619, 719, 759, 799, 899) des deux côtés, les bornes, et l'entre-deux.
+    const defauts = [];
+    for (const largeur of [500, 506, 530, 559, 560, 590, 619, 620, 660, 719, 720, 740, 759, 760, 780, 799, 800, 850, 899, 900, 940, 1000, 1023]) {
+      await fenetre(page, largeur);
+      await expect.poll(async () => (await disposition(page)).coque).toBe(largeur);
+      const m = await disposition(page);
+      const ecran = await rect(page, "#screen-feed");
+      if (!m.etroit || !m.colonnes) defauts.push(largeur + " : hors service");
+      if (m.intouchables.length) defauts.push(largeur + " : intouchable " + m.intouchables.join(" "));
+      if (m.chevauchements) defauts.push(largeur + " : " + m.chevauchements + " chevauchement(s)");
+      if (m.ecartLogo < 8) defauts.push(largeur + " : la loupe colle au logo (" + m.ecartLogo + " px)");
+      if (m.dernier > largeur) defauts.push(largeur + " : « Créer » sort de la fenêtre");
+      if (m.debord) defauts.push(largeur + " : la page déborde");
+      if (m.nav.h !== 0 || m.nav.b !== m.tete.b) defauts.push(largeur + " : la navigation a quitté l'en-tête");
+      if (ecran.g < 0 || ecran.d > largeur) defauts.push(largeur + " : le fil sort de la fenêtre");
+      if (m.gauche !== (largeur >= 900)) defauts.push(largeur + " : colonne de gauche " + (m.gauche ? "présente" : "absente"));
+      if (m.libelles !== (largeur >= 620)) defauts.push(largeur + " : libellés " + (m.libelles ? "présents" : "absents"));
+    }
+    expect(defauts).toEqual([]);
+  });
+
+  test("⑰ Messages dans une fenêtre de 735 px : un volet, et la navigation referme la conversation", async ({ page }) => {
+    await demarrerOrdinateur(page, 735);
+    await semerConversation(page);
+    // Un seul volet : la liste prend la page, le volet vide n'existe pas à cette largeur.
+    let v = await volets(page);
+    expect(v.vide).toBe(false);
+    expect(v.liste.l).toBeGreaterThan(600);
+    // La conversation recouvre la liste, sous l'en-tête, dans la fenêtre.
+    await page.evaluate(() => openConversation("c_pc_etroit"));
+    await expect(page.locator("#conv-fullpage")).toHaveClass(/active/);
+    await expect.poll(async () => (await volets(page)).conv.g).toBeLessThanOrEqual(24);
+    v = await volets(page);
+    expect(v.conv.d).toBeLessThanOrEqual(735);
+    expect(v.conv.l).toBeGreaterThan(600);
+    const haut = await rect(page, "#conv-fullpage");
+    expect(haut.h).toBeGreaterThanOrEqual(60);                      // sous l'en-tête : la navigation reste là…
+    // Un brouillon reste dans le champ…
+    await page.locator("#convFpInput").click();
+    await page.keyboard.type("un brouillon qui reste");
+    // … donc un clic sur une destination referme la conversation (règle de `goTo`, comme au-delà de 1024 px).
+    await page.locator('#appNavV2 [data-screen="feed"]').click();
+    await expect(page.locator("#screen-feed")).toHaveClass(/active/);
+    await expect(page.locator("#conv-fullpage")).not.toHaveClass(/active/);
+    // Refermée, elle SORT du cadre par la droite, champ rempli compris : c'est ce que lit
+    // `saisieEnCours` (pwa-detect.js) avant de laisser passer une mise à jour.
+    await expect.poll(async () => (await rect(page, "#convFpInput")).g).toBeGreaterThanOrEqual(735);
+    expect(await page.evaluate(() => document.getElementById("convFpInput").value)).toBe("un brouillon qui reste");
+  });
+
+  test("⑰ bis Messages dans une fenêtre de 860 px : deux volets, la conversation à droite de la liste", async ({ page }) => {
+    await demarrerOrdinateur(page, 860);
+    await semerConversation(page);
+    // Deux volets : la liste (300 px à cette largeur), et le volet de droite qui dit qu'il est vide.
+    let v = await volets(page);
+    expect(v.vide).toBe(true);
+    expect(v.liste.l).toBe(300);
+    expect(v.liste.g).toBeGreaterThanOrEqual(20);
+    await page.evaluate(() => openConversation("c_pc_etroit"));
+    await expect(page.locator("#conv-fullpage")).toHaveClass(/active/);
+    // La conversation se pose sur le volet de droite : ni sur la liste, ni hors de la fenêtre.
+    await expect.poll(async () => (await volets(page)).conv.d).toBeLessThanOrEqual(860);
+    v = await volets(page);
+    expect(v.conv.g).toBeGreaterThanOrEqual(v.liste.d);
+    expect(v.conv.g - v.liste.d).toBeLessThanOrEqual(24);
+    expect(v.conv.l).toBeGreaterThan(450);
+    // La liste reste lisible et cliquable à côté.
+    expect(await page.evaluate(() => { const e = document.querySelector("#screen-messages"), b = e.getBoundingClientRect(); const c = document.elementFromPoint(b.left + 40, b.top + 40); return !!c && e.contains(c); })).toBe(true);
+    await page.locator('#appNavV2 [data-screen="irl"]').click();
+    await expect(page.locator("#screen-irl")).toHaveClass(/active/);
+    await expect(page.locator("#conv-fullpage")).not.toHaveClass(/active/);
+  });
+
+  test("㉓ l'accueil dans une fenêtre de 735 px : une colonne, les boutons avant les arguments", async ({ page }) => {
+    await fenetre(page, 735);
+    await sansDonneesDistantes(page);
+    await page.goto("/index.html");
+    await expect.poll(() => page.evaluate(() => !!(window.PassioFirstRun && PassioFirstRun.estVisiteur())), { timeout: 20000 }).toBe(true);
+    expect(await page.evaluate(() => [window.innerWidth, window.screen.width, matchMedia("(hover: hover) and (pointer: fine)").matches])).toEqual([735, GRAND_ECRAN.width, true]);
+    await expect.poll(() => page.evaluate(() => document.documentElement.classList.contains("passio-pc-etroit"))).toBe(true);
+    // La page d'entrée, affichée : elle ne s'ouvre plus d'elle-même à la première visite.
+    await page.evaluate(() => { const o = document.getElementById("onboarding"); if (o) o.classList.remove("active"); document.getElementById("landing").classList.add("active"); });
+    await expect(page.locator("#landingCreerCompteBtn")).toBeVisible();
+    const m = await page.evaluate(() => {
+      const r = (s) => { const b = document.querySelector(s).getBoundingClientRect(); return { g: Math.round(b.left), h: Math.round(b.top), d: Math.round(b.right), b: Math.round(b.bottom), l: Math.round(b.width) }; };
+      const page = document.getElementById("landing");
+      return { tete: r("#landing .landing-header"), hero: r("#landing .landing-hero"), cta: r("#landing .landing-cta"), piliers: r("#landing .landing-pillars"), creer: r("#landingCreerCompteBtn"), debord: page.scrollWidth > page.clientWidth + 1 };
+    });
+    // Une colonne, dans l'ordre de lecture : l'en-tête, le titre, les boutons, puis les arguments
+    // (au-delà de 1024 px, les arguments sont une seconde colonne, à côté du titre).
+    expect(m.hero.h).toBeGreaterThanOrEqual(m.tete.b);
+    expect(m.cta.h).toBeGreaterThanOrEqual(m.hero.b);
+    expect(m.piliers.h).toBeGreaterThanOrEqual(m.cta.b);
+    for (const partie of [m.tete, m.hero, m.cta, m.piliers]) {
+      expect(partie.g).toBe(m.tete.g);
+      expect(partie.l).toBeLessThanOrEqual(560);
+      expect(partie.d).toBeLessThanOrEqual(735 - 24);
+    }
+    expect(m.tete.g).toBeGreaterThanOrEqual(24);
+    expect(Math.abs(m.tete.g - (735 - m.tete.d))).toBeLessThanOrEqual(12);      // au milieu (barre de défilement comprise)
+    expect(m.creer.l).toBe(m.cta.l);                                             // le bouton prend la colonne
+    expect(m.debord).toBe(false);
+  });
+
+  test("㉔ l'écran change sans qu'un seuil de fenêtre soit franchi (autre moniteur, zoom) : le point est refait", async ({ page }) => {
+    await demarrerOrdinateur(page, 735);
+    await expect.poll(async () => (await disposition(page)).etroit).toBe(true);
+    // La même fenêtre à un pixel près, sur un écran de 800 px : ce n'est plus un ordinateur. Aucune
+    // des trois requêtes du module ne bouge (ni 500, ni 1024 px, ni la souris) — seul l'écran.
+    await fenetre(page, 736, 760, { width: 800, height: 600 });
+    await expect.poll(async () => (await disposition(page)).colonnes).toBe(false);
+    let m = await disposition(page);
+    expect([m.etroit, m.noeuds]).toEqual([false, 0]);
+    expect(m.coque).toBeLessThanOrEqual(540);
+    expect(m.nav.h).toBeGreaterThan(600);
+    const feuille = await requetes(page);
+    expect(feuille.filter(TELEPHONE).length).toBeGreaterThanOrEqual(8);
+    expect(feuille.filter((x) => x === "not all" || x === "all")).toEqual([]);
+    // De retour sur le grand écran, toujours sans franchir un seuil : la disposition du site revient.
+    await fenetre(page, 735);
+    await expect.poll(async () => (await disposition(page)).etroit).toBe(true);
+    m = await disposition(page);
+    expect([m.colonnes, m.coque, m.nav.h]).toEqual([true, 735, 0]);
+  });
+
+  test("㉕ la souris s'en va (clavier détaché) : la formule tablette, la feuille rendue", async ({ page }) => {
+    await demarrerOrdinateur(page, 735);
+    await expect.poll(async () => (await disposition(page)).etroit).toBe(true);
+    const origine = await page.evaluate(() => { window.PASSIO_PC_ETROIT = false; PassioOrdinateur.appliquer(); return null; });
+    expect(origine).toBe(null);
+    const feuilleDuFichier = await requetes(page);
+    await page.evaluate(() => { delete window.PASSIO_PC_ETROIT; PassioOrdinateur.appliquer(); });
+    await expect.poll(async () => (await disposition(page)).etroit).toBe(true);
+    // Plus de souris : le pointeur principal devient le doigt. Ni la fenêtre ni l'écran ne bougent.
+    await sessions.get(page).send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+    await expect.poll(() => page.evaluate(() => matchMedia("(hover: hover) and (pointer: fine)").matches)).toBe(false);   // la prémisse
+    await expect.poll(async () => (await disposition(page)).colonnes).toBe(false);
+    const m = await disposition(page);
+    expect([m.etroit, m.noeuds]).toEqual([false, 0]);
+    expect(m.coque).toBeLessThanOrEqual(540);
+    expect(await requetes(page)).toEqual(feuilleDuFichier);
+    expect(m.nav.h).toBeGreaterThan(600);
+    expect(await page.evaluate(() => [window.innerWidth, window.screen.width])).toEqual([735, GRAND_ECRAN.width]);
+    // ⚠️ Le retour de la souris ne se mesure PAS ici : `setTouchEmulationEnabled(false)` rend le
+    // pointeur fin sur le Chromium du poste (1243), pas sur celui de la CI — trois essais rouges
+    // sur la PRÉMISSE, tranche 4/6 du 31/12. Le chemin du retour (disposition déposée, puis
+    // reposée) est tenu par ⑱ (499 → 620 px), ⑳ (coupure levée) et ㉔ (l'écran revient).
+  });
+
+  test("⑱ les seuils (499, 500, 1024 px) : la réécriture des requêtes de largeur est défaite à l'identique", async ({ page }) => {
+    // Au-delà de 1024 px rien n'est réécrit : la feuille est celle du fichier.
+    await demarrerOrdinateur(page, 1300, 800);
+    await expect(page.locator("#pcGauche .pc-identite-nom")).toBeVisible();
+    const origine = await requetes(page);
+    expect(origine.filter(ORDINATEUR).length).toBeGreaterThanOrEqual(6);
+    expect(origine.filter(TELEPHONE).length).toBeGreaterThanOrEqual(8);
+    let m = await disposition(page);
+    expect([m.colonnes, m.etroit]).toEqual([true, false]);
+    const allureLarge = await allure(page);
+
+    // 1023 px : la fenêtre étroite. Plus une requête ne dit « ordinateur » ou « téléphone » par la largeur.
+    await fenetre(page, 1023, 800);
+    await expect.poll(async () => (await disposition(page)).etroit).toBe(true);
+    const etroites = await requetes(page);
+    expect(etroites.length).toBe(origine.length);
+    expect(etroites.filter(ORDINATEUR)).toEqual([]);
+    expect(etroites.filter(TELEPHONE)).toEqual([]);
+    expect(etroites.filter((t) => t === "not all").length).toBe(origine.filter(TELEPHONE).length);
+    m = await disposition(page);
+    expect([m.colonnes, m.noeuds, m.coque]).toEqual([true, 5, 1023]);
+    // Et l'en-tête est CELUI du grand écran, propriété par propriété : aucune règle de la
+    // pilule flottante du téléphone n'y a laissé sa marque.
+    expect(await allure(page)).toEqual(allureLarge);
+
+    // 500 px : encore la disposition du site.
+    await fenetre(page, 500, 800);
+    await expect.poll(async () => (await disposition(page)).coque).toBe(500);
+    expect((await disposition(page)).etroit).toBe(true);
+
+    // 499 px : la formule téléphone, même sur un ordinateur — et la feuille du fichier, à l'identique.
+    await fenetre(page, 499, 800);
+    await expect.poll(async () => (await disposition(page)).colonnes).toBe(false);
+    m = await disposition(page);
+    expect([m.etroit, m.noeuds]).toEqual([false, 0]);
+    expect(m.nav.h).toBeGreaterThan(600);                           // la barre est revenue en bas
+    expect(await requetes(page)).toEqual(origine);
+
+    // Le plancher dans l'autre sens : 620 px, la disposition du site revient.
+    await fenetre(page, 620, 800);
+    await expect.poll(async () => (await disposition(page)).etroit).toBe(true);
+    m = await disposition(page);
+    expect([m.colonnes, m.coque, m.nav.h]).toEqual([true, 620, 0]);
+    expect((await requetes(page)).filter(TELEPHONE)).toEqual([]);
+
+    // Retour au large : les colonnes, sans la classe étroite, feuille toujours à l'identique.
+    await fenetre(page, 1300, 800);
+    await expect.poll(async () => (await disposition(page)).noeuds).toBe(5);
+    m = await disposition(page);
+    expect([m.colonnes, m.etroit]).toEqual([true, false]);
+    expect(await requetes(page)).toEqual(origine);
+  });
+
+  test("㉑ une construction qui échoue dans la fenêtre étroite ne laisse rien : ni classe, ni feuille réécrite", async ({ page }) => {
+    await demarrerOrdinateur(page, 735);
+    await expect.poll(async () => (await disposition(page)).etroit).toBe(true);
+    // La feuille du fichier, lue disposition déposée.
+    await page.evaluate(() => { window.PASSIO_PC_ETROIT = false; PassioOrdinateur.appliquer(); });
+    const origine = await requetes(page);
+    expect(origine.filter(TELEPHONE).length).toBeGreaterThanOrEqual(8);
+    expect(origine.filter((t) => t === "not all" || t === "all")).toEqual([]);
+    // La coupure levée, la feuille est réécrite — puis la construction casse (un nœud qu'on ne peut pas créer).
+    const apres = await page.evaluate((noeuds) => {
+      const creer = document.createElement;
+      document.createElement = function (balise) { if (balise === "aside") throw new Error("panne voulue"); return creer.apply(document, arguments); };
+      delete window.PASSIO_PC_ETROIT;
+      let rendu;
+      try { rendu = PassioOrdinateur.appliquer(); } finally { document.createElement = creer; }
+      const racine = document.documentElement;
+      return { rendu, classes: [racine.classList.contains("passio-pc-colonnes"), racine.classList.contains("passio-pc-etroit")], noeuds: document.querySelectorAll(noeuds).length };
+    }, NOEUDS);
+    expect(apres).toEqual({ rendu: false, classes: [false, false], noeuds: 0 });
+    // Une feuille réécrite sans la classe qui porte la disposition, ce serait un écran cassé : elle est rendue.
+    expect(await requetes(page)).toEqual(origine);
+    const m = await disposition(page);
+    expect(m.coque).toBeLessThanOrEqual(540);
+    expect(m.nav.h).toBeGreaterThan(600);
+  });
+
+  test("㉒ une feuille qui arrive après coup (la reprise d'intégrité de la production) est réécrite à son tour", async ({ page }) => {
+    await demarrerOrdinateur(page, 735);
+    await expect.poll(async () => (await disposition(page)).etroit).toBe(true);
+    const FEUILLE = 'link[rel="stylesheet"][href^="styles.css"]';
+    // ① La production REMPLACE le <link> de la feuille quand un cache en gardait une autre
+    // version (scripts/build.js, étape 2) : un second <link> se charge, puis le premier s'en va.
+    await page.evaluate((sel) => new Promise((ok, ko) => {
+      const ancien = document.querySelector(sel);
+      const neuf = document.createElement("link");
+      const adresse = ancien.getAttribute("href");
+      neuf.rel = "stylesheet";
+      neuf.href = adresse + (adresse.indexOf("?") > -1 ? "&" : "?") + "reprise=1";
+      neuf.onload = () => { ancien.remove(); ok(); };
+      neuf.onerror = () => ko(new Error("feuille non chargée"));
+      ancien.parentNode.insertBefore(neuf, ancien.nextSibling);
+    }), FEUILLE);
+    expect(await page.locator(FEUILLE).count()).toBe(1);
+    // La feuille qui reste est réécrite à son tour : la disposition tient debout.
+    let feuille = await requetes(page);
+    expect(feuille.length).toBeGreaterThan(40);
+    expect(feuille.filter(ORDINATEUR)).toEqual([]);
+    expect(feuille.filter(TELEPHONE)).toEqual([]);
+    let m = await disposition(page);
+    expect([m.colonnes, m.etroit, m.coque, m.nav.h]).toEqual([true, true, 735, 0]);
+    expect(m.intouchables).toEqual([]);
+    expect(m.chevauchements).toBe(0);
+    expect(m.debord).toBe(false);
+
+    // ② Aucune feuille lisible : pas de fenêtre étroite (une classe sans ses règles, ce serait un écran cassé)…
+    const adresse = await page.evaluate((sel) => {
+      const l = document.querySelector(sel), a = l.getAttribute("href");
+      l.remove();
+      PassioOrdinateur.appliquer();
+      return a;
+    }, FEUILLE);
+    m = await page.evaluate(() => [document.documentElement.classList.contains("passio-pc-colonnes"), document.documentElement.classList.contains("passio-pc-etroit")]);
+    expect(m).toEqual([false, false]);
+    // … et dès qu'elle arrive, sans rien demander au module : la disposition du site.
+    await page.evaluate((a) => new Promise((ok, ko) => {
+      const l = document.createElement("link");
+      l.rel = "stylesheet"; l.href = a;
+      l.onload = () => ok(); l.onerror = () => ko(new Error("feuille non chargée"));
+      document.head.appendChild(l);
+    }), adresse);
+    await expect.poll(async () => (await disposition(page)).etroit).toBe(true);
+    m = await disposition(page);
+    expect([m.colonnes, m.coque, m.nav.h]).toEqual([true, 735, 0]);
+    feuille = await requetes(page);
+    expect(feuille.filter(ORDINATEUR)).toEqual([]);
+    expect(feuille.filter(TELEPHONE)).toEqual([]);
+    // Sortie de la fenêtre étroite : la feuille présente retrouve son texte.
+    await fenetre(page, 1300, 800);
+    await expect.poll(async () => (await disposition(page)).etroit).toBe(false);
+    feuille = await requetes(page);
+    expect(feuille.filter(ORDINATEUR).length).toBeGreaterThanOrEqual(6);
+    expect(feuille.filter(TELEPHONE).length).toBeGreaterThanOrEqual(8);
+    expect(feuille.filter((x) => x === "not all" || x === "all")).toEqual([]);
+  });
+
+  test("⑳ les deux coupures : la fenêtre étroite retrouve la formule téléphone, le grand écran garde ses colonnes", async ({ page }) => {
+    await demarrerOrdinateur(page, 735);
+    await expect.poll(async () => (await disposition(page)).etroit).toBe(true);
+    // ① La coupure de la fenêtre étroite seule (celle de la console et des essais).
+    await page.evaluate(() => { window.PASSIO_PC_ETROIT = false; PassioOrdinateur.appliquer(); });
+    let m = await disposition(page);
+    expect([m.colonnes, m.etroit, m.noeuds]).toEqual([false, false, 0]);
+    expect(m.coque).toBeLessThanOrEqual(540);                       // la colonne de téléphone
+    expect(m.nav.h).toBeGreaterThan(600);                           // la barre en bas
+    expect((await requetes(page)).filter(TELEPHONE).length).toBeGreaterThanOrEqual(8);   // la feuille du fichier
+    // Au-delà de 1024 px, cette coupure-là ne retire rien.
+    await fenetre(page, 1300, 800);
+    await expect.poll(async () => (await disposition(page)).noeuds).toBe(5);
+    expect((await disposition(page)).etroit).toBe(false);
+    // Levée : la fenêtre étroite revient.
+    await fenetre(page, 735);
+    await page.evaluate(() => { delete window.PASSIO_PC_ETROIT; PassioOrdinateur.appliquer(); });
+    await expect.poll(async () => (await disposition(page)).etroit).toBe(true);
+    // ② La même, par la clé de stockage : elle survit au rechargement.
+    await page.evaluate(() => localStorage.setItem("passio_pc_etroit", "0"));
+    await page.reload();
+    await page.waitForFunction(() => typeof state !== "undefined" && state && state.user && !!window.PassioOrdinateur);
+    m = await disposition(page);
+    expect([m.colonnes, m.etroit, m.noeuds]).toEqual([false, false, 0]);
+    expect(m.coque).toBeLessThanOrEqual(540);
+    // ③ La coupure du lot entier retire tout, à toute largeur.
+    await page.evaluate(() => { localStorage.removeItem("passio_pc_etroit"); localStorage.setItem("passio_pc_colonnes", "0"); });
+    await page.reload();
+    await page.waitForFunction(() => typeof state !== "undefined" && state && state.user && !!window.PassioOrdinateur);
+    m = await disposition(page);
+    expect([m.colonnes, m.etroit, m.noeuds]).toEqual([false, false, 0]);
+    expect(m.coque).toBeLessThanOrEqual(540);
+  });
+});
+
+// Un téléphone et une tablette ne changent pas. Sans option `screen`, l'écran du
+// contexte est sa fenêtre : c'est un écran de téléphone ou de tablette.
+for (const largeur of [735, 820, 1000]) {
+  test(`⑲ ${largeur} px, écran de la même largeur (téléphone, tablette) : la formule d'avant, la feuille intacte`, async ({ page }) => {
+    await demarrer(page, { width: largeur, height: 900 });
+    const m = await disposition(page);
+    expect([m.colonnes, m.etroit, m.noeuds]).toEqual([false, false, 0]);
+    expect(m.coque).toBeLessThanOrEqual(540);
+    expect(m.nav.h).toBeGreaterThan(700);                           // la barre du bas, à sa place
+    expect(await page.evaluate(() => [PassioOrdinateur.enService(), PassioOrdinateur.etroit()])).toEqual([false, false]);
+    const feuille = await requetes(page);
+    expect(feuille.filter(ORDINATEUR).length).toBeGreaterThanOrEqual(6);
+    expect(feuille.filter(TELEPHONE).length).toBeGreaterThanOrEqual(8);
+    expect(feuille.filter((t) => t === "not all" || t === "all")).toEqual([]);
+  });
+}
+test.describe("écran d'ordinateur sans souris", () => {
+  // Une tablette en fenêtre partagée, un ordinateur tactile sans souris : le doigt, pas le pointeur fin.
+  test.use({ hasTouch: true });
+  test("⑲ bis 735 px, grand écran mais au doigt : la formule d'avant", async ({ page }) => {
+    await fenetre(page, 735, 900);
+    await bootOnboarded(page, undefined, 2, {});
+    expect(await page.evaluate(() => [window.innerWidth, window.screen.width, matchMedia("(hover: hover) and (pointer: fine)").matches])).toEqual([735, 1920, false]);
+    const m = await disposition(page);
+    expect([m.colonnes, m.etroit, m.noeuds]).toEqual([false, false, 0]);
+    expect(m.coque).toBeLessThanOrEqual(540);
+    expect(m.nav.h).toBeGreaterThan(700);
+  });
+});
+
