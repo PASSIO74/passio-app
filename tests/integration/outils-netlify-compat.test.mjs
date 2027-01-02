@@ -51,17 +51,25 @@ async function fixture(fichiers, action) {
 test('résolutions corrigées exactes, sans abaisser les copies déjà saines', () => {
   // 2026-12-02 : minimatch GLOBAL 11.0.9 (GHSA-c859-jr93-m5j4, GHSA-hqmv-qgp3-jx75, GHSA-cf2h-pxjq-68xw), tar 8.0.2,
   // ws 8.23.0 (GHSA-37g9-w4hg-h9qr), http-proxy-middleware 3.0.11 (GHSA-hvp5-3mrg-q5hg).
-  for (const nom of parentsMinimatch) assert.equal(version(depuis(nom), 'minimatch'), '11.0.10', nom);
+  // 2027-01-02 : minimatch 11.0.26 (GHSA-p9q2-3w37-w9wr < 11.0.25, GHSA-69rp-mmxg-f33g <= 11.0.22 et trois autres) ; 11.0.26 et non
+  // 11.0.25 parce que glob 15.0.14 demande ^11.0.26.
+  for (const nom of parentsMinimatch) assert.equal(version(depuis(nom), 'minimatch'), '11.0.26', nom);
   // 2026-12-01 : GHSA-qxr8-q827-836c (glob <=14.0.5) et GHSA-ghv9-86vm-4v8m (cross-spawn <7.1.0).
-  assert.equal(version(depuis('@vercel/nft'), 'glob'), '14.0.7');
-  assert.equal(version(depuis('@fastify/static'), 'glob'), '14.0.7');
-  assert.equal(version(req, 'glob'), '14.0.7');
+  // 2027-01-02 : glob 15.0.14 — GHSA-w4g8-mp59-hhc3 touche tout glob de 9.2.0 à 15.0.13 : aucune 14.x n'est saine.
+  assert.equal(version(depuis('@vercel/nft'), 'glob'), '15.0.14');
+  assert.equal(version(depuis('@fastify/static'), 'glob'), '15.0.14');
+  assert.equal(version(req, 'glob'), '15.0.14');
   assert.equal(version(req, 'cross-spawn'), '7.1.2');
   assert.equal(version(depuis('execa'), 'cross-spawn'), '7.1.2');
-  assert.equal(version(depuis('glob'), 'minimatch'), '11.0.10');
+  assert.equal(version(depuis('glob'), 'minimatch'), '11.0.26');
+  assert.equal(version(depuis('glob'), 'path-scurry'), '4.1.5');
+  assert.equal(version(depuis('minimatch'), '@isaacs/nonrecursive-glob-match'), '1.1.13');
+  assert.equal(version(depuis('minimatch'), 'brace-expansion'), '5.1.6');
   // 2026-12-29 : tar 8.1.6 — alerte Dependabot sur tar < 8.1.6 (mise à jour automatique impossible : l'override la figeait).
-  assert.equal(version(depuis('@netlify/edge-bundler'), 'tar'), '8.1.6');
-  assert.equal(version(depuis('netlify-cli'), 'ws'), '8.23.0');
+  // 2027-01-02 : tar 8.2.2 (GHSA-4fq2-59rh-c7cw <= 8.1.8, GHSA-q375-c72j-q2hj <= 8.2.0, GHSA-h4px-73qx-fmc4 8.2.0 à 8.2.1) ;
+  // ws 8.23.4 (quatre avis élevés, tous < 8.23.4).
+  assert.equal(version(depuis('@netlify/edge-bundler'), 'tar'), '8.2.2');
+  assert.equal(version(depuis('netlify-cli'), 'ws'), '8.23.4');
   assert.equal(version(depuis('netlify-cli'), 'http-proxy-middleware'), '3.0.11');
   assert.equal(version(req, 'netlify-cli'), '27.16.2');
 });
@@ -180,6 +188,28 @@ test('vrai glob de nft : absolus, ignore node_modules, dot, mark et nodir', asyn
   });
 });
 
+// 2027-01-02 : glob 15 est un majeur FORCÉ pour @fastify/static 10.1.10, qui demande ^14. Son seul appel (index.js, mode
+// `wildcard: false`) liste la racine servie avec exactement ces options ; il sert `netlify dev` et `netlify serve`,
+// pas `deploy`.
+test('vrai glob sous @fastify/static : listage de la racine servie (cwd, follow, nodir, dot, ignore)', async () => {
+  const source = lire('@fastify/static/index.js');
+  assert.match(source, /const \{ glob \} = require\('glob'\)/);
+  assert.match(source, /await glob\('\*\*\/\*\*', \{\s*cwd: rootPath, absolute: false, follow: true, nodir: true, dot: opts\.serveDotFiles, ignore: opts\.globIgnore\s*\}\)/);
+  const { glob } = depuis('@fastify/static')('glob');
+  await fixture({ 'public/index.html': 'i', 'public/.cache/x.txt': 'x', 'public/sub/a.js': 'a', 'public/sub/vendor/m.js': 'm', 'ailleurs/f.txt': 'f' }, async dossier => {
+    // `follow: true` n'est éprouvé que s'il y a un lien à suivre : un dossier HORS de la racine servie, lié dedans.
+    // 'junction' : sous Windows, un lien de dossier qui ne demande aucun privilège ; ailleurs, un lien symbolique.
+    await fsp.symlink(path.join(dossier, 'ailleurs'), path.join(dossier, 'public', 'lien'), 'junction');
+    const rootPath = slash(path.join(dossier, 'public')) + '/';
+    const lister = (dot, ignore, follow = true) => glob('**/**', { cwd: rootPath, absolute: false, follow, nodir: true, dot, ignore });
+    assert.deepEqual(tris(await lister(true, undefined)), ['.cache/x.txt', 'index.html', 'lien/f.txt', 'sub/a.js', 'sub/vendor/m.js']);
+    assert.deepEqual(tris(await lister(undefined, undefined)), ['index.html', 'lien/f.txt', 'sub/a.js', 'sub/vendor/m.js']);
+    assert.deepEqual(tris(await lister(false, ['**/vendor/**'])), ['index.html', 'lien/f.txt', 'sub/a.js']);
+    // Témoin : sans `follow`, le fichier derrière le lien n'est pas listé. C'est donc bien l'option qui l'apporte.
+    assert.ok(!tris(await lister(false, undefined, false)).includes('lien/f.txt'), 'TEMOIN_FOLLOW_SANS_EFFET');
+  });
+});
+
 test('annulation glob : aucune nouvelle lecture après la borne sur trois dossiers', async () => {
   const { glob } = depuis('@vercel/nft')('glob');
   await fixture({ 'a/x.txt': 'a', 'b/x.txt': 'b', 'c/x.txt': 'c' }, async dossier => {
@@ -234,7 +264,7 @@ test('vrai zip-it-and-ship-it : fichiers tracés et archive avec config/exclusio
 test('vrai tar 8 sous edge-bundler : create avec les options de tarball.js, archive relue', async () => {
   await charger('@netlify/edge-bundler/dist/node/formats/tarball.js');
   const r = depuis('@netlify/edge-bundler');
-  assert.equal(version(r, 'tar'), '8.1.6');
+  assert.equal(version(r, 'tar'), '8.2.2');
   const cjs = r('tar');
   const esm = await import(pathToFileURL(r.resolve('tar').replace(/commonjs([\\/])/, 'esm$1')).href);
   for (const [mode, tar] of [['esm', esm], ['cjs', cjs]]) {
