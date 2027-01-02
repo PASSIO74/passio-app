@@ -313,6 +313,108 @@ npm install --package-lock-only --ignore-scripts --no-audit --no-fund --before=2
   le test « vrai tar 8 sous edge-bundler » rejoue `create` et `list` sur 8.1.6, et la contre-revue a comparé les
   archives produites par 8.0.2 et 8.1.6 avec les options de `tarball.js` : identiques à l'octet (Linux).
 
+### Correctif du 2027-01-02 (glob, minimatch, tar, ws)
+
+`netlify-compat.yml`, qui exige zéro avis, est rouge sur `main` depuis le 2026-12-30 : des avis publiés après le
+correctif du 29/12 touchent l'arbre figé. Correctif refait à la main, par la même procédure (npm 11.13.0,
+`--package-lock-only --ignore-scripts`).
+
+`npm audit --json --package-lock-only`, **avant** (main `286426f`, le 2027-01-02 à 08:54 UTC) : 16 paquets touchés,
+1 élevé et 15 modérés, pour 15 avis distincts. **Après : zéro avis.**
+
+| Paquet | Avis avant (plage touchée) |
+| --- | --- |
+| ws 8.23.0 | quatre élevés : GHSA-rx28-c24h-x234 et GHSA-w7p6-25gg-jppr (`<8.23.2`), GHSA-8862-65x6-997w et GHSA-25qv-j4h4-x525 (`<8.23.4`) |
+| minimatch 11.0.10 | modérés GHSA-p9q2-3w37-w9wr (`<11.0.25`), GHSA-69rp-mmxg-f33g (`<=11.0.22`), GHSA-x3pc-7mcg-p4r2 (`>=11.0.8 <11.0.14`) ; faibles GHSA-49wm-jrhm-7jr8, GHSA-2mvf-44v5-7m6v |
+| glob 14.0.7 | modérés GHSA-c2rc-mfgr-7g6v (`>=14.0.0 <14.0.9`), GHSA-hp5p-9wvv-f553 (`>=14.0.6 <14.0.8`), GHSA-ph72-6qx5-m2gq (`>=10.4.0 <=15.0.4`) ; faible GHSA-w4g8-mp59-hhc3 (`>=9.2.0 <15.0.14`) |
+| tar 8.1.6 | modéré GHSA-4fq2-59rh-c7cw (`>=8.0.0 <=8.1.8`) ; faible GHSA-q375-c72j-q2hj (`<=8.2.0`) |
+| @isaacs/nonrecursive-glob-match 1.1.0 | modéré GHSA-69rp-mmxg-f33g (`1.0.1` à `1.1.10`) |
+
+Les onze autres paquets sont touchés par propagation (une dépendance ci-dessus, aucun avis propre) :
+`@fastify/static`, `@mapbox/node-pre-gyp`, `@netlify/build`, `@netlify/build-info`, `@netlify/edge-bundler`,
+`@netlify/functions-utils`, `@netlify/zip-it-and-ship-it`, `@typescript-eslint/typescript-estree`, `@vercel/nft`,
+`netlify-cli`, `readdir-glob`.
+
+Régénération, rejouée en entier depuis le lockfile de `main` (résultat identique à l'octet) :
+
+```sh
+# overrides : glob 15.0.14 sous les deux parents, minimatch 11.0.26 ; tar encore 8.1.6
+npm install --package-lock-only --ignore-scripts --no-audit --no-fund --before=2026-12-26T00:00:00Z
+npm update ws --package-lock-only --ignore-scripts --no-audit --no-fund --before=2026-12-26T00:00:00Z
+# npm laisse alors glob et path-scurry en DEUX copies, une sous chaque parent. Cette commande les réunit en une seule
+# copie à la racine, comme avant : quatre entrées imbriquées retirées, deux posées à la racine.
+npm update glob path-scurry --package-lock-only --ignore-scripts --no-audit --no-fund --before=2026-12-26T00:00:00Z
+# override tar 8.2.2, publiée le 2026-12-27 à 00:59 UTC :
+npm install --package-lock-only --ignore-scripts --no-audit --no-fund --before=2026-12-27T02:00:00Z
+```
+
+⚠️ `npm dedupe` n'est PAS la bonne façon de réunir les deux copies : essayé, il a changé seize entrées sans
+rapport, dans dix paquets (dont `@netlify/serverless-functions-api` 2.29.1 → 2.24.0, un retour en arrière). Écarté.
+Retirer à la main les quatre entrées imbriquées puis relancer `npm install` donne le même lockfile, à l'octet : c'est
+ainsi que ce correctif a d'abord été fait. `npm update glob path-scurry` le fait sans éditer le fichier.
+
+| Paquet | Avant | Après | Publiée (UTC) | Comment |
+| --- | --- | --- | --- | --- |
+| glob | 14.0.7 | 15.0.14 | 2026-12-25 21:52 | substitutions ciblées des deux parents ; **majeur forcé** |
+| minimatch | 11.0.10 | 11.0.26 | 2026-12-25 21:36 | override GLOBAL |
+| tar | 8.1.6 | 8.2.2 | **2026-12-27 00:59** | override GLOBAL |
+| ws | 8.23.0 | 8.23.4 | 2026-12-18 17:26 | plage de netlify-cli (`^8.19.0`) |
+| @isaacs/nonrecursive-glob-match | 1.1.0 | 1.1.13 | 2026-12-25 17:58 | exigé par minimatch 11.0.26 (`^1.1.13`) |
+| brace-expansion | 5.0.12 | 5.1.6 | 2026-12-17 09:29 | exigé par minimatch 11.0.26 (`^5.1.6`) |
+| path-scurry | 3.0.0 | 4.1.5 | 2026-12-22 20:31 | exigé par glob 15.0.14 (`^4.1.5`) |
+
+Retirées de l'arbre : `minipass` 7.1.3 (seuls glob 14 et path-scurry 3 la demandaient) et la copie `lru-cache`
+11.5.3 sous path-scurry 3.
+Neuf entrées du lockfile changent, aucune autre. Les sept empreintes ont été relues sur le registre.
+
+- **Aucune glob 14 n'est saine** : GHSA-w4g8-mp59-hhc3 touche tout glob de 9.2.0 à 15.0.13. La première version hors
+  des quatre plages est 15.0.14. C'est un majeur pour les deux parents, qui demandent `^13` (`@vercel/nft` 1.3.1) et
+  `^14` (`@fastify/static` 10.1.10).
+  - Notes de version relues **à l'étiquette de la version retenue**,
+    [glob v15.0.14](https://github.com/isaacs/node-glob/blob/v15.0.14/changelog.md) et
+    [path-scurry v4.1.5](https://github.com/isaacs/path-scurry/blob/v4.1.5/CHANGELOG.md) : Node 20 ou ≥ 22 ; retrait
+    de `globStream`, `globStreamSync`, `Glob#stream` et de `minipass` ; les parcours rendent les entrées dans l'ordre
+    du système de fichiers, plus dans l'ordre inverse ; deux correctifs du suivi des liens sous `**` (la comparaison
+    ci-dessous ne montre aucune différence d'ensemble).
+  - Les deux parents n'appellent que `glob(motif, options)` : `analyze.js` (deux appels) et `utils/sharedlib-emit.js`
+    chez nft, `index.js` chez `@fastify/static`. Aucune API retirée n'y figure (recherche dans leurs sources).
+  - glob 14.0.7 et 15.0.14 rejouées sur les appels de ces deux parents, avec leurs options : 29 appels sur une
+    arborescence à liens symboliques (vers un dossier, vers un fichier, cassé), dossier vide, fichiers cachés,
+    crochets et accolades dans les noms. **Mêmes ensembles de résultats** (221 de chaque côté). Seul l'ordre
+    diffère, et il varie déjà d'une exécution à l'autre à version égale : il n'est pas chiffré ici. Aucun des deux
+    parents n'en dépend : nft verse les résultats dans des ensembles, `@fastify/static` en déclare des routes
+    toutes distinctes.
+  - `@fastify/static` ne sert que `netlify dev` et `netlify serve`, pas `deploy` (seul `utils/static-server.js`
+    l'importe). Son appel n'était pas éprouvé : le banc gagne un dix-septième test, « vrai glob sous
+    @fastify/static », avec exactement ses options, un lien de dossier à suivre et un témoin sans `follow`.
+  - ⚠️ À la prochaine montée de glob : d'après ses notes de version, **15.0.15** ne rend plus le chemin placé avant
+    un `/**` final quand ce n'est pas un dossier. 15.0.14 ne le fait pas encore (mesuré : `a.js/**` rend `a.js` en
+    14.0.7 comme en 15.0.14). L'appel de `@fastify/static` est `'**/**'` : à rejouer sur le banc ce jour-là.
+- **minimatch 11.0.26 et non 11.0.25.** 11.0.25 est la première version hors des cinq plages, mais glob 15.0.14
+  demande `^11.0.26` : un override global à 11.0.25 aurait installé sous glob une version qu'il refuse.
+- **tar 8.2.2, à moins de 7 jours le jour du correctif.** 8.2.1 a plus de 7 jours, mais porte déjà un avis
+  (GHSA-h4px-73qx-fmc4, faible, `>=8.2.0 <=8.2.1`) : la compatibilité serait restée rouge. 8.2.2 est la première
+  version hors des trois plages. Elle atteint ses 7 jours le **2027-01-03 à 00:59 UTC** : ne pas fusionner avant,
+  et la règle est tenue sans exception. Toutes les autres versions ci-dessus ont plus de 7 jours.
+- Ces paquets bougent chaque jour (dix minimatch, dix glob et cinq tar publiées du 25/12 au 02/01) : de nouveaux
+  avis sur ces versions sont probables. Le 2027-01-02, le registre n'en connaît aucun sur les versions retenues.
+
+Preuves, sur le poste (Linux, Node 22.24.0) :
+
+- `npm ci --ignore-scripts` sous npm 10.9.9 (celui du runner) : 942 paquets (944 avant), lockfile non réécrit.
+- `tests/integration/outils-netlify-compat.test.mjs` : **17 verts**, aucun skip. Sur l'arbre de `main`, le même
+  fichier donne 15 verts et 2 rouges : le contrôle des versions, et le test tar, qui s'arrête sur sa propre
+  assertion de version avant d'archiver. Les 15 autres, le test `@fastify/static` compris, passent avant comme après.
+- tar, que ce fichier ne rejoue donc pas sur 8.1.6 : archive produite avec les options de `tarball.js` par 8.1.6 et
+  par 8.2.2, **identique à l'octet**.
+- `tests/unit/outils-ci-figes.test.mjs` : 12 verts, réinjections comprises. Il tient les `overrides` et leurs cibles
+  dans le lockfile (glob, minimatch, tar, cross-spawn). ws, `@isaacs/nonrecursive-glob-match`, path-scurry et
+  brace-expansion sont tenus par `netlify-compat.yml` : `npm ci`, zéro avis, puis les versions installées.
+- Non rejoués sur le poste : Windows et le bundling Edge natif. `netlify-compat.yml` les prouve, et
+  « Déploiement preview (PR) » doit être vert avant fusion.
+- Le texte des alertes GitHub n'a pas été relu (l'accès de la session ne les ouvre pas) : les avis ci-dessus sont
+  ceux du registre npm.
+
 ### Preuve de bundling Edge natif
 
 Le complément `tests/integration/outils-netlify-edge.test.mjs` appelle le **vrai bundle() de
